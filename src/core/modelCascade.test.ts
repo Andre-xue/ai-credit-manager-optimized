@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { groupOptionsByPlatform, platformKeyOf, platformNameOf, modelNameOf, isFreeModelName, freeModelsFirst, filterModelsByQuery, type CascadeOptionLike } from './modelCascade'
+import { groupOptionsByPlatform, platformKeyOf, platformNameOf, modelNameOf, isFreeModelName, freeModelsFirst, filterModelsByQuery, composeEngineRows, type CascadeOptionLike } from './modelCascade'
 
 type Opt = CascadeOptionLike & { key: string }
 const own = (id: string, providerId: string, label: string): Opt => ({
@@ -88,5 +88,72 @@ describe('模型菜单搜索与免费置顶（v0.1.513）', () => {
     expect(filterModelsByQuery(items, 'deepseek', x => x.n).map(x => x.n)).toEqual(['DeepSeek-V4', 'deepseek-chat-free'])
     expect(filterModelsByQuery(items, '  ', x => x.n)).toHaveLength(3)
     expect(filterModelsByQuery(items, 'zzz', x => x.n)).toEqual([])
+  })
+})
+
+describe('引擎列表合成：池过滤与已选钉顶（v0.1.520）', () => {
+  type Eng = { id: string; name: string }
+  const eng = (id: string): Eng => ({ id, name: id })
+  const base = {
+    query: '', isFree: (e: Eng) => isFreeModelName(e.id), searchText: (e: Eng) => `${e.name} ${e.id}`,
+  }
+  const selfOp = (e: Eng) => /jiutian/i.test(e.id)
+
+  it('无池过滤：沿用 513 口径——免费置顶、已选不可用沉底保留、未选不可用不进列表', () => {
+    const bad = new Set(['paid-bad', 'gone-bad'])
+    const out = composeEngineRows({
+      ...base, engines: [eng('paid-bad'), eng('a-free'), eng('gone-bad'), eng('b-ok')], selectedId: 'paid-bad',
+      isBad: e => bad.has(e.id),
+    })
+    expect(out.rows.map(e => e.id)).toEqual(['a-free', 'b-ok', 'paid-bad'])
+    expect(out.pinned).toBeUndefined()
+    expect(out.pinnedOutsidePool).toBe(false)
+  })
+
+  it('无池过滤：已选被搜索词滤掉 → pinned 钉顶且不算池外', () => {
+    const out = composeEngineRows({
+      ...base, engines: [eng('gpt-4o'), eng('nemotron-x')], selectedId: 'gpt-4o', query: 'nemotron',
+      isBad: () => false,
+    })
+    expect(out.rows.map(e => e.id)).toEqual(['nemotron-x'])
+    expect(out.pinned?.id).toBe('gpt-4o')
+    expect(out.pinnedOutsidePool).toBe(false)
+  })
+
+  it('池过滤（MoMA freeOnly）：合作模型不进 rows；已选自营照常在 rows 里', () => {
+    const out = composeEngineRows({
+      ...base, engines: [eng('jiutian-75b-chat'), eng('deepseek-v3'), eng('jiutian-8b-chat'), eng('qwen3-max')],
+      selectedId: 'jiutian-8b-chat', isBad: () => false, poolFilter: selfOp,
+    })
+    expect(out.rows.map(e => e.id)).toEqual(['jiutian-75b-chat', 'jiutian-8b-chat'])
+    expect(out.pinned).toBeUndefined()
+  })
+
+  it('池过滤：已选合作模型 → pinned 钉顶且 pinnedOutsidePool=true（界面加注「合作模型（可能按量付费）」）', () => {
+    const out = composeEngineRows({
+      ...base, engines: [eng('jiutian-75b-chat'), eng('deepseek-v3')], selectedId: 'deepseek-v3',
+      isBad: () => false, poolFilter: selfOp,
+    })
+    expect(out.rows.map(e => e.id)).toEqual(['jiutian-75b-chat'])
+    expect(out.pinned?.id).toBe('deepseek-v3')
+    expect(out.pinnedOutsidePool).toBe(true)
+  })
+
+  it('池过滤：已选自营但探测不可用 → 留在 rows 沉底，不走 pinned', () => {
+    const out = composeEngineRows({
+      ...base, engines: [eng('jiutian-75b-chat'), eng('jiutian-8b-chat'), eng('deepseek-v3')],
+      selectedId: 'jiutian-8b-chat', isBad: e => e.id === 'jiutian-8b-chat', poolFilter: selfOp,
+    })
+    expect(out.rows.map(e => e.id)).toEqual(['jiutian-75b-chat', 'jiutian-8b-chat'])
+    expect(out.pinned).toBeUndefined()
+  })
+
+  it('池过滤关（freeOnly=false 传 null）：全量显示，与无过滤一致', () => {
+    const out = composeEngineRows({
+      ...base, engines: [eng('jiutian-75b-chat'), eng('deepseek-v3')], selectedId: 'deepseek-v3',
+      isBad: () => false, poolFilter: null,
+    })
+    expect(out.rows.map(e => e.id)).toEqual(['jiutian-75b-chat', 'deepseek-v3'])
+    expect(out.pinned).toBeUndefined()
   })
 })

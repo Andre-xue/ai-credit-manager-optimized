@@ -63,11 +63,11 @@ import { mergeToolbarOrder } from '../core/types'
 import { LOCAL_SERVICE_CHANGED_EVENT, isAccountServiceEnabled, shouldShowLocalCategory } from '../core/localServicesSettings'
 import { decryptSecret, getBiometricPassword, verifyVault } from '../core/crypto'
 import { PROVIDER_MAP } from '../data/providers'
-import { groupOptionsByPlatform, platformKeyOf, platformNameOf, modelNameOf, isFreeModelName, freeModelsFirst, filterModelsByQuery } from '../core/modelCascade'
+import { groupOptionsByPlatform, platformKeyOf, platformNameOf, modelNameOf, isFreeModelName, freeModelsFirst, filterModelsByQuery, composeEngineRows } from '../core/modelCascade'
 import {
   loadProbeStore, syncProbeTargets, recordProbeOutcome, seedProbeOutcome, classifyProbeError,
-  probeSummary, unavailableTargets, rankProbeGroup, selectProbeBatch, medianSamples,
-  PROBE_CHANGED_EVENT, type ProbeTarget, type ProbeGroup,
+  probeSummary, unavailableTargets, rankProbeGroup, selectProbeBatch, medianSamples, decideClickProbe,
+  PROBE_CHANGED_EVENT, PROBE_FAIL_LABEL, type ProbeTarget, type ProbeGroup,
 } from '../core/probeCenter'
 import { loadKeyHealth } from '../core/healthCheck'
 import { isVisionModelId } from '../core/galleryIndex'
@@ -1864,7 +1864,14 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
     const r = probeStore.results[`own:${currentAccount.id}:${engineId}`]
     return !!r && !r.ok
   }
+  // v0.1.520：下拉「点击未测即测」——在测集合（状态点转圈用）、失败非阻塞提示、合作模型扣费确认
+  const [clickProbing, setClickProbing] = useState<ReadonlySet<string>>(new Set())
+  const clickProbingRef = useRef<Set<string>>(new Set())
+  const [clickProbeNotice, setClickProbeNotice] = useState<{ targetId: string; name: string; reason: string; recommend?: ProbeTarget } | null>(null)
+  const [clickProbeConfirm, setClickProbeConfirm] = useState<{ target: ProbeTarget; siblings: ProbeTarget[] } | null>(null)
   const probeDot = (id: string) => {
+    // 点击即测/面板单测进行中：转圈态（优先于结果渲染，测完由结果接管）
+    if (clickProbing.has(id) || probeSingleId === id) return <span className="probe-row-meta"><span className="probe-dot probing" /><small>{t('测速中…')}</small></span>
     const r = probeStore.results[id]
     // v0.1.506：未测显性化——无结果时不再整行空白（与「测了没数据」无法区分、看着像坏了），
     // 改渲染浅灰点 + 「未测」小字（与面板 probe-dot none + 指标列「未测」口径一致）
@@ -1884,17 +1891,82 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
   // ② 免费置顶只在「可用」组内做稳定分区（-free/:free 结尾的排前、组内保留探测名次），不跨可用性分组；
   // ③ 已选但不可用的条目维持现行口径留在主列表原位（账户引擎/平台选项一致），不被免费置顶挤走；
   // ④ 搜索只过滤显示；已选项若被搜索词滤掉且不在折叠组里，单独在列表顶部钉一行并标「已选」，永远找得回来。
-  const engineRows = useMemo(() => {
-    if (!platformIsAccount) return []
-    const visible = engines.filter(e => !engineProbeBad(e.id) || e.id === engineId)
-    const avail = visible.filter(e => !engineProbeBad(e.id))
-    const badSelected = visible.filter(e => engineProbeBad(e.id))
-    const ordered = [...freeModelsFirst(avail, e => isFreeModelName(e.id) || isFreeModelName(e.name)), ...badSelected]
-    return filterModelsByQuery(ordered, modelQuery, e => `${e.name} ${e.id}`)
+  // v0.1.520：合成抽到 composeEngineRows 纯函数；MoMA 账户在「只显示免费通道」开启时
+  // 池过滤只留九天自营（与引擎面板同一 loadMomaFreeOnly 偏好、同一状态，开关变更两处
+  // 同步生效）；已选合作模型被过滤掉时钉顶并加注，不静默换模型（499 定案）。
+  const engineComposition = useMemo(() => {
+    if (!platformIsAccount) return { rows: [] as typeof engines, pinned: undefined as (typeof engines)[number] | undefined, pinnedOutsidePool: false }
+    return composeEngineRows({
+      engines, selectedId: engineId, query: modelQuery,
+      isBad: e => engineProbeBad(e.id),
+      isFree: e => isFreeModelName(e.id) || isFreeModelName(e.name),
+      searchText: e => `${e.name} ${e.id}`,
+      poolFilter: isMomaAccount && momaFreeOnly ? (e => isMomaSelfOperated(e.id)) : null,
+    })
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [platformIsAccount, engines, engineId, probeStore, modelQuery])
-  const pinnedEngine = platformIsAccount && engineId && !engineRows.some(e => e.id === engineId)
-    ? engines.find(e => e.id === engineId) : undefined
+  }, [platformIsAccount, engines, engineId, probeStore, modelQuery, isMomaAccount, momaFreeOnly])
+  const engineRows = engineComposition.rows
+  const pinnedEngine = engineComposition.pinned
+  const pinnedEngineOutsidePool = engineComposition.pinnedOutsidePool
+  const momaHiddenCount = isMomaAccount && momaFreeOnly ? engines.filter(e => !isMomaSelfOperated(e.id)).length : 0
+  // ---- v0.1.520：下拉「点击未测即测」执行侧 ----
+  // 选中先行（行 onClick 已完成选中），这里只管发不发测：决策走 decideClickProbe 纯函数，
+  // 执行走探测中心既有单测通道 probeOneTarget，结果回填同一份存储（菜单/面板同源）。
+  const probeGroupOf = (c: ModelCategory): ProbeGroup => (c === '免费模型' ? 'free' : c === '通用型' ? 'general' : 'chat')
+  const targetForEngine = (e: (typeof engines)[number]): ProbeTarget => {
+    const acct = currentAccount!
+    const id = `own:${acct.id}:${e.id}`
+    return probeTargetsRef.current.find(x => x.id === id) ?? {
+      id, name: e.name, platformName: currentPlatform?.platformName ?? '', platformKey: `own:${acct.id}`,
+      group: probeGroupOf(category), vision: isVisionModelId(e.id), price: e.multiplier ?? null,
+      // 动态目录平台（如 MoMA）不在探测目标清单里：合成目标只供手动单测，autoProbe=false 不进自动轮
+      autoProbe: false, accountId: acct.id,
+    }
+  }
+  const targetForOption = (o: (typeof orderedPlatformOptions)[number]): ProbeTarget =>
+    probeTargetsRef.current.find(x => x.id === o.key) ?? {
+      id: o.key, name: modelNameOf(o), platformName: platformNameOf(o), platformKey: platformKeyOf(o),
+      group: probeGroupOf(category), vision: isVisionModelId(freeModelIdOf(o)),
+      price: o.free ? 0 : null, autoProbe: true,
+    }
+  const runClickProbe = async (target: ProbeTarget, siblings: ProbeTarget[] = []) => {
+    if (clickProbingRef.current.has(target.id)) return
+    // 自有账户模型单测要会话凭据（与面板「单测」同一口径）：没有就明示，不静默装没事
+    if (target.accountId && !resolvePwd()) { notify(t('单测自有账户模型需先在本页验证主密码')); return }
+    clickProbingRef.current.add(target.id)
+    setClickProbing(new Set(clickProbingRef.current))
+    try {
+      await probeOneTarget(target)
+      const store = loadProbeStore()
+      const r = store.results[target.id]
+      if (r && !r.ok) {
+        // 推荐口径与探测面板一致：同组排名榜首的可用项（动态目录的同账户引擎不在
+        // 目标清单里，把点测时捕获的同组兄弟目标一并纳入候选，否则 MoMA 永远没推荐）
+        const byId = new Map(probeTargetsRef.current.map(x => [x.id, x]))
+        for (const s of siblings) if (!byId.has(s.id)) byId.set(s.id, s)
+        const rec = rankProbeGroup([...byId.values()], store.results, target.group)
+          .find(x => x.recommended && x.target.id !== target.id)
+        setClickProbeNotice({
+          targetId: target.id, name: target.name,
+          reason: r.failReason ?? PROBE_FAIL_LABEL[r.failKind ?? 'other'],
+          recommend: rec?.target,
+        })
+      }
+    } finally {
+      clickProbingRef.current.delete(target.id)
+      setClickProbing(new Set(clickProbingRef.current))
+    }
+  }
+  /** 行点击后的发测决策：skip 静默、confirm 弹扣费确认（仅 MoMA 合作模型）、probe 后台开测 */
+  const maybeClickProbe = (target: ProbeTarget, paidRisk: boolean, siblings: ProbeTarget[] = []) => {
+    const decision = decideClickProbe({
+      result: loadProbeStore().results[target.id],
+      inFlight: clickProbingRef.current.has(target.id) || probeSingleId === target.id,
+      paidRisk,
+    })
+    if (decision === 'confirm') { setClickProbeConfirm({ target, siblings }); return }
+    if (decision === 'probe') void runClickProbe(target, siblings)
+  }
   // 平台选项的免费判定：显示名或 key 尾段的模型 id 任一以 -free/:free 结尾（云端清单的 id 如 hy4-free 藏在 key 里）
   const optionIsFree = (o: (typeof orderedPlatformOptions)[number]) =>
     isFreeModelName(modelNameOf(o)) || isFreeModelName(o.key.split(':').pop() ?? '')
@@ -1915,13 +1987,22 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
     ? currentPlatform.options.find(o => o.key === model) : undefined
   const engineRowBtn = (e: (typeof engines)[number], pinned: boolean) => (
     <button key={`eng-${e.id}`} className={`ai-model-option ${e.id === engineId ? 'active' : ''}`}
-      onClick={() => { setEngineId(e.id); setModelOpen(false); notify(t('已选引擎：{name}', { name: e.name })) }}>
-      <span className="ai-model-name">{e.name}{(isFreeModelName(e.id) || isFreeModelName(e.name)) && <span className="ai-model-tag">{t('免费')}</span>}{pinned && <span className="ai-model-tag">{t('已选')}</span>}</span>{probeDot(`own:${currentAccount?.id}:${e.id}`)}
+      onClick={() => {
+        // v0.1.520：选中立即生效（不阻塞），未测则后台顺手单测；MoMA 合作模型先过扣费确认
+        setEngineId(e.id); setModelOpen(false); setClickProbeNotice(null); notify(t('已选引擎：{name}', { name: e.name }))
+        maybeClickProbe(targetForEngine(e), isMomaAccount && !isMomaSelfOperated(e.id), engines.map(x => targetForEngine(x)))
+      }}>
+      <span className="ai-model-name">{e.name}{(isFreeModelName(e.id) || isFreeModelName(e.name)) && <span className="ai-model-tag">{t('免费')}</span>}{pinned && <span className="ai-model-tag">{pinnedEngineOutsidePool ? t('已选 · 合作模型（可能按量付费）') : t('已选')}</span>}</span>{probeDot(`own:${currentAccount?.id}:${e.id}`)}
     </button>
   )
   const optionRowBtn = (o: (typeof orderedPlatformOptions)[number], pinned: boolean) => (
     <button key={`opt-${o.key}`} className={`ai-model-option ${o.key === model ? 'active' : ''}`}
-      onClick={() => { if (o.free) selectFreeModel(o); else { setModel(o.key); saveModel(o.key); setModelOpen(false) } }}>
+      onClick={() => {
+        if (o.free) selectFreeModel(o); else { setModel(o.key); saveModel(o.key); setModelOpen(false) }
+        // v0.1.520：同引擎行——选中不阻塞，未测后台单测（平台选项无按量风险，不弹确认）
+        setClickProbeNotice(null)
+        maybeClickProbe(targetForOption(o), false)
+      }}>
       <span className="ai-model-name">{modelNameOf(o)}{optionIsFree(o) && <span className="ai-model-tag">{t('免费')}</span>}{pinned && <span className="ai-model-tag">{t('已选')}</span>}</span>{probeDot(o.key)}
     </button>
   )
@@ -1943,6 +2024,8 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
         {pinnedEngine && engineRowBtn(pinnedEngine, true)}
         {engineRows.map(e => engineRowBtn(e, false))}
         {!loadingEngines && engines.length > 0 && modelQuery.trim() && engineRows.length === 0 && !pinnedEngine && <div className="ai-model-empty">{t('没有匹配的模型')}</div>}
+        {/* v0.1.520：与引擎面板同一偏好在下拉里也要看得见——隐藏了合作模型必须明示，去向是引擎面板的开关 */}
+        {momaHiddenCount > 0 && <div className="ai-model-hidden-note">{t('只显示免费通道（仅九天自营）')} · {t('已隐藏 {n} 个合作模型', { n: momaHiddenCount })}</div>}
         <button className="ai-model-option ai-model-more" onClick={() => { setModelOpen(false); setEnginePanelOpen(true) }}>
           <span>{t('全部模型与测速')} →</span>
         </button>
@@ -2400,6 +2483,15 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
               <button className="ai-icon-btn" onClick={() => setAttachPickerOpen(true)} title={t('添加附件（点击选择或拖拽）')}><Plus size={18} /></button>
             </div>
           </div>
+          {/* v0.1.520：点击即测测出不可用时的非阻塞提示——只提示、给一键换推荐，绝不自动替用户换（499 定案） */}
+          {clickProbeNotice && <div className="ai-probe-notice">
+            <span className="ai-probe-notice-text">{t('{name} 刚测未通过：{reason}', { name: clickProbeNotice.name, reason: clickProbeNotice.reason })}</span>
+            {clickProbeNotice.recommend && <button className="btn sm" onClick={() => {
+              selectProbeTarget(clickProbeNotice.recommend!)
+              setClickProbeNotice(null)
+            }}>{t('换成推荐模型')}</button>}
+            <button className="icon-btn" onClick={() => setClickProbeNotice(null)} title={t('关闭')}><X size={13} /></button>
+          </div>}
           <div className="ai-compose-box" onClick={() => setComposeActive(true)}
             onDragOver={e => { e.preventDefault() }}
             onDrop={e => { e.preventDefault(); void addFiles([...e.dataTransfer.files]) }}>
@@ -2613,6 +2705,23 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
             </div>
           )}
         </>
+      )}
+
+      {/* v0.1.520：下拉点中未测的 MoMA 合作模型——先过扣费确认（与引擎面板手动单测同一文案）；
+          拒绝则只选中不测、不报错（选中已在行点击时完成） */}
+      {clickProbeConfirm && (
+        <div className="overlay" onMouseDown={e => { if (e.target === e.currentTarget) setClickProbeConfirm(null) }}>
+          <div className="modal" style={{ maxWidth: 420 }}>
+            <div className="modal-head"><h3 style={{ margin: 0 }}>{t('测试合作模型')}</h3><button className="icon-btn" onClick={() => setClickProbeConfirm(null)}><X size={18} /></button></div>
+            <div className="modal-body">
+              <p style={{ fontSize: 13, lineHeight: 1.6, margin: 0 }}>{t('测试会真实调用一次「{name}」，可能扣按量费（该模型不在 2500 万免费试用覆盖范围内）。确定测试？', { name: clickProbeConfirm.target.name })}</p>
+            </div>
+            <div className="modal-foot">
+              <button className="btn" onClick={() => setClickProbeConfirm(null)}>{t('取消')}</button>
+              <button className="btn primary" onClick={() => { const c = clickProbeConfirm; setClickProbeConfirm(null); void runClickProbe(c.target, c.siblings) }}>{t('确认测试')}</button>
+            </div>
+          </div>
+        </div>
       )}
 
       {attachPickerOpen && <AttachmentPicker

@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach } from 'vitest'
 import {
   medianSamples, successRate, effectivePrice, probeBackoffMs, isProbeFresh,
   classifyProbeError, recordProbeOutcome, seedProbeOutcome, loadProbeStore,
-  probeSummary, unavailableTargets, rankProbeGroup, selectProbeBatch, probeOrderIds,
+  probeSummary, unavailableTargets, rankProbeGroup, selectProbeBatch, probeOrderIds, decideClickProbe,
   type ProbeTarget, type ProbeResult,
 } from './probeCenter'
 
@@ -178,5 +178,27 @@ describe('菜单排序', () => {
       bad: R({ ok: false }), slow: R({ latencySamples: [800] }), fast: R({ latencySamples: [100] }),
     }
     expect(probeOrderIds(targets, results, 'free')).toEqual(['fast', 'slow', 'new', 'bad'])
+  })
+})
+
+describe('点击未测即测的发测决策（v0.1.520）', () => {
+  it('未测 + 免费/自营 → probe（后台开测）', () => {
+    expect(decideClickProbe({ result: undefined, inFlight: false, paidRisk: false })).toBe('probe')
+  })
+  it('未测 + 合作模型（按量风险）未确认 → confirm（先弹扣费确认）', () => {
+    expect(decideClickProbe({ result: undefined, inFlight: false, paidRisk: true })).toBe('confirm')
+    expect(decideClickProbe({ result: undefined, inFlight: false, paidRisk: true, paidConfirmed: false })).toBe('confirm')
+  })
+  it('合作模型已确认 → probe', () => {
+    expect(decideClickProbe({ result: undefined, inFlight: false, paidRisk: true, paidConfirmed: true })).toBe('probe')
+  })
+  it('在测中 → skip（不重复发，连确认也不弹）', () => {
+    expect(decideClickProbe({ result: undefined, inFlight: true, paidRisk: false })).toBe('skip')
+    expect(decideClickProbe({ result: undefined, inFlight: true, paidRisk: true })).toBe('skip')
+  })
+  it('已有结果（可用/不可用都算测过）→ skip：点击即测只针对未测', () => {
+    expect(decideClickProbe({ result: R({ ok: true }), inFlight: false, paidRisk: false })).toBe('skip')
+    expect(decideClickProbe({ result: R({ ok: false }), inFlight: false, paidRisk: false })).toBe('skip')
+    expect(decideClickProbe({ result: R({ ok: true }), inFlight: false, paidRisk: true })).toBe('skip')
   })
 })

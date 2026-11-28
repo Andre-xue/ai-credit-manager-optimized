@@ -338,6 +338,29 @@ export function selectProbeBatch(
   return out
 }
 
+export type ClickProbeDecision = 'probe' | 'confirm' | 'skip'
+
+/**
+ * 聊天模型下拉「点击未测即测」的发测决策（v0.1.520，纯判定）：
+ * - 已有结果（测过，无论可用/不可用）→ skip：点击即测只针对「未测」状态，
+ *   刚测过的在新鲜期内更不重复发（结果本身就是不重复的依据）；
+ * - 已有同目标在测（点击连发/面板单测中）→ skip，不叠发；
+ * - 测试本身可能产生费用的模型（paidRisk，如 MoMA 合作模型按量计费）且用户
+ *   尚未确认 → confirm（先弹扣费确认，确认后以 paidConfirmed=true 再决策）；
+ * - 其余 → probe（免费/自营，最小请求口径由执行侧 probeOneTarget 保证）。
+ */
+export function decideClickProbe(args: {
+  result: ProbeResult | undefined
+  inFlight: boolean
+  paidRisk: boolean
+  paidConfirmed?: boolean
+}): ClickProbeDecision {
+  if (args.result) return 'skip'
+  if (args.inFlight) return 'skip'
+  if (args.paidRisk && !args.paidConfirmed) return 'confirm'
+  return 'probe'
+}
+
 /** 菜单排序：把一组目标按探测口径排序（可用按指标在前、未测居中、不可用最后），返回 id 顺序 */
 export function probeOrderIds(targets: readonly ProbeTarget[], results: Record<string, ProbeResult>, group: ProbeGroup): string[] {
   const ranked = rankProbeGroup(targets, results, group).map(r => r.target.id)

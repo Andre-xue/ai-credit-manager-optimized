@@ -78,6 +78,43 @@ export function filterModelsByQuery<T>(items: readonly T[], query: string, nameO
   return items.filter(it => nameOf(it).toLowerCase().includes(q))
 }
 
+export interface EngineRowsComposition<T> {
+  rows: T[]
+  /** 已选项不在 rows 里时单独钉顶的那一行（被搜索词/池过滤挡住时永远找得回来） */
+  pinned?: T
+  /** pinned 是被 poolFilter 挡在池外的已选项（如 MoMA 只显示免费通道时的已选合作模型），界面据此加注 */
+  pinnedOutsidePool: boolean
+}
+
+/**
+ * 自有账户第三段「引擎」列表的排序合成（v0.1.513 口径抽纯函数，v0.1.520 加池过滤）：
+ * ① 池过滤先行（poolFilter，如 MoMA「只显示免费通道」只留自营）——已选项被过滤掉
+ *    不静默消失，走 pinned 钉顶（499 定案：不许静默替用户换模型）；
+ * ② 池内：探测不可用的只保留已选项（留原位）、其余不进主列表；
+ * ③ 可用组内免费命名稳定置顶（保留探测名次），已选不可用项沉底；
+ * ④ 搜索只过滤显示。
+ */
+export function composeEngineRows<T extends { id: string }>(args: {
+  engines: readonly T[]
+  selectedId: string
+  query: string
+  isBad: (e: T) => boolean
+  isFree: (e: T) => boolean
+  searchText: (e: T) => string
+  poolFilter?: ((e: T) => boolean) | null
+}): EngineRowsComposition<T> {
+  const pool = args.poolFilter ? args.engines.filter(args.poolFilter) : [...args.engines]
+  const visible = pool.filter(e => !args.isBad(e) || e.id === args.selectedId)
+  const avail = visible.filter(e => !args.isBad(e))
+  const badSelected = visible.filter(e => args.isBad(e))
+  const ordered = [...freeModelsFirst(avail, args.isFree), ...badSelected]
+  const rows = filterModelsByQuery(ordered, args.query, args.searchText)
+  const pinned = args.selectedId && !rows.some(e => e.id === args.selectedId)
+    ? args.engines.find(e => e.id === args.selectedId)
+    : undefined
+  return { rows, pinned, pinnedOutsidePool: !!pinned && !!args.poolFilter && !args.poolFilter(pinned) }
+}
+
 /** 把当前分类的选项按平台分组（保持选项与平台的首次出现顺序） */
 export function groupOptionsByPlatform<T extends CascadeOptionLike>(options: readonly T[]): PlatformGroup<T>[] {
   const groups: PlatformGroup<T>[] = []

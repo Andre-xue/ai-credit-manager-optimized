@@ -1004,6 +1004,15 @@ span .heat-cell{display:inline-block;width:10px;height:10px;vertical-align:-1px}
 .probe-dot.ok { background: var(--green); }
 .probe-dot.bad { background: var(--red); }
 .probe-dot.none { background: #9ca3af; opacity: .5; }
+/* v0.1.520：点击即测进行中——呼吸点（测完由 ok/bad 接管） */
+.probe-dot.probing { background: var(--primary); animation: probe-dot-pulse .9s ease-in-out infinite; }
+@keyframes probe-dot-pulse { 0%, 100% { opacity: .35; transform: scale(.8); } 50% { opacity: 1; transform: scale(1.15); } }
+/* v0.1.520：点击即测失败的非阻塞提示条（输入框上方，只提示不拦操作） */
+.ai-probe-notice { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; padding: 7px 10px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface-2, var(--panel)); font-size: 12px; color: var(--text-2); }
+.ai-probe-notice-text { flex: 1; min-width: 0; }
+.ai-probe-notice .icon-btn { flex-shrink: 0; }
+/* v0.1.520：下拉里「只显示免费通道」隐藏说明行 */
+.ai-model-hidden-note { padding: 6px 10px; font-size: 11px; color: var(--text-3); }
 /* 菜单底部不可用折叠组 */
 .probe-fold-toggle { color: var(--text-3); justify-content: space-between; }
 .probe-unavail-row { color: var(--text-3); }
