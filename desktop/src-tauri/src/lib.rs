@@ -1049,18 +1049,95 @@ fn agent_agy_register_keychain(kc: &std::path::Path) -> bool {
     cmd.output().map(|o| o.status.success()).unwrap_or(false)
 }
 
-/// 用给定密码试解锁钥匙串（setup 自检与派活解锁共用同一条路径，保证配对一致）。
-/// v0.1.521：两段——先直接 unlock；失败则先把钥匙串登记进搜索列表再 unlock 一次，
-/// 两次结果合并判定。setup 自检、派活 unlock、自愈重建后都经此函数，521 之前建的
-/// 老条目首次派活也会自动补上登记。
+/// 把一段文本截断到至多 max_chars 个字符（纯函数，可单测）：先去首尾空白，超长
+/// 时按字符边界截断并加省略号。诊断串拼装与报错整体截断共用。
+fn agent_agy_truncate(s: &str, max_chars: usize) -> String {
+    let trimmed = s.trim();
+    if trimmed.chars().count() <= max_chars { return trimmed.to_string() }
+    let head: String = trimmed.chars().take(max_chars).collect();
+    format!("{head}…")
+}
+
+/// 拼解锁失败诊断串（纯函数，可单测）：每步一行「策略名：该步系统输出首行」，
+/// 输出为空写「（无输出）」；每行再截断到 200 字，保证整串能完整进报错区。
+fn agent_agy_format_diag(steps: &[(String, String)]) -> String {
+    steps.iter().map(|(name, out)| {
+        let first = out.lines().next().map(|l| l.trim()).filter(|l| !l.is_empty())
+            .unwrap_or("（无输出）");
+        format!("{name}：{}", agent_agy_truncate(first, 200))
+    }).collect::<Vec<_>>().join("\n")
+}
+
+/// 跑一条 security 命令的小帮手（v0.1.522）：回 (是否成功, stderr 原文截断 300 字)。
+/// home_override 为 Some 时给子进程 env 设 HOME——试「以条目目录为 HOME」的解锁
+/// 姿势（agy 本人就是在该 HOME 下按 login 钥匙串找登录态的）。密码只准出现在
+/// argv 里，绝不进返回串、日志或任何错误文案。
 #[cfg(target_os = "macos")]
-fn agent_agy_try_unlock(kc: &std::path::Path, pw: &str) -> bool {
-    let unlock_once = || std::process::Command::new("security")
-        .arg("unlock-keychain").arg("-p").arg(pw).arg(kc)
-        .output().map(|o| o.status.success()).unwrap_or(false);
-    if unlock_once() { return true }
-    if !agent_agy_register_keychain(kc) { return false }
-    unlock_once()
+fn agent_agy_security(args: &[&str], home_override: Option<&std::path::Path>) -> (bool, String) {
+    let mut cmd = std::process::Command::new("security");
+    cmd.args(args);
+    if let Some(home) = home_override {
+        cmd.env("HOME", home);
+    }
+    match cmd.output() {
+        Ok(out) => (out.status.success(), agent_agy_truncate(&String::from_utf8_lossy(&out.stderr), 300)),
+        Err(e) => (false, format!("调用 security 失败：{e}")),
+    }
+}
+
+/// 用给定密码试解锁钥匙串（setup 自检与派活解锁共用同一条路径，保证配对一致）。
+/// v0.1.522：521 的「没登记进搜索列表」理论已被真机证伪（登记后仍解不开），本版
+/// 不再猜——改多策略链 + 系统原话诊断。按序试：S1 按路径直解（512 起的现状）→
+/// S2 登记搜索列表后按路径解（521）→ S3 子进程 HOME=条目目录、不带路径解（解
+/// 该 HOME 下的 login 钥匙串）→ S4 子进程 HOME=条目目录 + 带路径解；任一成功
+/// 即 Ok。全败返回诊断串：先一行钥匙串文件实况与 show-keychain-info 结果（S0
+/// 信息行，不判成败），再每策略一行系统 stderr 原话，供报错带给开发者定位。
+#[cfg(target_os = "macos")]
+fn agent_agy_try_unlock(kc: &std::path::Path, pw: &str) -> Result<(), String> {
+    let kc_str = kc.to_string_lossy().to_string();
+    // 条目目录 = kc 的上三级（login.keychain-db → Keychains → Library → 条目目录）
+    let entry_home = kc.ancestors().nth(3).map(|p| p.to_path_buf());
+    let mut attempts: Vec<(String, String)> = Vec::new();
+
+    // S0 信息行：create 之后文件到底在不在、多大；系统认不认这把钥匙串
+    let file_part = match std::fs::metadata(kc) {
+        Ok(m) => format!("文件存在（{} 字节）", m.len()),
+        Err(_) => "文件不存在".to_string(),
+    };
+    let (info_ok, info_err) = agent_agy_security(&["show-keychain-info", kc_str.as_str()], None);
+    let info_text = if info_ok {
+        format!("{file_part}；show-keychain-info 成功")
+    } else {
+        let first = info_err.lines().next().map(|l| l.trim()).filter(|l| !l.is_empty())
+            .unwrap_or("（无输出）");
+        format!("{file_part}；show-keychain-info 失败：{first}")
+    };
+    attempts.push(("钥匙串状态".to_string(), info_text));
+
+    // S1 按路径直解
+    let (ok, err) = agent_agy_security(&["unlock-keychain", "-p", pw, kc_str.as_str()], None);
+    if ok { return Ok(()) }
+    attempts.push(("S1 按路径直解".to_string(), err));
+
+    // S2 登记进搜索列表后按路径解（登记成败不单独判，解开才算）
+    let _ = agent_agy_register_keychain(kc);
+    let (ok, err) = agent_agy_security(&["unlock-keychain", "-p", pw, kc_str.as_str()], None);
+    if ok { return Ok(()) }
+    attempts.push(("S2 登记后按路径解".to_string(), err));
+
+    if let Some(home) = entry_home.as_deref() {
+        // S3 以条目目录为 HOME、不带路径：解该 HOME 下的 login 钥匙串
+        let (ok, err) = agent_agy_security(&["unlock-keychain", "-p", pw], Some(home));
+        if ok { return Ok(()) }
+        attempts.push(("S3 条目HOME无路径解".to_string(), err));
+
+        // S4 以条目目录为 HOME + 带路径解
+        let (ok, err) = agent_agy_security(&["unlock-keychain", "-p", pw, kc_str.as_str()], Some(home));
+        if ok { return Ok(()) }
+        attempts.push(("S4 条目HOME带路径解".to_string(), err));
+    }
+
+    Err(agent_agy_format_diag(&attempts))
 }
 
 fn agent_agy_load_or_make_password(entry_id: &str) -> Result<String, String> {
@@ -1099,10 +1176,12 @@ fn agent_agy_load_or_make_password(entry_id: &str) -> Result<String, String> {
 /// v0.1.518：密码先经 .kcpass 落定（无论钥匙串是否已存在都走同一条），不存在才建串，
 /// 建完（或已存在时）立即用同一密码自检解锁一次——配对不上当场如实报错，不再把
 /// 半成品留到首次派活才炸（512 的幂等跳过分支正是这么留下对不上的配对的）。
-/// v0.1.521：自检走两段 try_unlock（直接解 → 登记搜索列表 → 再解）；自检最终仍
-/// 失败时，若条目目录是本次新建的，先删掉目录与 .kcpass 再返回错误，不留孤儿
-/// （518 当晚真机连建 4 次、自检全拦下、留下 4 个孤儿目录）；目录此前已存在的
-/// 不是本次的产物，绝不删。
+/// v0.1.521：自检最终仍失败时，若条目目录是本次新建的，先删掉目录与 .kcpass
+/// 再返回错误，不留孤儿（518 当晚真机连建 4 次、自检全拦下、留下 4 个孤儿
+/// 目录）；目录此前已存在的不是本次的产物，绝不删。
+/// v0.1.522：自检改走多策略链 try_unlock（S1–S4），失败错误在原有开头之后附
+/// 「系统原话：」+ 每步的系统 stderr 诊断串（整体截断，保证报错区能完整显示），
+/// 让下一次定位有系统原话可依，不再盲猜。
 #[tauri::command]
 fn agent_agy_setup_entry(entry_id: String) -> Result<String, String> {
     let dir = agent_account_dir("antigravity", &entry_id, "isolated", "")
@@ -1119,15 +1198,16 @@ fn agent_agy_setup_entry(entry_id: String) -> Result<String, String> {
         if !kc.exists() {
             agent_agy_create_keychain(&kc, &pw)?;
         }
-        if !agent_agy_try_unlock(&kc, &pw) {
+        if let Err(diag) = agent_agy_try_unlock(&kc, &pw) {
             let cleaned = if dir_pre_existed { false } else {
                 let _ = std::fs::remove_dir_all(&dir);
                 if let Some(kcpass) = agent_agy_kcpass_path(&entry_id) { let _ = std::fs::remove_file(&kcpass); }
                 true
             };
             return Err(format!(
-                "预建钥匙串的解锁自检失败：钥匙串与密码文件配对不上，这个条目没有建{}。请稍后重新添加这个账户；若反复出现，请把这条报错发给开发者",
-                if cleaned { "（已自动清理本次新建的目录与密码文件）" } else { "" }
+                "预建钥匙串的解锁自检失败：钥匙串与密码文件配对不上，这个条目没有建{}。请稍后重新添加这个账户；若反复出现，请把这条报错发给开发者\n系统原话：\n{}",
+                if cleaned { "（已自动清理本次新建的目录与密码文件）" } else { "" },
+                agent_agy_truncate(&diag, 1000)
             ));
         }
     }
@@ -1138,8 +1218,9 @@ fn agent_agy_setup_entry(entry_id: String) -> Result<String, String> {
 /// v0.1.518：解锁失败先自愈一次——条目从未登录过（HOME 下无令牌文件）时钥匙串里
 /// 没有值得保护的数据，删掉旧串按 .kcpass 的密码重建再试；已登录过的条目绝不
 /// 自动重建（会弄丢登录），如实报错让用户先在终端用该条目打开一次 agy。
-/// v0.1.521：两处 try_unlock（含自愈重建后）都是两段式——首解失败会先把钥匙串
-/// 登记进搜索列表再解，521 前建的老条目首次派活自动补登记。
+/// v0.1.522：两处解锁（含自愈重建后）都走多策略链 try_unlock（S1–S4）；失败
+/// 报错一律附「系统原话：」诊断串——已登录条目带首轮诊断，未登录条目带重建后
+/// 那轮的诊断。
 #[tauri::command]
 fn agent_agy_unlock_keychain(entry_id: String) -> Result<(), String> {
     #[cfg(target_os = "macos")]
@@ -1149,19 +1230,26 @@ fn agent_agy_unlock_keychain(entry_id: String) -> Result<(), String> {
             return Err("这个账户条目的钥匙串不存在（条目可能建得不完整）：请删掉该条目后重新添加".to_string());
         }
         let pw = agent_agy_load_or_make_password(&entry_id)?;
-        if agent_agy_try_unlock(&kc, &pw) {
-            return Ok(());
-        }
+        let diag = match agent_agy_try_unlock(&kc, &pw) {
+            Ok(()) => return Ok(()),
+            Err(diag) => diag,
+        };
         let logged_in = agent_agy_token_path(&entry_id).map(|p| p.exists()).unwrap_or(false);
         if logged_in {
-            return Err("这个账户的钥匙串解锁失败：它已经登录过，魔方没有自动重建钥匙串以免弄丢登录。请先在终端用这个条目打开一次 agy，再回来派活".to_string());
+            return Err(format!(
+                "这个账户的钥匙串解锁失败：它已经登录过，魔方没有自动重建钥匙串以免弄丢登录。请先在终端用这个条目打开一次 agy，再回来派活\n系统原话：\n{}",
+                agent_agy_truncate(&diag, 1000)
+            ));
         }
         let _ = std::fs::remove_file(&kc);
         agent_agy_create_keychain(&kc, &pw)?;
-        if agent_agy_try_unlock(&kc, &pw) {
-            return Ok(());
+        if let Err(diag2) = agent_agy_try_unlock(&kc, &pw) {
+            return Err(format!(
+                "这个账户的钥匙串解锁失败，魔方自动重建后仍解不开：它还没登录过，可以删掉这个条目重新添加一次\n系统原话：\n{}",
+                agent_agy_truncate(&diag2, 1000)
+            ));
         }
-        Err("这个账户的钥匙串解锁失败，魔方自动重建后仍解不开：它还没登录过，可以删掉这个条目重新添加一次".to_string())
+        Ok(())
     }
     #[cfg(not(target_os = "macos"))]
     {
@@ -1172,7 +1260,44 @@ fn agent_agy_unlock_keychain(entry_id: String) -> Result<(), String> {
 
 #[cfg(test)]
 mod agy_path_pairing_tests {
-    use super::{agent_agy_keychain_registered, agent_agy_parse_keychain_list, agent_agy_paths};
+    use super::{agent_agy_format_diag, agent_agy_keychain_registered, agent_agy_parse_keychain_list, agent_agy_paths, agent_agy_truncate};
+
+    #[test]
+    fn agy_truncate_bounds() {
+        assert_eq!(agent_agy_truncate("  abc  ", 10), "abc");
+        assert_eq!(agent_agy_truncate("", 10), "");
+        let long = "钥".repeat(50);
+        let out = agent_agy_truncate(&long, 10);
+        // 按字符截断不切坏多字节字符：10 个字 + 省略号
+        assert_eq!(out.chars().count(), 11);
+        assert!(out.ends_with('…'));
+        // 恰好等长不截断
+        assert_eq!(agent_agy_truncate("12345", 5), "12345");
+    }
+
+    #[test]
+    fn agy_format_diag_lines() {
+        let steps = vec![
+            ("钥匙串状态".to_string(), "文件存在（123 字节）；show-keychain-info 成功".to_string()),
+            ("S1 按路径直解".to_string(), "SecKeychainUnlock: The user name or passphrase you entered is not correct.\n第二行不该出现".to_string()),
+            ("S3 条目HOME无路径解".to_string(), "".to_string()),
+            ("S4 条目HOME带路径解".to_string(), "   \n".to_string()),
+        ];
+        let diag = agent_agy_format_diag(&steps);
+        let lines: Vec<&str> = diag.lines().collect();
+        assert_eq!(lines.len(), 4);
+        assert_eq!(lines[0], "钥匙串状态：文件存在（123 字节）；show-keychain-info 成功");
+        // 只取首行
+        assert!(lines[1].starts_with("S1 按路径直解：SecKeychainUnlock"));
+        assert!(!diag.contains("第二行不该出现"));
+        // 空输出与纯空白都写（无输出）
+        assert_eq!(lines[2], "S3 条目HOME无路径解：（无输出）");
+        assert_eq!(lines[3], "S4 条目HOME带路径解：（无输出）");
+        // 诊断串里绝不该出现密码样式的长串被整段带出：超长首行截断到 200 字 + 省略号
+        let noisy = vec![("S1 按路径直解".to_string(), "x".repeat(500))];
+        let line = agent_agy_format_diag(&noisy);
+        assert!(line.chars().count() <= "S1 按路径直解：".chars().count() + 201);
+    }
 
     #[test]
     fn agy_keychain_list_parse() {
