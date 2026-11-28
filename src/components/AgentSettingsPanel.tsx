@@ -10,7 +10,7 @@ import {
 } from '../core/agents'
 import {
   agentAccountsProbe, agentAccountCreateDir, agentAccountDeleteDir, agentWhich, agentRunStart, agentRunPoll, agentRunStop,
-  entryProbeIn, agentAgySetupEntry,
+  entryProbeIn, agentAgySetupEntry, splitAgySetupError,
   type AgentAccountStatus, type AgentAccountProbeIn,
 } from '../core/agentBridge'
 import { selectPruneVictims, vaultTotals, formatBytes, formatDuration, type VaultEntry } from '../core/agentVault'
@@ -70,6 +70,11 @@ export function AgentSettingsPanel({ settings, onChange, accounts, detectMap, le
   const [freshRenameId, setFreshRenameId] = useState<string | null>(null)
   // v0.1.518：条目卡「详情」折叠的展开态（凭据目录路径收在这里，卡面不再直接露路径）
   const [detailOpen, setDetailOpen] = useState<Record<string, boolean>>({})
+  // v0.1.528：添加账户（建钥匙串）失败的常驻提示——526 真机失败时只有一闪
+  // 而过的 toast，用户说「没反应」；改成账户区常驻红框：人话原因（含 Rust
+  // 文案里的清理说明）常驻、系统原话可展开，用户手动关闭或下次添加成功才消失
+  const [addError, setAddError] = useState<{ agentId: string; head: string; raw?: string } | null>(null)
+  const [addErrorRawOpen, setAddErrorRawOpen] = useState(false)
   // v0.1.518：删除隔离条目的二次确认（确认后连带删本机凭据目录，见 confirmDeleteEntry）
   const [deleteFor, setDeleteFor] = useState<AgentAccountEntry | null>(null)
   const [deleting, setDeleting] = useState(false)
@@ -116,13 +121,20 @@ export function AgentSettingsPanel({ settings, onChange, accounts, detectMap, le
   const addEntry = async (def: AgentDef) => {
     const entry = makeAccountEntry(def.id, settings.accounts, Date.now())
     let path = ''
+    // v0.1.528：每次点添加先收起上次的常驻失败提示，成功后自然保持关闭
+    setAddError(null)
+    setAddErrorRawOpen(false)
     if (def.credIsolation === 'home') {
       // v0.1.512（④）：HOME 型条目（Antigravity）建目录时连钥匙串一起预建，
       // 建不出来就如实报错、不建半成品条目（否则登录时必弹「找不到钥匙串」）
       try {
         path = await agentAgySetupEntry(entry.id)
       } catch (e) {
-        notify(`添加账户失败：${e instanceof Error ? e.message : String(e)}`, 'err')
+        // v0.1.528：失败不许只发一闪而过的 toast——拆成人话（常驻）+ 系统
+        // 原话（可展开）落在账户区红框里，用户看得见、能转述、能关闭
+        const { head, raw } = splitAgySetupError(e instanceof Error ? e.message : String(e))
+        setAddError({ agentId: def.id, head, raw })
+        setAccountsOpen(true)
         return
       }
       if (!path) { notify('添加账户失败：条目目录没建起来', 'err'); return }
@@ -513,6 +525,24 @@ export function AgentSettingsPanel({ settings, onChange, accounts, detectMap, le
             </button>
             {accountsOpen && (
               <>
+                {addError && addError.agentId === def.id && (
+                  <div className="asp-add-error" role="alert">
+                    <div className="asp-add-error-head">
+                      <AlertTriangle size={15} />
+                      <b>添加账户失败</b>
+                      <button type="button" className="asp-add-error-close" aria-label="关闭失败提示" onClick={() => setAddError(null)}>×</button>
+                    </div>
+                    <div className="asp-add-error-body">{addError.head}</div>
+                    {addError.raw && (
+                      <>
+                        <button type="button" className="asp-add-error-toggle" onClick={() => setAddErrorRawOpen(o => !o)}>
+                          {addErrorRawOpen ? '收起系统原话' : '查看系统原话'}
+                        </button>
+                        {addErrorRawOpen && <pre className="asp-add-error-raw">{addError.raw}</pre>}
+                      </>
+                    )}
+                  </div>
+                )}
                 <div className="asp-accounts">
                   {multi
                     ? entries.map(e => renderEntryCard(def, e))

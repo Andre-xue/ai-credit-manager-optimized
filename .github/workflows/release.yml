@@ -202,6 +202,21 @@ jobs:
           chmod +x desktop/src-tauri/binaries/acm-biometric-aarch64-apple-darwin
           file desktop/src-tauri/binaries/acm-biometric-aarch64-apple-darwin
 
+      # v0.1.528：钥匙串直建小助手（acm_keychain.swift）现编——同 525 的规矩：
+      # 仓库里 binaries/ 下只放占位文件，必须在 Tauri build 之前用 swiftc 现编
+      # 覆盖；编译失败直接让 job 失败，绝不把占位文件打包发出去（占位被调用只
+      # 会明确报错、建不了钥匙串）。该助手用 SecKeychainCreate 直建 agy 隔离
+      # 条目钥匙串，替代会弹登录钥匙串密码窗的 security CLI 建串路线。
+      - name: Build keychain helper from Swift source (macOS)
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          swiftc -O -target arm64-apple-macosx11.0 \
+            -o desktop/src-tauri/binaries/acm-keychain-aarch64-apple-darwin \
+            desktop/src-tauri/keychain/acm_keychain.swift
+          chmod +x desktop/src-tauri/binaries/acm-keychain-aarch64-apple-darwin
+          file desktop/src-tauri/binaries/acm-keychain-aarch64-apple-darwin
+
       - name: Install Tauri CLI & build installer
         working-directory: desktop
         shell: bash

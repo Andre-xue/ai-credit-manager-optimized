@@ -1,0 +1,7 @@
+#!/bin/sh
+# 占位文件：真正的 acm-keychain 由 release.yml 在打包前用 swiftc 现编覆盖
+# （源码 desktop/src-tauri/keychain/acm_keychain.swift，v0.1.528）。
+# 未编译时被调用会明确失败，App 如实报错；绝不静默回落 security CLI 建串
+# （那会把「登录钥匙串」系统密码窗带回来）。
+echo "acm-keychain 组件未编译（占位文件）" >&2
+exit 127

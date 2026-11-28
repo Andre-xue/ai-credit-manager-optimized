@@ -304,6 +304,18 @@ export async function agentAgyUnlockKeychain(entryId: string): Promise<void> {
   await inv('agent_agy_unlock_keychain', { entryId })
 }
 
+/** v0.1.528：拆 setup 失败文案——Rust 报错格式固定为「人话原因\n系统原话：\n
+ * <诊断串>」，设置面板把人话部分（含清理说明）常驻展示、系统原话折叠展开，
+ * 不再只发一闪而过的 toast（526 真机失败时用户只看到「没反应」）。无标记时
+ * 整段都算人话部分；原话为空则不给 raw（纯函数，可单测）。 */
+export function splitAgySetupError(message: string): { head: string; raw?: string } {
+  const marker = '\n系统原话：\n'
+  const i = message.indexOf(marker)
+  if (i < 0) return { head: message }
+  const raw = message.slice(i + marker.length).trim()
+  return raw ? { head: message.slice(0, i), raw } : { head: message.slice(0, i) }
+}
+
 // ---------------- 导入会话（v0.1.512 ①） ----------------
 
 export interface AgentSessionHomeIn {

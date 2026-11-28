@@ -961,11 +961,21 @@ fn agent_account_delete_dir(agent_id: String, entry_id: String) -> Result<String
 // 「找不到钥匙串」。钥匙串密码由 App 生成、只存本机 creds 目录旁的 .kcpass 文件
 // （0600 权限），不进日志、不进界面、不随同步走，报错文案也绝不带密码。
 // v0.1.526 定案（2026-11-28 23:11 终端三段对照实证）：文件名 login.keychain-db 本身
-// 被 macOS 特殊处理（login 钥匙串语义、与开机密码绑定），create-keychain 对这个
+// 被 macOS 特殊处理（login 钥匙串语义、与开机密码绑定），security 建串对这个
 // 名字传的密码不作数——同目录同命令换成自定义名则建+解全通。故真实钥匙串文件
 // 改名 agy.keychain-db（密码 App 说了算），login.keychain-db 只做指向它的链接
 // （硬链接优先、退符号链接）：agy 按 login 名打开的是同一个文件，App 解锁永远
 // 走真实路径，重启后锁上也能解开。521–523 的登记/姿势链/创建矩阵均因此撤除。
+// v0.1.528（2026-11-29 00:09–00:16 Ethan 真机实证）：526 装好后点「+ 添加账户」
+// 仍弹系统窗「"security" 想使用 "登录" 钥匙串。请输入钥匙串密码。」——触发点
+// 是 security CLI 建串这一步本身；他输 Mac 开机密码点「好」后创建仍断（直读其
+// 机设置与 creds 目录：无新条目/新目录、自清理后无痕），且 App 侧无他能看见的
+// 报错（原话「没反应」）。定论：CLI 建串路线整体走不通。本版建串与解锁自检改
+// 走 Swift 小助手 acm-keychain（SecKeychainCreate / SecKeychainUnlock 直调
+// Security framework、密码走 stdin），小助手缺失/失败如实报错、绝不回落 CLI
+// 建串；单纯 unlock 与 show-keychain-info 维持 CLI 按真实路径调用（522–526
+// 真机证据里这两步从未触发过登录钥匙串窗）。setup 失败文案把清理结果说满，
+// 前端改常驻失败提示（AgentSettingsPanel 的 addError），不许再静默。
 
 /// 条目目录 / 钥匙串链接 / 钥匙串真实文件 / 密码文件的路径配对（纯函数，可单测）
 /// ——四者只由 home 与 entry_id 决定：条目目录 = creds/antigravity/<entry_id>，
@@ -1186,17 +1196,74 @@ fn agent_agy_load_or_make_password(entry_id: &str) -> Result<String, String> {
     Ok(pw)
 }
 
-/// 建条目钥匙串并当场验通（v0.1.526 定案做法，setup 与派活自愈重建共用）：
-/// 真实文件用自定义名 agy.keychain-db 建（终端对照实证：这个名字 create 传的
-/// 密码作数、建+解全通；login 名则被系统接管、密码不作数，521–523 全灭于此）。
-/// 步骤：删净两处旧文件/旧链接 → create-keychain 只对真实路径 → 立刻按真实
-/// 路径 unlock 自检（必须成功）→ 在 login.keychain-db 处建硬链接（退符号
-/// 链接）→ 校验（链接跟随读到的大小与真实文件一致、show-keychain-info 链接
-/// 路径成功）。任一步失败回 Err(诊断串)，每步带 security stderr 原话；密码
-/// 只进 argv、绝不进诊断/日志/文案。
+/// 定位钥匙串直建小助手 acm-keychain（v0.1.528；定位口径与 biometric_helper_path
+/// 一致：打包态认 resource_dir，开发态仅 debug 构建才向上找 src-tauri/binaries，
+/// 防止同名文件被预置到 exe 上层目录后被抢注执行，口径同 v0.1.285）。
 #[cfg(target_os = "macos")]
-fn agent_agy_create_keychain(real: &std::path::Path, link: &std::path::Path, pw: &str) -> Result<(), String> {
-    let real_str = real.to_string_lossy().to_string();
+fn agy_keychain_helper_path(app: &tauri::AppHandle) -> Option<std::path::PathBuf> {
+    use tauri::Manager;
+    if let Ok(dir) = app.path().resource_dir() {
+        let p = dir.join("binaries").join("acm-keychain-aarch64-apple-darwin");
+        if p.exists() { return Some(p) }
+        let p2 = dir.join("acm-keychain-aarch64-apple-darwin");
+        if p2.exists() { return Some(p2) }
+    }
+    #[cfg(debug_assertions)]
+    if let Ok(exe) = std::env::current_exe() {
+        let mut dir = exe.parent();
+        while let Some(d) = dir {
+            let p = d.join("binaries").join("acm-keychain-aarch64-apple-darwin");
+            if p.exists() { return Some(p) }
+            dir = d.parent();
+        }
+    }
+    None
+}
+
+/// 调直建小助手执行 create / unlock（v0.1.528）：密码只经 stdin 传入——绝不走
+/// argv（ps 可见），绝不进返回串、日志或任何错误文案。回 (是否成功, stderr
+/// 原文截断 300 字)；stderr 是小助手带回的 OSStatus 与系统信息原文（沿 522 起
+/// 的诊断口径：失败要让用户能把系统原话发给开发者）。
+#[cfg(target_os = "macos")]
+fn agent_agy_keychain_helper(helper: &std::path::Path, action: &str, kc: &std::path::Path, pw: &str) -> (bool, String) {
+    use std::io::Write;
+    let spawned = std::process::Command::new(helper)
+        .arg(action)
+        .arg(kc)
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::piped())
+        .spawn();
+    let mut child = match spawned {
+        Ok(c) => c,
+        Err(e) => return (false, format!("启动钥匙串直建组件失败：{e}")),
+    };
+    if let Some(mut stdin) = child.stdin.take() {
+        let _ = stdin.write_all(pw.as_bytes());
+        let _ = stdin.write_all(b"\n");
+    }
+    match child.wait_with_output() {
+        Ok(out) => (out.status.success(), agent_agy_truncate(&String::from_utf8_lossy(&out.stderr), 300)),
+        Err(e) => (false, format!("等待钥匙串直建组件失败：{e}")),
+    }
+}
+
+/// 建条目钥匙串并当场验通（setup 与派活自愈重建共用）：
+/// v0.1.526 的定案骨架保留——真实文件用自定义名 agy.keychain-db（login 名被
+/// 系统接管、建串传的密码不作数，521–523 全灭于此）、login.keychain-db 只做
+/// 指向它的链接（硬链接优先、退符号链接）。
+/// v0.1.528 换执行方式：526 真机实证 CLI 建串这一步本身会触发「想使用登录
+/// 钥匙串」系统密码窗、且输密码批准后创建仍断，CLI 建串路线整体走不通——
+/// create 与 unlock 自检改走 Swift 小助手 acm-keychain 的 SecKeychainCreate /
+/// SecKeychainUnlock 直建（密码经 stdin），本文件内不再有 CLI 建串调用；小
+/// 助手缺失/失败如实报错，绝不静默回落 CLI 建串（会把系统密码窗带回来）。
+/// 步骤：删净两处旧文件/旧链接 → 小助手在真实路径直建 → 小助手按真实路径
+/// unlock 自检（必须成功）→ 在 login.keychain-db 处建硬链接（退符号链接）→
+/// 校验（链接跟随读到的大小与真实文件一致、show-keychain-info 链接路径成功
+/// ——信息类命令维持 CLI，522–526 真机证据里从未触发登录钥匙串窗）。任一步
+/// 失败回 Err(诊断串)，每步带系统原文；密码绝不进诊断/日志/文案。
+#[cfg(target_os = "macos")]
+fn agent_agy_create_keychain(helper: &std::path::Path, real: &std::path::Path, link: &std::path::Path, pw: &str) -> Result<(), String> {
     let link_str = link.to_string_lossy().to_string();
     let mut steps: Vec<(String, String)> = Vec::new();
 
@@ -1204,15 +1271,15 @@ fn agent_agy_create_keychain(real: &std::path::Path, link: &std::path::Path, pw:
     let _ = std::fs::remove_file(real);
     let _ = std::fs::remove_file(link);
 
-    // 只对真实文件（自定义名）建串——login 名从此绝不作为 create 的目标
-    let (created, create_err) = agent_agy_security(&["create-keychain", "-p", pw, real_str.as_str()], None);
+    // 小助手只对真实文件（自定义名）直建——login 名从此绝不作为建串目标
+    let (created, create_err) = agent_agy_keychain_helper(helper, "create", real, pw);
     if !created {
-        steps.push(("建钥匙串".to_string(), format!("create-keychain 失败：{create_err}")));
+        steps.push(("建钥匙串".to_string(), format!("Swift 小助手直建失败：{create_err}")));
         return Err(agent_agy_format_diag(&steps));
     }
 
-    // 立刻按真实路径自检解锁：密码配对不上当场失败，不留半成品
-    let (ok, err) = agent_agy_security(&["unlock-keychain", "-p", pw, real_str.as_str()], None);
+    // 立刻按真实路径自检解锁（同走小助手）：密码配对不上当场失败，不留半成品
+    let (ok, err) = agent_agy_keychain_helper(helper, "unlock", real, pw);
     if !ok {
         steps.push(("解锁自检".to_string(), err));
         return Err(agent_agy_format_diag(&steps));
@@ -1253,8 +1320,12 @@ fn agent_agy_create_keychain(real: &std::path::Path, link: &std::path::Path, pw:
 /// 串已在，链接丢了 try_unlock 里会补）只验现状不重建；Legacy（≤523 的
 /// login 名实体残留——那些条目从未通过自检、更没登录过）与 Absent 一律删净
 /// 走新方案建串。失败文案与清理把关同前，诊断带系统原话。
+/// v0.1.528：需要建串时先定位直建小助手 acm-keychain，缺失直接如实报错（不
+/// 回落 CLI 建串）；失败文案把清理结果说满（已清理/未动旧目录二选一明示），
+/// 前端改常驻失败提示承接（526 真机失败时用户只看到「没反应」）。
 #[tauri::command]
-fn agent_agy_setup_entry(entry_id: String) -> Result<String, String> {
+fn agent_agy_setup_entry(app: tauri::AppHandle, entry_id: String) -> Result<String, String> {
+    let _ = &app;
     let dir = agent_account_dir("antigravity", &entry_id, "isolated", "")
         .ok_or_else(|| "凭据目录路径不合法".to_string())?;
     let dir_pre_existed = dir.exists();
@@ -1269,7 +1340,10 @@ fn agent_agy_setup_entry(entry_id: String) -> Result<String, String> {
         let pw = agent_agy_load_or_make_password(&entry_id)?;
         let check = match agent_agy_kc_state_now(&kc_real, &kc_link) {
             AgyKcState::Ready | AgyKcState::LinkMissing => agent_agy_try_unlock(&kc_real, &kc_link, &pw),
-            AgyKcState::Legacy | AgyKcState::Absent => agent_agy_create_keychain(&kc_real, &kc_link, &pw),
+            AgyKcState::Legacy | AgyKcState::Absent => match agy_keychain_helper_path(&app) {
+                Some(helper) => agent_agy_create_keychain(&helper, &kc_real, &kc_link, &pw),
+                None => Err("直建组件缺失：安装包里没有 acm-keychain 组件，无法建钥匙串，请重新安装最新版 AI 魔方".to_string()),
+            },
         };
         if let Err(diag) = check {
             let cleaned = if dir_pre_existed { false } else {
@@ -1277,9 +1351,11 @@ fn agent_agy_setup_entry(entry_id: String) -> Result<String, String> {
                 if let Some(kcpass) = agent_agy_kcpass_path(&entry_id) { let _ = std::fs::remove_file(&kcpass); }
                 true
             };
+            // v0.1.528：清理结果必须在文案里说满——526 真机失败后用户无从判断
+            // 条目到底留没留下来，清没清干净，只能说「没反应」
             return Err(format!(
-                "预建钥匙串的解锁自检失败：钥匙串与密码文件配对不上，这个条目没有建{}。请稍后重新添加这个账户；若反复出现，请把这条报错发给开发者\n系统原话：\n{}",
-                if cleaned { "（已自动清理本次新建的目录与密码文件）" } else { "" },
+                "钥匙串没有建成，这个账户没有添加成功。{}请稍后重新添加这个账户；若反复出现，请把这条报错发给开发者\n系统原话：\n{}",
+                if cleaned { "本次新建的条目目录与密码文件已自动清理，不会留下半成品。" } else { "条目目录此前已存在，本次没有动它；可以删掉这个条目后重新添加。" },
                 agent_agy_truncate(&diag, 1000)
             ));
         }
@@ -1296,8 +1372,10 @@ fn agent_agy_setup_entry(entry_id: String) -> Result<String, String> {
 /// login 路径是 ≤523 的旧实体文件（Legacy）时，未登录条目在自愈里被删净按
 /// 新方案重建；已登录条目命中 Legacy 则带诊断报错、绝不动它（红线不变）。
 /// 两处都不存在（Absent）维持「条目建得不完整、删掉重加」的既有报错。
+/// v0.1.528：自愈重建经 agent_agy_create_keychain 走直建小助手；小助手缺失
+/// 时带原诊断如实报错，不回落 CLI 建串。
 #[tauri::command]
-fn agent_agy_unlock_keychain(entry_id: String) -> Result<(), String> {
+fn agent_agy_unlock_keychain(app: tauri::AppHandle, entry_id: String) -> Result<(), String> {
     #[cfg(target_os = "macos")]
     {
         let kc_link = agent_agy_keychain_path(&entry_id).ok_or_else(|| "条目标识不合法".to_string())?;
@@ -1317,7 +1395,15 @@ fn agent_agy_unlock_keychain(entry_id: String) -> Result<(), String> {
                 agent_agy_truncate(&diag, 1000)
             ));
         }
-        if let Err(diag2) = agent_agy_create_keychain(&kc_real, &kc_link, &pw) {
+        // 自愈重建走直建小助手（v0.1.528）；组件缺失如实报错、不回落 CLI 建串
+        let helper = match agy_keychain_helper_path(&app) {
+            Some(h) => h,
+            None => return Err(format!(
+                "这个账户的钥匙串解锁失败，自动重建所需的直建组件（acm-keychain）缺失：请重新安装最新版 AI 魔方后再试\n系统原话：\n{}",
+                agent_agy_truncate(&diag, 1000)
+            )),
+        };
+        if let Err(diag2) = agent_agy_create_keychain(&helper, &kc_real, &kc_link, &pw) {
             return Err(format!(
                 "这个账户的钥匙串解锁失败，魔方自动重建后仍解不开：它还没登录过，可以删掉这个条目重新添加一次\n系统原话：\n{}",
                 agent_agy_truncate(&diag2, 1000)
@@ -1327,7 +1413,7 @@ fn agent_agy_unlock_keychain(entry_id: String) -> Result<(), String> {
     }
     #[cfg(not(target_os = "macos"))]
     {
-        let _ = entry_id;
+        let _ = (&app, &entry_id);
         Ok(())
     }
 }
