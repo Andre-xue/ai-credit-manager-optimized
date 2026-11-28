@@ -72,7 +72,7 @@ import {
   isVaultInitialized, initVault, verifyVault, encryptSecret, decryptSecret, fingerprint, resetVault,
   changeMasterPassword, saveBiometricPassword, getBiometricPassword, clearBiometricPassword,
 } from './core/crypto'
-import { formatUsageBalance, errorText } from './core/adapters'
+import { formatUsageBalance, errorText, NO_BALANCE_API_NOTE } from './core/adapters'
 import { PLUGINS_EVENT } from './core/plugins'
 import { getAdapterWithPlugins, setPluginHostHandlers } from './core/pluginRuntime'
 import { parseUsageCsv, type UsageEventInput } from './core/csv'
@@ -4614,7 +4614,8 @@ function AccountFormModal({ provider, sessionPwd, onClose, onSave, groupSuggesti
     setErr('')
     if (!secret.trim()) { setErr('请先输入 API Key'); return }
     if (!adapter.supported) {
-      setBalance('该平台无公开余额 API，请在官方页面查看后手动录入')
+      // 有专属说明的平台（如硅基流动接口已下线）优先展示专属人话，不让用户对着下线接口的报错猜
+      setBalance(NO_BALANCE_API_NOTE[provider.id] ?? '该平台无公开余额 API，请在官方页面查看后手动录入')
       return
     }
     setFetching(true)

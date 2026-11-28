@@ -69,20 +69,16 @@ export function parseMoonshotBalance(j: any): ParsedUsage {
  * 已实测确认官方未向普通 API Key 开放余额查询的平台（给出明确原因，避免用户对着 404 报错猜）。
  * GLM：2026-11-20 用真实 Key 实测 GET open.bigmodel.cn/api/paas/v4/balance 返回 404（该地址不存在）；
  * 此前「假 Key 得 401」只是网关鉴权过滤器先行拦截，并非端点存在。余额只能在智谱控制台看。
+ * 硅基流动：余额接口 GET /v1/user/info 已于 2026-08-14 被官方下线（HTTP 410、code 20092），
+ * 无替代的 API Key 余额接口（聊天/生图/视频调用不受影响），故 2026-11-28 起摘除自动查余额。
  */
 export const NO_BALANCE_API_NOTE: Record<string, string> = {
   glm: '智谱 GLM 未向 API Key 开放余额查询接口，请在智谱控制台查看余额后手动录入额度',
+  siliconflow: '硅基流动已于 2026 年 8 月下线余额查询接口，暂时无法自动获取余额，请到 cloud.siliconflow.cn 控制台查看，或手动录入',
   oneai: 'One AI API Key 无公开余额接口，请在官网控制台（oneaiapikey.com）查看余额与用量后手动录入额度；App 内仅有本机调用估算，不代表官方余额',
   anyapi: 'AnyAPI.ai 无公开余额接口，请在官网控制台（anyapi.ai）查看余额与用量后手动录入额度；App 内仅有本机调用估算，不代表官方余额',
   moma: '移动云 MoMA 无公开余额接口，请在 MoMA 控制台（ecloud.10086.cn）查看余额与用量后手动录入额度；App 内仅有本机调用估算，不代表官方余额',
   tokenrouter: 'TokenRouter 无公开余额接口，免费额度未公布，请在官网控制台（tokenrouter.com）查看余额与用量后手动录入额度；App 内仅有本机调用估算，不代表官方余额',
-}
-
-/** 硅基流动：GET /v1/user/info → data.balance（字符串，人民币） */
-export function parseSiliconflowUserInfo(j: any): ParsedUsage {
-  const bal = Number.parseFloat(j?.data?.balance)
-  if (!j?.data || !Number.isFinite(bal)) throw shapeError('硅基流动余额', j)
-  return { used: 0, total: bal, remaining: bal, symbol: '¥' }
 }
 
 /** OpenRouter：GET /api/v1/auth/key → data{usage, limit}（美元；limit 为 null 表示无上限） */
@@ -149,7 +145,6 @@ const API_ENDPOINTS: Record<string, Endpoint> = {
   },
   deepseek: { url: 'https://api.deepseek.com/user/balance', unit: 'currency', parse: parseDeepseekBalance },
   kim: { url: 'https://api.moonshot.cn/v1/users/me/balance', unit: 'currency', parse: parseMoonshotBalance },
-  siliconflow: { url: 'https://api.siliconflow.cn/v1/user/info', unit: 'currency', parse: parseSiliconflowUserInfo },
   openrouter: { url: 'https://openrouter.ai/api/v1/auth/key', unit: 'currency', parse: parseOpenrouterKeyInfo },
   // url 仅作端点登记（supported 判定）：实际拉取走 fetchInferbaseAccountData 的三端点组合
   inferbase: { url: INFERBASE_API_BASE, unit: 'currency', parse: parseInferbaseCombined },

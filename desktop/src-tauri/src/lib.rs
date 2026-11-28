@@ -4377,7 +4377,8 @@ async fn proxy_usage(provider: String, api_key: String) -> Result<serde_json::Va
         "anthropic" => ("https://api.anthropic.com/v1/usage", false),
         "deepseek" => ("https://api.deepseek.com/user/balance", false),
         "kim" => ("https://api.moonshot.cn/v1/users/me/balance", false),
-        "siliconflow" => ("https://api.siliconflow.cn/v1/user/info", false),
+        // 硅基流动不在此列：其余额接口 /v1/user/info 已于 2026-08-14 被官方下线（HTTP 410），
+        // TS 侧 adapters 已同步摘除并给出专属说明，桌面端走到默认分支即「不支持官方只读用量 API」
         "openrouter" => ("https://openrouter.ai/api/v1/auth/key", false),
         _ => return Err(format!("平台 {} 不支持官方只读用量 API", provider)),
     };

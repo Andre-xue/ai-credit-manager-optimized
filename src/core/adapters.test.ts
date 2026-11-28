@@ -7,7 +7,6 @@ import {
   parseDeepseekBalance,
   parseMoonshotBalance,
   parseOpenrouterKeyInfo,
-  parseSiliconflowUserInfo,
 } from './adapters'
 
 describe('余额接口解析', () => {
@@ -47,12 +46,6 @@ describe('余额接口解析', () => {
     expect(r.detail).toBeUndefined()
   })
 
-  it('硅基流动：取 data.balance 字符串', () => {
-    const r = parseSiliconflowUserInfo({ code: 20000, data: { balance: '25.60', chargeBalance: '100', totalBalance: '125.60' } })
-    expect(r.remaining).toBeCloseTo(25.6)
-    expect(r.symbol).toBe('¥')
-  })
-
   it('OpenRouter：有限额度算剩余', () => {
     const r = parseOpenrouterKeyInfo({ data: { usage: 12.5, limit: 50, limit_remaining: 37.5 } })
     expect(r.remaining).toBe(37.5)
@@ -70,9 +63,17 @@ describe('余额接口解析', () => {
 
 describe('getAdapter.supported（余额可用性只看端点，不看目录 modes）', () => {
   it('已接端点的平台均可用（目录里 modes 为 manual 也不影响）', () => {
-    for (const id of ['deepseek', 'kim', 'siliconflow', 'openrouter', 'inferbase']) {
+    for (const id of ['deepseek', 'kim', 'openrouter', 'inferbase']) {
       expect(getAdapter(id).supported, id).toBe(true)
     }
+  })
+  it('硅基流动不可用：余额接口 /v1/user/info 已于 2026-08-14 被官方下线（410），摘除自动查余额', () => {
+    expect(getAdapter('siliconflow').supported).toBe(false)
+  })
+  it('硅基流动 fetchUsage 抛专属人话说明（下线 + 控制台地址），不带 410/code 原文', async () => {
+    await expect(getAdapter('siliconflow').fetchUsage!('sk-test')).rejects.toThrow(/下线余额查询接口/)
+    await expect(getAdapter('siliconflow').fetchUsage!('sk-test')).rejects.toThrow(/cloud\.siliconflow\.cn/)
+    await expect(getAdapter('siliconflow').fetchUsage!('sk-test')).rejects.not.toThrow(/410|20092/)
   })
   it('无端点的平台不可用', () => {
     expect(getAdapter('doubao').supported).toBe(false)
