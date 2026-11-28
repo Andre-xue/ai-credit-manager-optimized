@@ -14,6 +14,23 @@
   --panel: #ffffff;
   --panel-2: #f8f9fb;
   --panel-3: #eef0f4;
+  /* v0.1.534：历史组件（看剧 wt-* / 图库 gal-* / 文件管理 fm-* / 工坊 ws-* / 翻译 trs-* /
+     Agent aw-*·asp-* / 生图 gen-*·sd-*）引用过一批从未定义的令牌名，var() 无回退时整条
+     声明作废——背景算成透明（透底）、文字色回落继承（与 532 修的 --card 同根因）。
+     在此统一补别名，全部指向现有规范令牌、不新造颜色，各主题下随规范令牌自动换值：
+     --bg-2/--surface-2 = 次级表面（--panel-2）；--surface-muted = 更沉的静音表面（--panel-3，
+     其暖色回退 #f0ead8/#f2efe6 与暖主题 --panel-3 #f3ead2 最接近）；--surface = 主表面（--panel）；
+     --text-1 = 主文字（--text）；--muted = 静音文字（--text-3，与同族 --hatch-widget-muted
+     回退 #8a8f98 同口径）；--line = 边框（--border）；--font-mono = 等宽栈（与 .asp-dir 等
+     既有字面栈 ui-monospace, monospace 一致）。 */
+  --bg-2: var(--panel-2);
+  --surface: var(--panel);
+  --surface-2: var(--panel-2);
+  --surface-muted: var(--panel-3);
+  --text-1: var(--text);
+  --muted: var(--text-3);
+  --line: var(--border);
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   --border: #e6e8ee;
   --border-strong: #d6dae3;
   --text: #101828;
@@ -560,9 +577,11 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--primary); }
 .cal-dot.exhaust{background:#ef4444}
 /* 签到热力图（最近 18 周，按周分列、周一起始） */
 .heatmap{display:grid;grid-template-rows:repeat(7,1fr);grid-auto-flow:column;grid-auto-columns:1fr;gap:3px;overflow-x:auto;padding-bottom:2px}
-.heat-cell{display:block;width:100%;aspect-ratio:1;border-radius:3px;background:var(--surface-2,#ececf1)}
+.heat-cell{display:block;width:100%;aspect-ratio:1;border-radius:3px;background:var(--panel-3)}
 .heat-cell.blank{background:transparent}
-.heat-cell.lv0{background:var(--surface-2,#ececf1)}
+/* v0.1.534：空格灰原写 var(--surface-2,#ececf1)——#ececf1 与 --panel-3(#eef0f4) 同口径，
+   且 --surface-2 已别名到 --panel-2（在白面板上几乎看不见），故这两处改指 --panel-3 */
+.heat-cell.lv0{background:var(--panel-3)}
 .heat-cell.lv1{background:color-mix(in srgb,var(--primary) 28%,transparent)}
 .heat-cell.lv2{background:color-mix(in srgb,var(--primary) 50%,transparent)}
 .heat-cell.lv3{background:color-mix(in srgb,var(--primary) 75%,transparent)}
