@@ -957,33 +957,48 @@ fn agent_account_delete_dir(agent_id: String, entry_id: String) -> Result<String
 // ---------------- Antigravity HOME 型条目（v0.1.512 ④） ----------------
 // agy 没有凭据目录变量，但登录按 HOME 隔离（2026-11-28 Ethan 真机实证）：条目目录即
 // HOME、状态落其下 .gemini；令牌存 macOS 钥匙串、钥匙串路径随 HOME 走，所以建条目时
-// 必须先在条目 HOME 下预建 Library/Keychains/login.keychain-db，否则 agy 登录时弹
+// 必须先在条目 HOME 下备好 Library/Keychains/login.keychain-db，否则 agy 登录时弹
 // 「找不到钥匙串」。钥匙串密码由 App 生成、只存本机 creds 目录旁的 .kcpass 文件
 // （0600 权限），不进日志、不进界面、不随同步走，报错文案也绝不带密码。
+// v0.1.526 定案（2026-11-28 23:11 终端三段对照实证）：文件名 login.keychain-db 本身
+// 被 macOS 特殊处理（login 钥匙串语义、与开机密码绑定），create-keychain 对这个
+// 名字传的密码不作数——同目录同命令换成自定义名则建+解全通。故真实钥匙串文件
+// 改名 agy.keychain-db（密码 App 说了算），login.keychain-db 只做指向它的链接
+// （硬链接优先、退符号链接）：agy 按 login 名打开的是同一个文件，App 解锁永远
+// 走真实路径，重启后锁上也能解开。521–523 的登记/姿势链/创建矩阵均因此撤除。
 
-/// v0.1.518：条目目录 / 钥匙串 / 密码文件的路径配对（纯函数，可单测）——三者只由
-/// home 与 entry_id 决定：条目目录 = creds/antigravity/<entry_id>，钥匙串在条目
-/// HOME 的 Library/Keychains/login.keychain-db，密码文件在 creds/antigravity 旁
-/// 的 <entry_id>.kcpass。setup / unlock / 自愈全部经此解路径，杜绝两边各拼一套
-/// 导致配对不上（512 的旧实现虽拼法相同，但 setup 的幂等跳过分支不碰密码文件，
-/// 钥匙串已存在时可能留下与 .kcpass 对不上的半成品，要到派活解锁才炸）。
-fn agent_agy_paths(home: &std::path::Path, entry_id: &str) -> Option<(std::path::PathBuf, std::path::PathBuf, std::path::PathBuf)> {
+/// 条目目录 / 钥匙串链接 / 钥匙串真实文件 / 密码文件的路径配对（纯函数，可单测）
+/// ——四者只由 home 与 entry_id 决定：条目目录 = creds/antigravity/<entry_id>，
+/// 链接与真实文件都在条目 HOME 的 Library/Keychains/ 下（login.keychain-db 为
+/// 链接、agy.keychain-db 为真实文件），密码文件在 creds/antigravity 旁的
+/// <entry_id>.kcpass。setup / unlock / 自愈全部经此解路径，杜绝两边各拼一套
+/// 导致配对不上。
+fn agent_agy_paths(home: &std::path::Path, entry_id: &str) -> Option<(std::path::PathBuf, std::path::PathBuf, std::path::PathBuf, std::path::PathBuf)> {
     if !agent_safe_segment(entry_id) { return None }
     let agent_root = home.join(".ai-credit-manager").join("agents").join("creds").join("antigravity");
     let dir = agent_root.join(entry_id);
-    let kc = dir.join("Library").join("Keychains").join("login.keychain-db");
+    let kc_dir = dir.join("Library").join("Keychains");
+    let kc_link = kc_dir.join("login.keychain-db");
+    let kc_real = kc_dir.join("agy.keychain-db");
     let kcpass = agent_root.join(format!("{entry_id}.kcpass"));
-    Some((dir, kc, kcpass))
+    Some((dir, kc_link, kc_real, kcpass))
 }
 
 fn agent_agy_kcpass_path(entry_id: &str) -> Option<std::path::PathBuf> {
     let home = std::path::PathBuf::from(std::env::var_os("HOME")?);
-    agent_agy_paths(&home, entry_id).map(|(_, _, p)| p)
+    agent_agy_paths(&home, entry_id).map(|(_, _, _, p)| p)
 }
 
+/// login.keychain-db 链接路径（agy 按 HOME 打开的那把钥匙串名）
 fn agent_agy_keychain_path(entry_id: &str) -> Option<std::path::PathBuf> {
     let home = std::path::PathBuf::from(std::env::var_os("HOME")?);
-    agent_agy_paths(&home, entry_id).map(|(_, kc, _)| kc)
+    agent_agy_paths(&home, entry_id).map(|(_, kc, _, _)| kc)
+}
+
+/// agy.keychain-db 真实文件路径（App 建串/解锁只走这条）
+fn agent_agy_keychain_real_path(entry_id: &str) -> Option<std::path::PathBuf> {
+    let home = std::path::PathBuf::from(std::env::var_os("HOME")?);
+    agent_agy_paths(&home, entry_id).map(|(_, _, kc, _)| kc)
 }
 
 /// 条目 HOME 下 agy 令牌文件的路径（与登录态探测同口径：状态目录
@@ -991,51 +1006,77 @@ fn agent_agy_keychain_path(entry_id: &str) -> Option<std::path::PathBuf> {
 /// 解锁失败时用它判断条目是否登录过——没登录过才许重建钥匙串，已有登录的不许动。
 fn agent_agy_token_path(entry_id: &str) -> Option<std::path::PathBuf> {
     let home = std::path::PathBuf::from(std::env::var_os("HOME")?);
-    agent_agy_paths(&home, entry_id).map(|(dir, _, _)| dir.join(".gemini").join("antigravity-cli").join("antigravity-oauth-token"))
+    agent_agy_paths(&home, entry_id).map(|(dir, _, _, _)| dir.join(".gemini").join("antigravity-cli").join("antigravity-oauth-token"))
 }
 
-/// 解析 `security list-keychains -d user` 的输出（纯函数，可单测）：每行是一个
-/// 带双引号的钥匙串路径（行首有缩进），去引号与首尾空白、丢空行。
-fn agent_agy_parse_keychain_list(output: &str) -> Vec<String> {
-    output.lines()
-        .map(|l| l.trim().trim_matches('"').trim().to_string())
-        .filter(|l| !l.is_empty())
-        .collect()
+/// 条目钥匙串的形态（v0.1.526）：真实文件 agy.keychain-db 与 login 链接的关系。
+#[derive(Debug, PartialEq, Eq, Clone, Copy)]
+enum AgyKcState {
+    /// 新方案就绪：真实文件存在，且 login 路径跟随到的正是同一个文件
+    Ready,
+    /// 真实文件在、login 链接丢了：补建链接即可，不用重建钥匙串
+    LinkMissing,
+    /// 旧方案残留：login 路径是与真实文件无关的实体文件（≤523 以 login 名建的
+    /// 串，密码不可知），或只剩 login 实体而真实文件不存在
+    Legacy,
+    /// 两处都不存在：条目还没建过钥匙串
+    Absent,
 }
 
-/// 条目钥匙串是否已登记进搜索列表（纯函数，可单测）：路径字符串完全一致才算。
-fn agent_agy_keychain_registered(list: &[String], kc: &std::path::Path) -> bool {
-    let target = kc.to_string_lossy();
-    list.iter().any(|p| p == target.as_ref())
+/// 形态判定（纯函数，可单测）：入参是真实文件与 login 路径各自跟随链接后的
+/// inode（读不到为 None）。硬链接与符号链接跟随到的都是真实文件本身、ino
+/// 相同——同 ino 才算新方案就绪；login 在但 ino 不同 = 旧实体文件残留。
+fn agent_agy_kc_state(real_ino: Option<u64>, link_ino: Option<u64>) -> AgyKcState {
+    match (real_ino, link_ino) {
+        (Some(r), Some(l)) if r == l => AgyKcState::Ready,
+        (Some(_), None) => AgyKcState::LinkMissing,
+        (Some(_), Some(_)) => AgyKcState::Legacy,
+        (None, Some(_)) => AgyKcState::Legacy,
+        (None, None) => AgyKcState::Absent,
+    }
 }
 
-/// 读当前用户钥匙串搜索列表
-#[cfg(target_os = "macos")]
-fn agent_agy_keychain_search_list() -> Vec<String> {
-    std::process::Command::new("security")
-        .arg("list-keychains").arg("-d").arg("user")
-        .output()
-        .map(|o| agent_agy_parse_keychain_list(&String::from_utf8_lossy(&o.stdout)))
-        .unwrap_or_default()
+/// 采集条目钥匙串的当前形态：两处路径各取跟随链接的 metadata.ino 喂判定函数。
+fn agent_agy_kc_state_now(real: &std::path::Path, link: &std::path::Path) -> AgyKcState {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let ino = |p: &std::path::Path| std::fs::metadata(p).ok().map(|m| m.ino());
+        agent_agy_kc_state(ino(real), ino(link))
+    }
+    #[cfg(not(unix))]
+    {
+        // 非 unix 不跑 agy 钥匙串（命令仅 macOS 注册），按存在性粗判保持编译口径
+        match (real.exists(), link.exists()) {
+            (true, true) => AgyKcState::Ready,
+            (true, false) => AgyKcState::LinkMissing,
+            (false, true) => AgyKcState::Legacy,
+            (false, false) => AgyKcState::Absent,
+        }
+    }
 }
 
-/// 把条目钥匙串追加登记进用户钥匙串搜索列表（v0.1.521 引入）。登记 = 把现有
-/// 列表整体回写再追加本条目路径（CI 工具链的标准配方）；已登记则跳过。安全
-/// 闸：现有列表读出为空时绝不回写——空读多半是读取失败，只写本条目一项会把
-/// 用户原有钥匙串（如 login）从搜索列表里挤掉，宁可登记失败走原报错。
-/// 注：521 曾判断「未登记」是解不开的根因，522 真机已证伪（登记后仍必失败，
-/// 系统原话是 passphrase is not correct）；本函数现仅作 try_unlock 策略链的
-/// S2 姿势保留，不再是修复指望。
-#[cfg(target_os = "macos")]
-fn agent_agy_register_keychain(kc: &std::path::Path) -> bool {
-    let existing = agent_agy_keychain_search_list();
-    if agent_agy_keychain_registered(&existing, kc) { return true }
-    if existing.is_empty() { return false }
-    let mut cmd = std::process::Command::new("security");
-    cmd.arg("list-keychains").arg("-d").arg("user").arg("-s");
-    for p in &existing { cmd.arg(p); }
-    cmd.arg(kc);
-    cmd.output().map(|o| o.status.success()).unwrap_or(false)
+/// 在 login.keychain-db 处建指向真实文件的链接：硬链接优先（同一文件两个名字，
+/// App 按真实路径解锁、agy 按 login 名打开，内容与锁定状态天然一致），失败退
+/// 符号链接；两者都失败带原因报错。目标位置有残留（包括悬空符号链接）先删净。
+fn agent_agy_make_link(real: &std::path::Path, link: &std::path::Path) -> Result<(), String> {
+    if std::fs::symlink_metadata(link).is_ok() {
+        let _ = std::fs::remove_file(link);
+    }
+    match std::fs::hard_link(real, link) {
+        Ok(()) => Ok(()),
+        Err(hard_err) => {
+            #[cfg(unix)]
+            {
+                std::os::unix::fs::symlink(real, link)
+                    .map_err(|e| format!("建硬链接失败（{hard_err}），退符号链接也失败（{e}）"))
+            }
+            #[cfg(not(unix))]
+            {
+                Err(format!("建硬链接失败：{hard_err}"))
+            }
+        }
+    }
 }
 
 /// 把一段文本截断到至多 max_chars 个字符（纯函数，可单测）：先去首尾空白，超长
@@ -1047,7 +1088,7 @@ fn agent_agy_truncate(s: &str, max_chars: usize) -> String {
     format!("{head}…")
 }
 
-/// 拼解锁失败诊断串（纯函数，可单测）：每步一行「策略名：该步系统输出首行」，
+/// 拼解锁失败诊断串（纯函数，可单测）：每步一行「步骤名：该步系统输出首行」，
 /// 输出为空写「（无输出）」；每行再截断到 200 字，保证整串能完整进报错区。
 fn agent_agy_format_diag(steps: &[(String, String)]) -> String {
     steps.iter().map(|(name, out)| {
@@ -1058,9 +1099,9 @@ fn agent_agy_format_diag(steps: &[(String, String)]) -> String {
 }
 
 /// 跑一条 security 命令的小帮手（v0.1.522）：回 (是否成功, stderr 原文截断 300 字)。
-/// home_override 为 Some 时给子进程 env 设 HOME——试「以条目目录为 HOME」的解锁
-/// 姿势（agy 本人就是在该 HOME 下按 login 钥匙串找登录态的）。密码只准出现在
-/// argv 里，绝不进返回串、日志或任何错误文案。
+/// home_override 为 Some 时给子进程 env 设 HOME（v0.1.526 起解锁不再用 HOME 姿势，
+/// 参数保留给信息类命令备用）。密码只准出现在 argv 里，绝不进返回串、日志或
+/// 任何错误文案。
 #[cfg(target_os = "macos")]
 fn agent_agy_security(args: &[&str], home_override: Option<&std::path::Path>) -> (bool, String) {
     let mut cmd = std::process::Command::new("security");
@@ -1075,27 +1116,22 @@ fn agent_agy_security(args: &[&str], home_override: Option<&std::path::Path>) ->
 }
 
 /// 用给定密码试解锁钥匙串（setup 自检与派活解锁共用同一条路径，保证配对一致）。
-/// v0.1.522：521 的「没登记进搜索列表」理论已被真机证伪（登记后仍解不开），本版
-/// 不再猜——改多策略链 + 系统原话诊断。按序试：S1 按路径直解（512 起的现状）→
-/// S2 登记搜索列表后按路径解（521）→ S3 子进程 HOME=条目目录、不带路径解（解
-/// 该 HOME 下的 login 钥匙串）→ S4 子进程 HOME=条目目录 + 带路径解；任一成功
-/// 即 Ok。全败返回诊断串：先一行钥匙串文件实况与 show-keychain-info 结果（S0
-/// 信息行，不判成败），再每策略一行系统 stderr 原话，供报错带给开发者定位。
-/// v0.1.523：setup 新建条目改走创建路线矩阵（agent_agy_create_and_verify，
-/// 换创建方式本身）；本链仍负责派活解锁与「钥匙串文件已存在」时的验现状。
+/// v0.1.526：根因已定案（login 文件名被系统特殊处理），解锁永远只按真实路径
+/// （agy.keychain-db）走——522 的多姿势链（登记/HOME 姿势）整体撤除，不再扰动
+/// 用户的钥匙串搜索列表。login 链接丢失时先补建再解（agy 按 login 名找串，
+/// 链接不在它登录必弹「找不到钥匙串」）。失败回诊断串：先一行真实文件实况与
+/// show-keychain-info 结果，再一行系统 stderr 原话。
 #[cfg(target_os = "macos")]
-fn agent_agy_try_unlock(kc: &std::path::Path, pw: &str) -> Result<(), String> {
-    let kc_str = kc.to_string_lossy().to_string();
-    // 条目目录 = kc 的上三级（login.keychain-db → Keychains → Library → 条目目录）
-    let entry_home = kc.ancestors().nth(3).map(|p| p.to_path_buf());
+fn agent_agy_try_unlock(real: &std::path::Path, link: &std::path::Path, pw: &str) -> Result<(), String> {
+    let real_str = real.to_string_lossy().to_string();
     let mut attempts: Vec<(String, String)> = Vec::new();
 
-    // S0 信息行：create 之后文件到底在不在、多大；系统认不认这把钥匙串
-    let file_part = match std::fs::metadata(kc) {
+    // 信息行：真实文件到底在不在、多大；系统认不认这把钥匙串
+    let file_part = match std::fs::metadata(real) {
         Ok(m) => format!("文件存在（{} 字节）", m.len()),
         Err(_) => "文件不存在".to_string(),
     };
-    let (info_ok, info_err) = agent_agy_security(&["show-keychain-info", kc_str.as_str()], None);
+    let (info_ok, info_err) = agent_agy_security(&["show-keychain-info", real_str.as_str()], None);
     let info_text = if info_ok {
         format!("{file_part}；show-keychain-info 成功")
     } else {
@@ -1105,28 +1141,15 @@ fn agent_agy_try_unlock(kc: &std::path::Path, pw: &str) -> Result<(), String> {
     };
     attempts.push(("钥匙串状态".to_string(), info_text));
 
-    // S1 按路径直解
-    let (ok, err) = agent_agy_security(&["unlock-keychain", "-p", pw, kc_str.as_str()], None);
-    if ok { return Ok(()) }
-    attempts.push(("S1 按路径直解".to_string(), err));
-
-    // S2 登记进搜索列表后按路径解（登记成败不单独判，解开才算）
-    let _ = agent_agy_register_keychain(kc);
-    let (ok, err) = agent_agy_security(&["unlock-keychain", "-p", pw, kc_str.as_str()], None);
-    if ok { return Ok(()) }
-    attempts.push(("S2 登记后按路径解".to_string(), err));
-
-    if let Some(home) = entry_home.as_deref() {
-        // S3 以条目目录为 HOME、不带路径：解该 HOME 下的 login 钥匙串
-        let (ok, err) = agent_agy_security(&["unlock-keychain", "-p", pw], Some(home));
-        if ok { return Ok(()) }
-        attempts.push(("S3 条目HOME无路径解".to_string(), err));
-
-        // S4 以条目目录为 HOME + 带路径解
-        let (ok, err) = agent_agy_security(&["unlock-keychain", "-p", pw, kc_str.as_str()], Some(home));
-        if ok { return Ok(()) }
-        attempts.push(("S4 条目HOME带路径解".to_string(), err));
+    // login 链接丢失先补建（补不上不挡解锁：解锁只认真实路径，报错由上层处理）
+    if agent_agy_kc_state_now(real, link) == AgyKcState::LinkMissing {
+        let _ = agent_agy_make_link(real, link);
     }
+
+    // 只按真实路径解锁
+    let (ok, err) = agent_agy_security(&["unlock-keychain", "-p", pw, real_str.as_str()], None);
+    if ok { return Ok(()) }
+    attempts.push(("按真实路径解锁".to_string(), err));
 
     Err(agent_agy_format_diag(&attempts))
 }
@@ -1163,109 +1186,73 @@ fn agent_agy_load_or_make_password(entry_id: &str) -> Result<String, String> {
     Ok(pw)
 }
 
-/// 创建路线矩阵的判定收敛（纯函数，可单测）：records 是矩阵每步的 (路线名,
-/// 是否通过, 系统输出/说明)。任一路线 passed=true 即采用第一个通过的、返回其
-/// 路线名；全败则把全部记录交 agent_agy_format_diag 拼成诊断串返回。把判定从
-/// 命令执行里拆出来，保证矩阵口径可测、不靠真机才能验。
-fn agent_agy_route_verdict(records: &[(String, bool, String)]) -> Result<String, String> {
-    for (name, passed, _) in records {
-        if *passed { return Ok(name.clone()) }
-    }
-    let steps: Vec<(String, String)> = records.iter()
-        .map(|(name, _, out)| (name.clone(), out.clone()))
-        .collect();
-    Err(agent_agy_format_diag(&steps))
-}
-
-/// 建条目钥匙串并当场验通：创建路线矩阵（v0.1.523，setup 与派活自愈重建共用）。
-/// 522 的系统原话定案：绝对路径 create 报成功、文件是真钥匙串（20460 字节、
-/// show-keychain-info 成功），但 S1–S4 四种 unlock 姿势全回 passphrase is not
-/// correct——create 实际设上的密码不是我们传的 pw（create/unlock 代码里同一
-/// pw 变量，已审计）。本版不再只换 unlock 姿势，改换创建方式本身：按序试、
-/// 任一路线自检（unlock）通过即采用、返回路线名；全败回 Err(全矩阵诊断串)。
-/// 每步结果都记入 records，密码只进 argv、绝不进诊断/日志/文案。
-/// R1 现状路线：绝对路径 create-keychain -p pw → 按路径 unlock。
-/// R2 探针路线：对 R1 的文件 set-keychain-password -o pw -p pw（以 pw 为旧
-///     密码把密码重设为 pw）→ 再按路径 unlock。set 成功且解开 = create 没把
-///     密码设对、重设可救，判定通过即采用 R1 文件；set 失败 = 系统不认 pw 是
-///     旧密码（create 设的是别的），stderr 留诊断。
-/// R3 空密码探针：对 R1 的文件试 unlock -p ""，只记诊断、成功也不采用——空
-///     密码钥匙串谁都能开，保护模型不成立；必须在 R4 删文件之前做。
-/// R4 原生路线：删 R1 文件 → 子进程 HOME=条目目录、相对名 create-keychain
-///     login.keychain-db（框架按该 HOME 解析到 <条目>/Library/Keychains/）
-///     → fs::metadata 确认文件落在 kc 路径 → 原生 unlock（HOME=条目目录、
-///     不带路径）判定，通过即采用；再顺手试按路径 unlock（结果不影响采用，
-///     仅供派活口径参考）。
+/// 建条目钥匙串并当场验通（v0.1.526 定案做法，setup 与派活自愈重建共用）：
+/// 真实文件用自定义名 agy.keychain-db 建（终端对照实证：这个名字 create 传的
+/// 密码作数、建+解全通；login 名则被系统接管、密码不作数，521–523 全灭于此）。
+/// 步骤：删净两处旧文件/旧链接 → create-keychain 只对真实路径 → 立刻按真实
+/// 路径 unlock 自检（必须成功）→ 在 login.keychain-db 处建硬链接（退符号
+/// 链接）→ 校验（链接跟随读到的大小与真实文件一致、show-keychain-info 链接
+/// 路径成功）。任一步失败回 Err(诊断串)，每步带 security stderr 原话；密码
+/// 只进 argv、绝不进诊断/日志/文案。
 #[cfg(target_os = "macos")]
-fn agent_agy_create_and_verify(kc: &std::path::Path, entry_home: &std::path::Path, pw: &str) -> Result<String, String> {
-    let kc_str = kc.to_string_lossy().to_string();
-    let mut records: Vec<(String, bool, String)> = Vec::new();
+fn agent_agy_create_keychain(real: &std::path::Path, link: &std::path::Path, pw: &str) -> Result<(), String> {
+    let real_str = real.to_string_lossy().to_string();
+    let link_str = link.to_string_lossy().to_string();
+    let mut steps: Vec<(String, String)> = Vec::new();
 
-    // ---- R1 现状路线：绝对路径 create → 按路径 unlock ----
-    let (created, create_err) = agent_agy_security(&["create-keychain", "-p", pw, kc_str.as_str()], None);
+    // 删净目标位置的旧文件/旧链接（含 ≤523 的 login 名实体文件与悬空链接）
+    let _ = std::fs::remove_file(real);
+    let _ = std::fs::remove_file(link);
+
+    // 只对真实文件（自定义名）建串——login 名从此绝不作为 create 的目标
+    let (created, create_err) = agent_agy_security(&["create-keychain", "-p", pw, real_str.as_str()], None);
     if !created {
-        records.push(("R1 现状路线".to_string(), false, format!("create-keychain 失败：{create_err}")));
-        return agent_agy_route_verdict(&records);
-    }
-    let (ok, err) = agent_agy_security(&["unlock-keychain", "-p", pw, kc_str.as_str()], None);
-    if ok { return Ok("R1 现状路线".to_string()) }
-    records.push(("R1 现状路线".to_string(), false, err));
-
-    // ---- R2 探针路线：set-keychain-password 把密码重设为 pw → 再按路径解 ----
-    let (set_ok, set_err) = agent_agy_security(&["set-keychain-password", "-o", pw, "-p", pw, kc_str.as_str()], None);
-    if set_ok {
-        let (ok, err) = agent_agy_security(&["unlock-keychain", "-p", pw, kc_str.as_str()], None);
-        if ok { return Ok("R2 探针路线".to_string()) }
-        records.push(("R2 探针路线".to_string(), false, format!("set-keychain-password 成功但重设后仍解不开：{err}")));
-    } else {
-        records.push(("R2 探针路线".to_string(), false, format!("set-keychain-password 失败：{set_err}")));
+        steps.push(("建钥匙串".to_string(), format!("create-keychain 失败：{create_err}")));
+        return Err(agent_agy_format_diag(&steps));
     }
 
-    // ---- R3 空密码探针（只诊断、不采用；必须在 R4 删文件之前） ----
-    let (empty_ok, empty_err) = agent_agy_security(&["unlock-keychain", "-p", "", kc_str.as_str()], None);
-    records.push(("R3 空密码解锁".to_string(), false,
-        if empty_ok { "成功（钥匙串实际是空密码，只记录不采用）".to_string() } else { format!("失败：{empty_err}") }));
-
-    // ---- R4 原生路线：删 R1 文件 → HOME=条目目录 + 相对名 create → 原生 unlock ----
-    let _ = std::fs::remove_file(kc);
-    let (created4, create4_err) = agent_agy_security(&["create-keychain", "-p", pw, "login.keychain-db"], Some(entry_home));
-    if !created4 {
-        records.push(("R4 原生路线".to_string(), false, format!("相对名 create-keychain 失败：{create4_err}")));
-    } else if !kc.exists() {
-        records.push(("R4 原生路线".to_string(), false, "create 报成功但文件没落在条目目录".to_string()));
-    } else {
-        let (ok, err) = agent_agy_security(&["unlock-keychain", "-p", pw], Some(entry_home));
-        if ok {
-            // 顺手试按路径解：结果不影响采用，仅供派活口径参考
-            let _ = agent_agy_security(&["unlock-keychain", "-p", pw, kc_str.as_str()], None);
-            return Ok("R4 原生路线".to_string());
-        }
-        records.push(("R4 原生路线".to_string(), false, format!("原生 unlock 失败：{err}")));
-        // 按路径解也记一行：帮定位 R4 的文件到底认哪种姿势
-        let (path_ok, path_err) = agent_agy_security(&["unlock-keychain", "-p", pw, kc_str.as_str()], None);
-        records.push(("R4 按路径解".to_string(), false,
-            if path_ok { "成功（但原生姿势失败、口径不一致，未采用）".to_string() } else { path_err }));
+    // 立刻按真实路径自检解锁：密码配对不上当场失败，不留半成品
+    let (ok, err) = agent_agy_security(&["unlock-keychain", "-p", pw, real_str.as_str()], None);
+    if !ok {
+        steps.push(("解锁自检".to_string(), err));
+        return Err(agent_agy_format_diag(&steps));
     }
 
-    // 走到这里所有路线的 passed 均为 false，verdict 必回 Err(全矩阵诊断串)
-    agent_agy_route_verdict(&records)
+    // 在 login.keychain-db 处建指向真实文件的链接
+    if let Err(e) = agent_agy_make_link(real, link) {
+        steps.push(("建 login 链接".to_string(), e));
+        return Err(agent_agy_format_diag(&steps));
+    }
+
+    // 校验：链接跟随读到的大小须与真实文件一致，且系统认这条 login 路径
+    let real_len = std::fs::metadata(real).map(|m| m.len()).unwrap_or(0);
+    let link_len = std::fs::metadata(link).map(|m| m.len()).unwrap_or(u64::MAX);
+    if real_len == 0 || link_len != real_len {
+        steps.push(("链接校验".to_string(),
+            format!("login 链接读到的大小（{link_len} 字节）与真实文件（{real_len} 字节）不一致")));
+        return Err(agent_agy_format_diag(&steps));
+    }
+    let (info_ok, info_err) = agent_agy_security(&["show-keychain-info", link_str.as_str()], None);
+    if !info_ok {
+        steps.push(("链接校验".to_string(), format!("show-keychain-info（login 链接）失败：{info_err}")));
+        return Err(agent_agy_format_diag(&steps));
+    }
+
+    Ok(())
 }
 
 /// 建 Antigravity 隔离条目：HOME 目录 + 预建钥匙串。
-/// v0.1.518：密码先经 .kcpass 落定（无论钥匙串是否已存在都走同一条），不存在才建串，
-/// 建完（或已存在时）立即用同一密码自检解锁一次——配对不上当场如实报错，不再把
-/// 半成品留到首次派活才炸（512 的幂等跳过分支正是这么留下对不上的配对的）。
+/// v0.1.518：密码先经 .kcpass 落定（无论钥匙串是否已存在都走同一条），建完（或
+/// 已存在时）立即用同一密码自检解锁一次——配对不上当场如实报错，不再把半成品
+/// 留到首次派活才炸（512 的幂等跳过分支正是这么留下对不上的配对的）。
 /// v0.1.521：自检最终仍失败时，若条目目录是本次新建的，先删掉目录与 .kcpass
 /// 再返回错误，不留孤儿（518 当晚真机连建 4 次、自检全拦下、留下 4 个孤儿
 /// 目录）；目录此前已存在的不是本次的产物，绝不删。
-/// v0.1.522：自检改走多策略链 try_unlock（S1–S4），失败错误在原有开头之后附
-/// 「系统原话：」+ 每步的系统 stderr 诊断串（整体截断，保证报错区能完整显示），
-/// 让下一次定位有系统原话可依，不再盲猜。
-/// v0.1.523：522 已拿到系统原话（文件是真钥匙串、四种 unlock 全回 passphrase
-/// is not correct）——新建改走创建路线矩阵 agent_agy_create_and_verify（换
-/// 创建方式本身，任一路线通过即落条目）；钥匙串文件已存在时（条目此前建好、
-/// 或半成品残留）只走 try_unlock 验现状、不重建。失败文案与清理把关同前，
-/// 诊断换成全矩阵记录。
+/// v0.1.526：定案做法——真实串改名 agy.keychain-db、login 只做链接（见
+/// agent_agy_create_keychain）。按当前形态分流：Ready/LinkMissing（新方案的
+/// 串已在，链接丢了 try_unlock 里会补）只验现状不重建；Legacy（≤523 的
+/// login 名实体残留——那些条目从未通过自检、更没登录过）与 Absent 一律删净
+/// 走新方案建串。失败文案与清理把关同前，诊断带系统原话。
 #[tauri::command]
 fn agent_agy_setup_entry(entry_id: String) -> Result<String, String> {
     let dir = agent_account_dir("antigravity", &entry_id, "isolated", "")
@@ -1274,15 +1261,15 @@ fn agent_agy_setup_entry(entry_id: String) -> Result<String, String> {
     std::fs::create_dir_all(&dir).map_err(|e| format!("创建条目目录失败：{e}"))?;
     #[cfg(target_os = "macos")]
     {
-        let kc = agent_agy_keychain_path(&entry_id).ok_or_else(|| "条目标识不合法".to_string())?;
-        if let Some(kc_dir) = kc.parent() {
+        let kc_link = agent_agy_keychain_path(&entry_id).ok_or_else(|| "条目标识不合法".to_string())?;
+        let kc_real = agent_agy_keychain_real_path(&entry_id).ok_or_else(|| "条目标识不合法".to_string())?;
+        if let Some(kc_dir) = kc_real.parent() {
             std::fs::create_dir_all(kc_dir).map_err(|e| format!("创建钥匙串目录失败：{e}"))?;
         }
         let pw = agent_agy_load_or_make_password(&entry_id)?;
-        let check = if kc.exists() {
-            agent_agy_try_unlock(&kc, &pw)
-        } else {
-            agent_agy_create_and_verify(&kc, &dir, &pw).map(|_| ())
+        let check = match agent_agy_kc_state_now(&kc_real, &kc_link) {
+            AgyKcState::Ready | AgyKcState::LinkMissing => agent_agy_try_unlock(&kc_real, &kc_link, &pw),
+            AgyKcState::Legacy | AgyKcState::Absent => agent_agy_create_keychain(&kc_real, &kc_link, &pw),
         };
         if let Err(diag) = check {
             let cleaned = if dir_pre_existed { false } else {
@@ -1304,22 +1291,22 @@ fn agent_agy_setup_entry(entry_id: String) -> Result<String, String> {
 /// v0.1.518：解锁失败先自愈一次——条目从未登录过（HOME 下无令牌文件）时钥匙串里
 /// 没有值得保护的数据，删掉旧串按 .kcpass 的密码重建再试；已登录过的条目绝不
 /// 自动重建（会弄丢登录），如实报错让用户先在终端用该条目打开一次 agy。
-/// v0.1.522：解锁走多策略链 try_unlock（S1–S4）；失败报错一律附「系统原
-/// 话：」诊断串——已登录条目带首轮诊断，未登录条目带重建后那轮的诊断。
-/// v0.1.523：解锁姿势链与 522 同口径（try_unlock 的 S1 按路径 → S2 登记后 →
-/// S3 原生无路径 → S4 原生带路径，登记已被证伪为根因、只作其中一姿势不依
-/// 赖）；自愈重建改走与 setup 相同的创建路线矩阵 agent_agy_create_and_verify
-/// （删旧串后由矩阵重建并自检），不再单独一套 create，失败带全矩阵诊断。
+/// v0.1.526：解锁只按真实路径（agy.keychain-db）走 try_unlock（链接丢失它会
+/// 先补链接）；自愈重建改走定案的 agent_agy_create_keychain。存量形态处理：
+/// login 路径是 ≤523 的旧实体文件（Legacy）时，未登录条目在自愈里被删净按
+/// 新方案重建；已登录条目命中 Legacy 则带诊断报错、绝不动它（红线不变）。
+/// 两处都不存在（Absent）维持「条目建得不完整、删掉重加」的既有报错。
 #[tauri::command]
 fn agent_agy_unlock_keychain(entry_id: String) -> Result<(), String> {
     #[cfg(target_os = "macos")]
     {
-        let kc = agent_agy_keychain_path(&entry_id).ok_or_else(|| "条目标识不合法".to_string())?;
-        if !kc.exists() {
+        let kc_link = agent_agy_keychain_path(&entry_id).ok_or_else(|| "条目标识不合法".to_string())?;
+        let kc_real = agent_agy_keychain_real_path(&entry_id).ok_or_else(|| "条目标识不合法".to_string())?;
+        if agent_agy_kc_state_now(&kc_real, &kc_link) == AgyKcState::Absent {
             return Err("这个账户条目的钥匙串不存在（条目可能建得不完整）：请删掉该条目后重新添加".to_string());
         }
         let pw = agent_agy_load_or_make_password(&entry_id)?;
-        let diag = match agent_agy_try_unlock(&kc, &pw) {
+        let diag = match agent_agy_try_unlock(&kc_real, &kc_link, &pw) {
             Ok(()) => return Ok(()),
             Err(diag) => diag,
         };
@@ -1330,10 +1317,7 @@ fn agent_agy_unlock_keychain(entry_id: String) -> Result<(), String> {
                 agent_agy_truncate(&diag, 1000)
             ));
         }
-        let dir = agent_account_dir("antigravity", &entry_id, "isolated", "")
-            .ok_or_else(|| "凭据目录路径不合法".to_string())?;
-        let _ = std::fs::remove_file(&kc);
-        if let Err(diag2) = agent_agy_create_and_verify(&kc, &dir, &pw) {
+        if let Err(diag2) = agent_agy_create_keychain(&kc_real, &kc_link, &pw) {
             return Err(format!(
                 "这个账户的钥匙串解锁失败，魔方自动重建后仍解不开：它还没登录过，可以删掉这个条目重新添加一次\n系统原话：\n{}",
                 agent_agy_truncate(&diag2, 1000)
@@ -1350,7 +1334,7 @@ fn agent_agy_unlock_keychain(entry_id: String) -> Result<(), String> {
 
 #[cfg(test)]
 mod agy_path_pairing_tests {
-    use super::{agent_agy_format_diag, agent_agy_keychain_registered, agent_agy_parse_keychain_list, agent_agy_paths, agent_agy_route_verdict, agent_agy_truncate};
+    use super::{agent_agy_format_diag, agent_agy_kc_state, agent_agy_kc_state_now, agent_agy_make_link, agent_agy_paths, agent_agy_truncate, AgyKcState};
 
     #[test]
     fn agy_truncate_bounds() {
@@ -1369,97 +1353,77 @@ mod agy_path_pairing_tests {
     fn agy_format_diag_lines() {
         let steps = vec![
             ("钥匙串状态".to_string(), "文件存在（123 字节）；show-keychain-info 成功".to_string()),
-            ("S1 按路径直解".to_string(), "SecKeychainUnlock: The user name or passphrase you entered is not correct.\n第二行不该出现".to_string()),
-            ("S3 条目HOME无路径解".to_string(), "".to_string()),
-            ("S4 条目HOME带路径解".to_string(), "   \n".to_string()),
+            ("按真实路径解锁".to_string(), "SecKeychainUnlock: The user name or passphrase you entered is not correct.\n第二行不该出现".to_string()),
+            ("建 login 链接".to_string(), "".to_string()),
+            ("链接校验".to_string(), "   \n".to_string()),
         ];
         let diag = agent_agy_format_diag(&steps);
         let lines: Vec<&str> = diag.lines().collect();
         assert_eq!(lines.len(), 4);
         assert_eq!(lines[0], "钥匙串状态：文件存在（123 字节）；show-keychain-info 成功");
         // 只取首行
-        assert!(lines[1].starts_with("S1 按路径直解：SecKeychainUnlock"));
+        assert!(lines[1].starts_with("按真实路径解锁：SecKeychainUnlock"));
         assert!(!diag.contains("第二行不该出现"));
         // 空输出与纯空白都写（无输出）
-        assert_eq!(lines[2], "S3 条目HOME无路径解：（无输出）");
-        assert_eq!(lines[3], "S4 条目HOME带路径解：（无输出）");
+        assert_eq!(lines[2], "建 login 链接：（无输出）");
+        assert_eq!(lines[3], "链接校验：（无输出）");
         // 诊断串里绝不该出现密码样式的长串被整段带出：超长首行截断到 200 字 + 省略号
-        let noisy = vec![("S1 按路径直解".to_string(), "x".repeat(500))];
+        let noisy = vec![("按真实路径解锁".to_string(), "x".repeat(500))];
         let line = agent_agy_format_diag(&noisy);
-        assert!(line.chars().count() <= "S1 按路径直解：".chars().count() + 201);
+        assert!(line.chars().count() <= "按真实路径解锁：".chars().count() + 201);
     }
 
     #[test]
-    fn agy_keychain_list_parse() {
-        // security list-keychains -d user 的真实输出形状：缩进 + 双引号包裹
-        let raw = "    \"/Users/test/Library/Keychains/login.keychain-db\"\n    \"/Users/test/.ai-credit-manager/agents/creds/antigravity/ent-antigravity-abc-0/Library/Keychains/login.keychain-db\"\n\n";
-        let list = agent_agy_parse_keychain_list(raw);
-        assert_eq!(list, vec![
-            "/Users/test/Library/Keychains/login.keychain-db".to_string(),
-            "/Users/test/.ai-credit-manager/agents/creds/antigravity/ent-antigravity-abc-0/Library/Keychains/login.keychain-db".to_string(),
-        ]);
-        assert!(agent_agy_parse_keychain_list("").is_empty());
-        assert!(agent_agy_parse_keychain_list("  \n\n").is_empty());
-    }
-
-    #[test]
-    fn agy_keychain_registered_check() {
-        let home = std::path::Path::new("/Users/test");
-        let (_, kc, _) = agent_agy_paths(home, "ent-antigravity-abc-0").expect("路径应可解");
-        let list = vec![
-            "/Users/test/Library/Keychains/login.keychain-db".to_string(),
-            kc.to_string_lossy().to_string(),
-        ];
-        assert!(agent_agy_keychain_registered(&list, &kc));
-        // 只差后缀/别的条目路径都不算已登记（必须完全一致）
-        let (_, kc2, _) = agent_agy_paths(home, "ent-antigravity-xyz-1").expect("路径应可解");
-        assert!(!agent_agy_keychain_registered(&list, &kc2));
-        assert!(!agent_agy_keychain_registered(&[], &kc));
-    }
-
-    #[test]
-    fn agy_route_verdict_picks_first_passed() {
-        // 任一路线通过即采用第一个通过的（R1 败、R2 过 → 采用 R2，后面的不再看）
-        let records = vec![
-            ("R1 现状路线".to_string(), false, "SecKeychainUnlock: not correct.".to_string()),
-            ("R2 探针路线".to_string(), true, "".to_string()),
-            ("R4 原生路线".to_string(), true, "".to_string()),
-        ];
-        assert_eq!(agent_agy_route_verdict(&records).unwrap(), "R2 探针路线");
-        // 第一条就通过时采用第一条
-        let first = vec![("R1 现状路线".to_string(), true, "".to_string())];
-        assert_eq!(agent_agy_route_verdict(&first).unwrap(), "R1 现状路线");
-    }
-
-    #[test]
-    fn agy_route_verdict_all_failed_diag() {
-        // 全败回诊断串：每条路线一行、带各自的系统输出（经 format_diag 拼装）
-        let records = vec![
-            ("R1 现状路线".to_string(), false, "SecKeychainUnlock: not correct.".to_string()),
-            ("R2 探针路线".to_string(), false, "set-keychain-password 失败：SecKeychainChangePassword: not correct.".to_string()),
-            ("R3 空密码解锁".to_string(), false, "失败：SecKeychainUnlock: not correct.".to_string()),
-            ("R4 原生路线".to_string(), false, "原生 unlock 失败：SecKeychainUnlock: not correct.".to_string()),
-        ];
-        let diag = agent_agy_route_verdict(&records).unwrap_err();
-        let lines: Vec<&str> = diag.lines().collect();
-        assert_eq!(lines.len(), 4);
-        assert!(lines[0].starts_with("R1 现状路线：SecKeychainUnlock"));
-        assert!(lines[1].starts_with("R2 探针路线：set-keychain-password 失败"));
-        assert!(lines[2].starts_with("R3 空密码解锁：失败"));
-        assert!(lines[3].starts_with("R4 原生路线：原生 unlock 失败"));
-        // 空记录不 panic、回空诊断
-        assert_eq!(agent_agy_route_verdict(&[]).unwrap_err(), "");
+    fn agy_kc_state_judgement() {
+        // 同 ino（硬链接/符号链接跟随到同一文件）= 新方案就绪
+        assert_eq!(agent_agy_kc_state(Some(42), Some(42)), AgyKcState::Ready);
+        // 真实文件在、login 跟随不到 = 链接丢失，可补建
+        assert_eq!(agent_agy_kc_state(Some(42), None), AgyKcState::LinkMissing);
+        // ino 不同 = login 是独立实体文件（≤523 旧方案残留）
+        assert_eq!(agent_agy_kc_state(Some(42), Some(7)), AgyKcState::Legacy);
+        // 只剩 login 实体、真实文件不在 = 同样是旧残留
+        assert_eq!(agent_agy_kc_state(None, Some(7)), AgyKcState::Legacy);
+        // 两处都不在 = 还没建过
+        assert_eq!(agent_agy_kc_state(None, None), AgyKcState::Absent);
     }
 
     #[test]
     fn agy_paths_pairing() {
         let home = std::path::Path::new("/Users/test");
-        let (dir, kc, kcpass) = agent_agy_paths(home, "ent-antigravity-abc-0").expect("路径应可解");
+        let (dir, kc_link, kc_real, kcpass) = agent_agy_paths(home, "ent-antigravity-abc-0").expect("路径应可解");
         assert_eq!(dir, home.join(".ai-credit-manager").join("agents").join("creds").join("antigravity").join("ent-antigravity-abc-0"));
-        // 钥匙串必须在条目 HOME 内、密码文件必须是条目目录的同级 <entry_id>.kcpass——
-        // setup 建串与 unlock 解锁都经 agent_agy_paths 取这对路径，配对关系由此保证
-        assert_eq!(kc, dir.join("Library").join("Keychains").join("login.keychain-db"));
+        // 链接与真实文件必须同在条目 HOME 的 Library/Keychains 下：login 名只做
+        // 链接、agy 名是真实文件——setup 建串与 unlock 解锁都经 agent_agy_paths
+        // 取这组路径，配对关系由此保证；密码文件是条目目录同级的 <entry_id>.kcpass
+        let kc_dir = dir.join("Library").join("Keychains");
+        assert_eq!(kc_link, kc_dir.join("login.keychain-db"));
+        assert_eq!(kc_real, kc_dir.join("agy.keychain-db"));
         assert_eq!(kcpass, dir.parent().unwrap().join("ent-antigravity-abc-0.kcpass"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn agy_make_link_and_state_now() {
+        // 临时目录里走一遍真实文件系统：建真实文件 → 建硬链接 → 形态 Ready；
+        // 删链接 → LinkMissing；login 处放独立实体文件 → Legacy
+        let base = std::env::temp_dir().join(format!("acm-agy-link-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).expect("建临时目录");
+        let real = base.join("agy.keychain-db");
+        let link = base.join("login.keychain-db");
+        std::fs::write(&real, b"fake-keychain").expect("写真实文件");
+        assert_eq!(agent_agy_kc_state_now(&real, &link), AgyKcState::LinkMissing);
+        agent_agy_make_link(&real, &link).expect("建链接应成功");
+        assert_eq!(agent_agy_kc_state_now(&real, &link), AgyKcState::Ready);
+        // 链接跟随读到的内容与真实文件一致
+        assert_eq!(std::fs::read(&link).unwrap(), b"fake-keychain");
+        // 删链接回 LinkMissing（try_unlock 会补建）
+        std::fs::remove_file(&link).expect("删链接");
+        assert_eq!(agent_agy_kc_state_now(&real, &link), AgyKcState::LinkMissing);
+        // login 处是独立实体文件（ino 不同）= 旧方案残留
+        std::fs::write(&link, b"legacy-keychain").expect("写旧实体文件");
+        assert_eq!(agent_agy_kc_state_now(&real, &link), AgyKcState::Legacy);
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]
