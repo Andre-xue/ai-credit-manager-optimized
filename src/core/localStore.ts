@@ -7,7 +7,7 @@
 // 启动 hydrate 时文件覆盖镜像。非桌面端（网页/安卓）无文件层，行为不变。
 import { isDesktopApp } from './openExternal'
 
-export type LocalStoreName = 'agents-settings' | 'agents-tasks' | 'agents-ledger' | 'agents-vault-prune-log' | 'agents-draft' | 'agents-hidden-sessions'
+export type LocalStoreName = 'agents-settings' | 'agents-tasks' | 'agents-ledger' | 'agents-vault-prune-log' | 'agents-draft' | 'agents-hidden-sessions' | 'vault-keepalive'
 
 const STORE_KEY: Record<LocalStoreName, string> = {
   'agents-settings': 'acm.agents.settings.v1',
@@ -17,6 +17,9 @@ const STORE_KEY: Record<LocalStoreName, string> = {
   // v0.1.519：派活卡草稿（切换模块/重启不丢）与导入会话隐藏名单（仅本机）
   'agents-draft': 'acm.agents.draft.v1',
   'agents-hidden-sessions': 'acm.agents.hiddenSessions.v1',
+  // v0.1.525：桌面「保持解锁」主密码托管副本（内容是 deviceKey 的 L1 密文，
+  // 由 persistentUnlock 管理；绝不进云同步/备份，与其余本机存储同口径）
+  'vault-keepalive': 'acm.vault.keepAliveCopy.v1',
 }
 
 /**
@@ -90,6 +93,23 @@ export function writeLocalStore(name: LocalStoreName, content: string): void {
   if (!inv) return
   inv('local_store_write', { name, content }).catch(e => {
     console.warn(`[localStore] ${name} 落盘失败（本次运行靠内存与本地镜像，重启后可能回退）`, e)
+  })
+}
+
+/**
+ * 删一份数据：清缓存 + localStorage 镜像 + 桌面端删实体文件。
+ * 与 writeLocalStore 不同，删除是显式意图（关「保持解锁」清托管副本），不等
+ * hydrate：只要 invoke 通道在就立即删文件，避免 hydrate 前的删除被随后文件
+ * 对账复活成本地残留（文件已删时 hydrate 读到 null，镜像也已清，不会迁移）。
+ * 删失败只留 console 痕：缓存与镜像已清，本次运行内读不到，下次启动再对账。
+ */
+export function deleteLocalStore(name: LocalStoreName): void {
+  cache.set(name, null)
+  lsDel(STORE_KEY[name])
+  const inv = invokeFn()
+  if (!inv) return
+  inv('local_store_delete', { name }).catch(e => {
+    console.warn(`[localStore] ${name} 删除落盘失败（本次运行靠缓存与镜像，重启后可能回退）`, e)
   })
 }
 

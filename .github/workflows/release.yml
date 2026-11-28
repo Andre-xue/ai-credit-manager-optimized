@@ -187,6 +187,21 @@ jobs:
             echo "未配置固定签名身份 secrets，本次仍为 ad-hoc 签名（macOS TCC 授权不跨版本保留）"
           fi
 
+      # v0.1.525：指纹小助手（acm_biometric.swift）现编。仓库里只存预编译二进制
+      # 没有构建脚本，Swift 改了策略若不重编、打包的还是旧二进制（改动等于没改）。
+      # 必须在 Tauri build 之前用 swiftc 现编覆盖 binaries/ 里的旧产物；编译失败
+      # 直接让 job 失败，绝不静默拿旧二进制打包。产物名带 aarch64、App 是 arm64
+      # 包，故显式 -target arm64（runner 即便换 Intel 也产出 arm64 二进制）。
+      - name: Build biometric helper from Swift source (macOS)
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          swiftc -O -target arm64-apple-macosx11.0 \
+            -o desktop/src-tauri/binaries/acm-biometric-aarch64-apple-darwin \
+            desktop/src-tauri/biometric/acm_biometric.swift
+          chmod +x desktop/src-tauri/binaries/acm-biometric-aarch64-apple-darwin
+          file desktop/src-tauri/binaries/acm-biometric-aarch64-apple-darwin
+
       - name: Install Tauri CLI & build installer
         working-directory: desktop
         shell: bash

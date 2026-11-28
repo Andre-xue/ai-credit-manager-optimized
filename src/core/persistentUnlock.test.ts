@@ -21,8 +21,10 @@ import {
   keepUnlockedEnabled, keychainStoreMasterPassword, keychainReadMasterPassword,
   keychainDeleteMasterPassword, refreshKeychainAfterPasswordChange,
   requiresStepUp, tryKeychainAutoUnlock, resolveVaultPassword, VAULT_KEY_CANCELLED_ERROR,
-  type KeychainBackend,
+  createFileCopyBackend, decodeKeepaliveCopy,
+  type KeychainBackend, type KeepaliveCopyStore,
 } from './persistentUnlock'
+import { LOCAL_CIPHER_PREFIX } from './deviceKey'
 
 const PWD = 'test1234'
 const NEW_PWD = 'newpass5678'
@@ -129,6 +131,56 @@ describe('生命周期', () => {
     await keychainStoreMasterPassword(PWD) // 模拟残留
     await refreshKeychainAfterPasswordChange(NEW_PWD)
     expect(kc.value).toBe(null)
+  })
+})
+
+describe('v0.1.525：桌面本机文件副本后端 createFileCopyBackend', () => {
+  /** 内存文件通道替身：模拟 localStore 的 vault-keepalive 读写删 */
+  function memoryStore(): KeepaliveCopyStore & { content: string | null } {
+    const s = {
+      content: null as string | null,
+      read() { return s.content },
+      write(c: string) { s.content = c },
+      remove() { s.content = null },
+    }
+    return s
+  }
+
+  it('存入的是 L1 设备密钥密文（不落明文），读回能还原主密码（往返）', async () => {
+    const store = memoryStore()
+    const b = createFileCopyBackend(store)
+    expect(await b.set(PWD)).toBe(true)
+    expect(store.content).not.toBe(null)
+    expect(store.content!.startsWith(LOCAL_CIPHER_PREFIX)).toBe(true)
+    expect(store.content).not.toContain(PWD)
+    expect(await b.get()).toBe(PWD)
+  })
+
+  it('无副本 / 非 L1 内容 / 密文被篡改，一律读回 null 且不抛错', async () => {
+    const store = memoryStore()
+    const b = createFileCopyBackend(store)
+    expect(await b.get()).toBe(null)
+    store.content = 'plain-text-not-a-cipher'
+    expect(await b.get()).toBe(null)
+    await b.set(PWD)
+    const c = store.content!
+    store.content = c.slice(0, -2) + (c.endsWith('AA') ? 'BB' : 'AA')
+    expect(await b.get()).toBe(null)
+  })
+
+  it('remove 后副本真清掉，读回 null（关「保持解锁」的清理决策落到后端）', async () => {
+    const store = memoryStore()
+    const b = createFileCopyBackend(store)
+    await b.set(PWD)
+    await b.remove()
+    expect(store.content).toBe(null)
+    expect(await b.get()).toBe(null)
+  })
+
+  it('decodeKeepaliveCopy：null / 空串 / 非 L1 内容都判无副本', async () => {
+    expect(await decodeKeepaliveCopy(null)).toBe(null)
+    expect(await decodeKeepaliveCopy('')).toBe(null)
+    expect(await decodeKeepaliveCopy('aXY6Y2lwaGVy')).toBe(null)
   })
 })
 

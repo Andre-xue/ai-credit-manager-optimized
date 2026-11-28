@@ -1212,8 +1212,9 @@ function App() {
     return () => window.clearInterval(t)
   }, [notify, sessionPwd])
 
-  // ---- v0.1.486 钥匙串长期解锁：启动时若「保持解锁」开且系统钥匙串里有能通过
-  // 保险箱校验的主密码，静默恢复 Key 使用能力（记 auto 态）。失败静默回落手动
+  // ---- v0.1.486 本机长期解锁（桌面托管 v0.1.525 改本机文件副本）：启动时若
+  // 「保持解锁」开且托管副本里有能通过保险箱校验的主密码，静默恢复 Key 使用
+  // 能力（记 auto 态）。失败静默回落手动
   // 解锁，不报错不弹框；用户已先手动解锁时不覆盖其 manual 态。自动解锁同样会
   // 触发下方 470 凭据迁移 effect（它依赖 sessionPwd），待迁项可静默迁完。 ----
   const autoUnlockTriedRef = useRef(false)
@@ -1229,8 +1230,8 @@ function App() {
     })()
   }, [])
 
-  // ---- v0.1.486：手动解锁成功后，按「保持解锁」开关把主密码托管进系统钥匙串
-  // （含改主密码后 sessionPwd 变为新密码的情况，条目随之换新）。auto 态不重复写。 ----
+  // ---- v0.1.486：手动解锁成功后，按「保持解锁」开关把主密码写入本机托管副本
+  // （含改主密码后 sessionPwd 变为新密码的情况，副本随之换新）。auto 态不重复写。 ----
   useEffect(() => {
     if (!sessionPwd || unlockKind !== 'manual') return
     if (!keepUnlockedEnabled() || !keychainAvailable()) return
@@ -6650,13 +6651,13 @@ function SettingsView({ state, onChange, notify, onOpenVault, onClear, onChangeP
               </div>
             )}
             {keychainAvailable() && (
-              <SettingsRow title="在这台设备上保持解锁" desc="在本机手动解锁一次后，主密码会存进这台设备的系统钥匙串（Mac 钥匙串 / Windows 凭据管理器 / 手机系统钥匙串），不上传云端；以后打开 App 自动解锁，聊天、健康检查不用再输密码。查看 Key 明文和删除 Key 时仍会当场再验一次。关掉会立即删掉钥匙串里的记录，回到每次重启输密码。此设置只保存在本设备">
+              <SettingsRow title="在这台设备上保持解锁" desc="在本机手动解锁一次后，主密码会加密保存在这台设备上（桌面端存本机加密文件、手机端存系统钥匙串），不上传云端；以后打开 App 自动解锁，聊天、健康检查不用再输密码。查看 Key 明文和删除 Key 时仍会当场再验一次（只验保险箱主密码或指纹，不会要系统密码）。关掉会立即删掉本机保存的记录，回到每次重启输密码。此设置只保存在本设备">
                 <Toggle checked={keepUnlocked} onChange={v => {
                   setKeepUnlocked(v)
                   void applyKeepUnlockedChange(v)
                   // 打开时若本会话已解锁，立即补写钥匙串条目，不必等下次解锁
                   if (v && sessionPwd) void keychainStoreMasterPassword(sessionPwd)
-                  notify(v ? '已开启保持解锁（本机）' : '已关闭保持解锁，钥匙串记录已删除')
+                  notify(v ? '已开启保持解锁（本机）' : '已关闭保持解锁，本机记录已删除')
                 }} />
               </SettingsRow>
             )}
@@ -6686,7 +6687,7 @@ function SettingsView({ state, onChange, notify, onOpenVault, onClear, onChangeP
               )}
             </SettingsRow>
           </SettingsSection>
-          <p className="set-note"><Lock size={13} /> {t('主密码用于派生加密密钥；开启「在这台设备上保持解锁」时，主密码只存进本设备的系统钥匙串，绝不上传云端。')}</p></>)}
+          <p className="set-note"><Lock size={13} /> {t('主密码用于派生加密密钥；开启「在这台设备上保持解锁」时，主密码只会加密保存在本设备上（桌面端为本机加密文件、手机端为系统钥匙串），绝不上传云端。')}</p></>)}
         </>}
       </div>
 
