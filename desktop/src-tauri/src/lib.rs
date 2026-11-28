@@ -1006,12 +1006,61 @@ fn agent_agy_create_keychain(kc: &std::path::Path, pw: &str) -> Result<(), Strin
     Ok(())
 }
 
-/// 用给定密码试解锁钥匙串（setup 自检与派活解锁共用同一条路径，保证配对一致）
+/// 解析 `security list-keychains -d user` 的输出（纯函数，可单测）：每行是一个
+/// 带双引号的钥匙串路径（行首有缩进），去引号与首尾空白、丢空行。
+fn agent_agy_parse_keychain_list(output: &str) -> Vec<String> {
+    output.lines()
+        .map(|l| l.trim().trim_matches('"').trim().to_string())
+        .filter(|l| !l.is_empty())
+        .collect()
+}
+
+/// 条目钥匙串是否已登记进搜索列表（纯函数，可单测）：路径字符串完全一致才算。
+fn agent_agy_keychain_registered(list: &[String], kc: &std::path::Path) -> bool {
+    let target = kc.to_string_lossy();
+    list.iter().any(|p| p == target.as_ref())
+}
+
+/// 读当前用户钥匙串搜索列表
+#[cfg(target_os = "macos")]
+fn agent_agy_keychain_search_list() -> Vec<String> {
+    std::process::Command::new("security")
+        .arg("list-keychains").arg("-d").arg("user")
+        .output()
+        .map(|o| agent_agy_parse_keychain_list(&String::from_utf8_lossy(&o.stdout)))
+        .unwrap_or_default()
+}
+
+/// 把条目钥匙串追加登记进用户钥匙串搜索列表（v0.1.521）。新建的钥匙串不在搜索
+/// 列表里时，按路径 unlock 会被系统拒——2026-11-28 真机实证：create-keychain 报
+/// 成功、自检用同一密码 unlock 必失败（512 起的老毛病，全新条目连复现 4 次）。
+/// 登记 = 把现有列表整体回写再追加本条目路径（CI 工具链的标准配方）；已登记则
+/// 跳过。安全闸：现有列表读出为空时绝不回写——空读多半是读取失败，只写本条目
+/// 一项会把用户原有钥匙串（如 login）从搜索列表里挤掉，宁可登记失败走原报错。
+#[cfg(target_os = "macos")]
+fn agent_agy_register_keychain(kc: &std::path::Path) -> bool {
+    let existing = agent_agy_keychain_search_list();
+    if agent_agy_keychain_registered(&existing, kc) { return true }
+    if existing.is_empty() { return false }
+    let mut cmd = std::process::Command::new("security");
+    cmd.arg("list-keychains").arg("-d").arg("user").arg("-s");
+    for p in &existing { cmd.arg(p); }
+    cmd.arg(kc);
+    cmd.output().map(|o| o.status.success()).unwrap_or(false)
+}
+
+/// 用给定密码试解锁钥匙串（setup 自检与派活解锁共用同一条路径，保证配对一致）。
+/// v0.1.521：两段——先直接 unlock；失败则先把钥匙串登记进搜索列表再 unlock 一次，
+/// 两次结果合并判定。setup 自检、派活 unlock、自愈重建后都经此函数，521 之前建的
+/// 老条目首次派活也会自动补上登记。
 #[cfg(target_os = "macos")]
 fn agent_agy_try_unlock(kc: &std::path::Path, pw: &str) -> bool {
-    std::process::Command::new("security")
+    let unlock_once = || std::process::Command::new("security")
         .arg("unlock-keychain").arg("-p").arg(pw).arg(kc)
-        .output().map(|o| o.status.success()).unwrap_or(false)
+        .output().map(|o| o.status.success()).unwrap_or(false);
+    if unlock_once() { return true }
+    if !agent_agy_register_keychain(kc) { return false }
+    unlock_once()
 }
 
 fn agent_agy_load_or_make_password(entry_id: &str) -> Result<String, String> {
@@ -1050,10 +1099,15 @@ fn agent_agy_load_or_make_password(entry_id: &str) -> Result<String, String> {
 /// v0.1.518：密码先经 .kcpass 落定（无论钥匙串是否已存在都走同一条），不存在才建串，
 /// 建完（或已存在时）立即用同一密码自检解锁一次——配对不上当场如实报错，不再把
 /// 半成品留到首次派活才炸（512 的幂等跳过分支正是这么留下对不上的配对的）。
+/// v0.1.521：自检走两段 try_unlock（直接解 → 登记搜索列表 → 再解）；自检最终仍
+/// 失败时，若条目目录是本次新建的，先删掉目录与 .kcpass 再返回错误，不留孤儿
+/// （518 当晚真机连建 4 次、自检全拦下、留下 4 个孤儿目录）；目录此前已存在的
+/// 不是本次的产物，绝不删。
 #[tauri::command]
 fn agent_agy_setup_entry(entry_id: String) -> Result<String, String> {
     let dir = agent_account_dir("antigravity", &entry_id, "isolated", "")
         .ok_or_else(|| "凭据目录路径不合法".to_string())?;
+    let dir_pre_existed = dir.exists();
     std::fs::create_dir_all(&dir).map_err(|e| format!("创建条目目录失败：{e}"))?;
     #[cfg(target_os = "macos")]
     {
@@ -1066,7 +1120,15 @@ fn agent_agy_setup_entry(entry_id: String) -> Result<String, String> {
             agent_agy_create_keychain(&kc, &pw)?;
         }
         if !agent_agy_try_unlock(&kc, &pw) {
-            return Err("预建钥匙串的解锁自检失败：钥匙串与密码文件配对不上，这个条目没有建。请稍后重新添加这个账户；若反复出现，请把这条报错发给开发者".to_string());
+            let cleaned = if dir_pre_existed { false } else {
+                let _ = std::fs::remove_dir_all(&dir);
+                if let Some(kcpass) = agent_agy_kcpass_path(&entry_id) { let _ = std::fs::remove_file(&kcpass); }
+                true
+            };
+            return Err(format!(
+                "预建钥匙串的解锁自检失败：钥匙串与密码文件配对不上，这个条目没有建{}。请稍后重新添加这个账户；若反复出现，请把这条报错发给开发者",
+                if cleaned { "（已自动清理本次新建的目录与密码文件）" } else { "" }
+            ));
         }
     }
     Ok(dir.to_string_lossy().to_string())
@@ -1076,6 +1138,8 @@ fn agent_agy_setup_entry(entry_id: String) -> Result<String, String> {
 /// v0.1.518：解锁失败先自愈一次——条目从未登录过（HOME 下无令牌文件）时钥匙串里
 /// 没有值得保护的数据，删掉旧串按 .kcpass 的密码重建再试；已登录过的条目绝不
 /// 自动重建（会弄丢登录），如实报错让用户先在终端用该条目打开一次 agy。
+/// v0.1.521：两处 try_unlock（含自愈重建后）都是两段式——首解失败会先把钥匙串
+/// 登记进搜索列表再解，521 前建的老条目首次派活自动补登记。
 #[tauri::command]
 fn agent_agy_unlock_keychain(entry_id: String) -> Result<(), String> {
     #[cfg(target_os = "macos")]
@@ -1108,7 +1172,35 @@ fn agent_agy_unlock_keychain(entry_id: String) -> Result<(), String> {
 
 #[cfg(test)]
 mod agy_path_pairing_tests {
-    use super::agent_agy_paths;
+    use super::{agent_agy_keychain_registered, agent_agy_parse_keychain_list, agent_agy_paths};
+
+    #[test]
+    fn agy_keychain_list_parse() {
+        // security list-keychains -d user 的真实输出形状：缩进 + 双引号包裹
+        let raw = "    \"/Users/test/Library/Keychains/login.keychain-db\"\n    \"/Users/test/.ai-credit-manager/agents/creds/antigravity/ent-antigravity-abc-0/Library/Keychains/login.keychain-db\"\n\n";
+        let list = agent_agy_parse_keychain_list(raw);
+        assert_eq!(list, vec![
+            "/Users/test/Library/Keychains/login.keychain-db".to_string(),
+            "/Users/test/.ai-credit-manager/agents/creds/antigravity/ent-antigravity-abc-0/Library/Keychains/login.keychain-db".to_string(),
+        ]);
+        assert!(agent_agy_parse_keychain_list("").is_empty());
+        assert!(agent_agy_parse_keychain_list("  \n\n").is_empty());
+    }
+
+    #[test]
+    fn agy_keychain_registered_check() {
+        let home = std::path::Path::new("/Users/test");
+        let (_, kc, _) = agent_agy_paths(home, "ent-antigravity-abc-0").expect("路径应可解");
+        let list = vec![
+            "/Users/test/Library/Keychains/login.keychain-db".to_string(),
+            kc.to_string_lossy().to_string(),
+        ];
+        assert!(agent_agy_keychain_registered(&list, &kc));
+        // 只差后缀/别的条目路径都不算已登记（必须完全一致）
+        let (_, kc2, _) = agent_agy_paths(home, "ent-antigravity-xyz-1").expect("路径应可解");
+        assert!(!agent_agy_keychain_registered(&list, &kc2));
+        assert!(!agent_agy_keychain_registered(&[], &kc));
+    }
 
     #[test]
     fn agy_paths_pairing() {
