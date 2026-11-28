@@ -9,6 +9,7 @@ import type { Account } from './types'
 import { runWorkshopRouteOnce } from './workshopChat'
 import {
   loadTranslatorProviders, pickTranslatorEngine, loadTranslatorEngineKey,
+  saveProviderModelPref, modelNotFoundReason,
   TRANSLATOR_OPEN_SETTINGS_KEY,
   type TranslatorProviderInfo,
 } from './translatorProviders'
@@ -481,14 +482,25 @@ async function runTranslate(opts: {
   if (!engine) throw new Error('还没有启用的翻译服务商：请到翻译助手设置里启用至少一家')
   if (engine.disabledReason) throw new Error(engine.disabledReason)
   const hint = opts.sourceLangName && opts.sourceLangName !== '自动检测' ? `源语言是${opts.sourceLangName}。` : ''
-  const translated = await runWorkshopRouteOnce(engine.route, {
-    route: engine.route, freeOptions, accounts, sessionPwd,
-    system: `你是专业翻译。${hint}把用户给出的文本翻译成${targetLang}。只输出译文，不要解释、不要加引号、不要保留原文。保留原有的段落与换行结构。`,
-    user: opts.text.slice(0, 8000),
-    onPartial: opts.onPartial,
-    maxTokens: translationMaxTokens(opts.text.length),
-    reasoningEffort: 'minimal',
-  })
+  let translated: string
+  try {
+    translated = await runWorkshopRouteOnce(engine.route, {
+      route: engine.route, freeOptions, accounts, sessionPwd,
+      system: `你是专业翻译。${hint}把用户给出的文本翻译成${targetLang}。只输出译文，不要解释、不要加引号、不要保留原文。保留原有的段落与换行结构。`,
+      user: opts.text.slice(0, 8000),
+      onPartial: opts.onPartial,
+      maxTokens: translationMaxTokens(opts.text.length),
+      reasoningEffort: 'minimal',
+    })
+  } catch (e) {
+    // v0.1.539：真实翻译被平台以「模型不存在」拒绝时，把不可用记到该账户的
+    // 该模型名下——设置面板如实标注并引导改选，不让坏模型一直挂「当前模型」
+    if (engine.kind === 'account' && engine.modelId) {
+      const bad = modelNotFoundReason(e)
+      if (bad) saveProviderModelPref(engine.key, engine.modelId, { bad, badAt: Date.now() })
+    }
+    throw e
+  }
   return { translated: translated.trim(), targetLang, usedLabel: engine.label, providerKey: engine.key, modelId: engine.modelId }
 }
 

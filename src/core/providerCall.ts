@@ -46,8 +46,28 @@ async function directFetch(url: string, apiKey: string, body: unknown, headers?:
     body: JSON.stringify(body),
   })
   const text = await res.text()
-  if (!res.ok) throw new Error(`接口返回 ${res.status}：${text.slice(0, 160)}`)
+  if (!res.ok) throw new Error(httpErrorText(res.status, text))
   return text
+}
+
+/**
+ * HTTP 错误文本（v0.1.539）：响应是 JSON 错误信封时，把 code 与 message 提到
+ * 最前面完整保留——原文展示不许在关键字段前被截断（MoMA 402 报文曾被
+ * slice 层层截到只剩「：{。」、真正的 code/message 无从核实）；非 JSON 报文
+ * 才走原文截断。
+ */
+export function httpErrorText(status: number, raw: string): string {
+  const body = (raw ?? '').trim()
+  try {
+    const j = JSON.parse(body) as Record<string, unknown>
+    const err = (j?.error && typeof j.error === 'object' ? j.error : j) as Record<string, unknown> | null
+    const code = err?.code ?? j?.code
+    const message = err?.message ?? j?.message
+    if (message || code) {
+      return `接口返回 ${status}：${code ? `[${String(code)}] ` : ''}${String(message ?? '')}`.trim()
+    }
+  } catch { /* 非 JSON 报文走原文截断 */ }
+  return `接口返回 ${status}：${body.slice(0, 200)}`
 }
 
 /** 规范化 API base：确保以 /v1 结尾的对话端点可用 */
@@ -226,14 +246,15 @@ function noteAnyApiCall(account: Account, result: ProviderCallResult, usageToken
  * 失败记限流冷却/密钥失效（供 momaGate 消费；MoMA 不进切换链，记账只服务门槛与估算）。
  * 记账失败不影响调用结果本身。
  */
-function noteMomaCall(account: Account, result: ProviderCallResult, usageTokens = 0): ProviderCallResult {
+function noteMomaCall(account: Account, result: ProviderCallResult, usageTokens = 0, probe = false): ProviderCallResult {
   if (account.providerId !== 'moma') return result
   try {
     if (result.ok) {
       recordMomaLocalUsage(account.id, usageTokens)
       recordMomaRouteSuccess(account.id)
     } else if (result.error) {
-      recordMomaRouteFailure(account.id, new Error(result.error))
+      // v0.1.539：探测性调用（健康检查冒烟）失败只记展示状态、不写账户冷却
+      recordMomaRouteFailure(account.id, new Error(result.error), Date.now(), { probe })
     }
   } catch { /* 记账失败不影响调用结果 */ }
   return result
@@ -271,7 +292,10 @@ export async function callChat(
   account: Account, apiKey: string, messages: { role: string; content: string }[],
   engineId?: string, reasoningEffort?: 'minimal' | 'low' | 'medium' | 'high',
   maxTokens?: number,
+  callOptions?: { probe?: boolean },
 ): Promise<ProviderCallResult> {
+  const probe = callOptions?.probe === true
+  const noteMoma = (r: ProviderCallResult, u = 0) => noteMomaCall(account, r, u, probe)
   try {
     const url = chatUrl(account)
     const model = engineId || account.label
@@ -342,11 +366,106 @@ export async function callChat(
     }
     const json = JSON.parse(raw)
     const text = json.choices?.[0]?.message?.content ?? json.choices?.[0]?.text ?? ''
-    if (!text) return noteTokenRouterCall(account, noteMomaCall(account, noteAnyApiCall(account, noteOneAiCall(account, { ok: false, text: '', error: '接口未返回文本内容，请检查模型名与账户配置' }, usageTokensOf(json)), usageTokensOf(json)), usageTokensOf(json)), usageTokensOf(json))
-    return noteTokenRouterCall(account, noteMomaCall(account, noteAnyApiCall(account, noteOneAiCall(account, { ok: true, text }, usageTokensOf(json)), usageTokensOf(json)), usageTokensOf(json)), usageTokensOf(json))
+    if (!text) return noteTokenRouterCall(account, noteMoma(noteAnyApiCall(account, noteOneAiCall(account, { ok: false, text: '', error: '接口未返回文本内容，请检查模型名与账户配置' }, usageTokensOf(json)), usageTokensOf(json)), usageTokensOf(json)), usageTokensOf(json))
+    return noteTokenRouterCall(account, noteMoma(noteAnyApiCall(account, noteOneAiCall(account, { ok: true, text }, usageTokensOf(json)), usageTokensOf(json)), usageTokensOf(json)), usageTokensOf(json))
   } catch (e) {
-    return noteTokenRouterCall(account, noteMomaCall(account, noteAnyApiCall(account, noteOneAiCall(account, toError(e)))))
+    return noteTokenRouterCall(account, noteMoma(noteAnyApiCall(account, noteOneAiCall(account, toError(e)))))
   }
+}
+
+/**
+ * 测速专用请求（v0.1.539）：只供翻译服务商面板「测速」用，正常翻译发送不走
+ * 这里、口径不变。与 callChat 的关键差异：
+ * 1. 关思考：不带 reasoning_effort；DeepSeek 系显式 thinking disabled——测速
+ *    只求连通与延迟，推理模型先想很久会把数字测成思考时长（此前 TokenRouter
+ *    测速 body 里出现 thinking enabled 就是这个坑）。
+ * 2. 计时口径=首字延迟（与 probeCenter 既定口径对齐）：stream:true，直连
+ *    fetch 时逐块读 SSE，量到首个含 content 的 delta 为止。
+ * 3. 回落整段计时（ttft=false）：桌面端 Rust 代理整段返回、无增量可读；个别
+ *    网关忽略 stream 直接回 JSON。两种情形都以「最小输出（max_tokens 32）+
+ *    关思考」的整段耗时作数，数字可比但口径是整段——不做假流式。
+ * 超时由调用方以 AbortSignal 传入（翻译测速 15 秒）；桌面代理路径无法中止
+ * 在途请求，超时后结果作废即可（调用方已按超时报错）。
+ * 本函数不做任何平台记账/冷却记录：测速是探测，不是真实调用。
+ */
+export async function measureChatFirstToken(
+  account: Account, apiKey: string, model: string,
+  messages: { role: string; content: string }[],
+  signal?: AbortSignal,
+): Promise<{ ms: number; ttft: boolean }> {
+  const url = chatUrl(account)
+  const body: Record<string, unknown> = { model, messages, stream: true, max_tokens: 32 }
+  const pid = (account.providerId || '').toLowerCase()
+  const isDeepSeek = pid.includes('deepseek') || /deepseek/i.test(model) || /deepseek/i.test(account.apiUrl || '')
+  if (isDeepSeek) {
+    body.thinking = { type: 'disabled' }
+  } else if (!usesFixedSampling(account, model)) {
+    body.temperature = 0.7
+  }
+  const t0 = performance.now()
+  if (isDesktopApp()) {
+    const raw = await invokeApi(url, apiKey, body)
+    const ms = Math.round(performance.now() - t0)
+    if (!sseHasContent(raw) && !jsonHasContent(raw)) throw new Error('测速请求返回了空译文')
+    return { ms, ttft: false }
+  }
+  const res = await fetch(url, {
+    method: 'POST',
+    headers: { 'Authorization': `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+    signal,
+  })
+  if (!res.ok) {
+    const text = await res.text().catch(() => '')
+    throw new Error(httpErrorText(res.status, text))
+  }
+  const contentType = res.headers.get('content-type') ?? ''
+  if (!res.body || !contentType.includes('text/event-stream')) {
+    const text = await res.text()
+    const ms = Math.round(performance.now() - t0)
+    if (!jsonHasContent(text)) throw new Error('测速请求返回了空译文')
+    return { ms, ttft: false }
+  }
+  const reader = res.body.getReader()
+  const decoder = new TextDecoder()
+  let buf = ''
+  for (;;) {
+    const { done, value } = await reader.read()
+    if (done) break
+    buf += decoder.decode(value, { stream: true })
+    if (sseHasContent(buf)) {
+      const ms = Math.round(performance.now() - t0)
+      void reader.cancel().catch(() => { /* 已拿到首字，收尾失败无所谓 */ })
+      return { ms, ttft: true }
+    }
+  }
+  throw new Error('测速请求返回了空译文')
+}
+
+function sseHasContent(raw: string): boolean {
+  for (const line of raw.split('\n')) {
+    const t = line.trim()
+    if (!t.startsWith('data:')) continue
+    const data = t.slice(5).trim()
+    if (!data || data === '[DONE]') continue
+    try {
+      const j = JSON.parse(data) as { choices?: { delta?: { content?: unknown; reasoning_content?: unknown }; message?: { content?: unknown } }[] }
+      const d = j?.choices?.[0]?.delta
+      if (typeof d?.content === 'string' && d.content) return true
+      if (typeof d?.reasoning_content === 'string' && d.reasoning_content) return true
+      const m = j?.choices?.[0]?.message
+      if (typeof m?.content === 'string' && m.content) return true
+    } catch { /* 半行 JSON，继续攒 */ }
+  }
+  return false
+}
+
+function jsonHasContent(raw: string): boolean {
+  try {
+    const j = JSON.parse(raw) as { choices?: { message?: { content?: unknown }; text?: unknown }[] }
+    const text = j?.choices?.[0]?.message?.content ?? j?.choices?.[0]?.text ?? ''
+    return typeof text === 'string' && !!text.trim()
+  } catch { return false }
 }
 
 /**

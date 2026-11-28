@@ -32,11 +32,24 @@ export function loadState(): AppState {
     const raw = localStorage.getItem(STORAGE_KEY)
     if (!raw) return emptyState()
     const parsed = JSON.parse(raw) as AppState
-    return {
+    const merged: AppState = {
       ...emptyState(),
       ...parsed,
-      settings: { ...emptyState().settings, ...parsed.settings },
+      settings: { ...emptyState().settings, ...(parsed.settings && typeof parsed.settings === 'object' ? parsed.settings : {}) },
     }
+    // v0.1.539（N1）：本机存储被写坏时数组字段可能不是数组，渲染期 .map/.filter
+    // 会直接抛错——合并后逐个 Array.isArray 兜底，非数组一律回落空数组
+    // （导入路径的形状校验在 importState，两条路径互不替代）。
+    const asArray = <T,>(v: unknown): T[] => (Array.isArray(v) ? (v as T[]) : [])
+    merged.accounts = asArray(merged.accounts)
+    merged.quotas = asArray(merged.quotas)
+    merged.checkins = asArray(merged.checkins)
+    merged.benefitMarks = asArray(merged.benefitMarks)
+    merged.usage = asArray(merged.usage)
+    // v0.1.539（M2/M4）：存量若已超保留上限，加载时一并收敛（只裁最旧的）
+    if (merged.usage.length > USAGE_EVENT_LIMIT) merged.usage = merged.usage.slice(-USAGE_EVENT_LIMIT)
+    if (merged.benefitMarks.length > BENEFIT_MARK_LIMIT) merged.benefitMarks = merged.benefitMarks.slice(-BENEFIT_MARK_LIMIT)
+    return merged
   } catch {
     return emptyState()
   }
@@ -159,6 +172,10 @@ export function toggleCheckin(state: AppState, providerId: string, accountId?: s
   return { ...state, checkins: [...state.checkins, record] }
 }
 
+/** 福利标记保留上限（v0.1.539 M4）：按天追加、无裁剪会随年限单调增长；
+ * 与 AUDIT_CAP 同口径按总量封顶只裁最旧——「一次性」标记数量极少，不会误伤 */
+export const BENEFIT_MARK_LIMIT = 1000
+
 /** 标记福利为"本人已处理"（daily 按当天记录，其他类型只记一次） */
 export function markBenefit(state: AppState, benefitId: string, kind: 'daily' | 'other'): AppState {
   const date = todayISO()
@@ -166,11 +183,19 @@ export function markBenefit(state: AppState, benefitId: string, kind: 'daily' | 
     m.benefitId === benefitId && (kind === 'daily' ? m.date === date : true),
   )
   if (exists) return state
-  return { ...state, benefitMarks: [...state.benefitMarks, { benefitId, date }] }
+  const marks = [...state.benefitMarks, { benefitId, date }]
+  return { ...state, benefitMarks: marks.length > BENEFIT_MARK_LIMIT ? marks.slice(-BENEFIT_MARK_LIMIT) : marks }
 }
 
+/** 用量事件保留上限（v0.1.539 M2）：每次 API 调用/签到都追加一条，原先零
+ * 裁剪——AppState 每次保存整份序列化且参与云同步，体积随年限单调增长。
+ * 按总量封顶只裁最旧（与 quotas 的 QUOTA_HISTORY_LIMIT、审计 AUDIT_CAP 同
+ * 口径），用量页的历史聚合只依赖近期数据，不受影响 */
+export const USAGE_EVENT_LIMIT = 5000
+
 export function addUsageEvent(state: AppState, event: Omit<UsageEvent, 'id'>): AppState {
-  return { ...state, usage: [...state.usage, { ...event, id: uid('u') }] }
+  const usage = [...state.usage, { ...event, id: uid('u') }]
+  return { ...state, usage: usage.length > USAGE_EVENT_LIMIT ? usage.slice(-USAGE_EVENT_LIMIT) : usage }
 }
 
 export function exportState(state: AppState): string {

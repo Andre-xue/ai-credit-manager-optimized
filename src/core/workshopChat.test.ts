@@ -32,7 +32,7 @@ describe('defaultChatEngine（v0.1.430：平台首选对话模型）', () => {
   it('有旗舰款的取旗舰', () => {
     expect(defaultChatEngine('kim')).toBe('kimi-k3.1-pro')
     expect(defaultChatEngine('deepseek')).toBe('deepseek-flash')
-    expect(defaultChatEngine('glm')).toBe('glm-4.6')
+    expect(defaultChatEngine('glm')).toBe('glm-5.3')
     expect(defaultChatEngine('qwen')).toBe('qwen4-max')
   })
   it('未收录的平台返回 undefined', () => {
@@ -65,7 +65,7 @@ describe('runWorkshopChat 自有账户不再拿账户名当模型发（v0.1.430�
     expect(modelSent(fetchMock)).toBe('deepseek-flash')
   })
 
-  it('GLM 账户发 glm-4.6，而不是「GLM」', async () => {
+  it('GLM 账户发 glm-5.3，而不是「GLM」', async () => {
     const fetchMock = okFetch()
     vi.stubGlobal('fetch', fetchMock)
     await runWorkshopChat({
@@ -73,7 +73,7 @@ describe('runWorkshopChat 自有账户不再拿账户名当模型发（v0.1.430�
       freeOptions: [], accounts: [acct('glm', 'GLM', 'https://open.bigmodel.cn/api/paas/v4')],
       sessionPwd: 'pwd', system: '你是找剧助手', user: '爱情',
     })
-    expect(modelSent(fetchMock)).toBe('glm-4.6')
+    expect(modelSent(fetchMock)).toBe('glm-5.3')
   })
 
   it('label 本身就是目录里的模型 id 时优先用 label', () => {
@@ -121,11 +121,11 @@ describe('loadWorkshopRoutes 给自有账户路线带上 engine（v0.1.430）', 
     ])
     const byId = new Map(routes.filter(r => r.kind === 'account').map(r => [r.accountId, r]))
     expect((byId.get('k1') as { engine?: string } | undefined)?.engine).toBe('kimi-k3.1-pro')
-    expect((byId.get('g1') as { engine?: string } | undefined)?.engine).toBe('glm-4.6')
+    expect((byId.get('g1') as { engine?: string } | undefined)?.engine).toBe('glm-5.3')
     expect((byId.get('d1') as { engine?: string } | undefined)?.engine).toBe('deepseek-flash')
     const engines = routes.filter(r => r.kind === 'account').map(r => (r as { engine?: string }).engine)
     expect(engines).toContain('kimi-k3.1-pro')
-    expect(engines).toContain('glm-4.6')
+    expect(engines).toContain('glm-5.3')
     expect(engines).toContain('deepseek-flash')
     expect(engines).not.toContain('Kimi')
     expect(engines).not.toContain('GLM')

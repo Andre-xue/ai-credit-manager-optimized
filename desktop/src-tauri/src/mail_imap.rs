@@ -33,6 +33,12 @@ const COMMAND_TIMEOUT_SECS: u64 = 30;
 const IDLE_STEP_TIMEOUT_SECS: u64 = 15;
 const VERIFY_TOTAL_TIMEOUT_SECS: u64 = 60;
 
+// v0.1.539（M1）：IMAP 读取上限——行尾字面量（单段邮件内容）32MB、单行 1MB。
+// 长度都由服务器声明/驱动，原先无上限：超大字面量会瞬间尝试巨额分配打崩
+// 进程、无 \n 的长行会让缓冲无限增长。超限一律如实报错、连接随错误断开。
+const MAX_LITERAL_BYTES: usize = 32 * 1024 * 1024;
+const MAX_LINE_BYTES: usize = 1024 * 1024;
+
 type BoxStream = Box<dyn MailStream + Unpin + Send>;
 
 enum Seg {
@@ -68,15 +74,37 @@ impl ImapConn {
         self.write_raw(&format!("{line}\r\n")).await
     }
 
+    /// 读一行（v0.1.539 M1：单行上限 MAX_LINE_BYTES）。原先 read_until 无上限
+    /// 累积——异常/恶意服务器一直不发 \n 就能让缓冲无限增长。改 fill_buf 分块
+    /// 消费：累计超限即如实报错（连接随错误路径断开），不静默截断。
     async fn read_line(&mut self) -> Result<String, String> {
         let mut buf: Vec<u8> = Vec::new();
-        let n = self
-            .reader
-            .read_until(b'\n', &mut buf)
-            .await
-            .map_err(|e| format!("读取失败：{e}"))?;
-        if n == 0 {
-            return Err("连接已被服务器断开".to_string());
+        loop {
+            let chunk = self
+                .reader
+                .fill_buf()
+                .await
+                .map_err(|e| format!("读取失败：{e}"))?;
+            if chunk.is_empty() {
+                if buf.is_empty() {
+                    return Err("连接已被服务器断开".to_string());
+                }
+                break;
+            }
+            let (take_n, done) = match chunk.iter().position(|&b| b == b'\n') {
+                Some(pos) => (pos + 1, true),
+                None => (chunk.len(), false),
+            };
+            if buf.len() + take_n > MAX_LINE_BYTES {
+                return Err(format!(
+                    "服务器响应单行超过上限（{MAX_LINE_BYTES} 字节），已断开"
+                ));
+            }
+            buf.extend_from_slice(&chunk[..take_n]);
+            self.reader.consume(take_n);
+            if done {
+                break;
+            }
         }
         Ok(String::from_utf8_lossy(&buf).trim_end_matches(['\r', '\n']).to_string())
     }
@@ -114,6 +142,14 @@ impl ImapConn {
             }
             segs.push(Seg::Line(line));
             if let Some(n) = lit {
+                // v0.1.539（M1）：n 是服务器行尾声明的字面量长度，原先直接按 n
+                // 预分配——声明超大 n 会在超时机制生效前瞬间尝试巨额分配、进程
+                // abort。超过上限如实报错（沿命令路径上抛、连接随之断开）。
+                if n > MAX_LITERAL_BYTES {
+                    return Err(format!(
+                        "服务器声明的邮件内容过大（{n} 字节，超过 {MAX_LITERAL_BYTES} 字节上限），已断开"
+                    ));
+                }
                 let mut bytes = vec![0u8; n];
                 self.reader
                     .read_exact(&mut bytes)

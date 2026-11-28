@@ -156,11 +156,24 @@ function loadSessionStore(): { sessions: ChatSession[]; activeId: string } {
   return { sessions: [first], activeId: first.id }
 }
 
+/** 会话条数上限（v0.1.539 M3）：每会话消息已封顶 100 条，但会话本身原先
+ * 无上限、只随新建增长；超限按 updatedAt 删最旧，当前会话永不被删 */
+const SESSION_STORE_MAX = 100
+
 function saveSessionStore(store: { sessions: ChatSession[]; activeId: string }): void {
   try {
+    let sessions = store.sessions
+    if (sessions.length > SESSION_STORE_MAX) {
+      const sorted = [...sessions].sort((a, b) => b.updatedAt - a.updatedAt)
+      sessions = sorted.slice(0, SESSION_STORE_MAX)
+      if (!sessions.some(s => s.id === store.activeId)) {
+        const active = sorted.find(s => s.id === store.activeId)
+        if (active) sessions = [...sessions.slice(0, SESSION_STORE_MAX - 1), active]
+      }
+    }
     localStorage.setItem(SESSIONS_KEY, JSON.stringify({
       activeId: store.activeId,
-      sessions: store.sessions.map(s => ({ ...s, messages: s.messages.slice(-100) })),
+      sessions: sessions.map(s => ({ ...s, messages: s.messages.slice(-100) })),
     }))
   } catch { /* 忽略 */ }
 }

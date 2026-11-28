@@ -3,7 +3,8 @@
 // 沙箱无 Ethan 的真实 Key：聊天冒烟用状态机验证；真实 Key 的冒烟待 Ethan 在 App 里
 // 加 Key 后实测（健康检查即冒烟入口）。平台事实 2026-11-27 经主聊天双来源核查：
 // 免费 deepseek/deepseek-v4.1-flash-1017-free 与 nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free、
-// 付费 deepseek-v4.1-flash-1017 约 $0.075–0.08/$0.30 每百万 tokens。
+// 付费 deepseek/deepseek-v4.1-flash-1017 约 $0.075–0.08/$0.30 每百万 tokens
+// （v0.1.539：付费 id 修正为带 deepseek/ 前缀的真实形态，514 写入时漏了前缀）。
 import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { PROVIDERS, PROVIDER_MAP } from '../data/providers'
 import { ENGINE_CATALOG, enginesFor } from '../data/engines'
@@ -69,7 +70,7 @@ describe('TokenRouter 精选清单（不拉全量）', () => {
     expect(TOKENROUTER_MODELS.length).toBe(3)
     expect(TOKENROUTER_MODELS[0]).toMatchObject({ id: 'deepseek/deepseek-v4.1-flash-1017-free', free: true })
     expect(TOKENROUTER_MODELS[1]).toMatchObject({ id: 'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free', free: true })
-    expect(TOKENROUTER_MODELS[2]).toMatchObject({ id: 'deepseek-v4.1-flash-1017', free: false })
+    expect(TOKENROUTER_MODELS[2]).toMatchObject({ id: 'deepseek/deepseek-v4.1-flash-1017', free: false })
     expect(TOKENROUTER_MODELS[2].priceNote).toContain('$0.30')
     expect(TOKENROUTER_FREE_MODELS).toEqual([
       'deepseek/deepseek-v4.1-flash-1017-free',
@@ -80,8 +81,8 @@ describe('TokenRouter 精选清单（不拉全量）', () => {
   it('免费判定与标价标注：付费版永不算免费，清单外不猜价', () => {
     expect(isTokenRouterFreeModel('deepseek/deepseek-v4.1-flash-1017-free')).toBe(true)
     expect(isTokenRouterFreeModel('nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free')).toBe(true)
-    expect(isTokenRouterFreeModel('deepseek-v4.1-flash-1017')).toBe(false)
-    expect(tokenRouterModelPriceNote('deepseek-v4.1-flash-1017')).toContain('付费')
+    expect(isTokenRouterFreeModel('deepseek/deepseek-v4.1-flash-1017')).toBe(false)
+    expect(tokenRouterModelPriceNote('deepseek/deepseek-v4.1-flash-1017')).toContain('付费')
     expect(tokenRouterModelPriceNote('unknown/model-x')).toContain('未收录')
   })
   it('引擎目录与精选清单同一份：3 个、免费在前（倍率 0）、付费版倍率 > 0', () => {
@@ -93,7 +94,7 @@ describe('TokenRouter 精选清单（不拉全量）', () => {
   })
   it('冒烟模型恒为免费款：清单里挑第一个免费，清单异常时回落免费主力常量', () => {
     expect(pickTokenRouterSmokeModel(TOKENROUTER_MODELS.map(m => m.id))).toBe(TOKENROUTER_SMOKE_MODEL)
-    expect(pickTokenRouterSmokeModel(['deepseek-v4.1-flash-1017'])).toBe(TOKENROUTER_SMOKE_MODEL)
+    expect(pickTokenRouterSmokeModel(['deepseek/deepseek-v4.1-flash-1017'])).toBe(TOKENROUTER_SMOKE_MODEL)
     expect(isTokenRouterFreeModel(pickTokenRouterSmokeModel([]))).toBe(true)
   })
 })

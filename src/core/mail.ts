@@ -1903,7 +1903,9 @@ interface CachedBody {
 }
 
 const BODY_CACHE_MAX = 40
-const BODY_CACHE_MAX_CHARS = 1_000_000
+/** 单封正文入缓存的字符上限（v0.1.539 M5）：原 1M×40 封的名义上限远超
+ * localStorage 实际配额、靠写失败静默兜底，降到 256K 后缓存行为更可预期 */
+const BODY_CACHE_MAX_CHARS = 256_000
 /** 同步时预取正文的封数（最新优先）：打开这些邮件直接命中缓存 */
 export const MAIL_PREFETCH_COUNT = 8
 

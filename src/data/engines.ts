@@ -76,7 +76,7 @@ export const ENGINE_CATALOG: Record<string, Engine[]> = {
   tokenrouter: [
     { id: 'deepseek/deepseek-v4.1-flash-1017-free', name: 'DeepSeek V4.1 Flash 1017（免费）', multiplier: 0, flagship: true },
     { id: 'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free', name: 'Nemotron 3 Nano Omni 30B（免费）', multiplier: 0, reasoning: true },
-    { id: 'deepseek-v4.1-flash-1017', name: 'DeepSeek V4.1 Flash 1017（付费）', multiplier: 0.15 },
+    { id: 'deepseek/deepseek-v4.1-flash-1017', name: 'DeepSeek V4.1 Flash 1017（付费）', multiplier: 0.15 },
   ],
   // DeepSeek（api-docs.deepseek.com：deepseek-chat/reasoner 已于 2026-07-24 下线）
   deepseek: [
@@ -92,11 +92,18 @@ export const ENGINE_CATALOG: Record<string, Engine[]> = {
     { id: 'o4-mini', name: 'o4-mini', multiplier: 0.60, reasoning: true },
     { id: 'o3', name: 'o3', multiplier: 1.50, reasoning: true },
   ],
-  // 智谱 GLM（当前主线 4.6/4.5 系列）
+  // 智谱 GLM（当前主线 5.3 系列，2026-11-29 按 docs.bigmodel.cn 模型文档核对：
+  // glm-5.3 为现行旗舰、glm-5.3-flash/flashx 均为官方在列的 Model Code）
+  // 注意：GLM-5.4（2026-11-23 上线）只有 Coding Plan 订阅、独立 API 未开放、
+  // 官方文档未收录，任何 API Key 都调不到——不要加进预置，等官方开放 API
+  // 并收录文档后再补（v0.1.539 注记，防以后误加）。
   glm: [
+    { id: 'glm-5.3', name: 'GLM-5.3', multiplier: 1.00, reasoning: true, tag: '新模型', flagship: true },
+    { id: 'glm-5.3-flashx', name: 'GLM-5.3 FlashX', multiplier: 0.18, reasoning: true },
+    { id: 'glm-5.3-flash', name: 'GLM-5.3 Flash', multiplier: 0.12, reasoning: true, tag: '高性价比' },
     { id: 'glm-4.5-flash', name: 'GLM-4.5 Flash', multiplier: 0.08, tag: '高性价比' },
     { id: 'glm-4.5-air', name: 'GLM-4.5 Air', multiplier: 0.20 },
-    { id: 'glm-4.6', name: 'GLM-4.6', multiplier: 0.85, reasoning: true, tag: '新模型', flagship: true },
+    { id: 'glm-4.6', name: 'GLM-4.6', multiplier: 0.85, reasoning: true },
     { id: 'glm-4.5', name: 'GLM-4.5', multiplier: 0.60, reasoning: true },
     { id: 'glm-4.5-x', name: 'GLM-4.5 X', multiplier: 0.95, reasoning: true, tag: '订阅优先' },
     // CogView 生图（v0.1.527 接入）：型号经智谱官方文档核实（2026-11-28）——

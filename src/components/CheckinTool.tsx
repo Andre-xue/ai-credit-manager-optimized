@@ -176,7 +176,7 @@ function TokenPlatformSection({ id, sessionPwd, notify, onMetaChange }: { id: Ch
             <div style={{ fontWeight: 700, fontSize: 15 }}>{meta.name}</div>
             <div style={{ fontSize: 12.5, color: 'var(--text-3)' }}>{agg || '还没有账号：点「添加账号」，按使用说明粘贴凭据'}</div>
           </div>
-          {rows.length > 1 && <button className="btn sm ghost" onClick={() => setOpen(!showList)}>{showList ? '收起' : '展开'}</button>}
+          {rows.length > 0 && <button className="btn sm ghost" onClick={() => setOpen(!showList)}>{showList ? '收起' : '展开'}</button>}
           <button className="btn sm" disabled={adding} onClick={() => setAdding(true)}><UserPlus size={14} /> 添加账号</button>
           {rows.length > 0 && (
             <button className="btn sm" disabled={busy === 'status'} onClick={() => void refresh()}>
@@ -595,7 +595,7 @@ export function CheckinTool({ sessionPwd, onUnlock, notify, onBack }: {
             <div style={{ fontWeight: 700, fontSize: 15 }}>WorkBuddy（账号池）</div>
             <div style={{ fontSize: 12.5, color: 'var(--text-3)' }}>{aggText(poolStatuses.length, wbDone, wbClaimable) || '池里每个账号每天 100 积分，在本页「WorkBuddy 账号池」页签里添加/管理账号'}</div>
           </div>
-          {poolStatuses.length > 1 && (
+          {poolStatuses.length > 0 && (
             <button className="btn sm ghost" onClick={() => setWbOpen(!wbShowList)}>{wbShowList ? '收起' : '展开'}</button>
           )}
           {poolStatuses.length > 0 && (
@@ -651,7 +651,7 @@ export function CheckinTool({ sessionPwd, onUnlock, notify, onBack }: {
             <div style={{ fontWeight: 700, fontSize: 15 }}>MiniMax Code（多账号）</div>
             <div style={{ fontSize: 12.5, color: 'var(--text-3)' }}>{aggText(mmStatuses.length, mmDone, mmClaimable) || '每个账号每日签到基础 400 积分，第 4 / 7 天 1,000'}</div>
           </div>
-          {mmStatuses.length > 1 && (
+          {mmStatuses.length > 0 && (
             <button className="btn sm ghost" onClick={() => setMmOpen(!mmShowList)}>{mmShowList ? '收起' : '展开'}</button>
           )}
           <button className="btn sm" disabled={busy === 'mm-auth' || !!mmAuth} onClick={() => void startMmAuth()}>

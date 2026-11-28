@@ -313,8 +313,11 @@ pub async fn start_volc_realtime(app: AppHandle, state: State<'_, VolcState>, cf
     let _ = (read_task, write_task);
 
     // 保存会话（简化 state，仅用于停止标志）
+    // v0.1.539（N2）：锁改 unwrap_or_else(into_inner)——持锁线程若 panic 会锁
+    // 中毒，unwrap 会让后续每个命令连带 panic；本 state 只是会话句柄，中毒
+    // 后取回内层继续用是安全的。本文件三处 lock 同口径。
     let session = VolcSession { audio_tx, cancel: cancel_tx };
-    *state.session.lock().unwrap() = Some(session);
+    *state.session.lock().unwrap_or_else(|e| e.into_inner()) = Some(session);
 
     // TODO(联调): cpal 原生麦克风采集未在此骨架启用；需按本机音频设备校准后接入。
     // 前端目前可通过 send_volc_audio 推送 PCM（Web 端若拿到流），桌面端待 cpal 校准。
@@ -325,7 +328,7 @@ pub async fn start_volc_realtime(app: AppHandle, state: State<'_, VolcState>, cf
 pub fn send_volc_audio(state: State<'_, VolcState>, pcm_b64: String) -> Result<(), String> {
     use base64::Engine;
     let bytes = base64::engine::general_purpose::STANDARD.decode(&pcm_b64).map_err(|e| e.to_string())?;
-    let guard = state.session.lock().unwrap();
+    let guard = state.session.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(s) = guard.as_ref() {
         let _ = s.audio_tx.try_send(bytes);
         Ok(())
@@ -334,7 +337,7 @@ pub fn send_volc_audio(state: State<'_, VolcState>, pcm_b64: String) -> Result<(
 
 #[tauri::command]
 pub fn stop_volc_realtime(state: State<'_, VolcState>) -> Result<(), String> {
-    if let Some(s) = state.session.lock().unwrap().take() {
+    if let Some(s) = state.session.lock().unwrap_or_else(|e| e.into_inner()).take() {
         let _ = s.cancel.send(true);
     }
     Ok(())

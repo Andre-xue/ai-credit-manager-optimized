@@ -14,11 +14,15 @@
 // 九组，按模型名特征判定）——非「对话」组一律不展示，隐藏数如实标注。
 
 import type { Account } from './types'
-import { ENGINE_CATALOG } from '../data/engines'
+import { effectiveEnginesFor } from '../data/engines'
+import { PROVIDER_MAP } from '../data/providers'
 import {
   loadWorkshopRoutes, runWorkshopRouteOnce, resolveWorkshopModel,
   type WorkshopRoute, type WorkshopRouteData,
 } from './workshopChat'
+import { accountModelsOf, loadAccountModels } from './accountModels'
+import { decryptSecret } from './crypto'
+import { measureChatFirstToken } from './providerCall'
 import type { FreeAiOption } from './freeAi'
 import { noteCategory } from './io'
 import { classifyMomaModel } from './moma'
@@ -33,6 +37,10 @@ export interface TranslatorModelPref {
   enabled?: boolean
   /** 该模型最近一次测速/真实翻译的端到端耗时（毫秒） */
   ms?: number
+  /** v0.1.539：平台以「模型不存在」拒绝过的简短人话原因；测速/翻译成功即清 */
+  bad?: string
+  /** bad 的记录时间（毫秒时间戳） */
+  badAt?: number
 }
 
 export interface TranslatorProviderPref {
@@ -80,6 +88,8 @@ export interface TranslatorModelInfo {
   visible: boolean
   enabled: boolean
   ms?: number
+  /** v0.1.539：已被平台以「模型不存在」拒绝（简短人话原因）；不算可用模型 */
+  bad?: string
 }
 
 export interface TranslatorProviderInfo {
@@ -109,6 +119,9 @@ export interface TranslatorProviderInfo {
    * （账号池恒真 | 至少一个可见且启用的模型）。设置页仍展示全部服务商。
    */
   listed: boolean
+  /** v0.1.539：用户原选模型已被平台拒绝（bad）时的如实提示素材——面板据此
+   * 说明「原选不可用、已暂用其他可用模型」，不静默换模型装正常 */
+  modelBad?: { id: string; reason: string }
 }
 
 /** 小窗下拉用的精简摘要（经载荷传给小窗，只含 listed 的） */
@@ -181,15 +194,23 @@ function buildModels(options: string[], pref: TranslatorProviderPref): Translato
     visible: isTranslatableModel(id),
     enabled: pref.models?.[id]?.enabled ?? true,
     ms: pref.models?.[id]?.ms,
+    bad: pref.models?.[id]?.bad,
   }))
 }
 
-/** 选定模型：偏好值 → 路线默认 → 第一个可见且启用的；都不可用时回路线默认（界面如实标注无可用模型） */
+/** 可用 = 可见 + 启用 + 未被平台以「模型不存在」拒绝（v0.1.539 加 bad 排除） */
+function isUsableModel(m: TranslatorModelInfo): boolean {
+  return m.visible && m.enabled && !m.bad
+}
+
+/** 选定模型：偏好值 → 路线默认 → 第一个可用的；都没有时返回空（界面如实标注无可用模型，不拿坏值硬凑） */
 function resolveModelId(models: TranslatorModelInfo[], prefModelId: string | undefined, fallback: string): string {
-  const usable = (id?: string): id is string => !!id && models.some(m => m.id === id && m.visible && m.enabled)
+  const usable = (id?: string): id is string => !!id && models.some(m => m.id === id && isUsableModel(m))
   if (usable(prefModelId)) return prefModelId
   if (usable(fallback)) return fallback
-  return models.find(m => m.visible && m.enabled)?.id ?? fallback
+  // v0.1.539：不再回落 fallback 本身——它可能正是被拒的坏模型，甚至是账户
+  // 显示名，拿它当 model 发出必再挂一次（硅基流动实证）
+  return models.find(isUsableModel)?.id ?? ''
 }
 
 /**
@@ -202,6 +223,9 @@ export function buildProviderInfos(
   accounts: Account[],
   prefs: TranslatorProviderPrefs,
   groupPrefs: Record<string, boolean> = {},
+  /** v0.1.539：账户模型目录缓存（accountId → 模型 id 清单）；缺省时逐账户
+   * 读本机缓存。面板清单只来自「该账户自己的缓存 → 内置预置」，不跨账户 */
+  cachedModels?: Record<string, string[]>,
 ): TranslatorProviderInfo[] {
   const out: TranslatorProviderInfo[] = []
   for (const route of data.routes) {
@@ -219,7 +243,7 @@ export function buildProviderInfos(
         enabled, ms: pref.ms, route,
         group, groupEnabled, models,
         hiddenCount: models.filter(m => !m.visible).length,
-        listed: enabled && groupEnabled && models.some(m => m.visible && m.enabled),
+        listed: enabled && groupEnabled && models.some(isUsableModel),
       })
     } else if (route.kind === 'wbpool') {
       const group = providerGroupOf('wbpool')
@@ -232,22 +256,39 @@ export function buildProviderInfos(
       })
     } else {
       const acct = accounts.find(a => a.id === route.accountId)
-      const catalog = acct ? (ENGINE_CATALOG[acct.providerId] ?? []).map(e => e.id) : []
+      // v0.1.539：模型目录数据源与 531 统一——账户自己的目录缓存（健康检查/
+      // 助手实时拉取落盘、按账户 id 隔离）优先，缓存没有才用内置预置。原先
+      // 只读预置：Kimi 预置是聚合口径的 K3.1 名单，与他 Key 的真实目录
+      // （moonshot-v1 系）对不上，面板列错模型、测速必 404；硅基流动根本
+      // 没有预置条目、清单为空后又回落到账户显示名（见下）。
+      const cachedIds = acct ? (cachedModels?.[acct.id] ?? accountModelsOf(acct.id)) : []
+      const catalog = acct ? effectiveEnginesFor(acct.providerId, null, cachedIds).engines.map(e => e.id) : []
       const fallback = acct ? resolveWorkshopModel(acct, route) : (route.engine ?? '')
-      const modelOptions = catalog.length ? catalog : (fallback ? [fallback] : [])
+      // 目录为空时路线默认模型只在它本身是真实 id 时才单项保留（AnyAPI/
+      // MoMA/TokenRouter 的冒烟模型即此形态）；等于账户名/平台显示名的
+      // 「模型」是 resolveWorkshopModel 的旧兜底、不是真模型——曾把
+      // 「硅基流动」当 model 发出被平台 400 拒绝（2026-11-29 真机实证）
+      const providerDef = acct ? PROVIDER_MAP[acct.providerId] : undefined
+      const fallbackIsName = !!acct && !!fallback && (
+        fallback === (acct.label ?? '').trim() || fallback === providerDef?.name || fallback === providerDef?.shortName
+      )
+      const modelOptions = catalog.length ? catalog : (fallback && !fallbackIsName ? [fallback] : [])
       const models = buildModels(modelOptions, pref)
       const modelId = resolveModelId(models, pref.modelId, fallback)
       const group = providerGroupOf('account', acct ? noteCategory(acct.note) : undefined)
       const groupEnabled = groupPrefs[group] !== false
       const selectedMs = models.find(m => m.id === modelId)?.ms
+      // 用户原选模型已被平台拒绝时如实带出，面板据此提示改选（不静默换）
+      const badPref = pref.modelId ? models.find(m => m.id === pref.modelId && m.bad) : undefined
       out.push({
         key: route.key, label: acct?.label ?? route.label, kind: 'account',
         modelId, modelOptions, enabled, ms: selectedMs ?? pref.ms,
         disabledReason: route.disabledReason,
-        route: { ...route, modelId },
+        route: modelId ? { ...route, modelId } : route,
         group, groupEnabled, models,
         hiddenCount: models.filter(m => !m.visible).length,
-        listed: enabled && groupEnabled && models.some(m => m.visible && m.enabled),
+        listed: enabled && groupEnabled && models.some(isUsableModel),
+        modelBad: badPref ? { id: badPref.id, reason: badPref.bad! } : undefined,
       })
     }
   }
@@ -259,17 +300,24 @@ export function buildProviderInfos(
  * 口径与 buildProviderInfos 一致（listed、选定模型回落、耗时跟随选定模型）。
  */
 function recomputeProvider(info: TranslatorProviderInfo): TranslatorProviderInfo {
-  const usable = info.models.filter(m => m.visible && m.enabled)
+  const usable = info.models.filter(isUsableModel)
   let modelId = info.modelId
   if (info.kind === 'account' && !usable.some(m => m.id === modelId)) {
-    modelId = usable[0]?.id ?? modelId
+    // v0.1.539：当前模型不可用（关掉/被平台拒绝）时回落第一个可用模型；
+    // 一个可用的都没有就置空，不再硬保留坏模型 id
+    modelId = usable[0]?.id ?? ''
   }
   const selMs = info.models.find(m => m.id === modelId)?.ms
+  // 原选模型的 bad 已被清除（如复测成功）时，提示素材同步消失
+  const modelBad = info.modelBad && info.models.find(m => m.id === info.modelBad!.id)?.bad
+    ? info.modelBad
+    : undefined
   return {
     ...info,
     modelId,
+    modelBad,
     ms: modelId === info.modelId ? (selMs ?? info.ms) : selMs,
-    route: info.route.kind === 'account' ? { ...info.route, modelId } : info.route,
+    route: info.route.kind === 'account' && modelId ? { ...info.route, modelId } : info.route,
     listed: info.enabled && info.groupEnabled && (info.kind === 'wbpool' || usable.length > 0),
   }
 }
@@ -290,8 +338,19 @@ export function withProviderModel(info: TranslatorProviderInfo, modelId: string)
   return recomputeProvider({ ...info, modelId })
 }
 
+/** 模型被平台以「模型不存在」拒绝后的本地即时标注（面板测速失败时用，口径与持久化 bad 一致） */
+export function withModelBad(info: TranslatorProviderInfo, modelId: string, reason: string): TranslatorProviderInfo {
+  const wasSelected = info.modelId === modelId
+  return recomputeProvider({
+    ...info,
+    models: info.models.map(m => (m.id === modelId ? { ...m, bad: reason } : m)),
+    modelBad: wasSelected ? { id: modelId, reason } : info.modelBad,
+  })
+}
+
 export function withModelMs(info: TranslatorProviderInfo, modelId: string, ms: number): TranslatorProviderInfo {
-  return recomputeProvider({ ...info, models: info.models.map(m => (m.id === modelId ? { ...m, ms } : m)) })
+  // 测速成功即证明模型可用：同步清掉该模型的 bad 标记（与持久化口径一致）
+  return recomputeProvider({ ...info, models: info.models.map(m => (m.id === modelId ? { ...m, ms, bad: undefined } : m)) })
 }
 
 export async function loadTranslatorProviders(accounts: Account[]): Promise<{
@@ -299,7 +358,10 @@ export async function loadTranslatorProviders(accounts: Account[]): Promise<{
   freeOptions: FreeAiOption[]
 }> {
   const data = await loadWorkshopRoutes(accounts)
-  return { providers: buildProviderInfos(data, accounts, loadProviderPrefs(), loadGroupPrefs()), freeOptions: data.freeOptions }
+  const all = loadAccountModels()
+  const cachedModels: Record<string, string[]> = {}
+  for (const [accountId, entry] of Object.entries(all)) cachedModels[accountId] = entry.models
+  return { providers: buildProviderInfos(data, accounts, loadProviderPrefs(), loadGroupPrefs(), cachedModels), freeOptions: data.freeOptions }
 }
 
 /**
@@ -328,10 +390,56 @@ export function enabledProviderSummaries(providers: TranslatorProviderInfo[]): T
 
 const MEASURE_SYSTEM = '你是专业翻译。把用户给出的文本翻译成简体中文。只输出译文，不要解释、不要加引号。'
 
+/** 测速硬超时（v0.1.539）：超时停测并如实标注「测速超时」，不许无限停在「测速中」 */
+export const MEASURE_TIMEOUT_MS = 15_000
+
+const MODEL_NOT_FOUND_RE = /model_not_found|model does not exist|model[^"\n]{0,40}not found|not found[^"\n]{0,20}model|no such model|模型不存在|模型不可用|模型未找到/i
+
 /**
- * 测速：用该服务商（可指定模型）真实发一条短翻译请求，测端到端耗时并把
- * 结果回填持久化（逐模型 + 服务商级同步；成功才回填，失败抛真实原因，
- * 不写假数据）。
+ * 平台以「模型不存在」拒绝时的简短人话原因；不是这类错误返回 null。
+ * 状态码单独出现不算数（要带 model 语境），避免把无关 404 误标坏模型；
+ * 硅基流动的信封是 HTTP 400 + code 20012 + "Model does not exist"，靠措辞命中。
+ */
+export function modelNotFoundReason(e: unknown): string | null {
+  const msg = e instanceof Error ? e.message : String(e ?? '')
+  if (!MODEL_NOT_FOUND_RE.test(msg)) return null
+  const status = /接口返回 (4\d\d)/.exec(msg)?.[1]
+  return status ? `模型不存在（平台回 ${status}）` : '模型不存在（平台拒绝）'
+}
+
+/** 给测速套硬超时：到点 abort 在途请求（直连路径）并以「测速超时」拒绝 */
+function withMeasureTimeout<T>(run: (signal: AbortSignal) => Promise<T>, timeoutMs: number): Promise<T> {
+  const ctl = new AbortController()
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      ctl.abort()
+      reject(new Error(`测速超时（${Math.round(timeoutMs / 1000)} 秒内没有响应）`))
+    }, timeoutMs)
+    run(ctl.signal).then(
+      v => { clearTimeout(timer); resolve(v) },
+      e => { clearTimeout(timer); reject(e) },
+    )
+  })
+}
+
+/** 账户级错误标记：这类失败归账户区（详情区顶部已有展示），模型行不重复挂 */
+export function markAccountLevelError(e: Error): Error {
+  (e as { accountLevel?: boolean }).accountLevel = true
+  return e
+}
+export function isAccountLevelError(e: unknown): boolean {
+  return !!(e as { accountLevel?: boolean } | null)?.accountLevel
+}
+
+/**
+ * 测速（v0.1.539 重写）：耗时记在被测的「账户+模型」名下（逐模型回填 +
+ * 测的正是当前模型时同步服务商级），成功才回填、失败抛真实原因不写假数据。
+ * 口径：首字延迟优先（测速专用请求，关思考、流式量首字）；桌面代理整段
+ * 返回与免费/账号池路线执行层无增量信号时回落整段计时（短输出同量级，
+ * 见 providerCall.measureChatFirstToken 注释）。全程 15 秒硬超时。
+ * 平台以「模型不存在」拒绝时把 bad 记到该模型名下，面板如实标注并引导
+ * 改选；账户级不可用（disabledReason，如 MoMA 冷却）抛账户级错误，面板
+ * 只在账户区显示一处，不挂到某个模型行名下冒充模型级失败。
  */
 export async function measureProviderMs(opts: {
   accounts: Account[]
@@ -340,25 +448,70 @@ export async function measureProviderMs(opts: {
   freeOptions: FreeAiOption[]
   /** v0.1.480：测指定模型（缺省测服务商当前选定模型） */
   modelId?: string
+  /** 测试注入用：缺省 MEASURE_TIMEOUT_MS */
+  timeoutMs?: number
 }): Promise<number> {
-  const modelId = opts.modelId ?? opts.provider.modelId
-  const route: WorkshopRoute = opts.provider.route.kind === 'account' && modelId
-    ? { ...opts.provider.route, modelId }
-    : opts.provider.route
-  const t0 = performance.now()
-  const text = await runWorkshopRouteOnce(route, {
-    route,
-    freeOptions: opts.freeOptions,
-    accounts: opts.accounts,
-    sessionPwd: opts.sessionPwd,
-    system: MEASURE_SYSTEM,
-    user: 'Hello',
-    maxTokens: 256,
-    reasoningEffort: 'minimal',
-  })
-  if (!text.trim()) throw new Error('测速请求返回了空译文')
-  const ms = Math.round(performance.now() - t0)
-  if (modelId) saveProviderModelPref(opts.provider.key, modelId, { ms })
-  if (!opts.modelId || opts.modelId === opts.provider.modelId) saveProviderPref(opts.provider.key, { ms })
-  return ms
+  const provider = opts.provider
+  const modelId = opts.modelId ?? provider.modelId
+  const timeoutMs = opts.timeoutMs ?? MEASURE_TIMEOUT_MS
+  const saveOk = (ms: number) => {
+    if (modelId) saveProviderModelPref(provider.key, modelId, { ms, bad: undefined, badAt: undefined })
+    if (!opts.modelId || opts.modelId === provider.modelId) saveProviderPref(provider.key, { ms })
+  }
+  const saveBad = (e: unknown) => {
+    const bad = modelId ? modelNotFoundReason(e) : null
+    if (bad && modelId) saveProviderModelPref(provider.key, modelId, { bad, badAt: Date.now() })
+  }
+  if (provider.kind === 'account') {
+    // 没有真实模型 id 就不发请求：如实提示去拉目录（旧逻辑曾把账户显示名
+    // 当 model 发出、被平台 400 拒绝）
+    if (!modelId) throw new Error('该服务商还没有可选的文本模型：请先在「Key 管理」对该账户做一次健康检查，拉到模型目录后再测速')
+    if (provider.disabledReason) throw markAccountLevelError(new Error(provider.disabledReason))
+    const acct = opts.accounts.find(a => a.id === (provider.route.kind === 'account' ? provider.route.accountId : ''))
+    if (!acct) throw new Error('所选账户不存在')
+    if (!opts.sessionPwd) throw new Error('保险箱未解锁，无法测速自有账户')
+    if (!acct.encryptedKey) throw new Error('该账户没有保存的密钥')
+    const key = await decryptSecret(acct.encryptedKey, opts.sessionPwd)
+    try {
+      const { ms } = await withMeasureTimeout(
+        signal => measureChatFirstToken(acct, key, modelId, [
+          { role: 'system', content: MEASURE_SYSTEM },
+          { role: 'user', content: 'Hello' },
+        ], signal),
+        timeoutMs,
+      )
+      saveOk(ms)
+      return ms
+    } catch (e) {
+      saveBad(e)
+      throw e
+    }
+  }
+  // 免费路线/账号池：没有可直测的账户端点，仍走路线执行，但套同一硬超时、
+  // 输出上限压到 64（只验连通与延迟）
+  const route: WorkshopRoute = provider.route.kind === 'account' && modelId
+    ? { ...provider.route, modelId }
+    : provider.route
+  try {
+    const ms = await withMeasureTimeout(async () => {
+      const t0 = performance.now()
+      const text = await runWorkshopRouteOnce(route, {
+        route,
+        freeOptions: opts.freeOptions,
+        accounts: opts.accounts,
+        sessionPwd: opts.sessionPwd,
+        system: MEASURE_SYSTEM,
+        user: 'Hello',
+        maxTokens: 64,
+        reasoningEffort: 'minimal',
+      })
+      if (!text.trim()) throw new Error('测速请求返回了空译文')
+      return Math.round(performance.now() - t0)
+    }, timeoutMs)
+    saveOk(ms)
+    return ms
+  } catch (e) {
+    saveBad(e)
+    throw e
+  }
 }

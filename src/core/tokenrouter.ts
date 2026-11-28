@@ -7,8 +7,10 @@
 // - 免费模型会轮换（Kimi K3、Qwen Max 的免费版都出过又下线）：接入时 $0 名单为
 //   deepseek/deepseek-v4.1-flash-1017-free（主力，底层 DeepSeek-V4.1-Flash-1017，
 //   1M 上下文）与 nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free（备胎，弱一截）。
-//   同系列付费版 deepseek-v4.1-flash-1017 约 $0.075–0.08 输入 / $0.30 输出
-//   每百万 tokens（平台标价口径）。
+//   同系列付费版 deepseek/deepseek-v4.1-flash-1017 约 $0.075–0.08 输入 /
+//   $0.30 输出每百万 tokens（平台标价口径）。注意付费版 id 与免费版同形态、
+//   带 deepseek/ 厂商前缀——v0.1.539 修正：514 写进清单时漏了前缀，无前缀
+//   id 在网关回 404（2026-11-29 真机测速实证，免费版带前缀形态已验证可用）。
 // - 平台全量目录有 100+ 模型：本 App 不拉全量，只用下方精选清单常量（3 个）——
 //   免费名单轮换时改这一处常量即可，不做动态全量拉取（防「145 个模型找花眼」）。
 //
@@ -26,7 +28,7 @@
 //
 // 免费自动切换链（433）：TokenRouter 定位低优先级免费通道，进链**末位**
 // （Inferbase → One AI → AnyAPI.ai → WorkBuddy 账号池 → APIsFreeLLM 之后）。
-// 链上只用两个免费模型——付费版 deepseek-v4.1-flash-1017 永不被自动切入，
+// 链上只用两个免费模型——付费版 deepseek/deepseek-v4.1-flash-1017 永不被自动切入，
 // 只能由用户手动直选（与自有付费账户同口径）。免费模型下线后网关会回
 // model_not_found：链与门槛都按「模型不可用」如实显示，不误报额度/限流。
 import type { Account } from './types'
@@ -49,7 +51,7 @@ export interface TokenRouterModel {
 export const TOKENROUTER_MODELS: TokenRouterModel[] = [
   { id: 'deepseek/deepseek-v4.1-flash-1017-free', free: true, priceNote: '免费（$0）· 1M 上下文' },
   { id: 'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free', free: true, priceNote: '免费（$0）· 备选，能力弱一截' },
-  { id: 'deepseek-v4.1-flash-1017', free: false, priceNote: '付费 · 约 $0.075–0.08 输入 / $0.30 输出 每百万 tokens（平台标价）' },
+  { id: 'deepseek/deepseek-v4.1-flash-1017', free: false, priceNote: '付费 · 约 $0.075–0.08 输入 / $0.30 输出 每百万 tokens（平台标价）' },
 ]
 
 export const TOKENROUTER_FREE_MODELS: string[] = TOKENROUTER_MODELS.filter(m => m.free).map(m => m.id)

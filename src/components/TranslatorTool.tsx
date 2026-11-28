@@ -18,6 +18,7 @@ import {
   loadTranslatorProviders, saveProviderPref, saveProviderModelPref, saveGroupPref, loadGroupPrefs,
   pickTranslatorEngine, loadTranslatorEngineKey,
   measureProviderMs, formatDurationMs, TRANSLATOR_OPEN_SETTINGS_KEY,
+  isAccountLevelError, modelNotFoundReason, withModelBad,
   TRANSLATOR_GROUPS, withProviderEnabled, withGroupEnabled, withModelEnabled, withProviderModel, withModelMs,
   type TranslatorProviderInfo, type TranslatorGroupId,
 } from '../core/translatorProviders'
@@ -219,7 +220,15 @@ export function TranslatorTool({ accounts, sessionPwd, notify }: {
       replaceProvider(withModelMs(info, modelId, ms))
       setTestMsg(prev => ({ ...prev, [tk]: { ok: true, text: `实测 ${formatDurationMs(ms)}` } }))
     } catch (e) {
-      setTestMsg(prev => ({ ...prev, [tk]: { ok: false, text: e instanceof Error ? e.message : '测速失败' } }))
+      if (isAccountLevelError(e)) {
+        // v0.1.539：账户级失败只在详情区顶部显示一处，不挂到模型行名下重复
+        // 出现、更不冒充成这个模型的失败（MoMA 冷却文案曾两处同现）
+        setTestMsg(prev => { const next = { ...prev }; delete next[tk]; return next })
+      } else {
+        const bad = modelNotFoundReason(e)
+        if (bad) replaceProvider(withModelBad(info, modelId, bad))
+        setTestMsg(prev => ({ ...prev, [tk]: { ok: false, text: e instanceof Error ? e.message : '测速失败' } }))
+      }
     } finally { setTestingKey('') }
   }, [accounts, sessionPwd, provFreeOptions, replaceProvider])
   const currentEngine = pickTranslatorEngine(providers, loadTranslatorEngineKey())
@@ -582,8 +591,15 @@ export function TranslatorTool({ accounts, sessionPwd, notify }: {
                             {selProvider.disabledReason && (
                               <p className="trs-prov-note" style={{ color: 'var(--red)', opacity: 1 }}>{selProvider.disabledReason}</p>
                             )}
+                            {selProvider.modelBad && (
+                              <p className="trs-prov-note" style={{ color: 'var(--red)', opacity: 1 }}>
+                                你原选的模型 {selProvider.modelBad.id} 已被平台拒绝（{selProvider.modelBad.reason}）{selProvider.modelId ? '，已暂用当前可用模型，可在下方改选' : '，这家暂时没有可用模型'}。
+                              </p>
+                            )}
                             {selProvider.kind === 'wbpool' ? (
                               <p className="trs-prov-note">模型由账号池自动调度，没有逐个模型开关。</p>
+                            ) : selProvider.models.length === 0 ? (
+                              <p className="trs-prov-note">还没有可选的文本模型：先到「Key 管理」对这个账户做一次健康检查，拉到它的模型目录后这里会自动同步。</p>
                             ) : selProvider.models.filter(m => m.visible).length === 0 ? (
                               <p className="trs-prov-note">这个平台没有能做文本翻译的对话模型。</p>
                             ) : (
@@ -599,12 +615,15 @@ export function TranslatorTool({ accounts, sessionPwd, notify }: {
                                       <span className="trs-prov-model-name">{m.id}</span>
                                     )}
                                     {isCurrent && <span className="trs-prov-cur">当前模型</span>}
+                                    {m.bad && <span className="trs-prov-cur" style={{ color: 'var(--red)', borderColor: 'var(--red)' }}>不可用</span>}
                                     <button className="btn sm" disabled={testingKey === tk}
                                       onClick={() => void testModel(selProvider, m.id)}>
                                       {testingKey === tk ? <Loader2 size={13} className="spin" /> : null} 测速
                                     </button>
                                     {testMsg[tk] ? (
                                       <span className="trs-note inline" style={testMsg[tk].ok ? undefined : { color: 'var(--red)' }}>{testMsg[tk].text}</span>
+                                    ) : m.bad ? (
+                                      <span className="trs-note inline" style={{ color: 'var(--red)' }}>{m.bad}</span>
                                     ) : typeof m.ms === 'number' ? (
                                       <span className="trs-note inline">{formatDurationMs(m.ms)}</span>
                                     ) : (
@@ -630,7 +649,7 @@ export function TranslatorTool({ accounts, sessionPwd, notify }: {
                 </div>
               </>
             )}
-            <p className="trs-note">大组总开关关掉后，该组在小窗下拉里整体隐匿（这里仍可管理，组内开关状态保留）；当前引擎所在组被关时，小窗自动回落到其他可见服务商里实测最快的一家。测速会真实发一条短翻译请求。</p>
+            <p className="trs-note">大组总开关关掉后，该组在小窗下拉里整体隐匿（这里仍可管理，组内开关状态保留）；当前引擎所在组被关时，小窗自动回落到其他可见服务商里实测最快的一家。测速只测连通与首字延迟：不带思考、15 秒超时，行上「实测」即首字延迟口径（桌面代理等无流式增量的路线为整段耗时）。</p>
           </section>
           )}
 

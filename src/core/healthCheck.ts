@@ -301,7 +301,7 @@ async function checkMomaHealth(account: Account, apiKey: string | undefined, sta
     return done({ status: 'model', modelCount: models.length, message: `冒烟未通过（${MOMA_STATE_LABEL.model_unavailable}）：模型列表里没有可用于冒烟的对话模型` })
   }
   try {
-    const res = await callChat(eff, apiKey, [{ role: 'user', content: 'Reply with OK' }], smokeModel)
+    const res = await callChat(eff, apiKey, [{ role: 'user', content: 'Reply with OK' }], smokeModel, undefined, undefined, { probe: true })
     if (!res.ok || res.error) throw new Error(res.error || '聊天接口无有效回复')
     if (!res.text?.trim()) throw new Error('聊天接口返回空回复')
   } catch (e) {

@@ -93,13 +93,21 @@ export class MomaApiError extends Error {
  */
 export const MOMA_MODEL_NOT_FOUND_RE = /model_not_found|model.*(?:not found|not available|does not exist|no such model)|no such model|模型(?:不存在|不可用|未找到|已下线)/i
 
+/**
+ * 「额度/余额类」的原文证据（v0.1.539）：HTTP 402 只说明「要付费」，网关完全
+ * 可能因套餐未开通/模型按量未授权等其他原因回 402——没有 code/message 里的
+ * 额度证据不许定性额度不足（2026-11-29 真机：免费试用近乎全满仍被 402 一口
+ * 咬定额度不足并冷却 10 分钟，464 定案的同类复发）。
+ */
+export const MOMA_QUOTA_EVIDENCE_RE = /insufficient|quota|balance|arrears|余额不足|额度不足|欠费/i
+
 /** 从 HTTP 状态 + 官方错误原文归类状态（错误信封 {error:{code,message}}，401 实测 code 1001） */
 export function classifyMomaHttp(status: number, message: string, retryAfterSec?: number): MomaApiError {
   const msg = message || `MoMA 接口返回 ${status}`
   let state: MomaRouteState = 'error'
   if ((status === 400 || status === 404) && MOMA_MODEL_NOT_FOUND_RE.test(msg)) state = 'model_unavailable'
   else if (status === 401 || status === 403) state = 'auth_invalid'
-  else if (status === 402) state = 'quota_exceeded'
+  else if (status === 402 && MOMA_QUOTA_EVIDENCE_RE.test(msg)) state = 'quota_exceeded'
   else if (status === 429) state = 'rate_limited'
   else if (status === 404 && /model/i.test(msg)) state = 'model_unavailable'
   return new MomaApiError(`MoMA 接口返回 ${status}：${msg}`, state, status, retryAfterSec)
@@ -112,7 +120,9 @@ export function momaStateFromError(e: unknown): MomaRouteState {
   // 网关不认此模型必须最先归类：不许落进额度/限流（更不许因此给账户上冷却）
   if (MOMA_MODEL_NOT_FOUND_RE.test(msg)) return 'model_unavailable'
   if (/401|403|authentication|unauthenticated|unable to authenticate|invalid api key|unauthorized|密钥/i.test(msg)) return 'auth_invalid'
-  if (/402|insufficient|quota|余额不足|额度不足|欠费/i.test(msg)) return 'quota_exceeded'
+  // v0.1.539：裸状态码 402 不是额度证据（同 classifyMomaHttp 口径），只认原文
+  // 里的额度/余额类措辞；无证据的 402 落兜底 error、不上冷却
+  if (MOMA_QUOTA_EVIDENCE_RE.test(msg)) return 'quota_exceeded'
   if (/429|rate.?limit|too many requests|限流/i.test(msg)) return 'rate_limited'
   if (/model.*(not found|does not exist|unavailable|不存在|不可用)|404/i.test(msg)) return 'model_unavailable'
   if (/failed to fetch|network|load failed|cors|网络|桌面代理不可用|请求失败/i.test(msg)) return 'network_error'
@@ -183,13 +193,24 @@ export function getMomaRouteRuntime(accountId: string): MomaRouteRuntime | undef
   return loadRouteStateMap()[accountId]
 }
 
-/** 一次真实调用失败后记录运行状态：限流/额度写冷却，401/403 标记密钥失效（停自动重试） */
-export function recordMomaRouteFailure(accountId: string, e: unknown, nowMs: number = Date.now()): MomaRouteRuntime {
+/**
+ * 一次调用失败后记录运行状态：限流/额度写冷却，401/403 标记密钥失效（停自动重试）。
+ * v0.1.539：probe=true（健康检查冒烟等探测性调用）只记 lastState/lastError 供
+ * 展示，绝不写冷却/失效标记——探测失败不许把翻译的当前引擎按账户级打入冷却
+ * （与 504 探测退避口径对齐：探测有自己的退避，不借账户冷却）；只有真实调用
+ * 的额度/限流/鉴权失败才触发既有冷却规则。
+ */
+export function recordMomaRouteFailure(accountId: string, e: unknown, nowMs: number = Date.now(), opts?: { probe?: boolean }): MomaRouteRuntime {
   const state = momaStateFromError(e)
   const text = momaErrorText(e)
   const map = loadRouteStateMap()
   const prev = map[accountId] ?? { cooldownUntil: 0, updatedAt: 0 }
   const next: MomaRouteRuntime = { ...prev, lastState: state, lastError: text.slice(0, 200), updatedAt: nowMs }
+  if (opts?.probe) {
+    map[accountId] = next
+    saveRouteStateMap(map)
+    return next
+  }
   if (state === 'auth_invalid') {
     next.authInvalid = true
     next.cooldownUntil = 0
