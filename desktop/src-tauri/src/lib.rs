@@ -1027,6 +1027,17 @@ fn agent_account_delete_dir(agent_id: String, entry_id: String) -> Result<String
 // 成品），存量条目由设置面板探测时与派活前解锁时静默补登记自愈。红线不
 // 变：登记对象只许是真实文件 agy.keychain-db，绝不对 login 链接路径调
 // 任何外部命令，绝不碰用户真实 HOME 的钥匙串与搜索列表。
+// v0.1.537（2026-11-29 06:05–06:20 真机纠正）：533 的框架登记路线真机不
+// 落盘——装 535 后打开设置面板触发自愈、以条目 HOME 查搜索列表仍只有
+// 系统串，终端里手动按域设置一遍同样不落（写路径经用户会话的系统服务、
+// 不认外来 HOME 的覆盖）。有效办法是把搜索列表文件直接写进条目 HOME：
+// <条目目录>/Library/Preferences/com.apple.security.plist（XML，
+// DLDBSearchList 里一条 login 串的 dict）——06:14 手工直写后列表立刻含
+// 条目自己的 login.keychain-db，06:20 终端 agy 直进登录 xwj 账号成功、
+// 全程无弹窗。本版定案：登记改 Rust 直写该 plist（目录不存在则建、文件
+// 不存在则写模板、已登记幂等不动、缺登记只补一条 dict 并保留原有条
+// 目），小助手 register 模式删除。红线不变：只写条目 HOME 内的这一个
+// 文件，绝不碰用户真实 HOME 的 plist 与搜索列表。
 
 /// 条目目录 / 钥匙串链接 / 钥匙串真实文件 / 密码文件的路径配对（纯函数，可单测）
 /// ——四者只由 home 与 entry_id 决定：条目目录 = creds/antigravity/<entry_id>，
@@ -1178,7 +1189,7 @@ fn agent_agy_try_unlock(helper: &std::path::Path, real: &std::path::Path, link: 
         Ok(m) => format!("文件存在（{} 字节）", m.len()),
         Err(_) => "文件不存在".to_string(),
     };
-    let (info_ok, info_err) = agent_agy_keychain_helper(helper, "info", real, "", None);
+    let (info_ok, info_err) = agent_agy_keychain_helper(helper, "info", real, "");
     let info_text = if info_ok {
         format!("{file_part}；小助手状态校验成功")
     } else {
@@ -1194,7 +1205,7 @@ fn agent_agy_try_unlock(helper: &std::path::Path, real: &std::path::Path, link: 
     }
 
     // 只按真实路径解锁（小助手直调 Security framework，不经 CLI）
-    let (ok, err) = agent_agy_keychain_helper(helper, "unlock", real, pw, None);
+    let (ok, err) = agent_agy_keychain_helper(helper, "unlock", real, pw);
     if ok { return Ok(()) }
     attempts.push(("按真实路径解锁".to_string(), err));
 
@@ -1257,19 +1268,17 @@ fn agy_keychain_helper_path(app: &tauri::AppHandle) -> Option<std::path::PathBuf
     None
 }
 
-/// 调直建小助手执行 create / unlock / info / register（v0.1.528 建、v0.1.529
-/// 扩 info、v0.1.533 扩 register）：
+/// 调直建小助手执行 create / unlock / info（v0.1.528 建、v0.1.529 扩 info；
+/// v0.1.533 曾扩的 register 模式已于 v0.1.537 删除——框架登记在外来 HOME
+/// 下不落盘，登记改 Rust 直写条目 HOME 的搜索列表文件，见
+/// agent_agy_register_in_search_list）：
 /// create/unlock 的密码只经 stdin 传入——绝不走 argv（ps 可见），绝不进返回
-/// 串、日志或任何错误文案；info/register 不要密码（传空串占位）。回 (是否
-/// 成功, stderr 原文截断 300 字)；stderr 是小助手带回的 OSStatus 与系统信息
+/// 串、日志或任何错误文案；info 不要密码（传空串占位）。回 (是否成功,
+/// stderr 原文截断 300 字)；stderr 是小助手带回的 OSStatus 与系统信息
 /// 原文（沿 522 起的诊断口径：失败要让用户能把系统原话发给开发者）。
-/// home（v0.1.533）：给子进程覆盖 HOME 环境变量。钥匙串搜索列表按 HOME 域
-/// 存放（$HOME/Library/Preferences 的 com.apple.security 偏好），register
-/// 必须以 HOME=<条目目录> 运行，登记才落进隔离 HOME 域；App 进程自身的
-/// HOME 是用户真实 HOME，不覆盖就会把条目钥匙串登记进真实搜索列表——红线
-/// 不许。create/unlock/info 只按绝对路径操作、与 HOME 域无关，传 None。
+/// 三个动作都只按绝对路径操作、与 HOME 域无关，不给子进程覆盖 HOME。
 #[cfg(target_os = "macos")]
-fn agent_agy_keychain_helper(helper: &std::path::Path, action: &str, kc: &std::path::Path, pw: &str, home: Option<&std::path::Path>) -> (bool, String) {
+fn agent_agy_keychain_helper(helper: &std::path::Path, action: &str, kc: &std::path::Path, pw: &str) -> (bool, String) {
     use std::io::Write;
     let mut cmd = std::process::Command::new(helper);
     cmd.arg(action)
@@ -1277,7 +1286,6 @@ fn agent_agy_keychain_helper(helper: &std::path::Path, action: &str, kc: &std::p
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::piped());
-    if let Some(h) = home { cmd.env("HOME", h); }
     let spawned = cmd.spawn();
     let mut child = match spawned {
         Ok(c) => c,
@@ -1306,18 +1314,80 @@ fn agent_agy_keychain_helper(helper: &std::path::Path, action: &str, kc: &std::p
 /// 链接路径弹窗、用户取消即判失败）——链接校验改纯文件系统判定（agent_agy_
 /// kc_state_now == Ready，即 login 跟随到的 ino 与真实文件相同）+ 小助手
 /// info 模式只查真实文件；链接路径从此绝不作为任何外部命令的参数。
-/// 把条目真实钥匙串登记进隔离 HOME 的钥匙串搜索列表（v0.1.533 问题二）：
-/// 以 HOME=<条目目录> 启动小助手走 register（SecKeychainAddToSearchList，
-/// 已在列表里幂等成功）。机制：搜索列表按 HOME 域存放在该 HOME 的
-/// Library/Preferences 偏好里，以该 HOME 运行的 agy/系统工具只认这个域的
-/// 列表——SecKeychainCreate 只建文件从不登记，用户早前在 /tmp 隔离 HOME 里
-/// 用终端建串能一次成功，正是那个建串命令会顺带登记。登记对象永远是真实
-/// 文件 agy.keychain-db（login 链接与它同 ino、agy 按名打开的是同一把串）；
-/// 红线：绝不对 login 链接路径调任何外部命令（529 定案不变），绝不以真实
-/// HOME 启动小助手做登记（会污染用户真实搜索列表）。
+/// 条目搜索列表里 login 串的 DbName 标记：在条目自己的 HOME 域里，
+/// ~/Library/Keychains/login.keychain 展开的正是这个条目自己的 login 串
+/// （login.keychain-db 真实文件/链接），幂等判定认它即可（本文件只存在于
+/// 条目 HOME 内，不会与别的条目或真实 HOME 的记录混淆）。
+const AGY_SEARCH_LIST_DBNAME: &str = "Library/Keychains/login.keychain";
+
+/// 合并时插入的单条 dict（缩进与系统自写格式一致：dict 在 array 内两级
+/// tab、键值三级 tab）。GUID 是 login 串的固定 GUID、SubserviceType 6，
+/// 与真机 plist 里系统自写的每条记录同格式。
+const AGY_SEARCH_LIST_DICT: &str = "\t\t<dict>\n\t\t\t<key>DbName</key>\n\t\t\t<string>~/Library/Keychains/login.keychain</string>\n\t\t\t<key>GUID</key>\n\t\t\t<string>{87191ca3-0fc9-11d4-849a-000502b52122}</string>\n\t\t\t<key>SubserviceType</key>\n\t\t\t<integer>6</integer>\n\t\t</dict>\n";
+
+/// 新建 com.apple.security.plist 的全文模板（v0.1.537）：与 2026-11-29
+/// 真机手工直写并当场验通的内容逐字一致——写入后以条目 HOME 查搜索列表
+/// 立刻含条目自己的 login.keychain-db，agy 直进登录、无任何弹窗。
+const AGY_SEARCH_LIST_PLIST_FRESH: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\">\n<dict>\n\t<key>DLDBSearchList</key>\n\t<array>\n\t\t<dict>\n\t\t\t<key>DbName</key>\n\t\t\t<string>~/Library/Keychains/login.keychain</string>\n\t\t\t<key>GUID</key>\n\t\t\t<string>{87191ca3-0fc9-11d4-849a-000502b52122}</string>\n\t\t\t<key>SubserviceType</key>\n\t\t\t<integer>6</integer>\n\t\t</dict>\n\t</array>\n</dict>\n</plist>\n";
+
+/// 纯函数（可单测）：由条目现有 plist 内容算出登记后的内容。
+/// - None（文件不存在）→ 全新模板；
+/// - 已含 login 串登记 → 原样返回（幂等，调用方据此跳过重写）；
+/// - 有 DLDBSearchList 数组但缺本条 → 只在该数组末尾插入本条 dict，
+///   文件里已有条目与其余内容逐字保留；
+/// - 结构认不出（无 DLDBSearchList / 无数组收尾）→ None，调用方如实
+///   报错、绝不覆盖原文件。
+fn agent_agy_search_list_merged(existing: Option<&str>) -> Option<String> {
+    match existing {
+        None => Some(AGY_SEARCH_LIST_PLIST_FRESH.to_string()),
+        Some(s) => {
+            if s.contains(AGY_SEARCH_LIST_DBNAME) { return Some(s.to_string()) }
+            let key_pos = s.find("DLDBSearchList")?;
+            let arr_end = s[key_pos..].find("</array>").map(|i| i + key_pos)?;
+            let mut out = String::with_capacity(s.len() + AGY_SEARCH_LIST_DICT.len());
+            out.push_str(&s[..arr_end]);
+            out.push_str(AGY_SEARCH_LIST_DICT);
+            out.push_str(&s[arr_end..]);
+            Some(out)
+        }
+    }
+}
+
+/// 把条目钥匙串登记进隔离 HOME 的钥匙串搜索列表（v0.1.533 问题二的修法，
+/// v0.1.537 改直写）：搜索列表按 HOME 域存放在该 HOME 的
+/// Library/Preferences/com.apple.security.plist 里，以该 HOME 运行的
+/// agy 只认这个域的列表——SecKeychainCreate 只建文件从不登记，列表里没
+/// 有这把串，agy 就弹「找不到用于储存 "antigravity" 的钥匙串」。
+/// 533 曾用框架登记 API（经小助手以条目 HOME 启动补登记），537 真机实证
+/// 该写路径经用户会话的系统服务落盘、不认外来 HOME 的覆盖，登记根本没
+/// 落下；直写 plist 才是落盘的办法（06:14 手工实证、06:20 登录成功）。
+/// 本函数只写条目 HOME 内的这一个文件：偏好目录不存在则建、文件不存在
+/// 则写模板、已登记则幂等不动、缺登记只补一条并保留原有内容、结构认不
+/// 出或读写失败如实回错。红线：绝不碰用户真实 HOME 的 plist 与搜索
+/// 列表，绝不对 login 链接路径调任何外部命令（529 定案不变）。
 #[cfg(target_os = "macos")]
-fn agent_agy_register_in_search_list(helper: &std::path::Path, entry_dir: &std::path::Path, real: &std::path::Path) -> (bool, String) {
-    agent_agy_keychain_helper(helper, "register", real, "", Some(entry_dir))
+fn agent_agy_register_in_search_list(entry_dir: &std::path::Path) -> (bool, String) {
+    let prefs = entry_dir.join("Library").join("Preferences");
+    if let Err(e) = std::fs::create_dir_all(&prefs) {
+        return (false, format!("建条目偏好目录失败：{e}"));
+    }
+    let plist_path = prefs.join("com.apple.security.plist");
+    let existing = match std::fs::read_to_string(&plist_path) {
+        Ok(s) => Some(s),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) => return (false, format!("读条目搜索列表文件失败：{e}")),
+    };
+    let merged = match agent_agy_search_list_merged(existing.as_deref()) {
+        Some(m) => m,
+        None => return (false, "条目搜索列表文件结构无法识别，本次没有改动它".to_string()),
+    };
+    if existing.as_deref() == Some(merged.as_str()) {
+        return (true, String::new()); // 已登记：幂等，不重写文件
+    }
+    match std::fs::write(&plist_path, merged) {
+        Ok(()) => (true, String::new()),
+        Err(e) => (false, format!("写条目搜索列表文件失败：{e}")),
+    }
 }
 
 /// 步骤：删净两处旧文件/旧链接 → 小助手在真实路径直建 → 小助手按真实路径
@@ -1335,14 +1405,14 @@ fn agent_agy_create_keychain(helper: &std::path::Path, entry_dir: &std::path::Pa
     let _ = std::fs::remove_file(link);
 
     // 小助手只对真实文件（自定义名）直建——login 名从此绝不作为建串目标
-    let (created, create_err) = agent_agy_keychain_helper(helper, "create", real, pw, None);
+    let (created, create_err) = agent_agy_keychain_helper(helper, "create", real, pw);
     if !created {
         steps.push(("建钥匙串".to_string(), format!("Swift 小助手直建失败：{create_err}")));
         return Err(agent_agy_format_diag(&steps));
     }
 
     // 立刻按真实路径自检解锁（同走小助手）：密码配对不上当场失败，不留半成品
-    let (ok, err) = agent_agy_keychain_helper(helper, "unlock", real, pw, None);
+    let (ok, err) = agent_agy_keychain_helper(helper, "unlock", real, pw);
     if !ok {
         steps.push(("解锁自检".to_string(), err));
         return Err(agent_agy_format_diag(&steps));
@@ -1369,18 +1439,19 @@ fn agent_agy_create_keychain(helper: &std::path::Path, entry_dir: &std::path::Pa
     }
 
     // 校验二（小助手 info，只查真实文件）：系统能按真实路径打开这把钥匙串
-    let (info_ok, info_err) = agent_agy_keychain_helper(helper, "info", real, "", None);
+    let (info_ok, info_err) = agent_agy_keychain_helper(helper, "info", real, "");
     if !info_ok {
         steps.push(("真实文件校验".to_string(), format!("小助手打开真实钥匙串失败：{info_err}")));
         return Err(agent_agy_format_diag(&steps));
     }
 
-    // 登记（v0.1.533 问题二）：把真实钥匙串登记进隔离 HOME 的搜索列表，
-    // 终端里以该 HOME 跑 agy 才找得到它。没登记的条目等于没法在终端登录，
-    // 属于半成品——如实失败、按 setup 既有口径清理，不留到登录时才炸。
-    let (reg_ok, reg_err) = agent_agy_register_in_search_list(helper, entry_dir, real);
+    // 登记（v0.1.533 问题二、v0.1.537 改直写）：把钥匙串登记进隔离 HOME
+    // 的搜索列表文件，终端里以该 HOME 跑 agy 才找得到它。没登记的条目
+    // 等于没法在终端登录，属于半成品——如实失败、按 setup 既有口径
+    // 清理，不留到登录时才炸。
+    let (reg_ok, reg_err) = agent_agy_register_in_search_list(entry_dir);
     if !reg_ok {
-        steps.push(("登记搜索列表".to_string(), format!("小助手登记钥匙串到条目 HOME 的搜索列表失败：{reg_err}")));
+        steps.push(("登记搜索列表".to_string(), format!("直写条目 HOME 的搜索列表文件失败：{reg_err}")));
         return Err(agent_agy_format_diag(&steps));
     }
 
@@ -1474,12 +1545,13 @@ fn agent_agy_unlock_keychain(app: tauri::AppHandle, entry_id: String) -> Result<
             Some(h) => h,
             None => return Err("这个账户的钥匙串解锁失败：直建组件（acm-keychain）缺失，无法解锁也无法自动重建，请重新安装最新版 AI 魔方后再试".to_string()),
         };
-        // v0.1.533（问题二自愈）：533 前建的条目钥匙串没登记进隔离 HOME 的
-        // 搜索列表——派活前顺手静默补登记（幂等；补不上不挡解锁，agy 侧的
-        // 真实结果会如实落在任务卡上）。设置面板打开时也会补（命令
-        // agent_agy_ensure_search_list），两处覆盖存量条目、不用删重建。
+        // v0.1.533（问题二自愈）、v0.1.537（改直写 plist）：533 前建的条目
+        // 钥匙串没登记进隔离 HOME 的搜索列表——派活前顺手静默补登记
+        // （幂等；补不上不挡解锁，agy 侧的真实结果会如实落在任务卡上）。
+        // 设置面板打开时也会补（命令 agent_agy_ensure_search_list），两处
+        // 覆盖存量条目、不用删重建。
         if let Some(dir) = agent_account_dir("antigravity", &entry_id, "isolated", "") {
-            let _ = agent_agy_register_in_search_list(&helper, &dir, &kc_real);
+            let _ = agent_agy_register_in_search_list(&dir);
         }
         let diag = match agent_agy_try_unlock(&helper, &kc_real, &kc_link, &pw) {
             Ok(()) => return Ok(()),
@@ -1509,21 +1581,22 @@ fn agent_agy_unlock_keychain(app: tauri::AppHandle, entry_id: String) -> Result<
     }
 }
 
-/// v0.1.533（问题二自愈）：把存量条目的钥匙串补登记进隔离 HOME 的钥匙串
-/// 搜索列表。设置面板每次探测时对每个 agy 隔离条目静默调用（幂等、无弹窗、
-/// 不读钥匙串内容）；成功（含本来就在列表里）返回 true；非 macOS / 条目
-/// 还没有钥匙串 / 小助手缺失 / 登记失败返回 false——自愈尽力而为、失败不
-/// 打扰用户，派活前解锁命令里还会再补一次。登记机制与红线见
-/// agent_agy_register_in_search_list。
+/// v0.1.533（问题二自愈）、v0.1.537（改直写 plist）：把存量条目的钥匙串
+/// 补登记进隔离 HOME 的钥匙串搜索列表。设置面板每次探测时对每个 agy
+/// 隔离条目静默调用（幂等、无弹窗、不读钥匙串内容）；成功（含本来就在
+/// 列表里）返回 true；非 macOS / 条目还没有钥匙串 / 登记失败返回
+/// false——自愈尽力而为、失败不打扰用户，派活前解锁命令里还会再补
+/// 一次。登记机制与红线见 agent_agy_register_in_search_list（537 起只
+/// 直写条目 HOME 的 plist 文件，不再经小助手与框架登记 API）。
 #[tauri::command]
 fn agent_agy_ensure_search_list(app: tauri::AppHandle, entry_id: String) -> bool {
     #[cfg(target_os = "macos")]
     {
+        let _ = &app;
         let kc_real = match agent_agy_keychain_real_path(&entry_id) { Some(p) => p, None => return false };
         if !kc_real.exists() { return false }
         let dir = match agent_account_dir("antigravity", &entry_id, "isolated", "") { Some(d) => d, None => return false };
-        let helper = match agy_keychain_helper_path(&app) { Some(h) => h, None => return false };
-        let (ok, _) = agent_agy_register_in_search_list(&helper, &dir, &kc_real);
+        let (ok, _) = agent_agy_register_in_search_list(&dir);
         ok
     }
     #[cfg(not(target_os = "macos"))]
@@ -1535,7 +1608,7 @@ fn agent_agy_ensure_search_list(app: tauri::AppHandle, entry_id: String) -> bool
 
 #[cfg(test)]
 mod agy_path_pairing_tests {
-    use super::{agent_agy_format_diag, agent_agy_kc_state, agent_agy_kc_state_now, agent_agy_make_link, agent_agy_paths, agent_agy_truncate, AgyKcState};
+    use super::{agent_agy_format_diag, agent_agy_kc_state, agent_agy_kc_state_now, agent_agy_make_link, agent_agy_paths, agent_agy_search_list_merged, agent_agy_truncate, AgyKcState, AGY_SEARCH_LIST_DICT, AGY_SEARCH_LIST_PLIST_FRESH};
 
     #[test]
     fn agy_truncate_bounds() {
@@ -1633,6 +1706,50 @@ mod agy_path_pairing_tests {
         assert!(agent_agy_paths(home, "..").is_none());
         assert!(agent_agy_paths(home, "a/b").is_none());
         assert!(agent_agy_paths(home, "").is_none());
+    }
+
+    #[test]
+    fn agy_search_list_fresh_template_matches_proven_layout() {
+        // v0.1.537：无文件时生成的全文必须与真机手工直写并验通的模板逐字
+        // 一致——DLDBSearchList 一条 dict、DbName/GUID/SubserviceType 齐全
+        let out = agent_agy_search_list_merged(None).expect("无文件应生成模板");
+        assert_eq!(out, AGY_SEARCH_LIST_PLIST_FRESH);
+        assert!(out.contains("<key>DLDBSearchList</key>"));
+        assert!(out.contains("<string>~/Library/Keychains/login.keychain</string>"));
+        assert!(out.contains("{87191ca3-0fc9-11d4-849a-000502b52122}"));
+        assert!(out.contains("<integer>6</integer>"));
+        assert!(out.starts_with("<?xml version=\"1.0\" encoding=\"UTF-8\"?>"));
+        assert!(out.ends_with("</plist>\n"));
+    }
+
+    #[test]
+    fn agy_search_list_merged_is_idempotent() {
+        // 已登记（含刚生成的模板）再合并必须逐字不变——ensure 反复调用不重写
+        let once = agent_agy_search_list_merged(None).expect("模板");
+        let twice = agent_agy_search_list_merged(Some(&once)).expect("幂等");
+        assert_eq!(once, twice);
+    }
+
+    #[test]
+    fn agy_search_list_merge_preserves_existing_entries() {
+        // 已有别的记录时只补本条：原记录逐字保留、本条 dict 插在数组收尾前
+        let existing = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<plist version=\"1.0\">\n<dict>\n\t<key>DLDBSearchList</key>\n\t<array>\n\t\t<dict>\n\t\t\t<key>DbName</key>\n\t\t\t<string>~/Library/Keychains/other.keychain</string>\n\t\t</dict>\n\t</array>\n</dict>\n</plist>\n";
+        let merged = agent_agy_search_list_merged(Some(existing)).expect("可合并");
+        assert!(merged.contains("~/Library/Keychains/other.keychain"));
+        assert!(merged.contains("~/Library/Keychains/login.keychain"));
+        assert!(merged.find("other.keychain").unwrap() < merged.find("login.keychain").unwrap());
+        assert!(merged.ends_with("\t</array>\n</dict>\n</plist>\n"));
+        // 合并结果再合并仍幂等
+        assert_eq!(agent_agy_search_list_merged(Some(&merged)).as_deref(), Some(merged.as_str()));
+        // 插入片段与模板内的 dict 逐字一致
+        assert!(merged.contains(AGY_SEARCH_LIST_DICT));
+    }
+
+    #[test]
+    fn agy_search_list_merge_rejects_unrecognized() {
+        // 结构认不出（无 DLDBSearchList / 无数组收尾）→ None，调用方不覆盖
+        assert!(agent_agy_search_list_merged(Some("not a plist")).is_none());
+        assert!(agent_agy_search_list_merged(Some("<plist><dict></dict></plist>")).is_none());
     }
 }
 

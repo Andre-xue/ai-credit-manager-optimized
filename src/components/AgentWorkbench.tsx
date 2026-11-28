@@ -34,6 +34,7 @@ import {
 } from '../core/agentRace'
 import { AgentSessionsPanel, type SessionImportPayload } from './AgentSessionsPanel'
 import { AgentRaceCompare } from './AgentRaceCompare'
+import { MarkdownInline, MarkdownText } from './MarkdownText'
 import { parseCliOutput, parseCliIdentity } from '../core/agentOutput'
 import { runDelivery, deliveryPresentation, deliveryChipLabel, createBridgeDeliveryProvider } from '../core/agentDelivery'
 import { WORKSHOP_SKILLS, buildSkillTaskText, type WorkshopSkill } from '../core/workshopSkills'
@@ -1887,8 +1888,8 @@ export function AgentWorkbench({ accounts, sessionPwd, notify, onUnlocked, onAut
                     <div className={`aw-review ${task.review.state}`}>
                       <ClipboardCheck size={14} />
                       {task.review.state === 'running' && <span>交叉审查中（审查者：{task.review.reviewerName}）…</span>}
-                      {task.review.state === 'pass' && <span>审查通过（{task.review.reviewerName}）{task.review.points ? `：${task.review.points}` : ''}</span>}
-                      {task.review.state === 'issues' && <span>审查发现问题（{task.review.reviewerName}）：{task.review.points || '未给出要点'}</span>}
+                      {task.review.state === 'pass' && <span>审查通过（{task.review.reviewerName}）{task.review.points ? <>：<MarkdownInline text={task.review.points} /></> : ''}</span>}
+                      {task.review.state === 'issues' && <span>审查发现问题（{task.review.reviewerName}）：{task.review.points ? <MarkdownInline text={task.review.points} /> : '未给出要点'}</span>}
                       {task.review.state === 'failed' && <span>审查未完成：{task.review.reason}</span>}
                     </div>
                   )}
@@ -1896,8 +1897,8 @@ export function AgentWorkbench({ accounts, sessionPwd, notify, onUnlocked, onAut
                     <div className={`aw-review ${task.raceReview.state}`}>
                       <ClipboardCheck size={14} />
                       {task.raceReview.state === 'running' && <span>赛马交叉审查中（对手 {task.raceReview.reviewerName} 在审这一版）…</span>}
-                      {task.raceReview.state === 'pass' && <span>赛马对手审查通过（{task.raceReview.reviewerName}）{task.raceReview.points ? `：${task.raceReview.points}` : ''}</span>}
-                      {task.raceReview.state === 'issues' && <span>赛马对手审查发现问题（{task.raceReview.reviewerName}）：{task.raceReview.points || '未给出要点'}</span>}
+                      {task.raceReview.state === 'pass' && <span>赛马对手审查通过（{task.raceReview.reviewerName}）{task.raceReview.points ? <>：<MarkdownInline text={task.raceReview.points} /></> : ''}</span>}
+                      {task.raceReview.state === 'issues' && <span>赛马对手审查发现问题（{task.raceReview.reviewerName}）：{task.raceReview.points ? <MarkdownInline text={task.raceReview.points} /> : '未给出要点'}</span>}
                       {task.raceReview.state === 'failed' && <span>赛马交叉审查未完成：{task.raceReview.reason}</span>}
                     </div>
                   )}
@@ -1921,7 +1922,12 @@ export function AgentWorkbench({ accounts, sessionPwd, notify, onUnlocked, onAut
                             {progressTail.map((p, i) => <div key={i}>{p}</div>)}
                           </div>
                         )}
-                        {parsed.finalText && <div className="aw-final">{parsed.finalText}</div>}
+                        {parsed.finalText && (
+                          <div className="aw-final">
+                            <MarkdownText className="aw-md" text={parsed.finalText} />
+                            <div className="aw-wave" aria-hidden="true" />
+                          </div>
+                        )}
                         {humanFail && <div className="aw-note warn">{humanFail}</div>}
                         <details className="aw-raw">
                           <summary>原始输出</summary>

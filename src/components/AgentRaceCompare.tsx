@@ -5,6 +5,7 @@ import {
   agentWorktreeDiff, agentWorktreeMerge, agentWorktreeRemove, type AgentWorktreeDiff,
 } from '../core/agentBridge'
 import { formatDuration } from '../core/agentVault'
+import { MarkdownInline } from './MarkdownText'
 
 const TERMINAL = ['done', 'failed', 'stopped', 'unresolved']
 
@@ -91,8 +92,8 @@ export function AgentRaceCompare({ raceId, tasks, updateTask, notify, onBack }: 
           <div className={`aw-review ${t.raceReview.state}`}>
             <ClipboardCheck size={14} />
             {t.raceReview.state === 'running' && <span>对手审查中（审查者：{t.raceReview.reviewerName}）…</span>}
-            {t.raceReview.state === 'pass' && <span>对手审查通过（{t.raceReview.reviewerName}）{t.raceReview.points ? `：${t.raceReview.points}` : ''}</span>}
-            {t.raceReview.state === 'issues' && <span>对手审查发现问题（{t.raceReview.reviewerName}）：{t.raceReview.points || '未给出要点'}</span>}
+            {t.raceReview.state === 'pass' && <span>对手审查通过（{t.raceReview.reviewerName}）{t.raceReview.points ? <>：<MarkdownInline text={t.raceReview.points} /></> : ''}</span>}
+            {t.raceReview.state === 'issues' && <span>对手审查发现问题（{t.raceReview.reviewerName}）：{t.raceReview.points ? <MarkdownInline text={t.raceReview.points} /> : '未给出要点'}</span>}
             {t.raceReview.state === 'failed' && <span>对手审查未完成：{t.raceReview.reason}</span>}
           </div>
         )}
