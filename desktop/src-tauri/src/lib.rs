@@ -973,9 +973,17 @@ fn agent_account_delete_dir(agent_id: String, entry_id: String) -> Result<String
 // 报错（原话「没反应」）。定论：CLI 建串路线整体走不通。本版建串与解锁自检改
 // 走 Swift 小助手 acm-keychain（SecKeychainCreate / SecKeychainUnlock 直调
 // Security framework、密码走 stdin），小助手缺失/失败如实报错、绝不回落 CLI
-// 建串；单纯 unlock 与 show-keychain-info 维持 CLI 按真实路径调用（522–526
-// 真机证据里这两步从未触发过登录钥匙串窗）。setup 失败文案把清理结果说满，
-// 前端改常驻失败提示（AgentSettingsPanel 的 addError），不许再静默。
+// 建串；单纯 unlock 与信息校验当时维持 CLI 按真实路径调用。setup 失败文案把
+// 清理结果说满，前端改常驻失败提示（AgentSettingsPanel 的 addError），不许
+// 再静默。
+// v0.1.529（2026-11-29 01:29 Ethan 红框截图定案）：528 的常驻红框给出系统
+// 原话——小助手 create + unlock 自检其实已成功、串真建成了，整单死在最后一
+// 步链接校验：setup 拿 CLI 信息查询子命令查 login.keychain-db 链接路径，系
+// 统对这个文件名按登录钥匙串语义弹「想使用登录钥匙串」窗，用户取消后该步
+// 报 User canceled、setup 判失败清理。本版定案：链接校验改纯文件系统判定
+// （两路径跟随 ino 相同 = Ready）+ 小助手 info 模式只查真实文件；try_unlock
+// 的解锁与状态校验一并改走小助手——agy 流程内不再有任何 CLI 调用，链接路
+// 径的值只许出现在文件系统链接/形态函数里，绝不流进任何外部命令。
 
 /// 条目目录 / 钥匙串链接 / 钥匙串真实文件 / 密码文件的路径配对（纯函数，可单测）
 /// ——四者只由 home 与 entry_id 决定：条目目录 = creds/antigravity/<entry_id>，
@@ -1108,46 +1116,32 @@ fn agent_agy_format_diag(steps: &[(String, String)]) -> String {
     }).collect::<Vec<_>>().join("\n")
 }
 
-/// 跑一条 security 命令的小帮手（v0.1.522）：回 (是否成功, stderr 原文截断 300 字)。
-/// home_override 为 Some 时给子进程 env 设 HOME（v0.1.526 起解锁不再用 HOME 姿势，
-/// 参数保留给信息类命令备用）。密码只准出现在 argv 里，绝不进返回串、日志或
-/// 任何错误文案。
-#[cfg(target_os = "macos")]
-fn agent_agy_security(args: &[&str], home_override: Option<&std::path::Path>) -> (bool, String) {
-    let mut cmd = std::process::Command::new("security");
-    cmd.args(args);
-    if let Some(home) = home_override {
-        cmd.env("HOME", home);
-    }
-    match cmd.output() {
-        Ok(out) => (out.status.success(), agent_agy_truncate(&String::from_utf8_lossy(&out.stderr), 300)),
-        Err(e) => (false, format!("调用 security 失败：{e}")),
-    }
-}
-
 /// 用给定密码试解锁钥匙串（setup 自检与派活解锁共用同一条路径，保证配对一致）。
 /// v0.1.526：根因已定案（login 文件名被系统特殊处理），解锁永远只按真实路径
 /// （agy.keychain-db）走——522 的多姿势链（登记/HOME 姿势）整体撤除，不再扰动
 /// 用户的钥匙串搜索列表。login 链接丢失时先补建再解（agy 按 login 名找串，
-/// 链接不在它登录必弹「找不到钥匙串」）。失败回诊断串：先一行真实文件实况与
-/// show-keychain-info 结果，再一行系统 stderr 原话。
+/// 链接不在它登录必弹「找不到钥匙串」）。
+/// v0.1.529：状态校验与解锁都改走直建小助手（info / unlock 模式、只碰真实
+/// 路径）——CLI 信息查询子命令查 login 链接路径会触发登录钥匙串窗（01:29
+/// 红框实证），CLI 在 agy 流程内整体退场（原 CLI 帮手函数已整体删除）；链接
+/// 路径在此只参与文件系统形态判定与补建，绝不作为任何外部命令的参数。
+/// 失败回诊断串：先一行真实文件实况与状态校验结果，再一行系统原话。
 #[cfg(target_os = "macos")]
-fn agent_agy_try_unlock(real: &std::path::Path, link: &std::path::Path, pw: &str) -> Result<(), String> {
-    let real_str = real.to_string_lossy().to_string();
+fn agent_agy_try_unlock(helper: &std::path::Path, real: &std::path::Path, link: &std::path::Path, pw: &str) -> Result<(), String> {
     let mut attempts: Vec<(String, String)> = Vec::new();
 
-    // 信息行：真实文件到底在不在、多大；系统认不认这把钥匙串
+    // 信息行：真实文件到底在不在、多大；小助手按真实路径打不打得开
     let file_part = match std::fs::metadata(real) {
         Ok(m) => format!("文件存在（{} 字节）", m.len()),
         Err(_) => "文件不存在".to_string(),
     };
-    let (info_ok, info_err) = agent_agy_security(&["show-keychain-info", real_str.as_str()], None);
+    let (info_ok, info_err) = agent_agy_keychain_helper(helper, "info", real, "");
     let info_text = if info_ok {
-        format!("{file_part}；show-keychain-info 成功")
+        format!("{file_part}；小助手状态校验成功")
     } else {
         let first = info_err.lines().next().map(|l| l.trim()).filter(|l| !l.is_empty())
             .unwrap_or("（无输出）");
-        format!("{file_part}；show-keychain-info 失败：{first}")
+        format!("{file_part}；小助手状态校验失败：{first}")
     };
     attempts.push(("钥匙串状态".to_string(), info_text));
 
@@ -1156,8 +1150,8 @@ fn agent_agy_try_unlock(real: &std::path::Path, link: &std::path::Path, pw: &str
         let _ = agent_agy_make_link(real, link);
     }
 
-    // 只按真实路径解锁
-    let (ok, err) = agent_agy_security(&["unlock-keychain", "-p", pw, real_str.as_str()], None);
+    // 只按真实路径解锁（小助手直调 Security framework，不经 CLI）
+    let (ok, err) = agent_agy_keychain_helper(helper, "unlock", real, pw);
     if ok { return Ok(()) }
     attempts.push(("按真实路径解锁".to_string(), err));
 
@@ -1220,10 +1214,12 @@ fn agy_keychain_helper_path(app: &tauri::AppHandle) -> Option<std::path::PathBuf
     None
 }
 
-/// 调直建小助手执行 create / unlock（v0.1.528）：密码只经 stdin 传入——绝不走
-/// argv（ps 可见），绝不进返回串、日志或任何错误文案。回 (是否成功, stderr
-/// 原文截断 300 字)；stderr 是小助手带回的 OSStatus 与系统信息原文（沿 522 起
-/// 的诊断口径：失败要让用户能把系统原话发给开发者）。
+/// 调直建小助手执行 create / unlock / info（v0.1.528 建、v0.1.529 扩 info）：
+/// create/unlock 的密码只经 stdin 传入——绝不走 argv（ps 可见），绝不进返回
+/// 串、日志或任何错误文案；info 不要密码（传空串占位），只按路径打开钥匙串
+/// 回报状态。回 (是否成功, stderr 原文截断 300 字)；stderr 是小助手带回的
+/// OSStatus 与系统信息原文（沿 522 起的诊断口径：失败要让用户能把系统原话
+/// 发给开发者）。
 #[cfg(target_os = "macos")]
 fn agent_agy_keychain_helper(helper: &std::path::Path, action: &str, kc: &std::path::Path, pw: &str) -> (bool, String) {
     use std::io::Write;
@@ -1257,14 +1253,16 @@ fn agent_agy_keychain_helper(helper: &std::path::Path, action: &str, kc: &std::p
 /// create 与 unlock 自检改走 Swift 小助手 acm-keychain 的 SecKeychainCreate /
 /// SecKeychainUnlock 直建（密码经 stdin），本文件内不再有 CLI 建串调用；小
 /// 助手缺失/失败如实报错，绝不静默回落 CLI 建串（会把系统密码窗带回来）。
+/// v0.1.529 校验换法：528 红框实证整单死在最后一步链接校验（CLI 查 login
+/// 链接路径弹窗、用户取消即判失败）——链接校验改纯文件系统判定（agent_agy_
+/// kc_state_now == Ready，即 login 跟随到的 ino 与真实文件相同）+ 小助手
+/// info 模式只查真实文件；链接路径从此绝不作为任何外部命令的参数。
 /// 步骤：删净两处旧文件/旧链接 → 小助手在真实路径直建 → 小助手按真实路径
 /// unlock 自检（必须成功）→ 在 login.keychain-db 处建硬链接（退符号链接）→
-/// 校验（链接跟随读到的大小与真实文件一致、show-keychain-info 链接路径成功
-/// ——信息类命令维持 CLI，522–526 真机证据里从未触发登录钥匙串窗）。任一步
-/// 失败回 Err(诊断串)，每步带系统原文；密码绝不进诊断/日志/文案。
+/// 文件系统形态判定 Ready + 小助手 info 查真实文件。任一步失败回 Err(诊断
+/// 串)，每步带系统原文；密码绝不进诊断/日志/文案。
 #[cfg(target_os = "macos")]
 fn agent_agy_create_keychain(helper: &std::path::Path, real: &std::path::Path, link: &std::path::Path, pw: &str) -> Result<(), String> {
-    let link_str = link.to_string_lossy().to_string();
     let mut steps: Vec<(String, String)> = Vec::new();
 
     // 删净目标位置的旧文件/旧链接（含 ≤523 的 login 名实体文件与悬空链接）
@@ -1291,17 +1289,24 @@ fn agent_agy_create_keychain(helper: &std::path::Path, real: &std::path::Path, l
         return Err(agent_agy_format_diag(&steps));
     }
 
-    // 校验：链接跟随读到的大小须与真实文件一致，且系统认这条 login 路径
-    let real_len = std::fs::metadata(real).map(|m| m.len()).unwrap_or(0);
-    let link_len = std::fs::metadata(link).map(|m| m.len()).unwrap_or(u64::MAX);
-    if real_len == 0 || link_len != real_len {
+    // 校验一（纯文件系统，v0.1.529 定案）：login 路径跟随到的必须与真实文件
+    // 是同一个文件（ino 相同 = Ready）。链接路径只在这里被文件系统读取——
+    // 绝不作为任何外部命令的参数（528 红框实证：CLI 查它必触发登录钥匙串窗）。
+    if agent_agy_kc_state_now(real, link) != AgyKcState::Ready {
         steps.push(("链接校验".to_string(),
-            format!("login 链接读到的大小（{link_len} 字节）与真实文件（{real_len} 字节）不一致")));
+            "login 链接跟随到的不是刚建好的真实文件，链接可能没有建成".to_string()));
         return Err(agent_agy_format_diag(&steps));
     }
-    let (info_ok, info_err) = agent_agy_security(&["show-keychain-info", link_str.as_str()], None);
+    let real_len = std::fs::metadata(real).map(|m| m.len()).unwrap_or(0);
+    if real_len == 0 {
+        steps.push(("链接校验".to_string(), "真实钥匙串文件大小为 0，建串结果不可信".to_string()));
+        return Err(agent_agy_format_diag(&steps));
+    }
+
+    // 校验二（小助手 info，只查真实文件）：系统能按真实路径打开这把钥匙串
+    let (info_ok, info_err) = agent_agy_keychain_helper(helper, "info", real, "");
     if !info_ok {
-        steps.push(("链接校验".to_string(), format!("show-keychain-info（login 链接）失败：{info_err}")));
+        steps.push(("真实文件校验".to_string(), format!("小助手打开真实钥匙串失败：{info_err}")));
         return Err(agent_agy_format_diag(&steps));
     }
 
@@ -1323,6 +1328,8 @@ fn agent_agy_create_keychain(helper: &std::path::Path, real: &std::path::Path, l
 /// v0.1.528：需要建串时先定位直建小助手 acm-keychain，缺失直接如实报错（不
 /// 回落 CLI 建串）；失败文案把清理结果说满（已清理/未动旧目录二选一明示），
 /// 前端改常驻失败提示承接（526 真机失败时用户只看到「没反应」）。
+/// v0.1.529：解锁自检（Ready/LinkMissing 分支）也改走小助手（try_unlock 内
+/// 全程小助手），故两种形态统一先定位小助手、缺失一律如实报错。
 #[tauri::command]
 fn agent_agy_setup_entry(app: tauri::AppHandle, entry_id: String) -> Result<String, String> {
     let _ = &app;
@@ -1338,11 +1345,13 @@ fn agent_agy_setup_entry(app: tauri::AppHandle, entry_id: String) -> Result<Stri
             std::fs::create_dir_all(kc_dir).map_err(|e| format!("创建钥匙串目录失败：{e}"))?;
         }
         let pw = agent_agy_load_or_make_password(&entry_id)?;
-        let check = match agent_agy_kc_state_now(&kc_real, &kc_link) {
-            AgyKcState::Ready | AgyKcState::LinkMissing => agent_agy_try_unlock(&kc_real, &kc_link, &pw),
-            AgyKcState::Legacy | AgyKcState::Absent => match agy_keychain_helper_path(&app) {
-                Some(helper) => agent_agy_create_keychain(&helper, &kc_real, &kc_link, &pw),
-                None => Err("直建组件缺失：安装包里没有 acm-keychain 组件，无法建钥匙串，请重新安装最新版 AI 魔方".to_string()),
+        // v0.1.529：建串与解锁自检都经直建小助手（agy 流程内已无 CLI 调用），
+        // 两种形态统一先定位小助手，缺失一律如实报错、不回落任何 CLI 路线
+        let check = match agy_keychain_helper_path(&app) {
+            None => Err("直建组件缺失：安装包里没有 acm-keychain 组件，无法建钥匙串，请重新安装最新版 AI 魔方".to_string()),
+            Some(helper) => match agent_agy_kc_state_now(&kc_real, &kc_link) {
+                AgyKcState::Ready | AgyKcState::LinkMissing => agent_agy_try_unlock(&helper, &kc_real, &kc_link, &pw),
+                AgyKcState::Legacy | AgyKcState::Absent => agent_agy_create_keychain(&helper, &kc_real, &kc_link, &pw),
             },
         };
         if let Err(diag) = check {
@@ -1374,6 +1383,8 @@ fn agent_agy_setup_entry(app: tauri::AppHandle, entry_id: String) -> Result<Stri
 /// 两处都不存在（Absent）维持「条目建得不完整、删掉重加」的既有报错。
 /// v0.1.528：自愈重建经 agent_agy_create_keychain 走直建小助手；小助手缺失
 /// 时带原诊断如实报错，不回落 CLI 建串。
+/// v0.1.529：解锁本身也改走小助手（try_unlock 内部全程小助手、CLI 退场），
+/// 故进门先定位小助手、缺失如实报错；自愈重建复用同一次定位的结果。
 #[tauri::command]
 fn agent_agy_unlock_keychain(app: tauri::AppHandle, entry_id: String) -> Result<(), String> {
     #[cfg(target_os = "macos")]
@@ -1384,7 +1395,12 @@ fn agent_agy_unlock_keychain(app: tauri::AppHandle, entry_id: String) -> Result<
             return Err("这个账户条目的钥匙串不存在（条目可能建得不完整）：请删掉该条目后重新添加".to_string());
         }
         let pw = agent_agy_load_or_make_password(&entry_id)?;
-        let diag = match agent_agy_try_unlock(&kc_real, &kc_link, &pw) {
+        // v0.1.529：解锁与自愈重建都经直建小助手，进门先定位、缺失如实报错
+        let helper = match agy_keychain_helper_path(&app) {
+            Some(h) => h,
+            None => return Err("这个账户的钥匙串解锁失败：直建组件（acm-keychain）缺失，无法解锁也无法自动重建，请重新安装最新版 AI 魔方后再试".to_string()),
+        };
+        let diag = match agent_agy_try_unlock(&helper, &kc_real, &kc_link, &pw) {
             Ok(()) => return Ok(()),
             Err(diag) => diag,
         };
@@ -1395,14 +1411,6 @@ fn agent_agy_unlock_keychain(app: tauri::AppHandle, entry_id: String) -> Result<
                 agent_agy_truncate(&diag, 1000)
             ));
         }
-        // 自愈重建走直建小助手（v0.1.528）；组件缺失如实报错、不回落 CLI 建串
-        let helper = match agy_keychain_helper_path(&app) {
-            Some(h) => h,
-            None => return Err(format!(
-                "这个账户的钥匙串解锁失败，自动重建所需的直建组件（acm-keychain）缺失：请重新安装最新版 AI 魔方后再试\n系统原话：\n{}",
-                agent_agy_truncate(&diag, 1000)
-            )),
-        };
         if let Err(diag2) = agent_agy_create_keychain(&helper, &kc_real, &kc_link, &pw) {
             return Err(format!(
                 "这个账户的钥匙串解锁失败，魔方自动重建后仍解不开：它还没登录过，可以删掉这个条目重新添加一次\n系统原话：\n{}",
@@ -1438,7 +1446,7 @@ mod agy_path_pairing_tests {
     #[test]
     fn agy_format_diag_lines() {
         let steps = vec![
-            ("钥匙串状态".to_string(), "文件存在（123 字节）；show-keychain-info 成功".to_string()),
+            ("钥匙串状态".to_string(), "文件存在（123 字节）；小助手状态校验成功".to_string()),
             ("按真实路径解锁".to_string(), "SecKeychainUnlock: The user name or passphrase you entered is not correct.\n第二行不该出现".to_string()),
             ("建 login 链接".to_string(), "".to_string()),
             ("链接校验".to_string(), "   \n".to_string()),
@@ -1446,7 +1454,7 @@ mod agy_path_pairing_tests {
         let diag = agent_agy_format_diag(&steps);
         let lines: Vec<&str> = diag.lines().collect();
         assert_eq!(lines.len(), 4);
-        assert_eq!(lines[0], "钥匙串状态：文件存在（123 字节）；show-keychain-info 成功");
+        assert_eq!(lines[0], "钥匙串状态：文件存在（123 字节）；小助手状态校验成功");
         // 只取首行
         assert!(lines[1].starts_with("按真实路径解锁：SecKeychainUnlock"));
         assert!(!diag.contains("第二行不该出现"));
