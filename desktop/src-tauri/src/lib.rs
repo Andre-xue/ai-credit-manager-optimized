@@ -510,16 +510,46 @@ fn resolve_command(command: &str) -> (std::path::PathBuf, std::ffi::OsString) {
     (cmd_path, full_path)
 }
 
+/// 进程插件可启动的命令白名单（v0.1.535 安全修复）：盘点依据——仓内无内置 process 型
+/// 插件，插件编辑器界面明示 npx / uvx / node，python3 为 MCP/脚本型进程插件的常见运行时。
+/// 注意：这是纵深防御不是沙箱——npx/uvx 本身能拉任意包，白名单只堵「manifest 被篡改后
+/// 直接 spawn 任意系统命令（bash/curl/绝对路径）」这一层。plugin_process_start 权威执行，
+/// 前端 plugins.ts 有同名单预检给人话报错。
+const PLUGIN_PROCESS_ALLOWLIST: [&str; 4] = ["uvx", "npx", "node", "python3"];
+
+fn plugin_process_command_allowed(command: &str) -> Result<(), String> {
+    let cmd = command.trim();
+    if cmd.is_empty() {
+        return Err("插件进程命令为空，已拒绝启动".to_string());
+    }
+    if cmd.contains('/') || cmd.contains('\\') {
+        return Err(format!(
+            "插件进程命令「{}」带路径，已拒绝启动：只允许白名单内的裸命令名（{}）",
+            command,
+            PLUGIN_PROCESS_ALLOWLIST.join(" / ")
+        ));
+    }
+    if !PLUGIN_PROCESS_ALLOWLIST.contains(&cmd) {
+        return Err(format!(
+            "插件进程命令「{}」不在允许名单内，已拒绝启动：仅允许 {}",
+            command,
+            PLUGIN_PROCESS_ALLOWLIST.join(" / ")
+        ));
+    }
+    Ok(())
+}
+
 #[tauri::command]
 fn plugin_process_start(id: String, command: String, args: Vec<String>) -> Result<u32, String> {
     use std::process::{Command, Stdio};
+    plugin_process_command_allowed(&command)?;
     let mut map = plugin_procs().lock().map_err(|_| "进程表锁定失败".to_string())?;
     let running = map.get_mut(&id)
         .map(|e| matches!(e.child.try_wait(), Ok(None)))
         .unwrap_or(false);
     if running { return Err("该插件进程已在运行".into()); }
     map.remove(&id);
-    let (cmd_path, child_path) = resolve_command(&command);
+    let (cmd_path, child_path) = resolve_command(command.trim());
     let mut child = Command::new(&cmd_path)
         .args(&args)
         .env("PATH", &child_path)

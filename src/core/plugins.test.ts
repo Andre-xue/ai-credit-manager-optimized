@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach } from 'vitest'
 import {
   validatePluginPackage, isHostAllowed, loadPlugins, installPlugin, uninstallPlugin,
   setPluginEnabled, pluginStorageGet, pluginStorageSet, pluginSettingsValues, savePluginSettings,
+  pluginProcessCommandProblem,
   type PluginPackage, type InstalledPlugin,
 } from './plugins'
 
@@ -48,6 +49,19 @@ describe('validatePluginPackage', () => {
   it('进程插件没写 command 被拒', () => {
     const bad = { ...validPkg, manifest: { ...validPkg.manifest, provides: ['process'] } }
     expect(validatePluginPackage(bad)).toContain('command')
+  })
+
+  it('进程命令白名单（v0.1.535）：名单内放行，带路径/名单外被拒', () => {
+    for (const ok of ['uvx', 'npx', 'node', 'python3']) expect(pluginProcessCommandProblem(ok)).toBeNull()
+    expect(pluginProcessCommandProblem('bash')).toContain('不在允许名单')
+    expect(pluginProcessCommandProblem('curl')).toContain('不在允许名单')
+    expect(pluginProcessCommandProblem('/usr/bin/node')).toContain('带路径')
+    expect(pluginProcessCommandProblem('..\\evil\\node')).toContain('带路径')
+    expect(pluginProcessCommandProblem('')).not.toBeNull()
+    const bad = { ...validPkg, manifest: { ...validPkg.manifest, provides: ['process'], process: { command: 'bash' } } }
+    expect(validatePluginPackage(bad)).toContain('不在允许名单')
+    const good = { ...validPkg, manifest: { ...validPkg.manifest, provides: ['process'], process: { command: 'uvx', args: ['mcp-server-fetch'] } } }
+    expect(validatePluginPackage(good)).toBeNull()
   })
 
   it('未知权限 / 空代码被拒', () => {

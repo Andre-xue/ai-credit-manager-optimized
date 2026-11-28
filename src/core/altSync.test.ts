@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest'
+import { webcrypto } from 'node:crypto'
 import { contentStamp, davFileUrl, loadWebdavConfig, saveWebdavConfig, parsePayload, webdavHttpBlocked, DEFAULT_WEBDAV, type WebdavConfig } from './altSync'
+
+// deviceKey 加密需要 WebCrypto（Node 环境补齐，与 credMigration.test.ts 同口径）
+if (!globalThis.crypto?.subtle) {
+  Object.defineProperty(globalThis, 'crypto', { value: webcrypto, configurable: true, writable: true })
+}
 import { prepareSyncPayload } from './sync'
 import type { AppState } from './types'
 
@@ -34,18 +40,41 @@ describe('altSync.davFileUrl', () => {
 })
 
 describe('altSync 配置与载荷', () => {
-  it('无本地配置时返回坚果云默认值', () => {
+  it('无本地配置时返回坚果云默认值', async () => {
     localStorage.removeItem('acm.webdav.config.v1')
-    const cfg = loadWebdavConfig()
+    const cfg = await loadWebdavConfig()
     expect(cfg.url).toBe('https://dav.jianguoyun.com/dav/')
     expect(cfg.enabled).toBe(false)
   })
-  it('allowHttp 默认关，保存后能读回（仅本机配置键）', () => {
+  it('allowHttp 默认关，保存后能读回（仅本机配置键）', async () => {
     localStorage.removeItem('acm.webdav.config.v1')
-    expect(loadWebdavConfig().allowHttp).toBe(false)
-    saveWebdavConfig({ ...DEFAULT_WEBDAV, allowHttp: true })
-    expect(loadWebdavConfig().allowHttp).toBe(true)
-    saveWebdavConfig({ ...DEFAULT_WEBDAV })
+    expect((await loadWebdavConfig()).allowHttp).toBe(false)
+    await saveWebdavConfig({ ...DEFAULT_WEBDAV, allowHttp: true })
+    expect((await loadWebdavConfig()).allowHttp).toBe(true)
+    await saveWebdavConfig({ ...DEFAULT_WEBDAV })
+  })
+  it('passcode 落盘为 L1 密文、读回明文一致（v0.1.535）', async () => {
+    localStorage.removeItem('acm.webdav.config.v1')
+    await saveWebdavConfig({ ...DEFAULT_WEBDAV, enabled: true, username: 'u', passcode: 'dav-secret-123' })
+    const raw = localStorage.getItem('acm.webdav.config.v1') ?? ''
+    expect(raw).not.toContain('dav-secret-123')
+    expect((JSON.parse(raw) as WebdavConfig).passcode).toMatch(/^L1\./)
+    const cfg = await loadWebdavConfig()
+    expect(cfg.passcode).toBe('dav-secret-123')
+    await saveWebdavConfig({ ...DEFAULT_WEBDAV })
+  })
+  it('存量明文 passcode 首次加载静默迁移为密文（幂等）', async () => {
+    localStorage.setItem('acm.webdav.config.v1', JSON.stringify({ ...DEFAULT_WEBDAV, username: 'u', passcode: 'legacy-plain' }))
+    const cfg = await loadWebdavConfig()
+    expect(cfg.passcode).toBe('legacy-plain')
+    const rawAfter = localStorage.getItem('acm.webdav.config.v1') ?? ''
+    expect(rawAfter).not.toContain('legacy-plain')
+    expect((JSON.parse(rawAfter) as WebdavConfig).passcode).toMatch(/^L1\./)
+    // 幂等：再加载仍是同一明文，落盘仍是密文（不重复包裹）
+    const cfg2 = await loadWebdavConfig()
+    expect(cfg2.passcode).toBe('legacy-plain')
+    expect((JSON.parse(localStorage.getItem('acm.webdav.config.v1') ?? '') as WebdavConfig).passcode).toMatch(/^L1\./)
+    localStorage.removeItem('acm.webdav.config.v1')
   })
   it('parsePayload 拒绝非同步数据', () => {
     expect(parsePayload('not json')).toBeNull()

@@ -5,7 +5,7 @@
 // 支持保存多个克隆音色，可命名、切换、删除；每个音色在本机独立记录其云端 voiceId。
 // Qwen 音色无云端 ID：voiceId 为 qwen-local: 前缀，参考音频存在本机 IndexedDB，合成时随请求带上。
 
-import { getTtsConfig } from './voice-download'
+import { getTtsConfig, proxyAuthHeaders } from './voice-download'
 import { isDirectMode, ttsCloneDirect, voicestudioClone } from './ttsDirect'
 import { isNativeApp } from './openExternal'
 import { qwenTtsSynthesize, saveQwenVoice, describeQwenCloneFailure } from './qwenTts'
@@ -455,6 +455,9 @@ export function friendlyCloneError(raw: string): string {
   if (/quota|额度|exceed|limit|too many|音色.*上限/i.test(raw)) {
     return '音色数量或调用额度已达上限。请到百炼控制台删除不用的音色释放配额，或检查免费额度是否已用完。'
   }
+  if (/x-proxy-secret|代理密钥/i.test(raw)) {
+    return '代理密钥不正确或未填写。请在「设置 → 语音」的代理模式里，把代理密钥改成与服务端环境变量 PROXY_SECRET 相同的一串。'
+  }
   if (/invalidapikey|unauthorized|401|forbidden.*key|鉴权|api.?key/i.test(raw)) {
     return '语音服务的 API Key 无效或过期。请检查云函数环境变量 DASHSCOPE_API_KEY 是否填了完整正确的 Key。'
   }
@@ -522,7 +525,7 @@ export async function cloneVoiceFromSample(sample: VoiceSample, name?: string, r
   try {
     const res = await fetch(`${cfg.endpoint.replace(/\/$/, '')}/clone`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', ...(await proxyAuthHeaders()) },
       body: JSON.stringify({
         provider: cfg.provider,
         name: name || sample.name,

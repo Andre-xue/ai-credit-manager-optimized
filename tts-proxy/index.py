@@ -19,9 +19,19 @@ API Key 只作为函数环境变量保存，客户端不接触密钥。
   WORKSPACE_ID       可选，业务空间 ID；留空则走通用域名 dashscope.aliyuncs.com
   TARGET_MODEL       可选，默认 cosyvoice-v3.5-flash（创建音色免费）
   说明：也兼容旧域名 dashscope.aliyuncs.com（当 WORKSPACE_ID 为空时）。
+
+  代理鉴权（v0.1.535 安全修复，强烈建议配置）：
+  PROXY_SECRET       设置后所有 API 接口必须带请求头 X-Proxy-Secret 且与之相等，
+                     否则回 401；App 侧在「设置 → 语音」代理模式里填同一串密钥。
+                     不设置 = 任何人拿到函数地址都能白嫖你的百炼额度（旧行为）。
+  PROXY_ALLOW_ORIGINS 可选，逗号分隔的 CORS 放行来源；不设时：已设 PROXY_SECRET
+                     默认只放行 tauri://localhost 与 http://tauri.localhost，
+                     未设 PROXY_SECRET 时仍回 *（兼容旧部署）。
 """
 
 import os
+import sys
+import hmac
 import json
 import time
 import base64
@@ -39,11 +49,49 @@ if WORKSPACE_ID:
 else:
     BASE = "https://dashscope.aliyuncs.com/api/v1"
 
-CORS = {
-    "Access-Control-Allow-Origin": "*",
-    "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
-    "Access-Control-Allow-Headers": "Content-Type",
-}
+# ---------------- 代理鉴权与 CORS（v0.1.535）----------------
+PROXY_SECRET = os.environ.get("PROXY_SECRET", "").strip()
+
+
+def _resolve_allow_origins():
+    raw = os.environ.get("PROXY_ALLOW_ORIGINS", "").strip()
+    if raw:
+        return [o.strip() for o in raw.split(",") if o.strip()]
+    if PROXY_SECRET:
+        # App（Tauri WebView）的实际 Origin：macOS 为 tauri://localhost，Windows 为 http://tauri.localhost
+        return ["tauri://localhost", "http://tauri.localhost"]
+    return ["*"]
+
+
+ALLOW_ORIGINS = _resolve_allow_origins()
+
+if not PROXY_SECRET:
+    print("=" * 68, file=sys.stderr)
+    print("⚠ 警告：未设置环境变量 PROXY_SECRET，TTS 代理处于无鉴权状态！", file=sys.stderr)
+    print("⚠ 任何人拿到本函数地址都能调用 /clone、/synthesize 白嫖你的百炼额度。", file=sys.stderr)
+    print("⚠ 请在函数计算控制台设置 PROXY_SECRET，并在 App「设置 → 语音」代理模式里填同一串。", file=sys.stderr)
+    print("=" * 68, file=sys.stderr)
+
+
+def _cors_headers(environ):
+    origin = environ.get("HTTP_ORIGIN", "")
+    if "*" in ALLOW_ORIGINS:
+        allow = "*"
+    elif origin and origin in ALLOW_ORIGINS:
+        allow = origin
+    else:
+        allow = ALLOW_ORIGINS[0] if ALLOW_ORIGINS else "*"
+    return {
+        "Access-Control-Allow-Origin": allow,
+        "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+        "Access-Control-Allow-Headers": "Content-Type, X-Proxy-Secret",
+    }
+
+
+def _secret_ok(got):
+    if not PROXY_SECRET:
+        return True
+    return hmac.compare_digest(got or "", PROXY_SECRET)
 
 
 def _post_json(path, payload, timeout=60):
@@ -126,25 +174,25 @@ def _synthesize(voice_id, text):
     return _download_bytes(url)
 
 
-def _json_resp(start_response, obj, status="200 OK"):
+def _json_resp(start_response, obj, status="200 OK", cors=None):
     body = json.dumps(obj, ensure_ascii=False).encode("utf-8")
-    headers = dict(CORS)
+    headers = dict(cors or {})
     headers["Content-Type"] = "application/json; charset=utf-8"
     headers["Content-Length"] = str(len(body))
     start_response(status, list(headers.items()))
     return [body]
 
 
-def _audio_resp(start_response, data):
-    headers = dict(CORS)
+def _audio_resp(start_response, data, cors=None):
+    headers = dict(cors or {})
     headers["Content-Type"] = "audio/wav"
     headers["Content-Length"] = str(len(data))
     start_response("200 OK", list(headers.items()))
     return [data]
 
 
-def _err_resp(start_response, message, status="500 Internal Server Error"):
-    return _json_resp(start_response, {"error": str(message)[:500]}, status)
+def _err_resp(start_response, message, status="500 Internal Server Error", cors=None):
+    return _json_resp(start_response, {"error": str(message)[:500]}, status, cors)
 
 
 def handler(environ, start_response):
@@ -152,12 +200,17 @@ def handler(environ, start_response):
     method = environ.get("REQUEST_METHOD", "GET").upper()
     path = environ.get("PATH_INFO", "/") or "/"
     query = parse_qs(environ.get("QUERY_STRING", ""))
+    cors = _cors_headers(environ)
 
     if method == "OPTIONS":
-        return _json_resp(start_response, {})
+        return _json_resp(start_response, {}, cors=cors)
+
+    # 鉴权（v0.1.535）：PROXY_SECRET 已设置时，API 接口必须带对的 X-Proxy-Secret
+    if not _secret_ok(environ.get("HTTP_X_PROXY_SECRET", "")):
+        return _err_resp(start_response, "未授权：缺少或错误的 X-Proxy-Secret（服务端已设置 PROXY_SECRET，请在 App 语音设置里填同一串代理密钥）", "401 Unauthorized", cors)
 
     if not API_KEY:
-        return _err_resp(start_response, "服务端未配置 DASHSCOPE_API_KEY", "500 Internal Server Error")
+        return _err_resp(start_response, "服务端未配置 DASHSCOPE_API_KEY", "500 Internal Server Error", cors)
 
     try:
         if path.rstrip("/") == "/clone" and method == "POST":
@@ -169,25 +222,25 @@ def handler(environ, start_response):
             try:
                 body = json.loads(raw.decode("utf-8"))
             except Exception:
-                return _err_resp(start_response, "请求体不是合法 JSON", "400 Bad Request")
+                return _err_resp(start_response, "请求体不是合法 JSON", "400 Bad Request", cors)
             audio = body.get("audio", "")
             if not isinstance(audio, str) or not audio.startswith("data:"):
-                return _err_resp(start_response, "audio 需为 data URI（data:audio/...;base64,...）", "400 Bad Request")
+                return _err_resp(start_response, "audio 需为 data URI（data:audio/...;base64,...）", "400 Bad Request", cors)
             voice_id = _create_voice(audio, body.get("name", "voice"))
-            return _json_resp(start_response, {"voiceId": voice_id})
+            return _json_resp(start_response, {"voiceId": voice_id}, cors=cors)
 
         if path.rstrip("/") in ("/synthesize", "/voice") and method == "GET":
             voice = (query.get("voice") or [""])[0]
             text = (query.get("text") or [""])[0]
             if not voice:
-                return _err_resp(start_response, "缺少 voice 参数", "400 Bad Request")
+                return _err_resp(start_response, "缺少 voice 参数", "400 Bad Request", cors)
             if path.rstrip("/") == "/voice" and not text:
                 text = "你好，这是声音克隆的试听。"
             if not text:
-                return _err_resp(start_response, "缺少 text 参数", "400 Bad Request")
+                return _err_resp(start_response, "缺少 text 参数", "400 Bad Request", cors)
             data = _synthesize(voice, text)
-            return _audio_resp(start_response, data)
+            return _audio_resp(start_response, data, cors)
 
-        return _err_resp(start_response, "未知路径: " + path, "404 Not Found")
+        return _err_resp(start_response, "未知路径: " + path, "404 Not Found", cors)
     except Exception as e:
-        return _err_resp(start_response, e)
+        return _err_resp(start_response, e, cors=cors)

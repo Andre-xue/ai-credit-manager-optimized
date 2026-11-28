@@ -184,19 +184,45 @@ export function exportState(state: AppState): string {
   return JSON.stringify(safe, null, 2)
 }
 
+/**
+ * 账户条目基础形状校验（v0.1.535）：只验最小集——是对象、id/providerId/label/mode
+ * 类型正确；createdAt/updatedAt 等历史备份可能缺失的字段不验，避免误伤旧格式。
+ * 返回 null 表示通过，否则返回问题描述。
+ */
+export function accountShapeProblem(a: unknown): string | null {
+  if (!a || typeof a !== 'object' || Array.isArray(a)) return '不是有效的账户对象'
+  const r = a as Record<string, unknown>
+  if (typeof r.id !== 'string' || !r.id) return '缺少账户 id'
+  if (typeof r.providerId !== 'string' || !r.providerId) return '缺少 providerId'
+  if (typeof r.label !== 'string') return 'label 不是文字'
+  if (typeof r.mode !== 'string' || !r.mode) return '缺少 mode'
+  return null
+}
+
+/** 附属数组的坏条目（非对象）直接剔除，不整单拒绝 */
+function keepObjectEntries(v: unknown): unknown[] {
+  if (!Array.isArray(v)) return []
+  return v.filter(x => !!x && typeof x === 'object' && !Array.isArray(x))
+}
+
 export function importState(json: string): AppState {
   const parsed = JSON.parse(json) as Partial<AppState> | null
   if (!parsed || typeof parsed !== 'object' || !parsed.accounts || !Array.isArray(parsed.accounts)) {
     throw new Error('文件格式不正确')
   }
+  // 账户是核心数据：任一条形状坏了整单拒绝并指出位置，不静默吞
+  for (let i = 0; i < parsed.accounts.length; i++) {
+    const problem = accountShapeProblem(parsed.accounts[i])
+    if (problem) throw new Error(`文件格式不正确：第 ${i + 1} 条账户${problem}，已取消导入`)
+  }
   // 兼容早期版本：确保所有数组字段存在
   return {
     version: parsed.version ?? 1,
     accounts: parsed.accounts,
-    quotas: Array.isArray(parsed.quotas) ? parsed.quotas : [],
-    checkins: Array.isArray(parsed.checkins) ? parsed.checkins : [],
-    benefitMarks: Array.isArray((parsed as any).benefitMarks) ? (parsed as any).benefitMarks : [],
-    usage: Array.isArray(parsed.usage) ? parsed.usage : [],
+    quotas: keepObjectEntries(parsed.quotas) as AppState['quotas'],
+    checkins: keepObjectEntries(parsed.checkins) as AppState['checkins'],
+    benefitMarks: keepObjectEntries((parsed as any).benefitMarks) as AppState['benefitMarks'],
+    usage: keepObjectEntries(parsed.usage) as AppState['usage'],
     settings: { ...emptyState().settings, ...(parsed.settings ?? {}) },
   }
 }

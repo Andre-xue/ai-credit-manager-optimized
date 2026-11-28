@@ -18,6 +18,7 @@ import { isDesktopApp } from '../core/openExternal'
 import { VOICE_PROVIDERS } from '../core/voiceProviders'
 import {
   hasTtsConfig, getTtsConfig, saveTtsConfig, clearTtsConfig,
+  loadProxySecret, saveProxySecret,
   type TtsProviderConfig,
 } from '../core/voice-download'
 import {
@@ -46,6 +47,8 @@ export function VoiceSettings({ notify, accounts, sessionPwd, onUnlock, serviceC
   const [rate, setRate] = useState(getRate())
   const [ttsConfigured, setTtsConfigured] = useState(hasTtsConfig() || accounts.some(a => a.providerId === 'voice-config'))
   const [config, setConfig] = useState<TtsProviderConfig>(() => getTtsConfig())
+  const [proxySecret, setProxySecret] = useState('')
+  useEffect(() => { let live = true; void loadProxySecret().then(s => { if (live) setProxySecret(s) }); return () => { live = false } }, [])
   const [testingKey, setTestingKey] = useState(false)
   const [importingVoices, setImportingVoices] = useState(false)
   // 语音配置账户解锁（生物识别免密 / 本次会话密码）
@@ -281,6 +284,7 @@ export function VoiceSettings({ notify, accounts, sessionPwd, onUnlock, serviceC
     } else {
       if (!config.endpoint?.trim()) { notify(t('请填写服务端点')); return }
       saveTtsConfig(config)
+      void saveProxySecret(proxySecret)
     }
     setTtsConfigured(true)
     notify(t('语音服务配置已保存'))
@@ -825,12 +829,16 @@ export function VoiceSettings({ notify, accounts, sessionPwd, onUnlock, serviceC
             <label className="form-label">{t('服务端点（代理地址，密钥在服务端持有）')}
               <input className="input" value={config.endpoint} onChange={e => setConfig({ ...config, endpoint: e.target.value })} placeholder="https://your-tts-proxy.example.com" />
             </label>
+            <label className="form-label">{t('代理密钥（与服务端 PROXY_SECRET 相同）')}
+              <input className="input" type="password" value={proxySecret} onChange={e => setProxySecret(e.target.value)} placeholder={t('服务端设了 PROXY_SECRET 才需要填')} />
+            </label>
             <div className="voice-config-note">{t('需自行部署云函数/代理，把 AccessKey 配在服务端。适合注重密钥隔离的高级用户。')}</div>
+            <div className="voice-config-note">{t('强烈建议给代理设置环境变量 PROXY_SECRET 并在此填同一串：不设密钥时，任何人拿到代理地址都能免费用你的语音额度。代理密钥在本机加密保存，不进云同步/备份。')}</div>
           </>
         )}
         <div className="voice-config-actions">
           <button className="btn sm primary" onClick={saveConfig}>{t('保存配置')}</button>
-          {ttsConfigured && <button className="btn sm ghost" onClick={() => { clearTtsConfig(); setConfig({ provider: '', endpoint: '', mode: 'direct', apiKey: '' }); setTtsConfigured(false); notify(t('已清除配置')) }}>{t('清除')}</button>}
+          {ttsConfigured && <button className="btn sm ghost" onClick={() => { clearTtsConfig(); setConfig({ provider: '', endpoint: '', mode: 'direct', apiKey: '' }); setProxySecret(''); setTtsConfigured(false); notify(t('已清除配置')) }}>{t('清除')}</button>}
         </div>
       </div>}
 

@@ -95,7 +95,7 @@ import { loadAccountModels, saveAccountModels } from './core/accountModels'
 import { effectiveKeyGroups, createKeyGroup, renameKeyGroup, deleteKeyGroup } from './core/keyGroups'
 import { fetchProviderModels } from './core/providerCall'
 import { pullPayload, pushPayload, applyPayload, getLastSyncAt, getClientId, checkRemoteVersion, setBaseline, getRemoteVersion, type PullResult } from './core/sync'
-import { loadWebdavConfig, saveWebdavConfig, loadIcloudSyncConfig, saveIcloudSyncConfig, webdavIO, icloudIO, syncChannel, loadAltStatus, webdavTest, webdavHttpBlocked, type ChannelIO } from './core/altSync'
+import { loadWebdavConfig, saveWebdavConfig, loadIcloudSyncConfig, saveIcloudSyncConfig, webdavIO, icloudIO, syncChannel, loadAltStatus, webdavTest, webdavHttpBlocked, DEFAULT_WEBDAV, type ChannelIO, type WebdavConfig } from './core/altSync'
 import { loadCloudBackupPrefs, saveCloudBackupPrefs, cloudBackupDue, cloudBackupLastAt, createCloudSnapshot, listCloudSnapshots, deleteCloudSnapshot, getCloudSnapshot, saveBackupToIcloudDrive, type CloudBackupPrefs, type SnapshotMeta } from './core/cloudSnapshots'
 import { autoCheckinTick, resolveAutoCheckinPassword } from './core/checkinRun'
 import { freeGamesCheckDue, runFreeGamesAutoRefresh, summarizeCheckResult } from './core/freeGames'
@@ -807,7 +807,7 @@ function App() {
   const runAltSync = useCallback(async (manual = false) => {
     if (altSyncBusy.current) return
     const jobs: { label: string; io: ChannelIO }[] = []
-    const wcfg = loadWebdavConfig()
+    const wcfg = await loadWebdavConfig()
     if (wcfg.enabled && wcfg.username.trim()) jobs.push({ label: 'WebDAV', io: webdavIO(wcfg) })
     if (loadIcloudSyncConfig().enabled && isDesktopApp()) jobs.push({ label: 'iCloud Drive', io: icloudIO() })
     if (!jobs.length) { if (manual) notify('备用同步通道还没有启用或配置不完整'); return }
@@ -5779,8 +5779,9 @@ function SettingsView({ state, onChange, notify, onOpenVault, onClear, onChangeP
     patchStorage(next, kind === 'apikey')
   }
   // ---- 备用同步通道配置（v0.1.352，仅本机保存）：WebDAV + iCloud Drive ----
-  const [wcfg, setWcfg] = useState(loadWebdavConfig)
-  const patchW = (next: typeof wcfg) => { setWcfg(next); saveWebdavConfig(next) }
+  const [wcfg, setWcfg] = useState<WebdavConfig>({ ...DEFAULT_WEBDAV })
+  useEffect(() => { let live = true; void loadWebdavConfig().then(c => { if (live) setWcfg(c) }); return () => { live = false } }, [])
+  const patchW = (next: typeof wcfg) => { setWcfg(next); void saveWebdavConfig(next) }
   const [icEnabled, setIcEnabled] = useState(() => loadIcloudSyncConfig().enabled)
   const patchIc = (v: boolean) => { setIcEnabled(v); saveIcloudSyncConfig({ enabled: v }) }
   const [wTest, setWTest] = useState<string | null>(null)

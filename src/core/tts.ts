@@ -212,7 +212,7 @@ export function unlockTts(): void {
   } catch { /* 忽略：部分 WebView 不支持朗读空文本 */ }
 }
 
-import { getTtsConfig } from './voice-download'
+import { getTtsConfig, proxyAuthHeaders } from './voice-download'
 import { getClonedVoiceId, listClonedVoices, ensureWavDataUrl } from './voiceClone'
 import { isDirectMode, ttsSynthesizeDirect, voicestudioSynthesize } from './ttsDirect'
 import { getSpeakPref, getEdgeVoiceId, synthesizeEdgeMp3 } from './edgeTts'
@@ -452,7 +452,7 @@ export async function speakAsync(
         arrayBuf = bytes.buffer
       } else {
         const url = `${cfg.endpoint.replace(/\/$/, '')}/synthesize?provider=${encodeURIComponent(cfg.provider)}&voice=${encodeURIComponent(cloned)}&text=${encodeURIComponent(speakText)}`
-        const res = await fetch(url)
+        const res = await fetch(url, { headers: await proxyAuthHeaders() })
         if (!res.ok) {
           const detail = await res.text().catch(() => '')
           throw new Error(`HTTP ${res.status} ${detail.slice(0, 80)}`)

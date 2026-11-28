@@ -9,6 +9,7 @@ import type { AppState } from './types'
 import { applyPayload, getClientId, prepareSyncPayload, strippedSyncState, type SyncPayload } from './sync'
 import { getVaultSyncMaterial } from './crypto'
 import { isNativeApp } from './openExternal'
+import { encryptLocalSecret, decryptLocalSecret, isLocalCipher } from './deviceKey'
 
 // ---------------- 配置（仅本机） ----------------
 
@@ -17,7 +18,8 @@ export interface WebdavConfig {
   /** 服务器地址，如 https://dav.jianguoyun.com/dav/ */
   url: string
   username: string
-  /** 网盘的「应用密码」（坚果云在安全设置→第三方应用管理里生成），不是登录密码 */
+  /** 网盘的「应用密码」（坚果云在安全设置→第三方应用管理里生成），不是登录密码；
+   *  内存中为明文，落盘时以设备密钥加密（L1. 密文，v0.1.535） */
   passcode: string
   /** 远程文件路径（相对服务器根），如 AI魔方/sync.json */
   path: string
@@ -36,15 +38,39 @@ export const DEFAULT_WEBDAV: WebdavConfig = {
   allowHttp: false,
 }
 
-export function loadWebdavConfig(): WebdavConfig {
+/**
+ * 读取 WebDAV 配置（v0.1.535 起 passcode 走设备密钥加密，见 deviceKey.ts）：
+ * - 落盘的 passcode 是 L1. 密文时透明解密后返回明文；
+ * - 存量明文 passcode 首次加载时静默迁移为密文回写（幂等：已是密文不再处理），
+ *   迁移失败不阻塞读取、本次仍返回明文，下次加载再试；
+ * - 解密失败（如本机设备密钥丢失）返回空 passcode，让同步以明确的鉴权失败暴露问题，
+ *   不把密文当密码发给服务器。
+ * 配置仍仅存本机 localStorage，永不进同步/备份载荷（口径不变）。
+ */
+export async function loadWebdavConfig(): Promise<WebdavConfig> {
   try {
     const raw = localStorage.getItem(WEBDAV_KEY)
     if (!raw) return { ...DEFAULT_WEBDAV }
-    return { ...DEFAULT_WEBDAV, ...(JSON.parse(raw) as Partial<WebdavConfig>) }
+    const cfg: WebdavConfig = { ...DEFAULT_WEBDAV, ...(JSON.parse(raw) as Partial<WebdavConfig>) }
+    const pc = cfg.passcode ?? ''
+    if (!pc) return cfg
+    if (isLocalCipher(pc)) {
+      try { return { ...cfg, passcode: await decryptLocalSecret(pc) } }
+      catch { return { ...cfg, passcode: '' } }
+    }
+    try {
+      const cipher = await encryptLocalSecret(pc)
+      localStorage.setItem(WEBDAV_KEY, JSON.stringify({ ...cfg, passcode: cipher }))
+    } catch { /* 迁移失败不阻塞读取 */ }
+    return cfg
   } catch { return { ...DEFAULT_WEBDAV } }
 }
-export function saveWebdavConfig(cfg: WebdavConfig): void {
-  try { localStorage.setItem(WEBDAV_KEY, JSON.stringify(cfg)) } catch { /* 忽略 */ }
+export async function saveWebdavConfig(cfg: WebdavConfig): Promise<void> {
+  try {
+    const pc = cfg.passcode ?? ''
+    const stored = pc && !isLocalCipher(pc) ? await encryptLocalSecret(pc) : pc
+    localStorage.setItem(WEBDAV_KEY, JSON.stringify({ ...cfg, passcode: stored }))
+  } catch { /* 忽略 */ }
 }
 
 /**

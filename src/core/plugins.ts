@@ -152,6 +152,8 @@ export function validatePluginPackage(pkg: unknown): string | null {
   }
   if (m.provides.includes('process')) {
     if (!m.process || typeof m.process.command !== 'string' || !m.process.command.trim()) return '进程插件必须在 manifest.process.command 里写明要启动的命令'
+    const cmdProblem = pluginProcessCommandProblem(m.process.command)
+    if (cmdProblem) return cmdProblem
   }
   if (m.settings !== undefined) {
     if (!Array.isArray(m.settings)) return 'manifest.settings 必须是数组'
@@ -221,6 +223,28 @@ export function savePluginSettings(pluginId: string, values: Record<string, unkn
 
 // ---------------- 桌面进程插件（Tauri 命令封装；非桌面端调用直接报错） ----------------
 
+/**
+ * 进程插件命令白名单（v0.1.535 安全修复，与 Rust 侧 PLUGIN_PROCESS_ALLOWLIST 同步）：
+ * 盘点依据——仓内无内置 process 型插件，插件编辑器界面明示 npx / uvx / node，
+ * python3 为脚本型进程插件常见运行时。纵深防御不是沙箱：npx/uvx 本身能拉任意包，
+ * 白名单只堵 manifest 被篡改后直接 spawn 任意系统命令这一层；Rust 侧是权威执行方，
+ * 这里是同名单预检，给用户人话报错。
+ */
+export const PLUGIN_PROCESS_ALLOWLIST = ['uvx', 'npx', 'node', 'python3'] as const
+
+/** 进程插件命令预检：合法返回 null，否则返回人话原因。 */
+export function pluginProcessCommandProblem(command: string): string | null {
+  const cmd = (command ?? '').trim()
+  if (!cmd) return '进程插件必须在 manifest.process.command 里写明要启动的命令'
+  if (cmd.includes('/') || cmd.includes('\\')) {
+    return `进程命令「${command}」带路径，只允许白名单内的裸命令名（${PLUGIN_PROCESS_ALLOWLIST.join(' / ')}）`
+  }
+  if (!(PLUGIN_PROCESS_ALLOWLIST as readonly string[]).includes(cmd)) {
+    return `进程命令「${command}」不在允许名单内，仅允许 ${PLUGIN_PROCESS_ALLOWLIST.join(' / ')}`
+  }
+  return null
+}
+
 function tauriInvoke<T>(cmd: string, args: Record<string, unknown>): Promise<T> {
   const w = window as unknown as { __TAURI_INTERNALS__?: { invoke?: (c: string, a: Record<string, unknown>) => Promise<T> } }
   if (!w.__TAURI_INTERNALS__?.invoke) return Promise.reject(new Error('仅桌面端可用'))
@@ -234,7 +258,9 @@ export function isDesktopShell(): boolean {
 export async function pluginProcessStart(p: InstalledPlugin): Promise<number> {
   const proc = p.manifest.process
   if (!proc) throw new Error('该插件没有声明进程命令')
-  return tauriInvoke<number>('plugin_process_start', { id: p.manifest.id, command: proc.command, args: proc.args ?? [] })
+  const problem = pluginProcessCommandProblem(proc.command)
+  if (problem) throw new Error(problem)
+  return tauriInvoke<number>('plugin_process_start', { id: p.manifest.id, command: proc.command.trim(), args: proc.args ?? [] })
 }
 export async function pluginProcessStop(id: string): Promise<void> {
   await tauriInvoke('plugin_process_stop', { id })

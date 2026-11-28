@@ -25,9 +25,19 @@ AI 积分管家 · 声音克隆 TTS 代理（阿里云函数计算 FC · 自定�
     VOLC_TTS_CLUSTER      可选，合成 cluster，默认 volcano_icl
     VOLC_LANGUAGE         可选，音色语种 0=中文(默认) 1=英文
   函数执行超时建议改成 120 秒以上（创建音色需轮询审核状态）。
+
+  代理鉴权（v0.1.535 安全修复，强烈建议配置）：
+    PROXY_SECRET       设置后所有 API 接口必须带请求头 X-Proxy-Secret 且与之相等，
+                       否则回 401；App 侧在「设置 → 语音」代理模式里填同一串密钥。
+                       不设置 = 任何人拿到函数地址都能白嫖你的百炼/火山额度（旧行为）。
+    PROXY_ALLOW_ORIGINS 可选，逗号分隔的 CORS 放行来源；不设时：已设 PROXY_SECRET
+                       默认只放行 tauri://localhost 与 http://tauri.localhost，
+                       未设 PROXY_SECRET 时仍回 *（兼容旧部署）。
 """
 
 import os
+import sys
+import hmac
 import json
 import time
 import uuid
@@ -56,6 +66,36 @@ if WORKSPACE_ID:
     BASE = "https://%s.cn-beijing.maas.aliyuncs.com/api/v1" % WORKSPACE_ID
 else:
     BASE = "https://dashscope.aliyuncs.com/api/v1"
+
+# ---------------- 代理鉴权与 CORS（v0.1.535）----------------
+PROXY_SECRET = os.environ.get("PROXY_SECRET", "").strip()
+
+
+def _resolve_allow_origins():
+    raw = os.environ.get("PROXY_ALLOW_ORIGINS", "").strip()
+    if raw:
+        return [o.strip() for o in raw.split(",") if o.strip()]
+    if PROXY_SECRET:
+        # App（Tauri WebView）的实际 Origin：macOS 为 tauri://localhost，Windows 为 http://tauri.localhost
+        return ["tauri://localhost", "http://tauri.localhost"]
+    return ["*"]
+
+
+ALLOW_ORIGINS = _resolve_allow_origins()
+
+
+def _cors_origin(origin):
+    if "*" in ALLOW_ORIGINS:
+        return "*"
+    if origin and origin in ALLOW_ORIGINS:
+        return origin
+    return ALLOW_ORIGINS[0] if ALLOW_ORIGINS else "*"
+
+
+def _secret_ok(got):
+    if not PROXY_SECRET:
+        return True
+    return hmac.compare_digest(got or "", PROXY_SECRET)
 
 
 def _post_json(path, payload, timeout=60):
@@ -215,9 +255,16 @@ class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
     def _cors(self):
-        self.send_header("Access-Control-Allow-Origin", "*")
+        self.send_header("Access-Control-Allow-Origin", _cors_origin(self.headers.get("Origin")))
         self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
-        self.send_header("Access-Control-Allow-Headers", "Content-Type")
+        self.send_header("Access-Control-Allow-Headers", "Content-Type, X-Proxy-Secret")
+
+    def _auth(self):
+        """PROXY_SECRET 已设置时校验 X-Proxy-Secret（常量时间比较）；不符回 401 并返回 False。"""
+        if _secret_ok(self.headers.get("X-Proxy-Secret")):
+            return True
+        self._error("未授权：缺少或错误的 X-Proxy-Secret（服务端已设置 PROXY_SECRET，请在 App 语音设置里填同一串代理密钥）", 401)
+        return False
 
     def _json(self, obj, status=200):
         body = json.dumps(obj, ensure_ascii=False).encode("utf-8")
@@ -257,6 +304,8 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
 
     def do_POST(self):
+        if not self._auth():
+            return
         path = urlparse(self.path).path.rstrip("/")
         if path != "/clone":
             self._error("未知路径: " + path, 404)
@@ -288,6 +337,8 @@ class Handler(BaseHTTPRequestHandler):
             self._error(e)
 
     def do_GET(self):
+        if not self._auth():
+            return
         parsed = urlparse(self.path)
         path = parsed.path.rstrip("/")
         query = parse_qs(parsed.query)
@@ -321,4 +372,10 @@ class Handler(BaseHTTPRequestHandler):
 
 
 if __name__ == "__main__":
+    if not PROXY_SECRET:
+        print("=" * 68, file=sys.stderr)
+        print("⚠ 警告：未设置环境变量 PROXY_SECRET，TTS 代理处于无鉴权状态！", file=sys.stderr)
+        print("⚠ 任何人拿到本函数地址都能调用 /clone、/synthesize 白嫖你的百炼/火山额度。", file=sys.stderr)
+        print("⚠ 请在函数计算控制台设置 PROXY_SECRET，并在 App「设置 → 语音」代理模式里填同一串。", file=sys.stderr)
+        print("=" * 68, file=sys.stderr)
     ThreadingHTTPServer(("0.0.0.0", 9000), Handler).serve_forever()

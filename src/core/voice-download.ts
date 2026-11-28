@@ -3,6 +3,7 @@
 // 第三方 TTS 的密钥本地加密存储；未配置时下载入口禁用并说明。
 
 import { ttsSynthesizeDirect } from './ttsDirect'
+import { encryptLocalSecret, decryptLocalSecret, isLocalCipher } from './deviceKey'
 
 const DB_NAME = 'acm-voice-db'
 const STORE = 'voices'
@@ -139,6 +140,34 @@ export function saveTtsConfig(c: TtsProviderConfig): void {
 
 export function clearTtsConfig(): void {
   try { localStorage.removeItem(CONFIG_KEY) } catch { /* 忽略 */ }
+  void saveProxySecret('')
+}
+
+// ---------------- 自建代理密钥（v0.1.535） ----------------
+// 与服务端 PROXY_SECRET 对应：落盘走设备密钥加密（L1. 密文），仅本机、不进同步/备份。
+const PROXY_SECRET_KEY = 'acm.tts.proxySecret.v1'
+
+export async function loadProxySecret(): Promise<string> {
+  try {
+    const raw = localStorage.getItem(PROXY_SECRET_KEY)
+    if (!raw) return ''
+    if (!isLocalCipher(raw)) return '' // 只认密文，异常值不当密钥用
+    return await decryptLocalSecret(raw)
+  } catch { return '' }
+}
+
+export async function saveProxySecret(secret: string): Promise<void> {
+  try {
+    const s = (secret ?? '').trim()
+    if (!s) { localStorage.removeItem(PROXY_SECRET_KEY); return }
+    localStorage.setItem(PROXY_SECRET_KEY, await encryptLocalSecret(s))
+  } catch { /* 忽略 */ }
+}
+
+/** 代理请求头：配了密钥才带 X-Proxy-Secret，没配返回空对象（服务端未设 PROXY_SECRET 时旧行为）。 */
+export async function proxyAuthHeaders(): Promise<Record<string, string>> {
+  const s = await loadProxySecret()
+  return s ? { 'X-Proxy-Secret': s } : {}
 }
 
 /**
@@ -184,7 +213,7 @@ export async function switchVoice(
     } else {
       // 通过部署方的 TTS 代理端点换取音频；密钥在服务端持有，前端只传音色 id。
       const url = `${config.endpoint.replace(/\/$/, '')}/voice?provider=${encodeURIComponent(config.provider)}&voice=${encodeURIComponent(voiceId)}`
-      const res = await fetch(url, { signal })
+      const res = await fetch(url, { signal, headers: await proxyAuthHeaders() })
       if (!res.ok) throw new Error(`下载失败（HTTP ${res.status}）`)
       blob = await res.blob()
     }

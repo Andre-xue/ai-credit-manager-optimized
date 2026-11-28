@@ -119,6 +119,32 @@ describe('导入导出与合并', () => {
     expect(() => importState('[]')).toThrow(/格式/)
   })
 
+  it('导入账户条目形状校验：坏条目整单拒绝并指出第几条（v0.1.535）', () => {
+    const good = { id: 'x', providerId: 'openai', label: 'X', mode: 'manual' }
+    const missingId = JSON.stringify({ version: 1, accounts: [good, { providerId: 'openai', label: 'Y', mode: 'manual' }] })
+    expect(() => importState(missingId)).toThrow(/第 2 条账户/)
+    const notObject = JSON.stringify({ version: 1, accounts: ['just-a-string'] })
+    expect(() => importState(notObject)).toThrow(/第 1 条账户/)
+    const badMode = JSON.stringify({ version: 1, accounts: [{ ...good, mode: 42 }] })
+    expect(() => importState(badMode)).toThrow(/第 1 条账户/)
+    // 历史最小格式（无 createdAt/updatedAt）照常导入，不误伤
+    expect(importState(JSON.stringify({ version: 1, accounts: [good] })).accounts).toHaveLength(1)
+  })
+
+  it('导入附属数组坏条目剔除、好条目保留（v0.1.535）', () => {
+    const json = JSON.stringify({
+      version: 1,
+      accounts: [{ id: 'x', providerId: 'openai', label: 'X', mode: 'manual' }],
+      quotas: [{ id: 'q1' }, 'junk', null, 42],
+      usage: [{ id: 'u1' }, [1, 2]],
+      benefitMarks: [{ benefitId: 'b', date: '2026-01-01' }, 'junk'],
+    })
+    const s = importState(json)
+    expect(s.quotas).toHaveLength(1)
+    expect(s.usage).toHaveLength(1)
+    expect(s.benefitMarks).toHaveLength(1)
+  })
+
   it('合并按 id 去重，追加新条目', () => {
     const local = addAccount(fresh(), { providerId: 'openai', label: 'Local', mode: 'manual' })
     const incoming = addAccount(fresh(), { providerId: 'deepseek', label: 'Remote', mode: 'manual' })
