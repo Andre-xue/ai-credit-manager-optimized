@@ -99,6 +99,12 @@ export const ENGINE_CATALOG: Record<string, Engine[]> = {
     { id: 'glm-4.6', name: 'GLM-4.6', multiplier: 0.85, reasoning: true, tag: '新模型', flagship: true },
     { id: 'glm-4.5', name: 'GLM-4.5', multiplier: 0.60, reasoning: true },
     { id: 'glm-4.5-x', name: 'GLM-4.5 X', multiplier: 0.95, reasoning: true, tag: '订阅优先' },
+    // CogView 生图（v0.1.527 接入）：型号经智谱官方文档核实（2026-11-28）——
+    // cogview-4 为现行稳定别名、cogview-4-250304 为版本快照；走 /images/generations，
+    // 不是聊天模型：功能分类归生图组（core/modelFunctions 名录），探测中心不拿
+    // 聊天请求给它冒烟（isChatProbeCandidate 已排除 cogview）。
+    { id: 'cogview-4', name: 'CogView-4（生图）', multiplier: 0.30 },
+    { id: 'cogview-4-250304', name: 'CogView-4 250304（生图）', multiplier: 0.30 },
   ],
   // Anthropic Claude
   anthropic: [
@@ -190,7 +196,7 @@ export function hasCatalog(providerId: string): boolean {
  * 安全分类（guard）、ocr。视觉（-vl）与 omni 多模态模型在多数平台能正常走
  * chat 接口，不在此列；MoMA 另有更严的 isMomaChatCandidate（core/moma）。
  */
-const NON_CHAT_PROBE_RE = /(cosyvoice|sensevoice|tts|asr|image|flux|diffusers|kolors|seedance|wan\s?\d|video|embedding|bge|rerank|guard|ocr)/i
+const NON_CHAT_PROBE_RE = /(cosyvoice|sensevoice|tts|asr|image|flux|diffusers|kolors|cogview|seedance|wan\s?\d|video|embedding|bge|rerank|guard|ocr)/i
 
 export function isChatProbeCandidate(id: string): boolean {
   return typeof id === 'string' && id.length > 0 && !NON_CHAT_PROBE_RE.test(id)

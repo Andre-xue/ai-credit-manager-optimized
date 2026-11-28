@@ -4,6 +4,7 @@
 import type { Account } from './types'
 import { isLocalProvider } from './types'
 import { fetchProviderModels, fetchLocalMediaModels, callChat } from './providerCall'
+import { saveAccountModels } from './accountModels'
 import {
   fetchInferbaseModels, fetchInferbaseAccountData, inferbaseStateFromError, inferbaseErrorText,
   recordInferbaseVerification, INFERBASE_CHAT_BASE, INFERBASE_SMOKE_MODEL, INFERBASE_STATE_LABEL,
@@ -389,6 +390,7 @@ export async function checkKeyHealth(account: Account, apiKey?: string): Promise
       if (!base) return done({ status: 'skipped', latencyMs: 0, message: '未填写本地服务地址' })
       try {
         const models = await fetchLocalMediaModels(base)
+        saveAccountModels(account.id, models)
         return done({ status: 'ok', modelCount: models.length, message: `本地服务正常 · ${models.length} 个模型` })
       } catch (e) {
         // 服务有 HTTP 响应（如 ComfyUI 没有 /v1/models）也算可达，只是拿不到模型列表
@@ -400,6 +402,8 @@ export async function checkKeyHealth(account: Account, apiKey?: string): Promise
     if (!account.apiUrl?.trim()) return done({ status: 'skipped', latencyMs: 0, message: '未填写 API 地址' })
     if (!apiKey) return done({ status: 'skipped', latencyMs: 0, message: '保险箱未解锁，无法读取密钥' })
     const models = await fetchProviderModels(account, apiKey)
+    // v0.1.527：拉到的模型目录存本机一份，Key 管理据此展示功能分布计数
+    saveAccountModels(account.id, models)
     return done({ status: 'ok', modelCount: models.length, message: `可用 · ${models.length} 个模型` })
   } catch (e) {
     const c = classifyHealthError(e)

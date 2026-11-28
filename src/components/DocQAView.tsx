@@ -11,7 +11,7 @@ import {
   embedText, searchChunks, searchChunksByKeyword, buildContextPrompt, filterEmbeddingModels, shouldWarnEmbed, type DocInfo,
 } from '../core/docQA'
 import { detectModelCapability, capabilityChatCapable } from '../core/modelCapability'
-import { categoryFromNote, isVoiceConfigAccount } from '../core/modelCategories'
+import { categoryFromNote, isVoiceConfigAccount, isChatCategory } from '../core/modelCategories'
 import { isServiceEnabled } from '../core/localServicesSettings'
 import { fetchLocalModels, detectLocalServices, checkLocalService } from '../core/localServices'
 import { filterAssistantModelNames, callChat, callLocalChat, fetchProviderModels } from '../core/providerCall'
@@ -45,11 +45,11 @@ export function DocQAView({ accounts, sessionPwd, onUnlock, notify, thinkingMode
   const [serviceType, setServiceType] = useState<ServiceType>(() => (serviceOn ? 'local' : 'cloud'))
   // Ollama 关闭时只保留云端：若当前停在「本地」自动切回云端
   useEffect(() => { if (!serviceOn) setServiceType('cloud') }, [serviceOn])
-  // 云端账户：API Key 管理里「通用型/对话型/文本型(归入通用)」分类、且能聊天的模型
+  // 云端账户：API Key 管理里能走文本路线的分类（通用/文本（文字）/文本（视图）/外接）、且能聊天的模型
   const cloudAccounts = useMemo(() => accounts.filter(a => {
     if (a.providerId?.startsWith('local-') || isVoiceConfigAccount(a.providerId, a.note)) return false
     const cat = categoryFromNote(a.note)
-    if (cat !== '通用型' && cat !== '对话型') return false
+    if (!isChatCategory(cat)) return false
     const cap = a.modelCapability ?? detectModelCapability(a.label).capability
     return capabilityChatCapable(cap)
   }), [accounts])
@@ -238,7 +238,7 @@ export function DocQAView({ accounts, sessionPwd, onUnlock, notify, thinkingMode
     if (!docs.length) { notify(t('请先导入文档')); return }
     if (!embeddingReady) { notify(t('请先开启 Ollama 服务并确认嵌入模型已安装')); return }
     if (!answerReady) {
-      notify(serviceType === 'cloud' ? t('请先在 API Key 管理添加「通用型/对话型」模型账户') : serviceType === 'free' ? t('暂无可用免费模型（云端免费需先登录账号，Zen/Kilo 需联网拉取）') : t('请先开启 Ollama 服务并等待本地模型加载')); return
+      notify(serviceType === 'cloud' ? t('请先在 API Key 管理添加「通用型/文本（文字）型」模型账户') : serviceType === 'free' ? t('暂无可用免费模型（云端免费需先登录账号，Zen/Kilo 需联网拉取）') : t('请先开启 Ollama 服务并等待本地模型加载')); return
     }
     setAnswering(true); setAnswer(''); setSources([])
     try {
@@ -322,7 +322,7 @@ export function DocQAView({ accounts, sessionPwd, onUnlock, notify, thinkingMode
               </select>
             ) : serviceType === 'cloud' ? (
               <select className="select" value={cloudAccount?.id ?? ''} onChange={e => setCloudAccountId(e.target.value)} disabled={importing || answering}>
-                {cloudAccounts.length === 0 && <option value="">{t('请先在 API Key 管理添加通用/对话型账户')}</option>}
+                {cloudAccounts.length === 0 && <option value="">{t('请先在 API Key 管理添加通用型/文本（文字）型账户')}</option>}
                 {cloudAccounts.map(a => <option key={a.id} value={a.id}>{a.label}</option>)}
               </select>
             ) : (

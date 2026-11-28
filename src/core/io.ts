@@ -6,6 +6,7 @@ import { isLocalProvider } from './types'
 import { PROVIDER_MAP } from '../data/providers'
 import { exportState } from './store'
 import { splitCsvLine, parseUsageCsv, type UsageEventInput } from './csv'
+import { mapLegacyCategoryName } from './modelCategories'
 
 export type ExportFormat = 'json' | 'accounts-csv' | 'quotas-csv' | 'usage-csv'
 export type CsvKind = 'accounts' | 'quotas' | 'usage'
@@ -209,12 +210,14 @@ export function noteCategory(note?: string): string {
   if (!note) return '未分类'
   const s = note.trim()
   if (!s) return '未分类'
+  // v0.1.527：旧类型前缀（[对话型]/[视觉型] 等，含导入与智能粘贴带入的存量文本）
+  // 在提取口径上统一映射到新类型名，筛选与显示全 App 同名；未知值原样保留。
   const bracket = s.match(/^\[([^\]]+)\]/)
-  if (bracket) return bracket[1].trim()
+  if (bracket) return mapLegacyCategoryName(bracket[1].trim())
   const colon = s.split(/[:：]/)[0].trim()
-  if (colon && colon !== s) return colon
+  if (colon && colon !== s) return mapLegacyCategoryName(colon)
   const first = s.split(/[\/、,，\s]/)[0].trim()
-  return first || s
+  return mapLegacyCategoryName(first || s)
 }
 
 /** 解析用量 CSV（复用既有解析器） */

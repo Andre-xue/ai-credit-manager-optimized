@@ -6,6 +6,7 @@ import { classifyModelPurpose } from './modelPurpose'
 import type { FreeAiOption } from './freeAi'
 import type { WorkshopRoute } from './workshopChat'
 import { PROVIDER_MAP } from '../data/providers'
+import { classifyModelFunction } from './modelFunctions'
 
 /**
  * AI 图库索引（v0.1.343）：用看图模型给每张图片/每个视频首帧生成中文描述+标签，
@@ -53,11 +54,20 @@ export async function saveCaption(rec: CaptionRec): Promise<void> {
   } catch { /* 保存失败不阻塞索引流程 */ }
 }
 
-/** 模型是否能看图：modelPurpose 的「看图」标签 + 常见多模态型号补充。
- * 排除（v0.1.393）：Embedding/Reranker 名字里带 VL 但不是对话模型，
- * 只出向量/排序、不出文字描述，选了也索引不了，菜单里直接不列。 */
-export function isVisionModelId(id: string): boolean {
-  if (/embedding|rerank/i.test(id)) return false
+/** 模型是否能看图（v0.1.527 口径改版）：消费功能分类（core/modelFunctions）
+ * 与探测中心实测，不再另起一套判断——
+ * - 探测实测 visionOk 最高优先：与分类冲突时以实测为准（调用方传入）；
+ * - 分类判为「文本（视图）」→ 能看图；判为嵌入/重排 → 永远不能（v0.1.393
+ *   历史结论：Qwen3-VL-Embedding/Reranker 只出向量/排序、不出文字描述，
+ *   选了也索引不了，菜单里直接不列——分类规则已按此结论把它们归到
+ *   嵌入/重排组，这里再兜一层）；
+ * - 其余保留历史实测名单兜底（gpt-4o/claude/gemini 等多模态聊天模型功能组
+ *   是「文本（文字）」但确实能看图，历史结论不推翻）。 */
+export function isVisionModelId(id: string, probeVisionOk?: boolean): boolean {
+  if (probeVisionOk !== undefined) return probeVisionOk
+  const fn = classifyModelFunction(undefined, id).fn
+  if (fn === 'embedding' || fn === 'rerank') return false
+  if (fn === 'vision') return true
   if (classifyModelPurpose(id).tags.includes('看图')) return true
   return /gpt-4o|gpt-5|claude|gemini|internvl|llava|minicpm-v|glm-4v|qwen[^ ]*vl|step-1v|moonshot[^ ]*vision/i.test(id)
 }
@@ -69,13 +79,13 @@ const TAG_PROMPT = '请用中文描述这张图片（视频取的是首帧）：
  * 已由基础路线覆盖，这里只补同一账户还能调的其他看图模型。
  * v0.1.393：接口返回的模型 id 可能重复，且账户配置的模型就是 label 本身
  * （旧比较 m !== acct.label 永远为真、拦不住），这里按 id 去重并排除已配置的。 */
-export function accountVisionRoutes(acct: Account, models: string[]): WorkshopRoute[] {
+export function accountVisionRoutes(acct: Account, models: string[], probeVisionOf?: (modelId: string) => boolean | undefined): WorkshopRoute[] {
   const providerName = PROVIDER_MAP[acct.providerId]?.name ?? acct.providerId
   const isConfigured = (m: string) => acct.label === m || acct.label.endsWith(`· ${m}`)
   const seen = new Set<string>()
   const out: WorkshopRoute[] = []
   for (const m of models) {
-    if (seen.has(m) || isConfigured(m) || !isVisionModelId(m)) continue
+    if (seen.has(m) || isConfigured(m) || !isVisionModelId(m, probeVisionOf?.(m))) continue
     seen.add(m)
     out.push({ kind: 'account' as const, key: `acct:${acct.id}:${m}`, label: `自有 · ${providerName} · ${m}`, accountId: acct.id, modelId: m })
   }

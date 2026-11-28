@@ -609,8 +609,10 @@ export async function callByCategory(
 ): Promise<ProviderCallResult> {
   const userText = [...messages].reverse().find(m => m.role === 'user')?.content ?? ''
   switch (category) {
-    case '生图型': return callImage(account, apiKey, userText)
-    case '视频型': return callVideo(account, apiKey, userText)
+    // v0.1.527：生图/视频把第三段选中的引擎作为模型传下去（如 GLM 选 CogView-4
+    // 就用 cogview-4 出图）；未选引擎时仍走账户备注里的模型 id（既有口径）。
+    case '生图型': return callImage(account, apiKey, userText, engineId ? { model: engineId } : undefined)
+    case '视频型': return callVideo(account, apiKey, userText, engineId ? { model: engineId } : undefined)
     default: return callChat(account, apiKey, messages, engineId, reasoningEffort)
   }
 }

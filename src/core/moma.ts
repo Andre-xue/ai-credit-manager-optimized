@@ -333,8 +333,9 @@ export type MomaModelCategory = 'chat' | 'vision' | 'image' | 'tts' | 'asr' | 'e
 export const MOMA_CATEGORY_ORDER: MomaModelCategory[] = ['chat', 'vision', 'image', 'tts', 'asr', 'embedding', 'rerank', 'safety', 'other']
 
 export const MOMA_CATEGORY_LABEL: Record<MomaModelCategory, string> = {
-  chat: '对话', vision: '视觉', image: '生图', tts: '语音合成', asr: '语音识别',
-  embedding: '向量', rerank: '重排', safety: '安全', other: '其他',
+  // v0.1.527：分组显示名对齐类型新清单口径（文本（文字）/文本（视图）/嵌入/重排序）
+  chat: '文本（文字）', vision: '文本（视图）', image: '生图', tts: '语音合成', asr: '语音识别',
+  embedding: '嵌入', rerank: '重排序', safety: '安全', other: '其他',
 }
 
 export function classifyMomaModel(id: string): MomaModelCategory {

@@ -89,7 +89,11 @@ import { APP_VERSION, currentPlatform, loadAutoUpdateEnabled, saveAutoUpdateEnab
 import { SilentUpdateSwitch } from './components/SilentUpdateSwitch'
 import { initAutoUpdate, getAutoUpdateUiState, subscribeAutoUpdate, reopenUpdatePrompt } from './core/autoUpdate'
 import { hydrateLocalStore } from './core/localStore'
-import { NOTE_CATEGORIES, buildNote, categoryFromNote, type NoteCategory } from './core/modelCategories'
+import { NOTE_CATEGORIES, buildNote, categoryFromNote, splitNote, defaultCategoryForProvider, isVoiceConfigAccount, VOICE_CONFIG_DISPLAY, type NoteCategory } from './core/modelCategories'
+import { classifyModelFunction, functionDistribution, distributionText, loadFunctionOverrides, saveFunctionOverride, groupByFunction, FUNCTION_LABEL, FUNCTION_ORDER, type ModelFunction } from './core/modelFunctions'
+import { loadAccountModels, saveAccountModels } from './core/accountModels'
+import { effectiveKeyGroups, createKeyGroup, renameKeyGroup, deleteKeyGroup } from './core/keyGroups'
+import { fetchProviderModels } from './core/providerCall'
 import { pullPayload, pushPayload, applyPayload, getLastSyncAt, getClientId, checkRemoteVersion, setBaseline, getRemoteVersion, type PullResult } from './core/sync'
 import { loadWebdavConfig, saveWebdavConfig, loadIcloudSyncConfig, saveIcloudSyncConfig, webdavIO, icloudIO, syncChannel, loadAltStatus, webdavTest, webdavHttpBlocked, type ChannelIO } from './core/altSync'
 import { loadCloudBackupPrefs, saveCloudBackupPrefs, cloudBackupDue, cloudBackupLastAt, createCloudSnapshot, listCloudSnapshots, deleteCloudSnapshot, getCloudSnapshot, saveBackupToIcloudDrive, type CloudBackupPrefs, type SnapshotMeta } from './core/cloudSnapshots'
@@ -1834,6 +1838,7 @@ function App() {
 
           {tab === 'keys' && <KeysView
             state={state} notify={notify} isPhone={isPhone}
+            onKeyGroupsChange={(groups) => setState(s => updateSettings(s, { keyGroups: groups }))}
             onSmartPaste={() => setPasteOpen(true)} onAddAccount={() => setAddOpen(true)}
             onRefresh={() => void doGlobalRefresh()} refreshing={globalRefreshing}
             onAudit={audit}
@@ -2913,8 +2918,73 @@ function QuotaFilterDropdown({ value, stats, onChange }: { value: string; stats:
   )
 }
 
-function KeysView({ state, notify, onOpenVault, onRemoveKeys, onRequestBackup, onQuotaFetched, onUpdateAccount, onImportFile, onImportText, onExport, onUnlocked, initialPwd, bioLabel, onAudit, isPhone, onRefresh, refreshing: globalRefreshing, onSmartPaste, onAddAccount, stepUpRequired, usagePwd }: {
+/** 分组管理弹窗（v0.1.527）：自建 / 改名 / 删除分组；删组时组内账户回落未分组，绝不删账户 */
+function GroupManagerModal({ groups, counts, onClose, onCreate, onRename, onDelete }: {
+  groups: string[]
+  counts: Record<string, number>
+  onClose: () => void
+  onCreate: (name: string) => boolean
+  onRename: (oldName: string, newName: string) => boolean
+  onDelete: (name: string) => void
+}) {
+  const [newName, setNewName] = useState('')
+  const [renaming, setRenaming] = useState<string | null>(null)
+  const [draft, setDraft] = useState('')
+  const [confirmDel, setConfirmDel] = useState<string | null>(null)
+  return (
+    <div className="overlay" onMouseDown={e => { if (e.target === e.currentTarget) onClose() }}>
+      <div className="modal" style={{ maxWidth: 460 }}>
+        <div className="modal-head"><h3 style={{ margin: 0 }}>{t('管理分组')}</h3><button className="icon-btn" onClick={onClose}><X size={18} /></button></div>
+        <div className="modal-body">
+          <div style={{ fontSize: 12.5, color: 'var(--text-2)', lineHeight: 1.6, marginBottom: 12 }}>{t('一个账户只归一个组。删除分组只会把组内账户放回「未分组」，不会删除账户。')}</div>
+          <div className="group-mgr-list">
+            {groups.map(g => (
+              <div key={g} className="group-mgr-row">
+                {renaming === g ? (
+                  <>
+                    <input className="input" style={{ flex: 1 }} value={draft} onChange={e => setDraft(e.target.value)} autoFocus
+                      onKeyDown={e => { if (e.key === 'Enter' && onRename(g, draft)) setRenaming(null) }} />
+                    <button className="btn sm primary" onClick={() => { if (onRename(g, draft)) setRenaming(null) }}>{t('保存')}</button>
+                    <button className="btn sm" onClick={() => setRenaming(null)}>{t('取消')}</button>
+                  </>
+                ) : (
+                  <>
+                    <span className="group-mgr-name">{g}</span>
+                    <span className="group-mgr-count">{counts[g] ?? 0}</span>
+                    <button className="btn sm" onClick={() => { setRenaming(g); setDraft(g); setConfirmDel(null) }}>{t('改名')}</button>
+                    {confirmDel === g ? (
+                      <>
+                        <span style={{ fontSize: 12, color: 'var(--red)' }}>{(counts[g] ?? 0) > 0 ? t('组内 {n} 个账户将回到未分组', { n: counts[g] ?? 0 }) : t('确定删除？')}</span>
+                        <button className="btn sm danger" onClick={() => { onDelete(g); setConfirmDel(null) }}>{t('确认删除')}</button>
+                        <button className="btn sm" onClick={() => setConfirmDel(null)}>{t('取消')}</button>
+                      </>
+                    ) : (
+                      <button className="btn sm" onClick={() => setConfirmDel(g)}>{t('删除')}</button>
+                    )}
+                  </>
+                )}
+              </div>
+            ))}
+            {groups.length === 0 && <div style={{ fontSize: 12.5, color: 'var(--text-3)' }}>{t('还没有分组，在下面新建。')}</div>}
+          </div>
+          <div className="row" style={{ gap: 8, marginTop: 14 }}>
+            <input className="input" style={{ flex: 1 }} value={newName} onChange={e => setNewName(e.target.value)} placeholder={t('新分组名，如：工作 / 项目')}
+              onKeyDown={e => { if (e.key === 'Enter' && onCreate(newName)) setNewName('') }} />
+            <button className="btn primary" onClick={() => { if (onCreate(newName)) setNewName('') }}>{t('新建分组')}</button>
+          </div>
+        </div>
+        <div className="modal-foot">
+          <button className="btn" onClick={onClose}>{t('完成')}</button>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+function KeysView({ state, notify, onOpenVault, onRemoveKeys, onRequestBackup, onQuotaFetched, onUpdateAccount, onImportFile, onImportText, onExport, onUnlocked, initialPwd, bioLabel, onAudit, isPhone, onRefresh, refreshing: globalRefreshing, onSmartPaste, onAddAccount, stepUpRequired, usagePwd, onKeyGroupsChange }: {
   state: AppState; notify: (m: string) => void; onOpenVault: () => void; isPhone?: boolean;
+  /** v0.1.527：分组清单变更（自建/改名/删除）写回 AppSettings.keyGroups */
+  onKeyGroupsChange?: (groups: string[]) => void;
   /** v0.1.486：钥匙串自动解锁态下，删除 Key 数据必须先当场再验一次（step-up） */
   stepUpRequired?: boolean;
   /** v0.1.486：会话级 Key 使用密码（手动/自动解锁均可）：只供健康检查等「用 Key」场景解密，不用于明文展示 */
@@ -2945,6 +3015,8 @@ function KeysView({ state, notify, onOpenVault, onRemoveKeys, onRequestBackup, o
   const [page, setPage] = useState(1)
   const [pasteImportOpen, setPasteImportOpen] = useState(false)
   const [pasteText, setPasteText] = useState('')
+  // v0.1.527：分组管理弹窗（账户模型目录缓存状态在 health 声明之后）
+  const [groupMgrOpen, setGroupMgrOpen] = useState(false)
   const [selectedKeys, setSelectedKeys] = useState<Set<string>>(new Set())
   const [toolExportOpen, setToolExportOpen] = useState(false)
   const [toolExportFormat, setToolExportFormat] = useState<'env' | 'json'>('env')
@@ -2969,6 +3041,9 @@ function KeysView({ state, notify, onOpenVault, onRemoveKeys, onRequestBackup, o
   const [refreshing, setRefreshing] = useState<Set<string>>(new Set())
   // Key 健康检查：结果存本地（healthCheck.ts），逐个/全部探测 /v1/models
   const [health, setHealth] = useState<Record<string, KeyHealthResult>>(() => loadKeyHealth())
+  // v0.1.527：账户模型目录缓存（功能分布计数的数据源，健康检查后刷新）
+  const [acctModels, setAcctModels] = useState(() => loadAccountModels())
+  useEffect(() => { setAcctModels(loadAccountModels()) }, [health])
   const [checking, setChecking] = useState<Set<string>>(new Set())
   const runHealthCheck = async (list: AppState['accounts']) => {
     const targets = list.filter(a => !checking.has(a.id))
@@ -3046,15 +3121,20 @@ function KeysView({ state, notify, onOpenVault, onRemoveKeys, onRequestBackup, o
     }
   }, [initialPwd])
 
-  /** 从备注提取分类：取 [ xxx ] 或冒号前的部分（keyFilters 内部同口径） */
+  /** 从备注提取分类：取 [ xxx ] 或冒号前的部分（keyFilters 内部同口径，旧名已映射新名） */
   const categoryOf = noteCategory
-  const categories = keyCategories(keyAccounts)
-  /** 保险箱分组（账户 group 字段）：已有分组名列表 */
-  const groups = keyGroups(keyAccounts)
+  /** 平台类型徽标显示名（v0.1.527）：语音配置账户显示「语音（配置）型」，其余按备注分类（旧名已映射） */
+  const typeDisplayOf = (a: AppState['accounts'][number]) => isVoiceConfigAccount(a.providerId, a.note) ? VOICE_CONFIG_DISPLAY : categoryFromNote(a.note)
+  // v0.1.527：类型筛选 = 新清单全量 ∪ 实际出现的类型，每项带条数（渲染处计算）
+  const categories = Array.from(new Set([...NOTE_CATEGORIES, ...keyCategories(keyAccounts)]))
+  /** 实际在用的分组名（额度统计口径不变，只统在用组） */
+  const groupsInUse = keyGroups(keyAccounts)
+  /** 分组清单（v0.1.527 可管理）：管理清单 ∪ 在用组名（未管理过时以预置用途组打底） */
+  const groups = effectiveKeyGroups(state.settings.keyGroups, groupsInUse)
   /** 平台筛选列表：只列有账户的平台（v0.1.479 新增维度） */
   const platforms = keyPlatforms(keyAccounts)
   /** 「额度」下拉数据：计数按 keyAccounts、剩余按全部账户成员集（与旧版分组额度胶囊同口径） */
-  const quotaStats = keyQuotaStats(keyAccounts, state.accounts, state.quotas, groups)
+  const quotaStats = keyQuotaStats(keyAccounts, state.accounts, state.quotas, groupsInUse)
   const filtered = filterKeyAccounts(keyAccounts, { category, group: groupFilter, platform })
   const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE))
   const currentPage = Math.min(page, totalPages)
@@ -3128,7 +3208,11 @@ function KeysView({ state, notify, onOpenVault, onRemoveKeys, onRequestBackup, o
             ? (PROVIDER_MAP[VOICE_KEY_PROVIDER[a.voiceProvider]] ?? provider)
             : provider} notify={notify} accountUrl={a.apiUrl} />
         </div>
-        {a.note && <div className="key-card-row"><span className="key-card-label">{t('备注')}</span><span className="key-note">{a.note}</span></div>}
+        <div className="key-card-row">
+          <span className="key-card-label">{t('平台类型')}</span>
+          <span className="type-badge">{typeDisplayOf(a)}</span>
+          {!!acctModels[a.id]?.models?.length && <span className="key-fn-dist">{distributionText(a.providerId, acctModels[a.id].models)}</span>}
+        </div>
         <div className="key-card-row">
           <span className="key-card-label">{t('分组')}</span>
           {a.group ? <span className="group-chip">{a.group}</span> : <span style={{ fontSize: 12, color: 'var(--text-3)' }}>{t('未分组')}</span>}
@@ -3203,6 +3287,7 @@ function KeysView({ state, notify, onOpenVault, onRemoveKeys, onRequestBackup, o
           {groups.map(g => <option key={g} value={g}>{g} ({keyAccounts.filter(a => a.group === g).length})</option>)}
           <option value="__none__">{t('未分组 ({n})', { n: keyAccounts.filter(a => !a.group).length })}</option>
         </select>
+        <button className="btn sm" onClick={() => setGroupMgrOpen(true)} title={t('新建、改名或删除分组')}>{t('管理分组')}</button>
         <QuotaFilterDropdown value={groupFilter} stats={quotaStats} onChange={v => { setGroupFilter(v); setPage(1) }} />
         <select className="select keys-filter-select" value={platform} onChange={e => setPlatform(e.target.value)} title={t('按平台筛选')}>
           <option value="__all__">{t('全部平台 ({n})', { n: keyAccounts.length })}</option>
@@ -3210,10 +3295,10 @@ function KeysView({ state, notify, onOpenVault, onRemoveKeys, onRequestBackup, o
         </select>
       </div>
 
-      {groups.length === 0 && keyAccounts.length > 0 && (
+      {groupsInUse.length === 0 && keyAccounts.length > 0 && (
         <div className="group-stats">
           <span className="group-stats-label">{t('保险箱分组')}</span>
-          <span style={{ fontSize: 12, color: 'var(--text-2)' }}>{t('点任意 Key 的「编辑」填写分组（如 工作 / 个人 / 项目），或添加账户时直接填；分好组后上方「额度」下拉会按组统计剩余额度，也可按组筛选。')}</span>
+          <span style={{ fontSize: 12, color: 'var(--text-2)' }}>{t('点任意 Key 的「编辑」填写分组，或用上方「管理分组」维护分组清单；分好组后上方「额度」下拉会按组统计剩余额度，也可按组筛选。')}</span>
         </div>
       )}
 
@@ -3243,7 +3328,7 @@ function KeysView({ state, notify, onOpenVault, onRemoveKeys, onRequestBackup, o
               <th style={{ width: 160 }}>{t('链接地址 (API)')}</th>
               <th style={{ width: 130 }}>API Key</th>
               <th style={{ width: 118 }}>{t('健康状态')}</th>
-              <th>{t('备注 (用途)')}</th>
+              <th>{t('平台类型')}</th>
               <th style={{ width: 110 }}>{t('分组')}</th>
               <th style={{ width: 210 }}>{t('操作')}</th>
             </tr>
@@ -3330,7 +3415,12 @@ function KeysView({ state, notify, onOpenVault, onRemoveKeys, onRequestBackup, o
                           : <HeartPulse size={16} />}
                       </button> ) })()}
                   </td>
-                  <td><span className="key-note" title={a.note ?? ''}>{a.note ?? '—'}</span></td>
+                  <td>
+                    <span className="type-badge">{typeDisplayOf(a)}</span>
+                    {!!acctModels[a.id]?.models?.length && (
+                      <div className="key-fn-dist" title={t('该账户模型按功能自动分类的分布（健康检查/拉取后更新）')}>{distributionText(a.providerId, acctModels[a.id].models)}</div>
+                    )}
+                  </td>
                   <td>{a.group
                     ? <span className="group-chip">{a.group}</span>
                     : <span style={{ fontSize: 12, color: 'var(--text-3)' }}>{t('未分组')}</span>}</td>
@@ -3390,6 +3480,38 @@ function KeysView({ state, notify, onOpenVault, onRemoveKeys, onRequestBackup, o
         </>}
       />
       <Pager total={filtered.length} page={page} pageSize={PAGE_SIZE} onChange={setPage} />
+
+      {groupMgrOpen && (
+        <GroupManagerModal
+          groups={groups}
+          counts={Object.fromEntries(groups.map(g => [g, keyAccounts.filter(a => a.group === g).length]))}
+          onClose={() => setGroupMgrOpen(false)}
+          onCreate={(name) => {
+            const next = createKeyGroup(groups, name)
+            if (!next) { notify('分组名不能为空或已存在'); return false }
+            onKeyGroupsChange?.(next)
+            return true
+          }}
+          onRename={(oldName, newName) => {
+            const next = renameKeyGroup(groups, oldName, newName)
+            if (!next) { notify('新分组名不能为空或与已有分组重名'); return false }
+            onKeyGroupsChange?.(next)
+            state.accounts.filter(a => a.group === oldName).forEach(a => onUpdateAccount(a.id, { group: newName }))
+            if (groupFilter === oldName) setGroupFilter(newName)
+            notify(`分组已改名为「${newName}」，组内账户已同步`)
+            return true
+          }}
+          onDelete={(name) => {
+            const next = deleteKeyGroup(groups, name)
+            if (!next) return
+            onKeyGroupsChange?.(next)
+            const members = state.accounts.filter(a => a.group === name)
+            members.forEach(a => onUpdateAccount(a.id, { group: undefined }))
+            if (groupFilter === name) setGroupFilter('__all__')
+            notify(members.length ? `分组「${name}」已删除，组内 ${members.length} 个账户回到未分组（账户本身未删除）` : `分组「${name}」已删除`)
+          }}
+        />
+      )}
 
       {editing && (() => {
         const acc = state.accounts.find(a => a.id === editing)
@@ -3752,7 +3874,25 @@ function KeyEditModal({ account, provider, currentKey, onClose, onSave, notify, 
   const [label, setLabel] = useState(account.label)
   const [apiUrl, setApiUrl] = useState(account.apiUrl ?? '')
   const [noteCat, setNoteCat] = useState<NoteCategory>(() => categoryFromNote(account.note))
-  const [noteExtra, setNoteExtra] = useState(() => (account.note ?? '').replace(/^\[[^\]]+\]\s*/, '').split(/[:：]/).slice(1).join(':').trim())
+  // v0.1.527：补充说明走 splitNote 拆分——旧写法按冒号再切一刀会把「[对话型] 30天」
+  // 这类无冒号备注的补充说明整段丢掉；现在前缀之后有什么留什么，一个字不丢。
+  const [noteExtra, setNoteExtra] = useState(() => splitNote(account.note).extra)
+  // v0.1.527：模型功能分布（数据来自本机缓存的模型目录，可当场拉取；逐模型可手动改类）
+  const [fnModels, setFnModels] = useState<string[]>(() => loadAccountModels()[account.id]?.models ?? [])
+  const [fnFetching, setFnFetching] = useState(false)
+  const [fnVer, setFnVer] = useState(0)
+  const fnOverrides = useMemo(() => loadFunctionOverrides(), [fnVer])
+  const fetchFnModels = async () => {
+    if (!currentKey) { notify('请先在本页解锁保险箱（点眼睛查看一次 Key），再拉取模型目录'); return }
+    setFnFetching(true)
+    try {
+      const ids = await fetchProviderModels(account, currentKey)
+      saveAccountModels(account.id, ids)
+      setFnModels(ids)
+      notify(`已拉取 ${ids.length} 个模型并按功能分类`)
+    } catch (e: any) { notify(errorText(e, '拉取模型列表失败')) }
+    finally { setFnFetching(false) }
+  }
   const [newKey, setNewKey] = useState('')
   const [group, setGroup] = useState(account.group ?? '')
   const [subOn, setSubOn] = useState(!!account.subscription)
@@ -3788,6 +3928,43 @@ function KeyEditModal({ account, provider, currentKey, onClose, onSave, notify, 
             </select>
             <input className="input" style={{ marginTop: 8 }} placeholder={t('补充说明（可选）')} value={noteExtra} onChange={e => setNoteExtra(e.target.value)} />
             <div className="desc">{t('分类决定 AI 助手里该模型的用途与联动')}</div>
+          </div>
+          <div className="field">
+            <label>{t('模型功能分布')}</label>
+            {fnModels.length === 0 ? (
+              <div className="desc">{t('尚未拉取该账户的模型目录。做一次健康检查，或点下方按钮拉取后，这里会按功能自动分类展示（来源：名录 / 规则 / 实测）。')}</div>
+            ) : (
+              <>
+                <div className="fn-dist-summary">
+                  {functionDistribution(account.providerId, fnModels, undefined, fnOverrides).map(d => (
+                    <span key={d.fn} className="fn-dist-chip">{FUNCTION_LABEL[d.fn]} {d.count}</span>
+                  ))}
+                </div>
+                <div className="fn-dist-list">
+                  {groupByFunction(fnModels, m => classifyModelFunction(account.providerId, m, undefined, fnOverrides).fn).map(g => (
+                    <div key={g.fn} className="fn-dist-group">
+                      <div className="fn-dist-group-title">{FUNCTION_LABEL[g.fn]}<span>{g.items.length}</span></div>
+                      {g.items.map(m => {
+                        const v = classifyModelFunction(account.providerId, m, undefined, fnOverrides)
+                        return (
+                          <div key={m} className="fn-dist-row">
+                            <span className="fn-dist-model" title={m}>{m}</span>
+                            <span className="fn-dist-source">{v.source}</span>
+                            <select className="select fn-dist-select" value={v.fn} title={t('手动改类（仅本机记住）')}
+                              onChange={e => { saveFunctionOverride(account.providerId, m, e.target.value as ModelFunction); setFnVer(x => x + 1) }}>
+                              {FUNCTION_ORDER.map(f => <option key={f} value={f}>{FUNCTION_LABEL[f]}</option>)}
+                            </select>
+                          </div>
+                        )
+                      })}
+                    </div>
+                  ))}
+                </div>
+              </>
+            )}
+            <button className="btn sm" style={{ marginTop: 8 }} disabled={fnFetching} onClick={() => void fetchFnModels()}>
+              {fnFetching ? t('拉取中…') : t('拉取模型目录')}
+            </button>
           </div>
           <div className="field">
             <label>{t('保险箱分组（可选）')}</label>
@@ -4581,7 +4758,8 @@ function AccountFormModal({ provider, sessionPwd, onClose, onSave, groupSuggesti
 }) {
   const [note, setNote] = useState('')
   const [group, setGroup] = useState('')
-  const [noteCat, setNoteCat] = useState<NoteCategory>('通用型')
+  // v0.1.527：外接平台（TokenRouter/One AI/Inferbase/AnyAPI/自定义端点）默认外接型，其余通用型（可手动改）
+  const [noteCat, setNoteCat] = useState<NoteCategory>(() => defaultCategoryForProvider(provider.id))
   const [secret, setSecret] = useState(initialSecret ?? '')
   const [balance, setBalance] = useState<string | null>(null)
   // 已获取的剩余额度（结构化保存，提交时生成初始额度快照；label 型结果无快照）
@@ -4630,7 +4808,7 @@ function AccountFormModal({ provider, sessionPwd, onClose, onSave, groupSuggesti
     finally { setFetching(false) }
   }
 
-  const reset = () => { setNote(''); setNoteCat('通用型'); setSecret(''); setBalance(null); setFetchedQuota(null); setErr('') }
+  const reset = () => { setNote(''); setNoteCat(defaultCategoryForProvider(provider.id)); setSecret(''); setBalance(null); setFetchedQuota(null); setErr('') }
 
   const submit = async () => {
     setErr('')
@@ -4669,6 +4847,11 @@ function AccountFormModal({ provider, sessionPwd, onClose, onSave, groupSuggesti
         capturedAt: now, source: 'api' as const,
       } : undefined
       onSave({ account, quota, pwd })
+      // v0.1.527：添加成功后顺手拉一次模型目录存本机，Key 管理立刻能看到该账户的
+      // 功能分布计数（后台静默做，失败不打扰、不影响添加结果）
+      if (!isVoiceCfg) {
+        void fetchProviderModels(account, secretVal).then(ids => saveAccountModels(account.id, ids)).catch(() => { /* 拉不到不编造，健康检查时再拉 */ })
+      }
     } catch (e: any) { setErr(e.message ?? '保存失败') }
     finally { setBusy(false) }
   }

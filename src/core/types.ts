@@ -187,6 +187,8 @@ export interface AppSettings {
   notify?: NotifyPrefs
   /** 用户手动确认有官方每日签到的平台 id（默认空，只展示真正可签到的） */
   checkinProviders: string[]
+  /** Key 管理分组清单（v0.1.527 可管理清单：自建/改名/删除）；缺省时用预置用途组打底（core/keyGroups） */
+  keyGroups?: string[]
   /** 额度耗尽预警阈值（天）：低于此值计入"即将耗尽" */
   alertDays: number
   /** 新账户录入额度时的默认单位 */

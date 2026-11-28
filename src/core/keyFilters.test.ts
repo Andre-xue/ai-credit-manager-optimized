@@ -35,8 +35,8 @@ const sel = (category = KEY_FILTER_ALL, group = KEY_FILTER_ALL, platform = KEY_F
 const ids = (list: Account[]) => list.map(a => a.id)
 
 describe('keyFilters 列表', () => {
-  it('类型 = 备注分类去重排序', () => {
-    expect(keyCategories(accounts)).toEqual(['图像生成', '对话型', '语音'])
+  it('类型 = 备注分类去重排序（v0.1.527：旧名 [对话型] 映射为新名 文本（文字）型）', () => {
+    expect(keyCategories(accounts)).toEqual(['图像生成', '文本（文字）型', '语音'])
   })
   it('分组 = 已有分组名去重排序，不含未分组', () => {
     expect(keyGroups(accounts)).toEqual(['AI助手', '图像生成'])
@@ -61,7 +61,7 @@ describe('filterKeyAccounts 三路筛选', () => {
   })
   it('按类型筛选', () => {
     expect(ids(filterKeyAccounts(accounts, sel('图像生成')))).toEqual(['a3'])
-    expect(ids(filterKeyAccounts(accounts, sel('对话型')))).toEqual(['a1', 'a2', 'a4', 'a6'])
+    expect(ids(filterKeyAccounts(accounts, sel('文本（文字）型')))).toEqual(['a1', 'a2', 'a4', 'a6'])
   })
   it('按分组筛选，__none__ = 未分组', () => {
     expect(ids(filterKeyAccounts(accounts, sel(KEY_FILTER_ALL, 'AI助手')))).toEqual(['a1', 'a2', 'a5'])
@@ -72,7 +72,7 @@ describe('filterKeyAccounts 三路筛选', () => {
     expect(ids(filterKeyAccounts(accounts, sel(KEY_FILTER_ALL, KEY_FILTER_ALL, 'openrouter')))).toEqual(['a4'])
   })
   it('三路叠加取交集', () => {
-    expect(ids(filterKeyAccounts(accounts, sel('对话型', KEY_FILTER_NONE, 'deepseek')))).toEqual(['a6'])
+    expect(ids(filterKeyAccounts(accounts, sel('文本（文字）型', KEY_FILTER_NONE, 'deepseek')))).toEqual(['a6'])
     expect(ids(filterKeyAccounts(accounts, sel('语音', 'AI助手', 'deepseek')))).toEqual([])
   })
 })

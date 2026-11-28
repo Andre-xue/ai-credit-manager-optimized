@@ -11,6 +11,7 @@ import type { Account } from '../core/types'
 import { loadWorkshopRoutes, type WorkshopRoute, type WorkshopRouteData } from '../core/workshopChat'
 import { loadCaptions, saveCaption, visionTagImage, isVisionModelId, captionMatches, accountVisionRoutes, dedupeVisionRoutes, describeVisionModel, visionRouteModelId, type CaptionRec } from '../core/galleryIndex'
 import { isVoiceConfigAccount } from '../core/modelCategories'
+import { loadProbeStore } from '../core/probeCenter'
 import { PROVIDER_MAP } from '../data/providers'
 import { fetchProviderModels } from '../core/providerCall'
 import { decryptSecret } from '../core/crypto'
@@ -230,7 +231,9 @@ export function GalleryView({ accounts, sessionPwd, notify, onBack }: {
         const models = await fetchProviderModels(acct, key)
         acctFetchedRef.current.add(acct.id)
         acctFailedRef.current.delete(acct.id)
-        const routes = accountVisionRoutes(acct, models)
+        // v0.1.527：探测中心的视觉实测结果参与判定（实测优先于分类/规则）
+        const probeStore = loadProbeStore()
+        const routes = accountVisionRoutes(acct, models, m => probeStore.results[`own:${acct.id}:${m}`]?.visionOk ?? undefined)
         if (routes.length) setAcctVisionRoutes(prev => [...prev.filter(r => r.kind !== 'account' || r.accountId !== acct.id), ...routes])
       } catch (e) {
         acctFailedRef.current.add(acct.id)

@@ -8,7 +8,7 @@ import type { Account } from './types'
 import { decryptSecret } from './crypto'
 import { callChat, extractModelId } from './providerCall'
 import { ENGINE_CATALOG } from '../data/engines'
-import { categoryFromNote, isVoiceConfigAccount } from './modelCategories'
+import { categoryFromNote, isVoiceConfigAccount, isChatCategory } from './modelCategories'
 import { detectModelCapability, capabilityChatCapable } from './modelCapability'
 import { loadFreeAiOptions, filterChatCapableFreeOptions, freeAiChat, type FreeAiOption } from './freeAi'
 import { inferbaseGate } from './inferbase'
@@ -74,7 +74,7 @@ export function workshopAccounts(accounts: Account[]): Account[] {
   return accounts.filter(a => {
     if (a.providerId?.startsWith('local-') || isVoiceConfigAccount(a.providerId, a.note)) return false
     const cat = categoryFromNote(a.note)
-    if (cat !== '通用型' && cat !== '对话型') return false
+    if (!isChatCategory(cat)) return false
     const cap = a.modelCapability ?? detectModelCapability(a.label).capability
     return capabilityChatCapable(cap)
   })

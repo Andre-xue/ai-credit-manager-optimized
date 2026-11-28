@@ -51,8 +51,9 @@ export type TranslatorGroupId = 'free' | 'pool' | 'general' | 'chat'
 export const TRANSLATOR_GROUPS: { id: TranslatorGroupId; label: string }[] = [
   { id: 'free', label: '免费' },
   { id: 'pool', label: '账号池' },
-  { id: 'general', label: '通用' },
-  { id: 'chat', label: '对话' },
+  // v0.1.527：分组显示名对齐账户类型新清单（通用型 / 文本（文字）型），组 id 不变
+  { id: 'general', label: '通用型' },
+  { id: 'chat', label: '文本（文字）型' },
 ]
 
 /**

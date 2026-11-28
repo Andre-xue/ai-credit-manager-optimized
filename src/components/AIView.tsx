@@ -72,6 +72,11 @@ import {
 import { loadKeyHealth } from '../core/healthCheck'
 import { isVisionModelId } from '../core/galleryIndex'
 import {
+  classifyModelFunction, groupByFunction, functionForAccountCategory, loadFunctionOverrides,
+  FUNCTION_LABEL,
+} from '../core/modelFunctions'
+import { saveAccountModels } from '../core/accountModels'
+import {
   fileToAttachment, isTextAttachment, decodeAttachmentText, type PickedAttachment,
 } from '../core/attachments'
 import { needsBinaryParse, parseBinaryDocument } from '../core/documentParse'
@@ -104,8 +109,10 @@ function welcomeText(userNick?: string): string {
   return t('{greet}，{name}', { greet: t(greet), name })
 }
 
-/** AI 助手页只展示这 4 类模型，免费模型排第一（生图型/视频型/文本型不在此页展示） */
-const AI_CATEGORIES: ModelCategory[] = ['免费模型', '通用型', '对话型', '本地型']
+/** AI 助手第一段类型清单（v0.1.527 新类型体系）：免费模型排第一，其后为账户
+ * 类型新清单全量 + 本地型（本地服务维持「开关即权威」，关着时本地型隐藏、
+ * 本地模型按功能归类出现在第三段，不单独进类型选择逻辑之外） */
+const AI_CATEGORIES: ModelCategory[] = ['免费模型', '通用型', '文本（文字）型', '文本（视图）型', '生图型', '视频型', '外接型', '嵌入型', '重排序型', '本地型']
 
 /** 听写文本并入已有输入：中文直接相连，英文单词间补空格，标点后不加空格 */
 function joinDictation(base: string, text: string): string {
@@ -529,7 +536,12 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
     .filter(a => !isVoiceConfigAccount(a.providerId, a.note))
     // 嵌入/图像/音频模型不能聊天，自动隐藏。
     // 存储值与实时识别取「更保守」者：规则增强后，老账户即使标着旧值也会被正确隐藏。
+    // v0.1.527 例外：用户已在备注里明确把账户归到生图/视频/嵌入/重排类的，
+    // 那是显式分类不是误判，必须在对应类型段里出现（发送走 callByCategory
+    // 的生图/视频路径或如实报接口错误），不被 label 启发隐藏。
     .filter(a => {
+      const cat = categoryForModel(a.note)
+      if (cat === '生图型' || cat === '视频型' || cat === '嵌入型' || cat === '重排序型') return true
       const stored = a.modelCapability
       const live = detectModelCapability(a.label).capability
       return capabilityChatCapable(live) && (stored === undefined || capabilityChatCapable(stored))
@@ -590,10 +602,14 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
     const groupOf = (c: ModelCategory): ProbeGroup => (c === '免费模型' ? 'free' : c === '通用型' ? 'general' : 'chat')
     for (const o of allOptions) {
       if (o.account) continue
+      const mid = o.localModel ?? freeModelIdOf(o)
+      const fn = classifyModelFunction(undefined, mid).fn
       out.push({
         id: o.key, name: modelNameOf(o), platformName: platformNameOf(o), platformKey: platformKeyOf(o),
-        group: groupOf(o.category), vision: isVisionModelId(freeModelIdOf(o)),
-        price: o.free ? 0 : null, autoProbe: true,
+        group: groupOf(o.category), vision: fn === 'vision' || isVisionModelId(mid),
+        price: o.free ? 0 : null,
+        // v0.1.527：非聊天/视觉功能（生图/视频/语音/嵌入/重排）不拿聊天请求冒烟，只吃被动播种
+        autoProbe: fn === 'chat' || fn === 'vision',
         // WorkBuddy 云端免费走账号池网关：同池每轮主动只测一个（护栏⑦），其余吃被动数据
         poolKey: (!o.upstream && !o.apisFree && !o.localModel) ? 'wb-cloud' : undefined,
       })
@@ -602,16 +618,18 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
       const acct = o.account!
       const gated = acct.providerId === 'inferbase' || acct.providerId === 'oneai' || acct.providerId === 'anyapi' || acct.providerId === 'moma' || acct.providerId === 'tokenrouter'
       for (const e of enginesFor(acct.providerId)) {
+        const fn = classifyModelFunction(acct.providerId, e.id).fn
         out.push({
           id: `own:${acct.id}:${e.id}`, name: e.name, platformName: platformNameOf(o), platformKey: `own:${acct.id}`,
-          group: groupOf(o.category), vision: isVisionModelId(e.id), price: e.multiplier ?? null,
+          group: groupOf(o.category), vision: fn === 'vision' || isVisionModelId(e.id), price: e.multiplier ?? null,
           // 护栏：MoMA 只自动测自营九天（合作模型按量扣费不进自动探测，469 口径）；
           // 门槛平台的冒烟由健康检查负责，探测中心只吃其被动结果，不重复烧额度。
           // TokenRouter（v0.1.514）：两个免费模型同口径只吃被动播种；付费版按普通
           // 自有账户模型口径可主动探测，但仅限冒烟已通过的账户（未验证不发请求）。
-          autoProbe: acct.providerId === 'moma' ? isMomaAutoTestable(e.id)
+          // v0.1.527：生图/视频/语音/嵌入/重排模型不拿聊天请求冒烟（如 GLM CogView），只吃被动播种。
+          autoProbe: (fn === 'chat' || fn === 'vision') && (acct.providerId === 'moma' ? isMomaAutoTestable(e.id)
             : acct.providerId === 'tokenrouter' ? (!isTokenRouterFreeModel(e.id) && tokenRouterGate(acct).enabled)
-            : !gated,
+            : !gated),
           accountId: acct.id,
         })
       }
@@ -699,6 +717,10 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
     const pwd = resolvePwd()
     if (!pwd) return
     const engineId = t.id.slice(`own:${acct.id}:`.length)
+    // v0.1.527：生图/视频/语音/嵌入/重排模型不拿聊天请求冒烟（含手动单测）——
+    // 如 GLM CogView 发 chat 只会换回报错并污染结论；这类模型只吃被动播种。
+    const fnOfTarget = classifyModelFunction(acct.providerId, engineId).fn
+    if (fnOfTarget !== 'chat' && fnOfTarget !== 'vision') return
     let key: string
     try { key = await decryptSecret(acct.encryptedKey, pwd) } catch { return }
     // 第一层：列表接口验 Key 有效与服务可达（拉不到才记失败）。
@@ -889,6 +911,7 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
         const key = await decryptSecret(acct.encryptedKey!, pwd)
         const ids = await fetchProviderModels(acct, key)
         if (!alive) return
+        saveAccountModels(acct.id, ids)
         setRemoteEngines(ids)
         setEngineSource('remote')
       } catch {
@@ -1508,7 +1531,10 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
     let apiKey = ''
     try { apiKey = await decryptSecret(currentAccount.encryptedKey, pwd) } catch { notify(t('Key 解密失败，无法探测')); return }
     const isMoma = currentAccount.providerId === MOMA_PROVIDER_ID
-    const isCandidate = (id: string) => isMoma ? isMomaChatCandidate(id) : isChatProbeCandidate(id)
+    // v0.1.527：候选判定在名称规则之上再叠功能分类——生图/视频/语音/嵌入/重排
+    // 一律跳过（如 CogView：名字里没有 image 字样，旧规则会漏放行）
+    const fnCandidate = (id: string) => { const f = classifyModelFunction(currentAccount.providerId, id).fn; return f === 'chat' || f === 'vision' }
+    const isCandidate = (id: string) => (isMoma ? isMomaChatCandidate(id) : isChatProbeCandidate(id)) && fnCandidate(id)
     const skipped = engines.filter(e => !isCandidate(e.id))
     const candidateIds = engines.filter(e => isCandidate(e.id)).map(e => e.id)
     const orderedIds = isMoma ? orderMomaProbeModels(candidateIds) : candidateIds
@@ -1907,6 +1933,20 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
   }, [platformIsAccount, engines, engineId, probeStore, modelQuery, isMomaAccount, momaFreeOnly])
   const engineRows = engineComposition.rows
   const pinnedEngine = engineComposition.pinned
+  // v0.1.527：第三段按功能分组展示——在 513/520 的合成顺序之上再分一层组，
+  // 当前所选类型对应的功能组置顶；分组只改展示，不改选择/排序/钉顶口径。
+  // 分类来源：手动改类 > 探测实测 > 名录 > 规则（core/modelFunctions）。
+  const fnOverrides = useMemo(() => loadFunctionOverrides(), [modelOpen, probeStore])
+  const engineGroups = useMemo(() => groupByFunction(engineRows, (e) => {
+    const r = currentAccount ? probeStore.results[`own:${currentAccount.id}:${e.id}`] : undefined
+    return classifyModelFunction(currentAccount?.providerId, e.id, r ? { chatOk: r.ok, visionOk: r.visionOk ?? undefined } : undefined, fnOverrides).fn
+  }, functionForAccountCategory(category)), [engineRows, currentAccount, probeStore, fnOverrides, category])
+  // 引擎面板（全部模型与测速）同口径分组：全量 engines 分组，当前类型组置顶
+  const enginePanelGroups = useMemo(() => groupByFunction(engines, (e) => {
+    const r = currentAccount ? probeStore.results[`own:${currentAccount.id}:${e.id}`] : undefined
+    return classifyModelFunction(currentAccount?.providerId, e.id, r ? { chatOk: r.ok, visionOk: r.visionOk ?? undefined } : undefined, fnOverrides).fn
+  }, functionForAccountCategory(category)), [engines, currentAccount, probeStore, fnOverrides, category])
+
   const pinnedEngineOutsidePool = engineComposition.pinnedOutsidePool
   const momaHiddenCount = isMomaAccount && momaFreeOnly ? engines.filter(e => !isMomaSelfOperated(e.id)).length : 0
   // ---- v0.1.520：下拉「点击未测即测」执行侧 ----
@@ -1979,6 +2019,10 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
     return filterModelsByQuery(ordered, modelQuery, o => modelNameOf(o))
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [platformIsAccount, orderedPlatformOptions, model, probeStore, modelQuery])
+  const optionGroups = useMemo(() => groupByFunction(optionRows, (o) => {
+    const r = probeStore.results[o.key]
+    return classifyModelFunction(o.account?.providerId, o.localModel ?? freeModelIdOf(o), r ? { chatOk: r.ok, visionOk: r.visionOk ?? undefined } : undefined, fnOverrides).fn
+  }, functionForAccountCategory(category)), [optionRows, probeStore, fnOverrides, category])
   const unavailRows = modelQuery.trim()
     ? probeUnavail.filter(({ target }) => target.name.toLowerCase().includes(modelQuery.trim().toLowerCase()))
     : probeUnavail
@@ -2022,7 +2066,12 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
         {loadingEngines && <div className="ai-model-empty">{t('正在获取实时引擎…')}</div>}
         {!loadingEngines && engines.length === 0 && <div className="ai-model-empty">{t('该平台暂无内置引擎目录')}</div>}
         {pinnedEngine && engineRowBtn(pinnedEngine, true)}
-        {engineRows.map(e => engineRowBtn(e, false))}
+        {engineGroups.map(g => (
+          <div key={`fg-${g.fn}`} className="ai-model-fn-group">
+            {engineGroups.length > 1 && <div className="ai-model-group-head" data-fn-group={g.fn}><span>{t(FUNCTION_LABEL[g.fn])}</span><span className="ai-model-group-count">{g.items.length}</span></div>}
+            {g.items.map(e => engineRowBtn(e, false))}
+          </div>
+        ))}
         {!loadingEngines && engines.length > 0 && modelQuery.trim() && engineRows.length === 0 && !pinnedEngine && <div className="ai-model-empty">{t('没有匹配的模型')}</div>}
         {/* v0.1.520：与引擎面板同一偏好在下拉里也要看得见——隐藏了合作模型必须明示，去向是引擎面板的开关 */}
         {momaHiddenCount > 0 && <div className="ai-model-hidden-note">{t('只显示免费通道（仅九天自营）')} · {t('已隐藏 {n} 个合作模型', { n: momaHiddenCount })}</div>}
@@ -2032,7 +2081,12 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
       </>}
       {currentPlatform && !platformIsAccount && <>
         {pinnedOption && optionRowBtn(pinnedOption, true)}
-        {optionRows.map(o => optionRowBtn(o, false))}
+        {optionGroups.map(g => (
+          <div key={`fg-${g.fn}`} className="ai-model-fn-group">
+            {optionGroups.length > 1 && <div className="ai-model-group-head" data-fn-group={g.fn}><span>{t(FUNCTION_LABEL[g.fn])}</span><span className="ai-model-group-count">{g.items.length}</span></div>}
+            {g.items.map(o => optionRowBtn(o, false))}
+          </div>
+        ))}
         {modelQuery.trim() && optionRows.length === 0 && !pinnedOption && unavailRows.length === 0 && <div className="ai-model-empty">{t('没有匹配的模型')}</div>}
       </>}
       {/* v0.1.504：不可用模型收进菜单底部折叠组（计数与面板/角标同源），展开仍可点击选中，探测不拦选择 */}
@@ -2540,7 +2594,7 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
             {(['free', 'chat', 'general'] as ProbeGroup[]).map(g => {
               const rows = rankProbeGroup(probeTargets, probeStore.results, g)
               if (!rows.length) return null
-              const groupName = g === 'free' ? t('免费型') : g === 'chat' ? t('对话型') : t('通用型')
+              const groupName = g === 'free' ? t('免费型') : g === 'chat' ? t('文本（文字）型') : t('通用型')
               const rankWord = g === 'general' ? t('最便宜 · 推荐') : t('最快 · 推荐')
               return (
                 <div key={g} className="probe-group">
@@ -2563,7 +2617,7 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
               if (!visionTargets.length) return null
               return (
                 <div className="probe-group">
-                  <div className="probe-group-title">{t('视觉型')}<small>{t('视觉能力单独测、单独标记，图库索引只读这里')}</small></div>
+                  <div className="probe-group-title">{t('文本（视图）型')}<small>{t('视觉能力单独测、单独标记，图库索引只读这里')}</small></div>
                   {visionTargets.map(x => {
                     const r = probeStore.results[x.id]
                     return (
@@ -2657,31 +2711,41 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
                     {!momaCollapsed.has(g.category) && g.ids.map(id => renderMomaItem(byId.get(id)!, g.category))}
                   </div>
                 ))
-              })() : engines.map(e => (
-                <button key={e.id} className={`engine-item ${engineId === e.id ? 'active' : ''}`}
-                  onClick={() => { setEngineId(e.id); notify(t('已选引擎：{name}', { name: e.name })) }}>
-                  <span className="engine-icon">{e.reasoning ? '🧠' : '⚡'}</span>
-                  <span className="engine-info">
-                    <span className="engine-name">{e.name}
-                      {e.tag && <em className={`engine-tag ${e.tag === '夜间折扣' ? 'discount' : e.tag === '订阅优先' ? 'sub' : ''}`}>{t(e.tag)}</em>}
-                    </span>
-                    <span className="engine-id">{e.id}</span>
-                    {currentAccount.providerId === MOMA_PROVIDER_ID && (
-                      <span className="engine-billing-note">{t(momaModelBillingNote(e.id))}</span>
-                    )}
-                  </span>
-                  <span className="engine-multi">{e.multiplier.toFixed(2)}x</span>
-                  {probeResults[e.id] && (
-                    probeResults[e.id].skipped ? (
-                      <span className="engine-probe skip" title={probeResults[e.id].error ?? ''}>{t('○ 非对话模型')}</span>
-                    ) : (
-                      <span className={`engine-probe ${probeResults[e.id].ok ? 'ok' : 'fail'}`} title={probeResults[e.id].error ?? ''}>
-                        {probeResults[e.id].ok ? `● ${probeResults[e.id].ms}ms` : t('● 不可用')}
-                      </span>
-                    )
+              })() : enginePanelGroups.map(g => (
+                <div key={`pg-${g.fn}`} className="engine-group">
+                  {enginePanelGroups.length > 1 && (
+                    <div className="engine-group-head static" data-fn-group={g.fn}>
+                      <span>{t(FUNCTION_LABEL[g.fn])}</span>
+                      <span className="engine-group-count">{g.items.length}</span>
+                    </div>
                   )}
-                  {engineId === e.id && <span className="engine-check">✓</span>}
-                </button>
+                  {g.items.map(e => (
+                    <button key={e.id} className={`engine-item ${engineId === e.id ? 'active' : ''}`}
+                      onClick={() => { setEngineId(e.id); notify(t('已选引擎：{name}', { name: e.name })) }}>
+                      <span className="engine-icon">{e.reasoning ? '🧠' : '⚡'}</span>
+                      <span className="engine-info">
+                        <span className="engine-name">{e.name}
+                          {e.tag && <em className={`engine-tag ${e.tag === '夜间折扣' ? 'discount' : e.tag === '订阅优先' ? 'sub' : ''}`}>{t(e.tag)}</em>}
+                        </span>
+                        <span className="engine-id">{e.id}</span>
+                        {currentAccount.providerId === MOMA_PROVIDER_ID && (
+                          <span className="engine-billing-note">{t(momaModelBillingNote(e.id))}</span>
+                        )}
+                      </span>
+                      <span className="engine-multi">{e.multiplier.toFixed(2)}x</span>
+                      {probeResults[e.id] && (
+                        probeResults[e.id].skipped ? (
+                          <span className="engine-probe skip" title={probeResults[e.id].error ?? ''}>{t('○ 非对话模型')}</span>
+                        ) : (
+                          <span className={`engine-probe ${probeResults[e.id].ok ? 'ok' : 'fail'}`} title={probeResults[e.id].error ?? ''}>
+                            {probeResults[e.id].ok ? `● ${probeResults[e.id].ms}ms` : t('● 不可用')}
+                          </span>
+                        )
+                      )}
+                      {engineId === e.id && <span className="engine-check">✓</span>}
+                    </button>
+                  ))}
+                </div>
               ))}
               {loadingEngines && <div className="engine-empty"><Loader2 size={22} className="spin" /><div style={{ marginTop: 10 }}>{t('正在从官方接口获取可用引擎…')}</div></div>}
               {!loadingEngines && engines.length === 0 && <div className="engine-empty">{t('该平台暂无内置引擎目录。')}<br />{t('请到 API Key 管理页检查账户平台，或手动填写引擎名。')}</div>}

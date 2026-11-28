@@ -22,7 +22,7 @@ import {
   type ImportedFile,
 } from '../core/fileImport'
 import { detectModelCapability, capabilityChatCapable } from '../core/modelCapability'
-import { isVoiceConfigAccount, categoryFromNote } from '../core/modelCategories'
+import { isVoiceConfigAccount, categoryFromNote, isChatCategory } from '../core/modelCategories'
 import { isAccountServiceEnabled, LOCAL_SERVICE_CHANGED_EVENT } from '../core/localServicesSettings'
 import { needsBinaryParse, parseBinaryDocument } from '../core/documentParse'
 import { buildDocxBlob, DOCX_MIME } from '../core/docxExport'
@@ -131,7 +131,7 @@ export function TranslationView({ accounts, notify, settings, serviceController,
     .filter(a => !isVoiceConfigAccount(a.providerId, a.note))
     .filter(a => {
       const cat = categoryFromNote(a.note)
-      return cat === '对话型' || cat === '通用型'  // 只留文本用途
+      return isChatCategory(cat)  // 只留文本用途
     })
     .filter(a => {
       const stored = a.modelCapability

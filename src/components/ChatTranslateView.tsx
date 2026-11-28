@@ -12,7 +12,7 @@ import { decryptSecret, getBiometricPassword } from '../core/crypto'
 import { enginesFor, enginesFromRemote } from '../data/engines'
 import { detectLocalServices } from '../core/localServices'
 import { detectModelCapability, capabilityChatCapable } from '../core/modelCapability'
-import { isVoiceConfigAccount, categoryFromNote } from '../core/modelCategories'
+import { isVoiceConfigAccount, categoryFromNote, isChatCategory } from '../core/modelCategories'
 import { isAccountServiceEnabled, LOCAL_SERVICE_CHANGED_EVENT } from '../core/localServicesSettings'
 import type { Account, AppSettings } from '../core/types'
 import type { ServiceController } from '../core/useServiceController'
@@ -84,7 +84,7 @@ export function ChatTranslateView({ accounts, notify, settings, serviceControlle
   const usableAccounts = useMemo(() => accounts
     .filter(a => !!a.encryptedKey)
     .filter(a => !isVoiceConfigAccount(a.providerId, a.note))
-    .filter(a => { const c = categoryFromNote(a.note); return c === '对话型' || c === '通用型' })
+    .filter(a => isChatCategory(categoryFromNote(a.note)))
     .filter(a => {
       const live = detectModelCapability(a.label).capability
       return capabilityChatCapable(live) && (a.modelCapability === undefined || capabilityChatCapable(a.modelCapability))

@@ -328,6 +328,24 @@ tbody tr:hover { background: var(--panel-2); }
 .key-link:hover { text-decoration: underline; }
 .key-link.muted { color: var(--text-3); }
 .key-note { font-size: 12px; color: var(--text-2); max-width: 150px; display: inline-block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: middle; }
+/* 平台类型徽标 + 模型功能分布（v0.1.527） */
+.type-badge { display: inline-block; font-size: 11.5px; line-height: 1; padding: 4px 8px; border-radius: 999px; background: var(--primary-soft); color: var(--primary); border: 1px solid var(--border); white-space: nowrap; vertical-align: middle; }
+.key-fn-dist { font-size: 11px; color: var(--text-3); margin-top: 4px; line-height: 1.5; max-width: 190px; }
+/* 分组管理弹窗（v0.1.527） */
+.group-mgr-list { display: flex; flex-direction: column; gap: 6px; }
+.group-mgr-row { display: flex; align-items: center; gap: 8px; padding: 7px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--panel-2); }
+.group-mgr-name { flex: 1; font-size: 13px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.group-mgr-count { font-size: 11px; color: var(--text-3); background: var(--panel); border: 1px solid var(--border); border-radius: 999px; padding: 2px 7px; }
+/* 编辑弹窗·模型功能分布（v0.1.527） */
+.fn-dist-summary { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+.fn-dist-chip { font-size: 11.5px; padding: 3px 8px; border-radius: 999px; background: var(--primary-soft); color: var(--primary); }
+.fn-dist-list { max-height: 240px; overflow: auto; border: 1px solid var(--border); border-radius: 8px; padding: 6px 8px; }
+.fn-dist-group-title { display: flex; justify-content: space-between; font-size: 12px; font-weight: 600; color: var(--text-2); padding: 6px 2px 3px; }
+.fn-dist-group-title span { color: var(--text-3); font-weight: 400; }
+.fn-dist-row { display: flex; align-items: center; gap: 8px; padding: 3px 2px; }
+.fn-dist-model { flex: 1; font-size: 12px; font-family: var(--mono, monospace); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fn-dist-source { font-size: 10.5px; color: var(--text-3); border: 1px solid var(--border); border-radius: 4px; padding: 1px 5px; white-space: nowrap; }
+.fn-dist-select { width: 118px; flex: none; font-size: 12px; padding: 3px 6px; }
 .key-actions { display: flex; gap: 5px; flex-wrap: wrap; }
 .key-action {
   display: inline-flex; align-items: center; gap: 3px; padding: 5px 9px;
@@ -589,6 +607,10 @@ tbody tr:hover { background: var(--panel-2); }
 }
 .ai-model-option:hover { background: var(--panel-2); }
 .ai-model-option.active { color: var(--primary); font-weight: 600; background: var(--primary-soft); }
+/* 第三段按功能分组的组头（v0.1.527）：小号灰字 + 计数，与预览定版一致 */
+.ai-model-group-head { display: flex; align-items: center; justify-content: space-between; padding: 7px 10px 3px; font-size: 11px; font-weight: 600; color: var(--text-3); letter-spacing: .02em; }
+.ai-model-group-count { font-weight: 400; background: var(--panel-2); border-radius: 999px; padding: 0 6px; line-height: 1.6; }
+.engine-group-head.static { display: flex; align-items: center; gap: 6px; width: 100%; padding: 8px 4px 4px; font-size: 12px; font-weight: 600; color: var(--text-2); background: none; border: none; cursor: default; }
 /* 三段选择器（v0.1.496）：第三段未选时按钮显示空，给一个最小宽度保持行布局稳定 */
 .ai-model-btn.seg-empty { min-width: 76px; justify-content: space-between; }
 /* 第三段菜单底部「全部模型与测速 →」入口行：与模型行以分隔线区分 */
