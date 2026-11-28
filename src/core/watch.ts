@@ -155,9 +155,17 @@ export function contentKeyOf(groupTitle: string): string {
   return CONTENT_LABELS[key] ? key : 'other'
 }
 
+/** 片名清洗入口截断（v0.1.536）：下方清洗正则族对超长空白串是平方级耗时
+ * （实测 10 万空格 ≈ 11 秒），而台名/片名来自第三方视频源 API（半可信输入）。
+ * 正常片名远短于 300 字，清洗前先截断，正常标题行为不受影响。 */
+const TITLE_CAP = 300
+function capTitle(name: string): string {
+  return name.length > TITLE_CAP ? name.slice(0, TITLE_CAP) : name
+}
+
 /** 台名归一化：去分辨率后缀、去多余空格，供跨源去重 */
 export function normalizeChannelName(name: string): string {
-  return name
+  return capTitle(name)
     .replace(/\s*\((?:720p|1080p|4k|2160p|sd|hd|fhd|uhd)\)\s*/gi, '')
     .replace(/\s+(720p|1080p|4k|2160p|sd|hd|fhd|uhd)\s*$/i, '')
     .replace(/\s+/g, ' ')
@@ -311,7 +319,7 @@ function countryOfEntry(e: M3uEntry, setCountry: string): string {
 function entriesToChannels(entries: M3uEntry[], setCountry: string, setId: string): LiveChannel[] {
   return entries.map(e => {
     // 保留原始显示名（仅去掉分辨率后缀）
-    const display = e.name.replace(/\s*\((?:720p|1080p|4k|2160p|sd|hd|fhd|uhd)\)\s*/gi, '').replace(/\s+/g, ' ').trim()
+    const display = capTitle(e.name).replace(/\s*\((?:720p|1080p|4k|2160p|sd|hd|fhd|uhd)\)\s*/gi, '').replace(/\s+/g, ' ').trim()
     return {
       key: normalizeChannelName(e.name),
       name: display,
@@ -402,7 +410,7 @@ export function splitEpisode(name: string): { title: string; episodeNo: number |
     .replace(/[\s\-_·•]+$/, '')
     .replace(/\s+/g, ' ')
     .trim()
-  const t = name.replace(/\s+/g, ' ').trim()
+  const t = capTitle(name).replace(/\s+/g, ' ').trim()
   let m = /第\s*(\d+)\s*[集话回]/.exec(t)
   if (m) return { title: clean(t.replace(m[0], '')), episodeNo: parseInt(m[1], 10) }
   m = /[Ss]\d+[Ee](\d+)/.exec(t)

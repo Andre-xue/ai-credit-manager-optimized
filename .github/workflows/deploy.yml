@@ -6,10 +6,10 @@ on:
     branches: [main, master]
   workflow_dispatch:
 
+# v0.1.536 权限收口（Sonar githubactions:S8233）：顶层只留只读，
+# pages/id-token 写权限只下放到真正部署的 deploy job。
 permissions:
   contents: read
-  pages: write
-  id-token: write
 
 concurrency:
   group: pages
@@ -42,6 +42,9 @@ jobs:
   deploy:
     needs: build
     runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}

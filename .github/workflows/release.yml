@@ -7,8 +7,10 @@ on:
       - 'v*'
   workflow_dispatch:
 
+# v0.1.536 权限收口（Sonar githubactions:S8233）：顶层只留只读，
+# contents: write 只下放到真正发布 Release 的 create-release job。
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   # v0.1.495 起的发版硬闸：新版本号必须严格大于最新已发布 release 的版本号，
@@ -217,13 +219,21 @@ jobs:
           chmod +x desktop/src-tauri/binaries/acm-keychain-aarch64-apple-darwin
           file desktop/src-tauri/binaries/acm-keychain-aarch64-apple-darwin
 
+      # v0.1.536：npm ci 拆为独立 step 且不带签名私钥 env——避免锁定依赖的
+      # postinstall 脚本在能读到 TAURI_SIGNING_PRIVATE_KEY 的环境里执行
+      # （Sonar githubactions:S8233 附带项）。注意：依赖照常装、postinstall 照常跑，
+      # Tauri/原生依赖的 postinstall 是必需的，不能为了省事跳过。
+      - name: Install desktop dependencies (npm ci, isolated from signing key)
+        working-directory: desktop
+        shell: bash
+        run: npm ci
+
       - name: Install Tauri CLI & build installer
         working-directory: desktop
         shell: bash
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
         run: |
-          npm ci
           npx tauri build --bundles "${{ matrix.bundles }}" 2>&1 | tee build.log
           # macOS 新版 hdiutil 与 Tauri dmg 脚本不兼容时，用 app 手动生成 dmg
           if [[ "${{ runner.os }}" == "macOS" ]] && ! ls src-tauri/target/release/bundle/dmg/*.dmg >/dev/null 2>&1; then
@@ -264,6 +274,8 @@ jobs:
     name: Publish Release
     needs: build-desktop
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
 

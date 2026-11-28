@@ -1,7 +1,7 @@
-import { describe, it, expect, afterEach } from 'vitest'
+import { describe, it, expect, afterEach, vi } from 'vitest'
 import {
   isWavDataUrl, dataUrlToBlob, encodePcm16Wav, ensureWavDataUrl,
-  trimAudioBlob, MAX_REF_AUDIO_SECONDS,
+  trimAudioBlob, MAX_REF_AUDIO_SECONDS, recordVoiceSample,
 } from './voiceClone'
 
 async function blobToBase64(blob: Blob): Promise<string> {
@@ -131,5 +131,25 @@ describe('参考音频限时长（v0.1.428）', () => {
     expect(r.blob).toBe(blob)
     expect(r.originalDurationS).toBe(10)
     expect(r.durationS).toBe(10)
+  })
+})
+
+describe('recordVoiceSample 异常必 settle（v0.1.536）', () => {
+  afterEach(() => { vi.unstubAllGlobals() })
+
+  it('MediaRecorder 构造二次抛错 → reject「录音失败」，不挂死', async () => {
+    // 旧实现是 new Promise(async executor)：第二次构造抛错会逃出执行器、Promise 永不 settle
+    const fakeStream = { getTracks: () => [{ stop: () => undefined }] }
+    vi.stubGlobal('navigator', { mediaDevices: { getUserMedia: async () => fakeStream } })
+    vi.stubGlobal('MediaRecorder', class {
+      static isTypeSupported(): boolean { return true }
+      constructor() { throw new Error('recorder unavailable') }
+    })
+    await expect(recordVoiceSample(1)).rejects.toThrow('录音失败')
+  })
+
+  it('无 mediaDevices → reject「当前环境不支持录音」，不挂死', async () => {
+    vi.stubGlobal('navigator', { mediaDevices: undefined })
+    await expect(recordVoiceSample(1)).rejects.toThrow('当前环境不支持录音')
   })
 })

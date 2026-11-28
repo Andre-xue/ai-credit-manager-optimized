@@ -171,6 +171,15 @@ describe('watch.normalizeChannelName', () => {
     expect(normalizeChannelName('BBC One HD')).toBe('bbc one')
     expect(normalizeChannelName('湖南卫视')).toBe('湖南卫视')
   })
+  it('超长空白串先截断再清洗，不平方级耗时（v0.1.536）', () => {
+    const t0 = performance.now()
+    expect(normalizeChannelName(' '.repeat(100_000))).toBe('')
+    expect(performance.now() - t0).toBeLessThan(1000)
+  })
+  it('超长标题截断到 300 字、短标题原样（v0.1.536）', () => {
+    expect(normalizeChannelName('剧'.repeat(400))).toBe('剧'.repeat(300))
+    expect(normalizeChannelName('湖南卫视 (1080p)')).toBe('湖南卫视')
+  })
 })
 
 describe('watch.contentKeyOf', () => {
@@ -407,6 +416,11 @@ describe('watch.splitEpisode', () => {
     expect(splitEpisode('流浪地球2')).toEqual({ title: '流浪地球2', episodeNo: null })
     expect(splitEpisode('流浪地球 2')).toEqual({ title: '流浪地球 2', episodeNo: null })
     expect(splitEpisode('速度与激情 9')).toEqual({ title: '速度与激情 9', episodeNo: null })
+  })
+  it('标题后挂超长空白也不平方级耗时、集号照常拆（v0.1.536）', () => {
+    const t0 = performance.now()
+    expect(splitEpisode('庆余年 第01集' + ' '.repeat(100_000))).toEqual({ title: '庆余年', episodeNo: 1 })
+    expect(performance.now() - t0).toBeLessThan(1000)
   })
 })
 

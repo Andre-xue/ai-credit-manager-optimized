@@ -4987,7 +4987,7 @@ function VaultModal({ initialized, currentPwd, onClose, onInit, notify }: {
   currentPwd: string
   onClose: () => void
   onInit: (pwd: string) => Promise<void>
-  notify: (m: string) => void
+  notify: (m: string, kind?: 'ok' | 'err') => void
 }) {
   const [pwd, setPwd] = useState('')
   const [confirm, setConfirm] = useState('')
@@ -5023,7 +5023,7 @@ function VaultModal({ initialized, currentPwd, onClose, onInit, notify }: {
             {revealed ? (
               <div className="secret-reveal" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
                 <span className="mono" style={{ fontSize: 15, letterSpacing: 1 }}>{revealed}</span>
-                <button className="icon-btn" title={t('复制主密码')} onClick={() => { navigator.clipboard.writeText(revealed); notify('主密码已复制') }}><Copy size={14} /></button>
+                <button className="icon-btn" title={t('复制主密码')} onClick={() => { void navigator.clipboard.writeText(revealed).then(() => notify('主密码已复制')).catch(() => notify('复制失败，请手动复制', 'err')) }}><Copy size={14} /></button>
               </div>
             ) : (
               <div className="field">

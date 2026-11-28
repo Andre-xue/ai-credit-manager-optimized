@@ -3975,14 +3975,20 @@ async fn write_binary_to_dir(dir: String, filename: String, content_base64: Stri
 }
 
 /// 通道同步文件读（v0.1.352，iCloud Drive 同步用）：文件不存在返回 None
+/// v0.1.536：改 spawn_blocking——同步文件可达 MB 级，且 iCloud 占位文件被驱逐时
+/// 读取要等云端下载，在 async 命令里直接整读会堵住 async 运行时（Sonar rust:S7487 同族）。
 #[tauri::command]
 async fn sync_file_read(dir: String, filename: String) -> Result<Option<String>, String> {
     let path = std::path::Path::new(&dir).join(safe_filename(&filename)?);
-    match std::fs::read_to_string(&path) {
-        Ok(text) => Ok(Some(text)),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(e) => Err(format!("读取失败：{}", e)),
-    }
+    tauri::async_runtime::spawn_blocking(move || {
+        match std::fs::read_to_string(&path) {
+            Ok(text) => Ok(Some(text)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(format!("读取失败：{}", e)),
+        }
+    })
+    .await
+    .map_err(|e| format!("读取任务异常结束：{e}"))?
 }
 
 /// 通道同步文件写（v0.1.352）：目录不存在先建，再整体写入
@@ -5215,6 +5221,25 @@ fn run_captured(program: &str, args: &[String], work_dir: Option<&str>) -> (bool
     }
 }
 
+/// 只读文件尾部 max_lines 行（v0.1.536）：server.log 无上限增长，为取尾几行整文件
+/// 读入会越跑越贵；改为定长尾读（最后 16KB 足够覆盖尾行）。 seek 落点切出的首行
+/// 可能是半行，仅在行数富余时丢弃它。
+fn read_tail_lines(path: &std::path::Path, max_lines: usize) -> Vec<String> {
+    use std::io::{Read, Seek, SeekFrom};
+    const TAIL_BYTES: u64 = 16 * 1024;
+    let mut file = match std::fs::File::open(path) { Ok(f) => f, Err(_) => return Vec::new() };
+    let len = file.metadata().map(|m| m.len()).unwrap_or(0);
+    let start = len.saturating_sub(TAIL_BYTES);
+    if file.seek(SeekFrom::Start(start)).is_err() { return Vec::new() }
+    let mut buf = Vec::new();
+    if file.read_to_end(&mut buf).is_err() { return Vec::new() }
+    let text = String::from_utf8_lossy(&buf);
+    let mut lines: Vec<&str> = text.lines().collect();
+    if start > 0 && lines.len() > max_lines { lines.remove(0); }
+    let from = lines.len().saturating_sub(max_lines);
+    lines[from..].iter().map(|s| s.to_string()).collect()
+}
+
 /// Qwen3-TTS 安装/运行状态：JSON 字符串 {installed, python, pythonOk, modelCached, running, url, lastLog}
 #[tauri::command]
 async fn qwentts_status() -> Result<String, String> {
@@ -5227,14 +5252,9 @@ async fn qwentts_status() -> Result<String, String> {
     let url = if running { Some(QWENTTS_URL.to_string()) } else { None };
     // 服务没在跑时附上日志尾部（起不来时看原因）；在跑时不附，避免 uvicorn 启动行刷屏
     let last_log = if running { String::new() } else {
-        std::fs::read_to_string(qwentts_dir().join("server.log")).ok()
-            .map(|t| {
-                let lines: Vec<&str> = t.lines().collect();
-                let start = lines.len().saturating_sub(3);
-                let joined = lines[start..].join(" / ");
-                if joined.chars().count() > 300 { joined.chars().take(300).collect() } else { joined }
-            })
-            .unwrap_or_default()
+        let lines = read_tail_lines(&qwentts_dir().join("server.log"), 3);
+        let joined = lines.join(" / ");
+        if joined.chars().count() > 300 { joined.chars().take(300).collect() } else { joined }
     };
     Ok(serde_json::json!({
         "installed": installed,

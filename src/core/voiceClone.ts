@@ -414,34 +414,43 @@ async function recordVoiceSampleNative(seconds: number): Promise<Blob> {
  *  百炼只接受 WAV/MP3/M4A 且 ≥16kHz，AMR/3gpp 会被拒，因此这里显式挑选安全格式。 */
 export function recordVoiceSample(seconds = 12): Promise<Blob> {
   if (isNativeApp()) return recordVoiceSampleNative(seconds)
-  return new Promise(async (resolve, reject) => {
-    const md = navigator.mediaDevices as MediaDevices | undefined
-    if (!md?.getUserMedia || typeof MediaRecorder === 'undefined') {
-      reject(new Error('当前环境不支持录音，请选择音频文件导入'))
-      return
-    }
-    let stream: MediaStream
-    try {
-      stream = await md.getUserMedia({ audio: { channelCount: 1, sampleRate: 24000 } })
-    } catch {
-      try { stream = await md.getUserMedia({ audio: true }) }
-      catch { reject(new Error('麦克风权限被拒绝，请授权后再录音')); return }
-    }
-    const mime = pickRecordMime()
-    // amr/3gpp 浏览器通常也无法 decode，宁可拒绝也不要产出错样本
-    if (!mime || /amr|3gpp/i.test(mime)) {
-      stream.getTracks().forEach(t => t.stop())
-      reject(new Error('当前设备录音格式不受支持，请改从「选择音频文件」导入 WAV/MP3/M4A'))
-      return
-    }
-    const chunks: BlobPart[] = []
-    let rec: MediaRecorder
-    try { rec = new MediaRecorder(stream, { mimeType: mime }) }
-    catch { rec = new MediaRecorder(stream) }
+  return recordVoiceSampleWeb(seconds)
+}
+
+/** WebView 录音实现（v0.1.536：从 new Promise(async executor) 反模式拆出）：
+ *  async 执行器里后段同步代码（MediaRecorder 构造、rec.start 等）二次抛错会逃出
+ *  执行器、让外层 Promise 永不 settle；拆成 async 函数后任何抛错都自然 reject。 */
+async function recordVoiceSampleWeb(seconds: number): Promise<Blob> {
+  const md = navigator.mediaDevices as MediaDevices | undefined
+  if (!md?.getUserMedia || typeof MediaRecorder === 'undefined') {
+    throw new Error('当前环境不支持录音，请选择音频文件导入')
+  }
+  let stream: MediaStream
+  try {
+    stream = await md.getUserMedia({ audio: { channelCount: 1, sampleRate: 24000 } })
+  } catch {
+    try { stream = await md.getUserMedia({ audio: true }) }
+    catch { throw new Error('麦克风权限被拒绝，请授权后再录音') }
+  }
+  const mime = pickRecordMime()
+  // amr/3gpp 浏览器通常也无法 decode，宁可拒绝也不要产出错样本
+  if (!mime || /amr|3gpp/i.test(mime)) {
+    stream.getTracks().forEach(t => t.stop())
+    throw new Error('当前设备录音格式不受支持，请改从「选择音频文件」导入 WAV/MP3/M4A')
+  }
+  const chunks: BlobPart[] = []
+  let rec: MediaRecorder
+  try { rec = new MediaRecorder(stream, { mimeType: mime }) }
+  catch {
+    try { rec = new MediaRecorder(stream) }
+    catch { stream.getTracks().forEach(t => t.stop()); throw new Error('录音失败') }
+  }
+  return new Promise<Blob>((resolve, reject) => {
     rec.ondataavailable = e => { if (e.data.size) chunks.push(e.data) }
     rec.onstop = () => { stream.getTracks().forEach(t => t.stop()); resolve(new Blob(chunks, { type: rec.mimeType || mime })) }
     rec.onerror = () => { stream.getTracks().forEach(t => t.stop()); reject(new Error('录音失败')) }
-    rec.start()
+    try { rec.start() }
+    catch { stream.getTracks().forEach(t => t.stop()); reject(new Error('录音失败')) }
     window.setTimeout(() => { if (rec.state !== 'inactive') rec.stop() }, seconds * 1000)
   })
 }
