@@ -63,14 +63,29 @@ describe('classifyModelFunction 规则层', () => {
     })
   }
   it('认不出的落未分类，不硬猜', () => {
-    expect(classifyModelFunction('deepseek', 'zzz-unknown-9000')).toEqual({ fn: 'other', source: '规则' })
-    expect(classifyModelFunction('deepseek', '')).toEqual({ fn: 'other', source: '规则' })
+    // 平台用中性值：deepseek 自 531 起有硬规矩（全系文字型），不再适合当「任意平台」样本
+    expect(classifyModelFunction('someplatform', 'zzz-unknown-9000')).toEqual({ fn: 'other', source: '规则' })
+    expect(classifyModelFunction('someplatform', '')).toEqual({ fn: 'other', source: '规则' })
   })
 })
 
 describe('classifyModelFunction 实测层覆盖', () => {
   it('visionOk=true 把文字模型抬进视图组（实测）', () => {
-    expect(classifyModelFunction('deepseek', 'deepseek-chat', { visionOk: true })).toEqual({ fn: 'vision', source: '实测' })
+    expect(classifyModelFunction('siliconflow', 'deepseek-chat', { visionOk: true })).toEqual({ fn: 'vision', source: '实测' })
+  })
+  it('平台硬规矩（v0.1.531）：DeepSeek 官方全系钉死文字型，visionOk 假阳性推翻不了', () => {
+    // 531 根因回归：Ethan 真机上 deepseek-flash 被被动假阳性 visionOk 抬进视图组
+    expect(classifyModelFunction('deepseek', 'deepseek-flash', { visionOk: true })).toEqual({ fn: 'chat', source: '名录' })
+    expect(classifyModelFunction('deepseek', 'deepseek-v4-pro', { visionOk: true }).fn).toBe('chat')
+    expect(classifyModelFunction('deepseek', 'deepseek-chat', { visionOk: true }).fn).toBe('chat')
+    expect(classifyModelFunction('deepseek', 'deepseek-flash').fn).toBe('chat')
+    // 手动改类仍高于硬规矩（用户明确纠正时以用户为准）
+    saveFunctionOverride('deepseek', 'deepseek-flash', 'vision')
+    expect(classifyModelFunction('deepseek', 'deepseek-flash', { visionOk: true })).toEqual({ fn: 'vision', source: '手动' })
+    saveFunctionOverride('deepseek', 'deepseek-flash', null)
+    // 硬规矩只管 DeepSeek 官方：同名模型在别家不受影响
+    expect(classifyModelFunction('siliconflow', 'deepseek-flash', { visionOk: true }).fn).toBe('vision')
+    expect(classifyModelFunction(undefined, 'deepseek-flash', { visionOk: true }).fn).toBe('vision')
   })
   it('visionOk=false 把规则判视觉的模型打回文字组（实测）', () => {
     expect(classifyModelFunction('siliconflow', 'qwen3-vl-8b-instruct', { visionOk: false })).toEqual({ fn: 'chat', source: '实测' })

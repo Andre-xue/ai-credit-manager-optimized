@@ -1,8 +1,9 @@
 import { describe, it, expect, beforeEach } from 'vitest'
 import {
   medianSamples, successRate, effectivePrice, probeBackoffMs, isProbeFresh,
-  classifyProbeError, recordProbeOutcome, seedProbeOutcome, loadProbeStore,
+  classifyProbeError, recordProbeOutcome, seedProbeOutcome, loadProbeStore, saveProbeStore,
   probeSummary, unavailableTargets, rankProbeGroup, selectProbeBatch, probeOrderIds, decideClickProbe,
+  purgeUnverifiedVisionResults,
   type ProbeTarget, type ProbeResult,
 } from './probeCenter'
 
@@ -134,6 +135,36 @@ describe('结果写入与被动优先', () => {
     recordProbeOutcome('hot', { ok: true, ms: 200, source: 'passive' }, now)
     const batch = selectProbeBatch([T('hot'), T('cold')], loadProbeStore().results, now + 1000)
     expect(batch.map(t => t.id)).toEqual(['cold'])
+  })
+  it('visionOnly 写入只动视觉字段，不污染聊天成败/样本/计数（v0.1.531）', () => {
+    const now = 2_000_000
+    recordProbeOutcome('v', { ok: true, ms: 300, source: 'active' }, now)
+    recordProbeOutcome('v', { ok: true, source: 'active', visionOnly: true, vision: false, visionVerified: true }, now + 10)
+    const r = loadProbeStore().results['v']
+    expect(r.ok).toBe(true)
+    expect(r.attempts).toBe(1)
+    expect(r.latencySamples).toEqual([300])
+    expect(r.visionOk).toBe(false)
+    expect(r.visionVerified).toBe(true)
+    // 无既有结果时 visionOnly 不凭空造记录（不会被计成「不可用」）
+    recordProbeOutcome('ghost', { ok: true, source: 'active', visionOnly: true, vision: true, visionVerified: true }, now)
+    expect(loadProbeStore().results['ghost']).toBeUndefined()
+  })
+  it('purgeUnverifiedVisionResults 清未验证 visionOk、保留已验证与聊天结果（v0.1.531）', () => {
+    saveProbeStore({ targets: {}, results: {
+      poisoned: R({ visionOk: true, visionCheckedAt: 900 }),                    // 531 前被动推断，无 verified 标记
+      verified: R({ visionOk: true, visionCheckedAt: 900, visionVerified: true }), // 真读图校验坐实
+      plain: R({}),
+    } })
+    expect(purgeUnverifiedVisionResults()).toBe(1)
+    const store = loadProbeStore()
+    expect(store.results['poisoned'].visionOk).toBeUndefined()
+    expect(store.results['poisoned'].ok).toBe(true) // 聊天结果不动
+    expect(store.results['poisoned'].latencySamples).toEqual([500])
+    expect(store.results['verified'].visionOk).toBe(true)
+    expect(store.results['plain'].visionOk).toBeUndefined()
+    // 幂等：再清一次无可清
+    expect(purgeUnverifiedVisionResults()).toBe(0)
   })
   it('seedProbeOutcome 只播种不覆盖既有结果', () => {
     recordProbeOutcome('x', { ok: true, ms: 100, source: 'passive' }, 1000)

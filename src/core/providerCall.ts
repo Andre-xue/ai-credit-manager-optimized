@@ -349,6 +349,38 @@ export async function callChat(
   }
 }
 
+/**
+ * 带一张图的多模态对话（v0.1.531）：专供视觉真读图校验使用——把图片以
+ * OpenAI 风格 image_url content part 真发给模型，要求模型复述图中内容。
+ * 普通对话路径（callChat）是纯文本的，不走这里。平台拒绝图片部分时
+ * 返回 ok=false，由校验方按「没读到图」处理，绝不凭状态码猜视觉能力。
+ */
+export async function callChatWithImage(
+  account: Account, apiKey: string, engineId: string, prompt: string, imageDataUrl: string,
+): Promise<ProviderCallResult> {
+  try {
+    const url = chatUrl(account)
+    const body: Record<string, unknown> = {
+      model: engineId,
+      messages: [{
+        role: 'user',
+        content: [
+          { type: 'text', text: prompt },
+          { type: 'image_url', image_url: { url: imageDataUrl } },
+        ],
+      }],
+      stream: false,
+    }
+    const raw = isDesktopApp() ? await invokeApi(url, apiKey, body) : await directFetch(url, apiKey, body)
+    const json = JSON.parse(raw)
+    const text = json.choices?.[0]?.message?.content ?? json.choices?.[0]?.text ?? ''
+    if (!text) return { ok: false, text: '', error: '接口未返回文本内容' }
+    return { ok: true, text }
+  } catch (e) {
+    return toError(e)
+  }
+}
+
 export interface ToolCallRequest { id: string; name: string; arguments: string }
 export interface ToolChatMessage {
   role: string

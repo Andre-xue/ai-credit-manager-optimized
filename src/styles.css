@@ -609,6 +609,29 @@ tbody tr:hover { background: var(--panel-2); }
 /* 第三段按功能分组的组头（v0.1.527）：小号灰字 + 计数，与预览定版一致 */
 .ai-model-group-head { display: flex; align-items: center; justify-content: space-between; padding: 7px 10px 3px; font-size: 11px; font-weight: 600; color: var(--text-3); letter-spacing: .02em; }
 .ai-model-group-count { font-weight: 400; background: var(--panel-2); border-radius: 999px; padding: 0 6px; line-height: 1.6; }
+/* v0.1.531：模型下拉改「横向类型标签」宽面板（预览定版）——面板加宽到约 800px、
+   模型列表区高度封顶 288px 内部滚动，类型再多也不撑满页面；手机壳是底部弹层
+   （claude-ui.css 的 .phone-shell 规则），不走这套宽度 */
+.app-shell .ai-model-menu--wide {
+  width: min(800px, 94vw); max-width: min(800px, 94vw);
+  max-height: min(80vh, 660px); overflow: hidden;
+  display: flex; flex-direction: column;
+}
+.ai-model-scroll { overflow-y: auto; max-height: 288px; min-height: 0; overscroll-behavior: contain; }
+/* 类型标签条：横向可滑、每个标签带计数；选中态紫（与 App 选中口径一致） */
+.ai-model-tabs {
+  display: flex; gap: 4px; overflow-x: auto; padding: 2px 2px 6px;
+  scrollbar-width: thin; flex: none;
+}
+.ai-model-tab {
+  display: inline-flex; align-items: center; gap: 6px; padding: 5px 10px;
+  border: 1px solid var(--border); border-radius: 999px; background: transparent;
+  color: var(--text-2); font-size: 12px; white-space: nowrap; cursor: pointer;
+}
+.ai-model-tab:hover { border-color: var(--primary); color: var(--primary); }
+.ai-model-tab.active { background: var(--primary-soft); color: var(--primary); border-color: var(--primary); font-weight: 600; }
+.ai-model-tab .ai-model-group-count { background: var(--panel-2); }
+.ai-model-tab.active .ai-model-group-count { background: var(--panel); }
 .engine-group-head.static { display: flex; align-items: center; gap: 6px; width: 100%; padding: 8px 4px 4px; font-size: 12px; font-weight: 600; color: var(--text-2); background: none; border: none; cursor: default; }
 /* 三段选择器（v0.1.496）：第三段未选时按钮显示空，给一个最小宽度保持行布局稳定 */
 .ai-model-btn.seg-empty { min-width: 76px; justify-content: space-between; }

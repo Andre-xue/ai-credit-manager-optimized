@@ -205,6 +205,7 @@ export const PART_AI: Record<string, Partial<Record<Lang, string>>> = {
   '{name} · 按 token 消耗从低到高': { 'zh-TW': '{name} · 按 token 消耗從低到高', en: '{name} · Sorted by token usage, low to high', ja: '{name} · トークン消費量の少ない順', ko: '{name} · 토큰 소모량 낮은 순' },
   ' · 正在获取实时引擎…': { 'zh-TW': ' · 正在取得即時引擎…', en: ' · Fetching live engines…', ja: ' · リアルタイムのエンジンを取得中…', ko: ' · 실시간 엔진 가져오는 중…' },
   ' · 实时获取': { 'zh-TW': ' · 即時取得', en: ' · Live', ja: ' · リアルタイム取得', ko: ' · 실시간' },
+  ' · 已拉取目录': { 'zh-TW': ' · 已拉取目錄', en: ' · Fetched catalog', ja: ' · 取得済みカタログ', ko: ' · 가져온 카탈로그' },
   ' · 内置参考': { 'zh-TW': ' · 內建參考', en: ' · Built-in reference', ja: ' · 内蔵リファレンス', ko: ' · 내장 참조' },
   '探测中…': { 'zh-TW': '探測中…', en: 'Probing…', ja: '確認中…', ko: '확인 중…' },
   '探测可用性': { 'zh-TW': '探測可用性', en: 'Probe availability', ja: '可用性を確認', ko: '가용성 확인' },

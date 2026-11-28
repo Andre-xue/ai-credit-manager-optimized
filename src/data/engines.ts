@@ -187,6 +187,27 @@ export function hasCatalog(providerId: string): boolean {
   return (ENGINE_CATALOG[providerId]?.length ?? 0) > 0
 }
 
+export type EngineListSource = 'remote' | 'cache' | 'builtin'
+
+/**
+ * 账户的有效引擎清单与来源（v0.1.531 统一口径）：助手下拉、探测目标、引擎面板
+ * 都只认这一份，不许各用各的——
+ *   ① 本次会话刚实时拉到的 /v1/models（remoteIds）最优先；
+ *   ② 其次已拉取过的账户目录缓存（Key 管理健康检查/拉取写入的 accountModels）；
+ *   ③ 都没有才回落内置预置目录（builtin）。
+ * 531 前的病：助手在没有会话密码时直接回落预置，与 Key 管理拉到的目录两张皮
+ * （Ethan 的 Kimi：编辑弹窗目录 5 个、助手下拉却是另外 5 个预置款）。
+ */
+export function effectiveEnginesFor(
+  providerId: string,
+  remoteIds: readonly string[] | null | undefined,
+  cachedIds: readonly string[] | null | undefined,
+): { engines: Engine[]; source: EngineListSource } {
+  if (remoteIds && remoteIds.length) return { engines: enginesFromRemote(providerId, [...remoteIds]), source: 'remote' }
+  if (cachedIds && cachedIds.length) return { engines: enginesFromRemote(providerId, [...cachedIds]), source: 'cache' }
+  return { engines: enginesFor(providerId), source: 'builtin' }
+}
+
 /**
  * 模型 id 是否可作「聊天探测」候选（v0.1.464，AI 助手探测可用性用）：聚合型
  * /v1/models 列表混有语音/生图/视频/向量/重排/安全分类等非对话模型，拿它们

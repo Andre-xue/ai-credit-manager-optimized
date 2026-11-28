@@ -2,7 +2,9 @@
 //
 // 三层来源 + 手动纠正（优先级从高到低）：
 //   0) 手动：用户在 Key 管理里改过类，按「平台+模型 id」记在本机，永久优先；
-//   1) 实测：探测中心真发过请求的结果（chat/vision）覆盖下面两层；
+//   0.5) 平台硬规矩：无视觉 API 的官方平台（DeepSeek）全系钉死文字型，实测不许推翻（v0.1.531）；
+//   1) 实测：探测中心的结果（chat/vision）覆盖下面两层；vision 只认真读图校验
+//      （core/visionProbe 验证码复述）坐实的结论，普通带图发送不再产生视觉结论（v0.1.531）；
 //   2) 名录：已核实的静态名录（MoMA 172 条分类表、智谱 CogView 官方型号等）；
 //   3) 规则：模型名启发（复用/扩展 isVisionModelId 一脉的命名特征）。
 // 三层都认不出的落「未分类」（other），不硬猜。每处展示都带来源标注。
@@ -65,6 +67,27 @@ function catalogVerdict(providerId: string | undefined, id: string): ModelFuncti
   if (TOKENROUTER_MODELS.some(m => m.id === id)) return 'chat'
   if (VERIFIED_IMAGE_IDS.has(lower)) return 'image'
   return null
+}
+
+/**
+ * 平台硬规矩（v0.1.531）：某些官方平台根本没有视觉 API 模型，其名下模型
+ * 一律文本（文字）——实测层不许推翻（531 的教训：被动假阳性曾把 DeepSeek
+ * V4.1 Flash 抬进视图组）。只有在此登记过的视觉型号才豁免；平台将来真出
+ * 视觉模型时往对应集合里加 id 即可。手动改类仍高于本规矩（在主函数里先判）。
+ * DeepSeek 官方（providers id 'deepseek'，api.deepseek.com）：截至 531 核实
+ * 其 API 模型（deepseek-flash / deepseek-v4-pro / deepseek-chat 系）全是
+ * 纯文字、无任何视觉型号，故集合为空。
+ */
+const HARD_TEXT_ONLY_PROVIDERS: Record<string, ReadonlySet<string>> = {
+  deepseek: new Set<string>(),
+}
+
+/** 命中平台硬规矩时返回 'chat'（该平台此模型被钉死为文字型），否则 null */
+export function hardTextOnlyVerdict(providerId: string | undefined, modelId: string): ModelFunction | null {
+  if (!providerId) return null
+  const visionIds = HARD_TEXT_ONLY_PROVIDERS[providerId]
+  if (!visionIds) return null
+  return visionIds.has(modelId.trim().toLowerCase()) ? null : 'chat'
 }
 
 // ---------------- 第 3 层：模型名规则 ----------------
@@ -139,6 +162,10 @@ export function classifyModelFunction(
   // 0) 手动改类：用户明确纠正过，永久优先
   const ov = (overrides ?? loadFunctionOverrides())[functionOverrideKey(providerId, id)]
   if (ov) return { fn: ov, source: '手动' }
+  // 0.5) 平台硬规矩：无视觉 API 的官方平台（DeepSeek）全系钉死文字型，
+  //      实测层（曾被被动假阳性污染）不许推翻；来源记「名录」（平台级核实结论）。
+  const hard = hardTextOnlyVerdict(providerId, id)
+  if (hard) return { fn: hard, source: '名录' }
   // 2)+3) 名录 → 规则
   let base: FunctionVerdict = { fn: 'other', source: '规则' }
   const cat = catalogVerdict(providerId, id)

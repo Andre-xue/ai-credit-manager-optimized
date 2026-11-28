@@ -42,7 +42,7 @@ import { loadState } from '../core/store'
 import { t, locale } from '../core/i18n'
 import { buildDataDigest } from '../core/dataDigest'
 import { SESSIONS_EVENT, OPEN_SESSION_EVENT, NEW_SESSION_EVENT, requestToggleHistory, consumePendingSessionActions } from '../core/chatSessions'
-import { callByCategory, fetchProviderModels, callLocalChat, fetchLocalAssistantModels, callChat } from '../core/providerCall'
+import { callByCategory, fetchProviderModels, callLocalChat, fetchLocalAssistantModels, callChat, callChatWithImage } from '../core/providerCall'
 import { fetchUpstreamFreeModels, chatUpstream, UPSTREAM_LABEL, upstreamRetryDelayMs, type UpstreamModel, type UpstreamSource } from '../core/upstreamFree'
 import { testFreeAiOption, type FreeAiOption } from '../core/freeAi'
 import {
@@ -67,23 +67,25 @@ import { groupOptionsByPlatform, platformKeyOf, platformNameOf, modelNameOf, isF
 import {
   loadProbeStore, syncProbeTargets, recordProbeOutcome, seedProbeOutcome, classifyProbeError,
   probeSummary, unavailableTargets, rankProbeGroup, selectProbeBatch, medianSamples, decideClickProbe,
+  purgeUnverifiedVisionResults, PROBE_FRESH_MS,
   PROBE_CHANGED_EVENT, PROBE_FAIL_LABEL, type ProbeTarget, type ProbeGroup,
 } from '../core/probeCenter'
+import { makeVisionCode, visionChallengePrompt, visionReplyProvesReading, renderVisionChallengeImage } from '../core/visionProbe'
 import { loadKeyHealth } from '../core/healthCheck'
 import { isVisionModelId } from '../core/galleryIndex'
 import {
   classifyModelFunction, groupByFunction, functionForAccountCategory, loadFunctionOverrides,
-  FUNCTION_LABEL,
+  FUNCTION_LABEL, type ModelFunction,
 } from '../core/modelFunctions'
-import { saveAccountModels } from '../core/accountModels'
+import { saveAccountModels, accountModelsOf } from '../core/accountModels'
 import {
   fileToAttachment, isTextAttachment, decodeAttachmentText, type PickedAttachment,
 } from '../core/attachments'
 import { needsBinaryParse, parseBinaryDocument } from '../core/documentParse'
 import { AttachmentPicker } from './AttachmentPicker'
 import {
-  enginesFor, enginesFromRemote, isChatProbeCandidate, REASONING_LEVELS, REASONING_DESC, toReasoningEffort, defaultReasoningLevel,
-  type ReasoningLevel, type Engine,
+  enginesFor, effectiveEnginesFor, isChatProbeCandidate, REASONING_LEVELS, REASONING_DESC, toReasoningEffort, defaultReasoningLevel,
+  type ReasoningLevel, type Engine, type EngineListSource,
 } from '../data/engines'
 
 /** 根据系统时间生成问候语（ Claude 式动态称呼） */
@@ -589,11 +591,19 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
     window.addEventListener(PROBE_CHANGED_EVENT, f)
     return () => window.removeEventListener(PROBE_CHANGED_EVENT, f)
   }, [])
+  // v0.1.531：一次性清掉 531 前被动推断出的未验证 visionOk（假阳性污染源，
+  // 见 probeCenter.purgeUnverifiedVisionResults）；清完刷新本地状态。
+  useEffect(() => { if (purgeUnverifiedVisionResults() > 0) setProbeStore(loadProbeStore()) }, [])
   const [probeRunning, setProbeRunning] = useState(false)
   const probingRef = useRef(false)
   const [probePanelOpen, setProbePanelOpen] = useState(false)
   const [probeFoldOpen, setProbeFoldOpen] = useState(false)
   const [menuUnavailOpen, setMenuUnavailOpen] = useState(false)
+  // v0.1.531：模型下拉「横向类型标签」面板（预览 mo-xing-lie-biao-heng-xiang-pai-lie-yu-lan 定版）：
+  // 类型做横向标签条、一次只展开当前一类；null = 跟随当前分类对应的优先组。
+  // 切标签只换展开的组，绝不动已选模型（499 定案）。
+  const [menuFnTab, setMenuFnTab] = useState<ModelFunction | null>(null)
+  useEffect(() => { setMenuFnTab(null) }, [category, platformKey])
   const [probeSingleId, setProbeSingleId] = useState('')
   const generatingRef = useRef(false)
   useEffect(() => { generatingRef.current = generating }, [generating])
@@ -618,7 +628,9 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
     for (const o of ownOptions) {
       const acct = o.account!
       const gated = acct.providerId === 'inferbase' || acct.providerId === 'oneai' || acct.providerId === 'anyapi' || acct.providerId === 'moma' || acct.providerId === 'tokenrouter'
-      for (const e of enginesFor(acct.providerId)) {
+      // v0.1.531：探测目标与助手下拉同一份有效清单（已拉取目录缓存优先、预置兜底），
+      // 不再只认预置——否则拉过目录的账户测的是另一批模型（531 前 Kimi 两张皮同源问题）
+      for (const e of effectiveEnginesFor(acct.providerId, null, accountModelsOf(acct.id)).engines) {
         const fn = classifyModelFunction(acct.providerId, e.id).fn
         out.push({
           id: `own:${acct.id}:${e.id}`, name: e.name, platformName: platformNameOf(o), platformKey: `own:${acct.id}`,
@@ -677,6 +689,30 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
     }
   }, [ownOptions])
 
+  /**
+   * v0.1.531：视觉真读图校验——生成一张写有随机验证码的图，要求目标模型只
+   * 复述验证码；复述对上才记 visionOk=true（visionVerified=true），答不出、
+   * 答错或接口拒绝图片一律记 false。只写视觉结论（visionOnly），不动聊天成败。
+   * 这是 531 起视觉结论的唯一产生方式：普通带图发送不再推断视觉能力
+   * （旧推断已实证假阳性：DeepSeek V4.1 Flash 被误记视觉可用）。
+   * sendChallenge 负责把图真发出去并返回回复文本（发不出/报错返回 null）。
+   */
+  const probeVisionChallenge = async (t: ProbeTarget, sendChallenge: (prompt: string, imageDataUrl: string) => Promise<string | null>): Promise<void> => {
+    if (!t.vision) return
+    // 已有未过期的已验证结论就不重复烧一次视觉调用（新鲜期与聊天同口径）
+    const prev = loadProbeStore().results[t.id]
+    if (prev?.visionVerified && prev.visionOk !== undefined && prev.visionOk !== null && prev.visionCheckedAt && Date.now() - prev.visionCheckedAt < PROBE_FRESH_MS) return
+    const code = makeVisionCode()
+    const img = renderVisionChallengeImage(code)
+    if (!img) return // 无 canvas 渲染能力：保持未测，不猜
+    let reply: string | null = null
+    try { reply = await sendChallenge(visionChallengePrompt(code), img) } catch { reply = null }
+    recordProbeOutcome(t.id, {
+      ok: true, source: 'active', visionOnly: true,
+      vision: visionReplyProvesReading(reply, code), visionVerified: true,
+    })
+  }
+
   /** 主动探测单个目标：分层——先列表接口验 Key/模型在不在，过关才发最小真请求测速 */
   const probeOneTarget = async (t: ProbeTarget): Promise<void> => {
     const opt = allOptionsRef.current.find(o => o.key === t.id)
@@ -704,11 +740,23 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
           ])
           if (!r.ok) throw new Error(r.error || '本地模型调用失败')
           recordProbeOutcome(t.id, { ok: true, ms: Date.now() - t0, source: 'active' })
+          // v0.1.531：视觉候选追加真读图校验（本地多模态通道真发图）
+          await probeVisionChallenge(t, async (prompt, img) => {
+            const vr = await callLocalChat('http://127.0.0.1:11434', opt.localModel!, [{ role: 'user', content: prompt }], [img])
+            return vr.ok ? vr.text : null
+          })
         } catch (e) { const c = classifyProbeError(e); recordProbeOutcome(t.id, { ok: false, source: 'active', failKind: c.kind, failReason: c.reason, retryAfterSec: c.retryAfterSec }) }
         return
       }
       const r = await testFreeAiOption(toFreeAiOption(opt), 12000)
-      if (r.ok) recordProbeOutcome(t.id, { ok: true, ms: r.ms, source: 'active' })
+      if (r.ok) {
+        recordProbeOutcome(t.id, { ok: true, ms: r.ms, source: 'active' })
+        // v0.1.531：云端免费路线的视觉候选追加真读图校验（走流式多模态真发图）；
+        // Zen/Kilo 上游与 APIsFreeLLM 的图片通道口径未核实，不在此下视觉结论（保持未测）
+        if (!opt.upstream && !opt.apisFree) {
+          await probeVisionChallenge(t, async (prompt, img) => streamChat(opt.key, [], prompt, () => {}, undefined, [img]))
+        }
+      }
       else { const c = classifyProbeError(new Error(r.error || '测活失败')); recordProbeOutcome(t.id, { ok: false, source: 'active', failKind: c.kind, failReason: c.reason, retryAfterSec: c.retryAfterSec }) }
       return
     }
@@ -736,6 +784,11 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
       const r = await callChat(acct, key, [{ role: 'user', content: 'Reply with OK' }], engineId)
       if (!r.ok) throw new Error(r.error || r.text || '调用失败')
       recordProbeOutcome(t.id, { ok: true, ms: Date.now() - t0, source: 'active' })
+      // v0.1.531：视觉候选追加真读图校验（多模态请求真发图、验复述）
+      await probeVisionChallenge(t, async (prompt, img) => {
+        const vr = await callChatWithImage(acct, key, engineId, prompt, img)
+        return vr.ok ? vr.text : null
+      })
     } catch (e) { const c = classifyProbeError(e); recordProbeOutcome(t.id, { ok: false, source: 'active', failKind: c.kind, failReason: c.reason, retryAfterSec: c.retryAfterSec }) }
   }
   const probeOneTargetRef = useRef(probeOneTarget)
@@ -860,11 +913,19 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
     } finally { setAiPwdBusy(false) }
   }
 
-  const engines = useMemo(() => {
-    if (!currentAccount) return []
-    if (engineSource === 'remote' && remoteEngines?.length) return enginesFromRemote(currentAccount.providerId, remoteEngines)
-    return enginesFor(currentAccount.providerId)
+  // v0.1.531：引擎清单统一口径（effectiveEnginesFor）——实时拉取 > 已拉取目录
+  // 缓存 > 内置预置。531 前无会话密码/拉取失败时直接回落预置，与 Key 管理拉到
+  // 的目录两张皮（Kimi 编辑目录 5 个 vs 助手预置 5 个）；改后只要任何一处拉过
+  // 目录，助手就用同一份缓存清单，分组/探测/面板全同源。
+  const enginesInfo = useMemo(() => {
+    if (!currentAccount) return { engines: [] as Engine[], source: 'builtin' as EngineListSource }
+    return effectiveEnginesFor(
+      currentAccount.providerId,
+      engineSource === 'remote' ? remoteEngines : null,
+      accountModelsOf(currentAccount.id),
+    )
   }, [currentAccount, engineSource, remoteEngines])
+  const engines = enginesInfo.engines
   const selectedEngine = engines.find(e => e.id === engineId) ?? null
 
   useEffect(() => {
@@ -1159,8 +1220,11 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
       {
         const probeId = `own:${acct.id}:${engForCall ?? defaultChatEngine(acct.providerId) ?? enginesFor(acct.providerId)[0]?.id ?? ''}`
         if (probeTargetsRef.current.some(x => x.id === probeId)) {
-          if (r.ok) recordProbeOutcome(probeId, { ok: true, ms: Date.now() - callT0, source: 'passive', vision: images?.length ? true : undefined })
-          else { const c = classifyProbeError(new Error(r.error ?? '调用失败')); recordProbeOutcome(probeId, { ok: false, source: 'passive', failKind: c.kind, failReason: c.reason, retryAfterSec: c.retryAfterSec, vision: images?.length ? false : undefined }) }
+          // v0.1.531：被动记录只记聊天成败——不再按「带了图片附件」推断视觉能力。
+          // 该推断是假阳性源头：自有账户路径根本没把图放进请求（callChat 纯文本），
+          // 调用成功与否都证明不了模型读了图；视觉结论只由真读图校验产生。
+          if (r.ok) recordProbeOutcome(probeId, { ok: true, ms: Date.now() - callT0, source: 'passive' })
+          else { const c = classifyProbeError(new Error(r.error ?? '调用失败')); recordProbeOutcome(probeId, { ok: false, source: 'passive', failKind: c.kind, failReason: c.reason, retryAfterSec: c.retryAfterSec }) }
         }
       }
       if (!r.ok) {
@@ -1196,13 +1260,14 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
       ]
       const localT0 = Date.now()
       const r = await callLocalChat('http://127.0.0.1:11434', opt.localModel, msgs, images)
-      // v0.1.504 被动探测：本地模型真实调用结果记入探测中心（带图成功同时证明视觉可用）
+      // v0.1.504 被动探测：本地模型真实调用结果记入探测中心
+      // v0.1.531：同自有账户路径——只记聊天成败，不再按带图与否推断视觉能力
       if (!r.ok) {
         const c = classifyProbeError(new Error(r.error ?? '本地模型调用失败'))
-        recordProbeOutcome(opt.key, { ok: false, source: 'passive', failKind: c.kind, failReason: c.reason, vision: images?.length ? false : undefined })
+        recordProbeOutcome(opt.key, { ok: false, source: 'passive', failKind: c.kind, failReason: c.reason })
         throw new Error(r.error ?? t('本地模型调用失败'))
       }
-      recordProbeOutcome(opt.key, { ok: true, ms: Date.now() - localT0, source: 'passive', vision: images?.length ? true : undefined })
+      recordProbeOutcome(opt.key, { ok: true, ms: Date.now() - localT0, source: 'passive' })
       return r.text
     }
     // 免费模型（云端免费 / Zen / Kilo / APIsFreeLLM）：自动模式走 freeChain 切换链——
@@ -2051,11 +2116,28 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
       <span className="ai-model-name">{modelNameOf(o)}{optionIsFree(o) && <span className="ai-model-tag">{t('免费')}</span>}{pinned && <span className="ai-model-tag">{t('已选')}</span>}</span>{probeDot(o.key)}
     </button>
   )
+  // v0.1.531：横向类型标签面板的展开组计算——非搜索时只展开当前标签一组
+  // （默认 = 当前分类的优先组，groupByFunction 已置顶）；搜索时全组收拢展示命中。
+  const menuSearching = modelQuery.trim().length > 0
+  const engineActiveFn: ModelFunction | undefined = (menuFnTab && engineGroups.some(g => g.fn === menuFnTab)) ? menuFnTab : engineGroups[0]?.fn
+  const engineVisibleGroups = menuSearching ? engineGroups : engineGroups.filter(g => g.fn === engineActiveFn)
+  const optionActiveFn: ModelFunction | undefined = (menuFnTab && optionGroups.some(g => g.fn === menuFnTab)) ? menuFnTab : optionGroups[0]?.fn
+  const optionVisibleGroups = menuSearching ? optionGroups : optionGroups.filter(g => g.fn === optionActiveFn)
+  /** 类型标签条（账户引擎/平台选项共用同一形态：标签带计数、点击只切展开组） */
+  const fnTabStrip = (groups: readonly { fn: ModelFunction; items: readonly unknown[] }[], activeFn: ModelFunction | undefined) => (
+    <div className="ai-model-tabs">
+      {groups.map(g => (
+        <button key={`tab-${g.fn}`} data-fn-tab={g.fn} className={`ai-model-tab${g.fn === activeFn ? ' active' : ''}`} onClick={() => setMenuFnTab(g.fn)}>
+          <span>{t(FUNCTION_LABEL[g.fn])}</span><span className="ai-model-group-count">{g.items.length}</span>
+        </button>
+      ))}
+    </div>
+  )
   const modelDropdown = <div className="ai-model-wrap">
-    <button className={`ai-model-btn ${seg3Label ? '' : 'seg-empty'}`} onClick={() => { if (!modelOpen) setModelQuery(''); setModelOpen(v => !v); setCategoryOpen(false); setPlatformOpen(false) }} title={t('切换模型')}>
+    <button className={`ai-model-btn ${seg3Label ? '' : 'seg-empty'}`} onClick={() => { if (!modelOpen) { setModelQuery(''); setMenuFnTab(null) } setModelOpen(v => !v); setCategoryOpen(false); setPlatformOpen(false) }} title={t('切换模型')}>
       {seg3Label} <ChevronDown size={13} />
     </button>
-    {modelOpen && <div className="ai-model-menu me-panel-in" key={`model-${category}-${platformKey}`}>
+    {modelOpen && <div className="ai-model-menu ai-model-menu--wide me-panel-in" key={`model-${category}-${platformKey}`}>
       {/* v0.1.448：433 的「免费路线切换」模式块已摘除——模式切换全 App 只保留右上角「···」菜单一处（v0.1.439），这里回归纯选择列表 */}
       {/* v0.1.454：APIsFreeLLM 兜底通道控制块（开关/测活/剩余量/详情）也已摘除——通道控制全 App 只留工坊 RouteSelect 一处；通道开启且测通时 free-ai 仍作为普通模型条目出现在这里（apisFreeOptions） */}
       {/* v0.1.504：菜单顶部「一键检测」卡已删除——检测移入功能图标栏的探测中心（全局一份结果），菜单回归纯选择列表 */}
@@ -2067,12 +2149,16 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
         {loadingEngines && <div className="ai-model-empty">{t('正在获取实时引擎…')}</div>}
         {!loadingEngines && engines.length === 0 && <div className="ai-model-empty">{t('该平台暂无内置引擎目录')}</div>}
         {pinnedEngine && engineRowBtn(pinnedEngine, true)}
-        {engineGroups.map(g => (
-          <div key={`fg-${g.fn}`} className="ai-model-fn-group">
-            {engineGroups.length > 1 && <div className="ai-model-group-head" data-fn-group={g.fn}><span>{t(FUNCTION_LABEL[g.fn])}</span><span className="ai-model-group-count">{g.items.length}</span></div>}
-            {g.items.map(e => engineRowBtn(e, false))}
-          </div>
-        ))}
+        {/* v0.1.531：类型横向标签条（非搜索时）——每个类型都露头带计数，点标签只展开那一类 */}
+        {!menuSearching && engineGroups.length > 0 && fnTabStrip(engineGroups, engineActiveFn)}
+        <div className="ai-model-scroll">
+          {engineVisibleGroups.map(g => (
+            <div key={`fg-${g.fn}`} className="ai-model-fn-group" data-fn-group={g.fn}>
+              {menuSearching && <div className="ai-model-group-head"><span>{t(FUNCTION_LABEL[g.fn])}</span><span className="ai-model-group-count">{g.items.length}</span></div>}
+              {g.items.map(e => engineRowBtn(e, false))}
+            </div>
+          ))}
+        </div>
         {!loadingEngines && engines.length > 0 && modelQuery.trim() && engineRows.length === 0 && !pinnedEngine && <div className="ai-model-empty">{t('没有匹配的模型')}</div>}
         {/* v0.1.520：与引擎面板同一偏好在下拉里也要看得见——隐藏了合作模型必须明示，去向是引擎面板的开关 */}
         {momaHiddenCount > 0 && <div className="ai-model-hidden-note">{t('只显示免费通道（仅九天自营）')} · {t('已隐藏 {n} 个合作模型', { n: momaHiddenCount })}</div>}
@@ -2082,12 +2168,15 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
       </>}
       {currentPlatform && !platformIsAccount && <>
         {pinnedOption && optionRowBtn(pinnedOption, true)}
-        {optionGroups.map(g => (
-          <div key={`fg-${g.fn}`} className="ai-model-fn-group">
-            {optionGroups.length > 1 && <div className="ai-model-group-head" data-fn-group={g.fn}><span>{t(FUNCTION_LABEL[g.fn])}</span><span className="ai-model-group-count">{g.items.length}</span></div>}
-            {g.items.map(o => optionRowBtn(o, false))}
-          </div>
-        ))}
+        {!menuSearching && optionGroups.length > 0 && fnTabStrip(optionGroups, optionActiveFn)}
+        <div className="ai-model-scroll">
+          {optionVisibleGroups.map(g => (
+            <div key={`fg-${g.fn}`} className="ai-model-fn-group" data-fn-group={g.fn}>
+              {menuSearching && <div className="ai-model-group-head"><span>{t(FUNCTION_LABEL[g.fn])}</span><span className="ai-model-group-count">{g.items.length}</span></div>}
+              {g.items.map(o => optionRowBtn(o, false))}
+            </div>
+          ))}
+        </div>
         {modelQuery.trim() && optionRows.length === 0 && !pinnedOption && unavailRows.length === 0 && <div className="ai-model-empty">{t('没有匹配的模型')}</div>}
       </>}
       {/* v0.1.504：不可用模型收进菜单底部折叠组（计数与面板/角标同源），展开仍可点击选中，探测不拦选择 */}
@@ -2664,8 +2753,9 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
                 <div className="engine-panel-sub">
                   {t('{name} · 按 token 消耗从低到高', { name: PROVIDER_MAP[currentAccount.providerId]?.shortName ?? currentAccount.label })}
                   {loadingEngines && t(' · 正在获取实时引擎…')}
-                  {!loadingEngines && engineSource === 'remote' && t(' · 实时获取')}
-                  {!loadingEngines && engineSource === 'builtin' && t(' · 内置参考')}
+                  {!loadingEngines && enginesInfo.source === 'remote' && t(' · 实时获取')}
+                  {!loadingEngines && enginesInfo.source === 'cache' && t(' · 已拉取目录')}
+                  {!loadingEngines && enginesInfo.source === 'builtin' && t(' · 内置参考')}
                 </div>
               </div>
               <button className="icon-btn" onClick={() => setEnginePanelOpen(false)}><X size={17} /></button>
@@ -2714,12 +2804,11 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
                 ))
               })() : enginePanelGroups.map(g => (
                 <div key={`pg-${g.fn}`} className="engine-group">
-                  {enginePanelGroups.length > 1 && (
-                    <div className="engine-group-head static" data-fn-group={g.fn}>
-                      <span>{t(FUNCTION_LABEL[g.fn])}</span>
-                      <span className="engine-group-count">{g.items.length}</span>
-                    </div>
-                  )}
+                  {/* v0.1.531：组头恒显示（531 前单组时不渲染、看着像没分组，与下拉同口径修正） */}
+                  <div className="engine-group-head static" data-fn-group={g.fn}>
+                    <span>{t(FUNCTION_LABEL[g.fn])}</span>
+                    <span className="engine-group-count">{g.items.length}</span>
+                  </div>
                   {g.items.map(e => (
                     <button key={e.id} className={`engine-item ${engineId === e.id ? 'active' : ''}`}
                       onClick={() => { setEngineId(e.id); notify(t('已选引擎：{name}', { name: e.name })) }}>

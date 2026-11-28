@@ -61,6 +61,10 @@ export interface ProbeResult {
   /** 视觉能力单独结果：null/undefined = 未测 */
   visionOk?: boolean | null
   visionCheckedAt?: number
+  /** v0.1.531：该视觉结论是否来自「真读图校验」（core/visionProbe 验证码复述）。
+   *  531 之前所有 visionOk 都是被动推断（带图发送成功即记），一律无此标记、
+   *  由 purgeUnverifiedVisionResults 一次性清掉，不许再参与功能分类。 */
+  visionVerified?: boolean
 }
 
 export interface ProbeStore {
@@ -171,14 +175,29 @@ export interface ProbeOutcome {
   failReason?: string
   retryAfterSec?: number
   source: 'passive' | 'active'
-  /** 本次是否同时验证了视觉能力（带图发送成功/失败） */
+  /** 本次是否同时得出视觉结论（v0.1.531 起只许由真读图校验写入，见 visionVerified） */
   vision?: boolean
+  /** 视觉结论是否经真读图校验（验证码复述）坐实；缺省 false 的结论会被 531 清理逻辑视为未验证 */
+  visionVerified?: boolean
+  /** 只写视觉结论、不动聊天成败/样本/退避（视觉校验失败≠聊天不可用，两条线分开记） */
+  visionOnly?: boolean
 }
 
 /** 记录一次探测/真实调用结果（被动与主动共用同一入口，同一事实只记一份） */
 export function recordProbeOutcome(id: string, o: ProbeOutcome, now = Date.now()): ProbeResult {
   const store = loadProbeStore()
   const prev = store.results[id]
+  // v0.1.531：只写视觉结论——不动 ok/attempts/退避；且只附在已有结果上
+  // （视觉校验恒在同目标聊天探测之后跑，不凭空造一条会被计成「不可用」的结果）
+  if (o.visionOnly && o.vision !== undefined) {
+    if (!prev) return { ok: false, source: o.source, checkedAt: 0, latencySamples: [], attempts: 0, successes: 0, failStreak: 0 }
+    prev.visionOk = o.vision
+    prev.visionCheckedAt = now
+    prev.visionVerified = o.visionVerified === true
+    store.results[id] = prev
+    saveProbeStore(store)
+    return prev
+  }
   const r: ProbeResult = prev ?? {
     ok: false, source: o.source, checkedAt: 0, latencySamples: [], attempts: 0, successes: 0, failStreak: 0,
   }
@@ -204,10 +223,34 @@ export function recordProbeOutcome(id: string, o: ProbeOutcome, now = Date.now()
     r.nextProbeAt = now + backoff
     r.retryAfterUntil = r.failKind === 'rate' && o.retryAfterSec ? now + o.retryAfterSec * 1000 : undefined
   }
-  if (o.vision !== undefined) { r.visionOk = o.vision; r.visionCheckedAt = now }
+  if (o.vision !== undefined) { r.visionOk = o.vision; r.visionCheckedAt = now; r.visionVerified = o.visionVerified === true }
   store.results[id] = r
   saveProbeStore(store)
   return r
+}
+
+/**
+ * v0.1.531 存量清理：531 之前不存在真读图校验，所有已存 visionOk 都来自
+ * 「带图发送成功即记视觉可用」的被动推断（自有账户路径甚至没把图发出去），
+ * 已实证污染（DeepSeek V4.1 Flash 纯文字模型被记视觉可用）。一次性清掉
+ * 全部「未验证」的视觉结论（visionVerified !== true），聊天结果/延迟样本
+ * 等其余字段原样保留；真视觉模型之后由真读图校验重新坐实。
+ * 幂等：清完后未验证结论不再存在，重复调用无副作用。返回清掉的条数。
+ */
+export function purgeUnverifiedVisionResults(now = Date.now()): number {
+  const store = loadProbeStore()
+  let cleared = 0
+  for (const r of Object.values(store.results)) {
+    if (r.visionOk !== undefined && r.visionOk !== null && r.visionVerified !== true) {
+      r.visionOk = undefined
+      r.visionCheckedAt = undefined
+      r.visionVerified = undefined
+      cleared++
+    }
+  }
+  if (cleared > 0) saveProbeStore(store)
+  void now
+  return cleared
 }
 
 /** 只播种不覆盖：已有结果时不写入（健康检查/门槛等既有事实作被动数据源用） */

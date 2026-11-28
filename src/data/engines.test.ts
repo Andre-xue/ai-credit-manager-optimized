@@ -1,5 +1,28 @@
 import { describe, it, expect } from 'vitest'
-import { defaultReasoningLevel, globalReasoningEffort, toReasoningEffort, isChatProbeCandidate } from './engines'
+import { defaultReasoningLevel, globalReasoningEffort, toReasoningEffort, isChatProbeCandidate, effectiveEnginesFor, enginesFor } from './engines'
+
+describe('有效引擎清单口径（v0.1.531）：实时 > 已拉取缓存 > 内置预置', () => {
+  it('有实时拉取结果时用实时（来源 remote），不用缓存/预置', () => {
+    const { engines, source } = effectiveEnginesFor('kim', ['moonshot-v1-8k'], ['kimi-k3'])
+    expect(source).toBe('remote')
+    expect(engines.map(e => e.id)).toEqual(['moonshot-v1-8k'])
+  })
+  it('无实时但有已拉取目录缓存时用缓存（来源 cache）——Kimi 两张皮回归', () => {
+    const cached = ['moonshot-v1-8k', 'moonshot-v1-32k', 'moonshot-v1-128k', 'moonshot-v1-8k-vision-preview', 'kimi-k2.6']
+    const { engines, source } = effectiveEnginesFor('kim', null, cached)
+    expect(source).toBe('cache')
+    expect(engines.map(e => e.id).sort()).toEqual([...cached].sort())
+    // 预置独有的款（缓存里没有）不许混进来
+    expect(engines.some(e => e.id === 'kimi-k3.1-pro')).toBe(false)
+  })
+  it('实时为空数组也回落缓存；都无才用预置（来源 builtin）', () => {
+    expect(effectiveEnginesFor('kim', [], ['kimi-k3']).source).toBe('cache')
+    const b = effectiveEnginesFor('kim', null, null)
+    expect(b.source).toBe('builtin')
+    expect(b.engines).toEqual(enginesFor('kim'))
+    expect(effectiveEnginesFor('kim', null, []).source).toBe('builtin')
+  })
+})
 
 describe('聊天探测候选判定（v0.1.464）', () => {
   it('非对话模型不作探测候选（语音/生图/视频/向量/重排/安全分类）', () => {
