@@ -90,7 +90,7 @@ import { SilentUpdateSwitch } from './components/SilentUpdateSwitch'
 import { initAutoUpdate, getAutoUpdateUiState, subscribeAutoUpdate, reopenUpdatePrompt } from './core/autoUpdate'
 import { hydrateLocalStore } from './core/localStore'
 import { NOTE_CATEGORIES, buildNote, categoryFromNote, splitNote, defaultCategoryForProvider, isVoiceConfigAccount, VOICE_CONFIG_DISPLAY, type NoteCategory } from './core/modelCategories'
-import { classifyModelFunction, functionDistribution, distributionText, loadFunctionOverrides, saveFunctionOverride, groupByFunction, FUNCTION_LABEL, FUNCTION_ORDER, type ModelFunction } from './core/modelFunctions'
+import { classifyModelFunction, functionDistribution, loadFunctionOverrides, saveFunctionOverride, groupByFunction, FUNCTION_LABEL, FUNCTION_ORDER, type ModelFunction } from './core/modelFunctions'
 import { loadAccountModels, saveAccountModels } from './core/accountModels'
 import { effectiveKeyGroups, createKeyGroup, renameKeyGroup, deleteKeyGroup } from './core/keyGroups'
 import { fetchProviderModels } from './core/providerCall'
@@ -3041,9 +3041,8 @@ function KeysView({ state, notify, onOpenVault, onRemoveKeys, onRequestBackup, o
   const [refreshing, setRefreshing] = useState<Set<string>>(new Set())
   // Key 健康检查：结果存本地（healthCheck.ts），逐个/全部探测 /v1/models
   const [health, setHealth] = useState<Record<string, KeyHealthResult>>(() => loadKeyHealth())
-  // v0.1.527：账户模型目录缓存（功能分布计数的数据源，健康检查后刷新）
-  const [acctModels, setAcctModels] = useState(() => loadAccountModels())
-  useEffect(() => { setAcctModels(loadAccountModels()) }, [health])
+  // v0.1.530：模型目录缓存仍由健康检查写入（saveAccountModels），编辑弹窗打开时
+  // 直接 loadAccountModels 读；列表行内已不渲染分布计数，故此处不再镜像一份 state。
   const [checking, setChecking] = useState<Set<string>>(new Set())
   const runHealthCheck = async (list: AppState['accounts']) => {
     const targets = list.filter(a => !checking.has(a.id))
@@ -3211,7 +3210,6 @@ function KeysView({ state, notify, onOpenVault, onRemoveKeys, onRequestBackup, o
         <div className="key-card-row">
           <span className="key-card-label">{t('平台类型')}</span>
           <span className="type-badge">{typeDisplayOf(a)}</span>
-          {!!acctModels[a.id]?.models?.length && <span className="key-fn-dist">{distributionText(a.providerId, acctModels[a.id].models)}</span>}
         </div>
         <div className="key-card-row">
           <span className="key-card-label">{t('分组')}</span>
@@ -3417,9 +3415,6 @@ function KeysView({ state, notify, onOpenVault, onRemoveKeys, onRequestBackup, o
                   </td>
                   <td>
                     <span className="type-badge">{typeDisplayOf(a)}</span>
-                    {!!acctModels[a.id]?.models?.length && (
-                      <div className="key-fn-dist" title={t('该账户模型按功能自动分类的分布（健康检查/拉取后更新）')}>{distributionText(a.providerId, acctModels[a.id].models)}</div>
-                    )}
                   </td>
                   <td>{a.group
                     ? <span className="group-chip">{a.group}</span>

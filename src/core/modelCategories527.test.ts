@@ -33,9 +33,9 @@ describe('v0.1.527 类型体系重定版：旧值映射', () => {
     expect(noteCategory('对话型: 日常')).toBe('文本（文字）型')
     expect(noteCategory('[图像生成] xx')).toBe('图像生成')
   })
-  it('新清单不含本地型/语音配置（本地不单设类型）', () => {
+  it('新清单不含本地型（本地不单设类型）；语音（配置）型自 v0.1.530 起进规范清单（见 modelCategories530.test）', () => {
     expect(NOTE_CATEGORIES).not.toContain('本地型' as never)
-    expect(NOTE_CATEGORIES).toEqual(['通用型', '文本（文字）型', '文本（视图）型', '生图型', '视频型', '外接型', '嵌入型', '重排序型'])
+    expect(NOTE_CATEGORIES).toContain('语音（配置）型')
   })
 })
 

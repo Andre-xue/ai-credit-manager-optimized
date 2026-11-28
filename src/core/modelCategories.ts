@@ -13,12 +13,29 @@
 //   助手里本地模型维持「开关即权威」（v0.1.291 定案），按功能归类出现。
 // - 语音（配置）型：存储标识仍为历史值 '语音配置(APP)'（isVoiceConfigAccount
 //   按此前缀识别存量数据），仅显示名改为「语音（配置）型」。
+//
+// v0.1.530 类型清单单一数据源（Ethan 2026-11-29 截图定案）：527 时编辑弹窗的
+// 类型下拉独缺「语音（配置）型」——根源是清单多处各存一份。本版立
+// ACCOUNT_TYPE_CATEGORIES 为九类规范清单（唯一数据源）：添加/编辑弹窗下拉、
+// Key 管理类型筛选都直接消费它；AI 助手清单由 MODEL_CATEGORIES 派生（见下）；
+// 翻译大分组是功能分组（不枚举类型全集），只经 noteCategory 读类型名。
+// 存储口径不变：选中「语音（配置）型」时 buildNote 仍写历史前缀
+// [语音配置(APP)]，读取侧 categoryFromNote 经 mapLegacyCategoryName 归一回
+// 显示名，往返一致；本地型仍不进规范清单（本地不单设类型）。
 
-/** 添加/编辑账户时可选的账户类型（新清单，不含语音配置与本地型） */
-export const NOTE_CATEGORIES = ['通用型', '文本（文字）型', '文本（视图）型', '生图型', '视频型', '外接型', '嵌入型', '重排序型'] as const
-export type NoteCategory = typeof NOTE_CATEGORIES[number] | '本地型'
+/** 账户类型规范清单（九类，单一数据源）：Key 管理与 AI 助手共用的显示名全集 */
+export const ACCOUNT_TYPE_CATEGORIES = ['通用型', '文本（文字）型', '文本（视图）型', '生图型', '视频型', '语音（配置）型', '外接型', '嵌入型', '重排序型'] as const
+export type AccountTypeCategory = typeof ACCOUNT_TYPE_CATEGORIES[number]
 
-/** AI 页模型分类：账户类型 + 本地型 + 免费模型（平台内置，伪分类） */
+/** 添加/编辑账户时可选的账户类型 = 规范九类（v0.1.530 起含语音（配置）型） */
+export const NOTE_CATEGORIES = ACCOUNT_TYPE_CATEGORIES
+export type NoteCategory = AccountTypeCategory | '本地型'
+
+/**
+ * AI 页模型分类：规范九类去掉「语音（配置）型」（语音账户在助手里走专用标识
+ * VOICE_CONFIG_CATEGORY、不进可见分类），再加本地型（开关即权威）与免费模型
+ * （平台内置，伪分类）。内容与规范清单的对应关系由单测锁定（modelCategories530）。
+ */
 export const MODEL_CATEGORIES = ['通用型', '文本（文字）型', '文本（视图）型', '生图型', '视频型', '外接型', '嵌入型', '重排序型', '本地型', '免费模型'] as const
 export type ModelCategory = typeof MODEL_CATEGORIES[number]
 
@@ -41,10 +58,12 @@ export const VOICE_CONFIG_CATEGORY = '语音配置(APP)'
 /** 语音配置类型的显示名（v0.1.527 新清单） */
 export const VOICE_CONFIG_DISPLAY = '语音（配置）型'
 
-/** 是否为语音配置专用账户（按 providerId 或 note 前缀判定） */
+/** 是否为语音配置专用账户（按 providerId 或 note 前缀判定；v0.1.530 起显示名前缀同认） */
 export function isVoiceConfigAccount(providerId?: string, note?: string): boolean {
   if (providerId === 'voice-config') return true
-  return !!note && note.trimStart().startsWith(`[${VOICE_CONFIG_CATEGORY}]`)
+  if (!note) return false
+  const s = note.trimStart()
+  return s.startsWith(`[${VOICE_CONFIG_CATEGORY}]`) || s.startsWith(`[${VOICE_CONFIG_DISPLAY}]`)
 }
 
 /**
@@ -102,10 +121,15 @@ export function splitNote(note?: string): { category: NoteCategory; extra: strin
   return { category: headToNoteCategory(s.split(/[:：\/\s]/)[0].trim()), extra: '' }
 }
 
-/** 生成备注文本：[分类] + 用户补充说明 */
+/**
+ * 生成备注文本：[分类] + 用户补充说明。
+ * v0.1.530：分类值空间是九类显示名，唯语音（配置）型的存储前缀仍写历史值
+ * [语音配置(APP)]（存量识别口径不变），读取侧再归一回显示名，往返一致。
+ */
 export function buildNote(category: NoteCategory, extra?: string): string {
+  const stored = category === VOICE_CONFIG_DISPLAY ? VOICE_CONFIG_CATEGORY : category
   const tail = extra?.trim()
-  return tail ? `[${category}] ${tail}` : `[${category}]`
+  return tail ? `[${stored}] ${tail}` : `[${stored}]`
 }
 
 /** AI 页用：备注 → 模型分类。语音配置返回专用标识，不进可见分类。 */
@@ -116,6 +140,8 @@ export function categoryForModel(note?: string): ModelCategory | typeof VOICE_CO
   const bracket = s.match(/^\[([^\]]+)\]/)
   const head = (bracket ? bracket[1] : s.split(/[:：\/\s]/)[0]).trim()
   const mapped = mapLegacyCategoryName(head)
+  // v0.1.530：头部是语音显示名（[语音（配置）型]）时同样归专用标识
+  if (mapped === VOICE_CONFIG_DISPLAY) return VOICE_CONFIG_CATEGORY
   const exact = (MODEL_CATEGORIES as readonly string[]).find(c => c === mapped)
   if (exact) return exact as ModelCategory
   if (/生图|图片|绘图|image|画图/i.test(head)) return '生图型'

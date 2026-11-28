@@ -24,7 +24,7 @@ import {
 } from '../core/aiIdentity'
 import { VoiceCall } from './VoiceCall'
 import {
-  CATEGORY_META, categoryForModel, isVoiceConfigAccount, type ModelCategory,
+  CATEGORY_META, MODEL_CATEGORIES, categoryForModel, isVoiceConfigAccount, type ModelCategory,
 } from '../core/modelCategories'
 import { detectModelCapability, capabilityChatCapable } from '../core/modelCapability'
 import { inferbaseGate } from '../core/inferbase'
@@ -109,10 +109,11 @@ function welcomeText(userNick?: string): string {
   return t('{greet}，{name}', { greet: t(greet), name })
 }
 
-/** AI 助手第一段类型清单（v0.1.527 新类型体系）：免费模型排第一，其后为账户
- * 类型新清单全量 + 本地型（本地服务维持「开关即权威」，关着时本地型隐藏、
- * 本地模型按功能归类出现在第三段，不单独进类型选择逻辑之外） */
-const AI_CATEGORIES: ModelCategory[] = ['免费模型', '通用型', '文本（文字）型', '文本（视图）型', '生图型', '视频型', '外接型', '嵌入型', '重排序型', '本地型']
+/** AI 助手第一段类型清单：由 MODEL_CATEGORIES 派生（v0.1.530 单一数据源）——
+ * 免费模型排第一，其余顺序同 MODEL_CATEGORIES（规范九类 − 语音（配置）型 +
+ * 本地型 + 免费模型；本地服务维持「开关即权威」，关着时本地型隐藏、本地模型
+ * 按功能归类出现在第三段，不单独进类型选择逻辑之外） */
+const AI_CATEGORIES: ModelCategory[] = ['免费模型', ...MODEL_CATEGORIES.filter(c => c !== '免费模型')]
 
 /** 听写文本并入已有输入：中文直接相连，英文单词间补空格，标点后不加空格 */
 function joinDictation(base: string, text: string): string {
