@@ -994,18 +994,6 @@ fn agent_agy_token_path(entry_id: &str) -> Option<std::path::PathBuf> {
     agent_agy_paths(&home, entry_id).map(|(dir, _, _)| dir.join(".gemini").join("antigravity-cli").join("antigravity-oauth-token"))
 }
 
-/// 用给定密码建钥匙串（setup 与自愈重建共用同一条路径）
-#[cfg(target_os = "macos")]
-fn agent_agy_create_keychain(kc: &std::path::Path, pw: &str) -> Result<(), String> {
-    let out = std::process::Command::new("security")
-        .arg("create-keychain").arg("-p").arg(pw).arg(kc)
-        .output().map_err(|e| format!("调用系统钥匙串失败：{e}"))?;
-    if !out.status.success() {
-        return Err("系统钥匙串创建失败：请确认这台 Mac 的钥匙串服务可用，稍后再试一次".to_string());
-    }
-    Ok(())
-}
-
 /// 解析 `security list-keychains -d user` 的输出（纯函数，可单测）：每行是一个
 /// 带双引号的钥匙串路径（行首有缩进），去引号与首尾空白、丢空行。
 fn agent_agy_parse_keychain_list(output: &str) -> Vec<String> {
@@ -1031,12 +1019,13 @@ fn agent_agy_keychain_search_list() -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// 把条目钥匙串追加登记进用户钥匙串搜索列表（v0.1.521）。新建的钥匙串不在搜索
-/// 列表里时，按路径 unlock 会被系统拒——2026-11-28 真机实证：create-keychain 报
-/// 成功、自检用同一密码 unlock 必失败（512 起的老毛病，全新条目连复现 4 次）。
-/// 登记 = 把现有列表整体回写再追加本条目路径（CI 工具链的标准配方）；已登记则
-/// 跳过。安全闸：现有列表读出为空时绝不回写——空读多半是读取失败，只写本条目
-/// 一项会把用户原有钥匙串（如 login）从搜索列表里挤掉，宁可登记失败走原报错。
+/// 把条目钥匙串追加登记进用户钥匙串搜索列表（v0.1.521 引入）。登记 = 把现有
+/// 列表整体回写再追加本条目路径（CI 工具链的标准配方）；已登记则跳过。安全
+/// 闸：现有列表读出为空时绝不回写——空读多半是读取失败，只写本条目一项会把
+/// 用户原有钥匙串（如 login）从搜索列表里挤掉，宁可登记失败走原报错。
+/// 注：521 曾判断「未登记」是解不开的根因，522 真机已证伪（登记后仍必失败，
+/// 系统原话是 passphrase is not correct）；本函数现仅作 try_unlock 策略链的
+/// S2 姿势保留，不再是修复指望。
 #[cfg(target_os = "macos")]
 fn agent_agy_register_keychain(kc: &std::path::Path) -> bool {
     let existing = agent_agy_keychain_search_list();
@@ -1092,6 +1081,8 @@ fn agent_agy_security(args: &[&str], home_override: Option<&std::path::Path>) ->
 /// 该 HOME 下的 login 钥匙串）→ S4 子进程 HOME=条目目录 + 带路径解；任一成功
 /// 即 Ok。全败返回诊断串：先一行钥匙串文件实况与 show-keychain-info 结果（S0
 /// 信息行，不判成败），再每策略一行系统 stderr 原话，供报错带给开发者定位。
+/// v0.1.523：setup 新建条目改走创建路线矩阵（agent_agy_create_and_verify，
+/// 换创建方式本身）；本链仍负责派活解锁与「钥匙串文件已存在」时的验现状。
 #[cfg(target_os = "macos")]
 fn agent_agy_try_unlock(kc: &std::path::Path, pw: &str) -> Result<(), String> {
     let kc_str = kc.to_string_lossy().to_string();
@@ -1172,6 +1163,94 @@ fn agent_agy_load_or_make_password(entry_id: &str) -> Result<String, String> {
     Ok(pw)
 }
 
+/// 创建路线矩阵的判定收敛（纯函数，可单测）：records 是矩阵每步的 (路线名,
+/// 是否通过, 系统输出/说明)。任一路线 passed=true 即采用第一个通过的、返回其
+/// 路线名；全败则把全部记录交 agent_agy_format_diag 拼成诊断串返回。把判定从
+/// 命令执行里拆出来，保证矩阵口径可测、不靠真机才能验。
+fn agent_agy_route_verdict(records: &[(String, bool, String)]) -> Result<String, String> {
+    for (name, passed, _) in records {
+        if *passed { return Ok(name.clone()) }
+    }
+    let steps: Vec<(String, String)> = records.iter()
+        .map(|(name, _, out)| (name.clone(), out.clone()))
+        .collect();
+    Err(agent_agy_format_diag(&steps))
+}
+
+/// 建条目钥匙串并当场验通：创建路线矩阵（v0.1.523，setup 与派活自愈重建共用）。
+/// 522 的系统原话定案：绝对路径 create 报成功、文件是真钥匙串（20460 字节、
+/// show-keychain-info 成功），但 S1–S4 四种 unlock 姿势全回 passphrase is not
+/// correct——create 实际设上的密码不是我们传的 pw（create/unlock 代码里同一
+/// pw 变量，已审计）。本版不再只换 unlock 姿势，改换创建方式本身：按序试、
+/// 任一路线自检（unlock）通过即采用、返回路线名；全败回 Err(全矩阵诊断串)。
+/// 每步结果都记入 records，密码只进 argv、绝不进诊断/日志/文案。
+/// R1 现状路线：绝对路径 create-keychain -p pw → 按路径 unlock。
+/// R2 探针路线：对 R1 的文件 set-keychain-password -o pw -p pw（以 pw 为旧
+///     密码把密码重设为 pw）→ 再按路径 unlock。set 成功且解开 = create 没把
+///     密码设对、重设可救，判定通过即采用 R1 文件；set 失败 = 系统不认 pw 是
+///     旧密码（create 设的是别的），stderr 留诊断。
+/// R3 空密码探针：对 R1 的文件试 unlock -p ""，只记诊断、成功也不采用——空
+///     密码钥匙串谁都能开，保护模型不成立；必须在 R4 删文件之前做。
+/// R4 原生路线：删 R1 文件 → 子进程 HOME=条目目录、相对名 create-keychain
+///     login.keychain-db（框架按该 HOME 解析到 <条目>/Library/Keychains/）
+///     → fs::metadata 确认文件落在 kc 路径 → 原生 unlock（HOME=条目目录、
+///     不带路径）判定，通过即采用；再顺手试按路径 unlock（结果不影响采用，
+///     仅供派活口径参考）。
+#[cfg(target_os = "macos")]
+fn agent_agy_create_and_verify(kc: &std::path::Path, entry_home: &std::path::Path, pw: &str) -> Result<String, String> {
+    let kc_str = kc.to_string_lossy().to_string();
+    let mut records: Vec<(String, bool, String)> = Vec::new();
+
+    // ---- R1 现状路线：绝对路径 create → 按路径 unlock ----
+    let (created, create_err) = agent_agy_security(&["create-keychain", "-p", pw, kc_str.as_str()], None);
+    if !created {
+        records.push(("R1 现状路线".to_string(), false, format!("create-keychain 失败：{create_err}")));
+        return agent_agy_route_verdict(&records);
+    }
+    let (ok, err) = agent_agy_security(&["unlock-keychain", "-p", pw, kc_str.as_str()], None);
+    if ok { return Ok("R1 现状路线".to_string()) }
+    records.push(("R1 现状路线".to_string(), false, err));
+
+    // ---- R2 探针路线：set-keychain-password 把密码重设为 pw → 再按路径解 ----
+    let (set_ok, set_err) = agent_agy_security(&["set-keychain-password", "-o", pw, "-p", pw, kc_str.as_str()], None);
+    if set_ok {
+        let (ok, err) = agent_agy_security(&["unlock-keychain", "-p", pw, kc_str.as_str()], None);
+        if ok { return Ok("R2 探针路线".to_string()) }
+        records.push(("R2 探针路线".to_string(), false, format!("set-keychain-password 成功但重设后仍解不开：{err}")));
+    } else {
+        records.push(("R2 探针路线".to_string(), false, format!("set-keychain-password 失败：{set_err}")));
+    }
+
+    // ---- R3 空密码探针（只诊断、不采用；必须在 R4 删文件之前） ----
+    let (empty_ok, empty_err) = agent_agy_security(&["unlock-keychain", "-p", "", kc_str.as_str()], None);
+    records.push(("R3 空密码解锁".to_string(), false,
+        if empty_ok { "成功（钥匙串实际是空密码，只记录不采用）".to_string() } else { format!("失败：{empty_err}") }));
+
+    // ---- R4 原生路线：删 R1 文件 → HOME=条目目录 + 相对名 create → 原生 unlock ----
+    let _ = std::fs::remove_file(kc);
+    let (created4, create4_err) = agent_agy_security(&["create-keychain", "-p", pw, "login.keychain-db"], Some(entry_home));
+    if !created4 {
+        records.push(("R4 原生路线".to_string(), false, format!("相对名 create-keychain 失败：{create4_err}")));
+    } else if !kc.exists() {
+        records.push(("R4 原生路线".to_string(), false, "create 报成功但文件没落在条目目录".to_string()));
+    } else {
+        let (ok, err) = agent_agy_security(&["unlock-keychain", "-p", pw], Some(entry_home));
+        if ok {
+            // 顺手试按路径解：结果不影响采用，仅供派活口径参考
+            let _ = agent_agy_security(&["unlock-keychain", "-p", pw, kc_str.as_str()], None);
+            return Ok("R4 原生路线".to_string());
+        }
+        records.push(("R4 原生路线".to_string(), false, format!("原生 unlock 失败：{err}")));
+        // 按路径解也记一行：帮定位 R4 的文件到底认哪种姿势
+        let (path_ok, path_err) = agent_agy_security(&["unlock-keychain", "-p", pw, kc_str.as_str()], None);
+        records.push(("R4 按路径解".to_string(), false,
+            if path_ok { "成功（但原生姿势失败、口径不一致，未采用）".to_string() } else { path_err }));
+    }
+
+    // 走到这里所有路线的 passed 均为 false，verdict 必回 Err(全矩阵诊断串)
+    agent_agy_route_verdict(&records)
+}
+
 /// 建 Antigravity 隔离条目：HOME 目录 + 预建钥匙串。
 /// v0.1.518：密码先经 .kcpass 落定（无论钥匙串是否已存在都走同一条），不存在才建串，
 /// 建完（或已存在时）立即用同一密码自检解锁一次——配对不上当场如实报错，不再把
@@ -1182,6 +1261,11 @@ fn agent_agy_load_or_make_password(entry_id: &str) -> Result<String, String> {
 /// v0.1.522：自检改走多策略链 try_unlock（S1–S4），失败错误在原有开头之后附
 /// 「系统原话：」+ 每步的系统 stderr 诊断串（整体截断，保证报错区能完整显示），
 /// 让下一次定位有系统原话可依，不再盲猜。
+/// v0.1.523：522 已拿到系统原话（文件是真钥匙串、四种 unlock 全回 passphrase
+/// is not correct）——新建改走创建路线矩阵 agent_agy_create_and_verify（换
+/// 创建方式本身，任一路线通过即落条目）；钥匙串文件已存在时（条目此前建好、
+/// 或半成品残留）只走 try_unlock 验现状、不重建。失败文案与清理把关同前，
+/// 诊断换成全矩阵记录。
 #[tauri::command]
 fn agent_agy_setup_entry(entry_id: String) -> Result<String, String> {
     let dir = agent_account_dir("antigravity", &entry_id, "isolated", "")
@@ -1195,10 +1279,12 @@ fn agent_agy_setup_entry(entry_id: String) -> Result<String, String> {
             std::fs::create_dir_all(kc_dir).map_err(|e| format!("创建钥匙串目录失败：{e}"))?;
         }
         let pw = agent_agy_load_or_make_password(&entry_id)?;
-        if !kc.exists() {
-            agent_agy_create_keychain(&kc, &pw)?;
-        }
-        if let Err(diag) = agent_agy_try_unlock(&kc, &pw) {
+        let check = if kc.exists() {
+            agent_agy_try_unlock(&kc, &pw)
+        } else {
+            agent_agy_create_and_verify(&kc, &dir, &pw).map(|_| ())
+        };
+        if let Err(diag) = check {
             let cleaned = if dir_pre_existed { false } else {
                 let _ = std::fs::remove_dir_all(&dir);
                 if let Some(kcpass) = agent_agy_kcpass_path(&entry_id) { let _ = std::fs::remove_file(&kcpass); }
@@ -1218,9 +1304,12 @@ fn agent_agy_setup_entry(entry_id: String) -> Result<String, String> {
 /// v0.1.518：解锁失败先自愈一次——条目从未登录过（HOME 下无令牌文件）时钥匙串里
 /// 没有值得保护的数据，删掉旧串按 .kcpass 的密码重建再试；已登录过的条目绝不
 /// 自动重建（会弄丢登录），如实报错让用户先在终端用该条目打开一次 agy。
-/// v0.1.522：两处解锁（含自愈重建后）都走多策略链 try_unlock（S1–S4）；失败
-/// 报错一律附「系统原话：」诊断串——已登录条目带首轮诊断，未登录条目带重建后
-/// 那轮的诊断。
+/// v0.1.522：解锁走多策略链 try_unlock（S1–S4）；失败报错一律附「系统原
+/// 话：」诊断串——已登录条目带首轮诊断，未登录条目带重建后那轮的诊断。
+/// v0.1.523：解锁姿势链与 522 同口径（try_unlock 的 S1 按路径 → S2 登记后 →
+/// S3 原生无路径 → S4 原生带路径，登记已被证伪为根因、只作其中一姿势不依
+/// 赖）；自愈重建改走与 setup 相同的创建路线矩阵 agent_agy_create_and_verify
+/// （删旧串后由矩阵重建并自检），不再单独一套 create，失败带全矩阵诊断。
 #[tauri::command]
 fn agent_agy_unlock_keychain(entry_id: String) -> Result<(), String> {
     #[cfg(target_os = "macos")]
@@ -1241,9 +1330,10 @@ fn agent_agy_unlock_keychain(entry_id: String) -> Result<(), String> {
                 agent_agy_truncate(&diag, 1000)
             ));
         }
+        let dir = agent_account_dir("antigravity", &entry_id, "isolated", "")
+            .ok_or_else(|| "凭据目录路径不合法".to_string())?;
         let _ = std::fs::remove_file(&kc);
-        agent_agy_create_keychain(&kc, &pw)?;
-        if let Err(diag2) = agent_agy_try_unlock(&kc, &pw) {
+        if let Err(diag2) = agent_agy_create_and_verify(&kc, &dir, &pw) {
             return Err(format!(
                 "这个账户的钥匙串解锁失败，魔方自动重建后仍解不开：它还没登录过，可以删掉这个条目重新添加一次\n系统原话：\n{}",
                 agent_agy_truncate(&diag2, 1000)
@@ -1260,7 +1350,7 @@ fn agent_agy_unlock_keychain(entry_id: String) -> Result<(), String> {
 
 #[cfg(test)]
 mod agy_path_pairing_tests {
-    use super::{agent_agy_format_diag, agent_agy_keychain_registered, agent_agy_parse_keychain_list, agent_agy_paths, agent_agy_truncate};
+    use super::{agent_agy_format_diag, agent_agy_keychain_registered, agent_agy_parse_keychain_list, agent_agy_paths, agent_agy_route_verdict, agent_agy_truncate};
 
     #[test]
     fn agy_truncate_bounds() {
@@ -1325,6 +1415,40 @@ mod agy_path_pairing_tests {
         let (_, kc2, _) = agent_agy_paths(home, "ent-antigravity-xyz-1").expect("路径应可解");
         assert!(!agent_agy_keychain_registered(&list, &kc2));
         assert!(!agent_agy_keychain_registered(&[], &kc));
+    }
+
+    #[test]
+    fn agy_route_verdict_picks_first_passed() {
+        // 任一路线通过即采用第一个通过的（R1 败、R2 过 → 采用 R2，后面的不再看）
+        let records = vec![
+            ("R1 现状路线".to_string(), false, "SecKeychainUnlock: not correct.".to_string()),
+            ("R2 探针路线".to_string(), true, "".to_string()),
+            ("R4 原生路线".to_string(), true, "".to_string()),
+        ];
+        assert_eq!(agent_agy_route_verdict(&records).unwrap(), "R2 探针路线");
+        // 第一条就通过时采用第一条
+        let first = vec![("R1 现状路线".to_string(), true, "".to_string())];
+        assert_eq!(agent_agy_route_verdict(&first).unwrap(), "R1 现状路线");
+    }
+
+    #[test]
+    fn agy_route_verdict_all_failed_diag() {
+        // 全败回诊断串：每条路线一行、带各自的系统输出（经 format_diag 拼装）
+        let records = vec![
+            ("R1 现状路线".to_string(), false, "SecKeychainUnlock: not correct.".to_string()),
+            ("R2 探针路线".to_string(), false, "set-keychain-password 失败：SecKeychainChangePassword: not correct.".to_string()),
+            ("R3 空密码解锁".to_string(), false, "失败：SecKeychainUnlock: not correct.".to_string()),
+            ("R4 原生路线".to_string(), false, "原生 unlock 失败：SecKeychainUnlock: not correct.".to_string()),
+        ];
+        let diag = agent_agy_route_verdict(&records).unwrap_err();
+        let lines: Vec<&str> = diag.lines().collect();
+        assert_eq!(lines.len(), 4);
+        assert!(lines[0].starts_with("R1 现状路线：SecKeychainUnlock"));
+        assert!(lines[1].starts_with("R2 探针路线：set-keychain-password 失败"));
+        assert!(lines[2].starts_with("R3 空密码解锁：失败"));
+        assert!(lines[3].starts_with("R4 原生路线：原生 unlock 失败"));
+        // 空记录不 panic、回空诊断
+        assert_eq!(agent_agy_route_verdict(&[]).unwrap_err(), "");
     }
 
     #[test]
