@@ -1,5 +1,6 @@
 import Foundation
 import Security
+import Darwin
 
 // acm-keychain —— Antigravity 隔离条目钥匙串直建小助手（v0.1.528 建、v0.1.529 扩 info、v0.1.533 扩 register）
 //   acm-keychain create   <钥匙串路径>   SecKeychainCreate 直建钥匙串文件
@@ -93,7 +94,19 @@ path.withCString { cPath in
                     }
                 }
                 if !alreadyInList {
-                    status = SecKeychainAddToSearchList(kc)
+                    // SecKeychainAddToSearchList 未被 Swift 的 Security 模块收录
+                    // （v0.1.533 CI 实证：cannot find in scope；同族的
+                    // SecKeychainCopySearchList / SecKeychainGetPath 则可用），
+                    // 经 dlsym 直调 C 符号补上，语义与框架 API 本体一致；
+                    // 符号缺失如实失败，不静默假装登记成功。
+                    typealias AddToSearchListFn = @convention(c) (SecKeychain) -> OSStatus
+                    let rtldDefault = UnsafeMutableRawPointer(bitPattern: -2) // RTLD_DEFAULT
+                    if let sym = dlsym(rtldDefault, "SecKeychainAddToSearchList") {
+                        status = unsafeBitCast(sym, to: AddToSearchListFn.self)(kc)
+                    } else {
+                        FileHandle.standardError.write("OSStatus -1：dlsym 找不到 SecKeychainAddToSearchList 符号，无法登记搜索列表\n".data(using: .utf8)!)
+                        exit(1)
+                    }
                 }
             }
         }
