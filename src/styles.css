@@ -3557,6 +3557,10 @@ html.trs-pop-dark, html.trs-pop-dark body, html.trs-pop-dark #root { background:
 .aw-entry-label { font-size: 12.5px; color: var(--muted); }
 .aw-entry-chip { border: 1px solid var(--border); background: var(--surface); color: var(--text); border-radius: 999px; padding: 4px 12px; font-size: 12.5px; cursor: pointer; }
 .aw-entry-chip.on { background: var(--primary-soft); border-color: var(--primary); color: var(--primary); font-weight: 600; }
+/* v0.1.538：派活选择器行内额度小字（与账户卡同一数据源） */
+.aw-entry-q.bad { color: var(--red); font-weight: 600; }
+.aw-entry-q.warn { color: #d97706; }
+.aw-entry-q.muted { color: var(--text-3); }
 .asp-entries { flex-basis: 100%; margin-top: 10px; border-top: 1px dashed var(--border); padding-top: 10px; display: flex; flex-direction: column; gap: 8px; }
 .asp-entry-row { display: flex; align-items: flex-start; gap: 10px; }
 .asp-entry-main { flex: 1; min-width: 0; }
@@ -3677,6 +3681,20 @@ html.trs-pop-dark, html.trs-pop-dark body, html.trs-pop-dark #root { background:
 }
 .asp-acct-top { display: flex; align-items: flex-start; gap: 8px; }
 .asp-acct-top .asp-entry-title { flex: 1; min-width: 0; }
+/* v0.1.538：账户卡额度区——卡内浅分隔区；进度条绿（充足）/橙（偏低）/红（耗尽），
+   灰字态只给口径不给数字；深色模式靠 --panel-3/--text-3 变量保持可读 */
+.asp-quota { border-top: 1px dashed var(--border); margin-top: 3px; padding-top: 8px; display: flex; flex-direction: column; gap: 6px; }
+.asp-quota-row { display: flex; align-items: center; gap: 9px; font-size: 12px; color: var(--text-2); }
+.asp-quota-label { flex: none; min-width: 104px; }
+.asp-quota-track { flex: 1; height: 6px; border-radius: 999px; background: var(--panel-3); overflow: hidden; display: inline-block; }
+.asp-quota-fill { display: block; height: 100%; border-radius: 999px; background: #16a34a; }
+.asp-quota-fill.warn { background: #d97706; }
+.asp-quota-fill.bad { background: var(--red); }
+.asp-quota-pct { flex: none; font-variant-numeric: tabular-nums; }
+.asp-quota-pct.bad { color: var(--red); font-weight: 600; }
+.asp-quota-bal { font-size: 12.5px; color: var(--text-2); }
+.asp-quota-bal b { color: var(--text); font-variant-numeric: tabular-nums; }
+.asp-quota-note { font-size: 11.5px; color: var(--text-3); line-height: 1.5; }
 .asp-guide { border-top: 1px dashed var(--border); margin-top: 4px; padding-top: 6px; }
 .asp-guide-toggle {
   display: flex; align-items: center; gap: 6px; width: 100%; text-align: left;

@@ -1,6 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Bot, Repeat, ShieldCheck, FolderLock, Crown, ArrowUp, ArrowDown, RefreshCw, AlertTriangle, Trash2, Pencil, ChevronDown, SlidersHorizontal } from 'lucide-react'
-import type { Account } from '../core/types'
+import type { Account, QuotaSnapshot } from '../core/types'
+import {
+  entryUsage, agentUsage, formatTokenCount, loadQuotaCache, entryQuotaView, agentQuotaView,
+  type UsageAggregate, type QuotaView,
+} from '../core/agentQuota'
 import {
   AGENT_REGISTRY, agentDef, agentAvailability, multiAccountCapable, makeAccountEntry, dispatchTier, tierLabel,
   detectHasCli, detectHasApp, nativeEntryId, fillLoginGuide, buildInstallCommand, loginCommandFor,
@@ -42,10 +46,68 @@ function parseBinding(v: string): KeyBinding | undefined {
   return undefined
 }
 
-export function AgentSettingsPanel({ settings, onChange, accounts, detectMap, ledger, onRedetect, vaultEntries, onPruneNow, notify }: {
+/** v0.1.538：已用行——账本口径（总任务数 / 本周任务数 / 累计时长 / CLI 自报
+ *  Token 有才显示），卡片与原有「N 件任务 · 累计」行同一位置同一数据源 */
+function UsageLine({ u }: { u: UsageAggregate }) {
+  return (
+    <div className="aw-note">
+      {u.tasks} 件任务 · 本周 {u.weekTasks} 件 · 累计 {formatDuration(u.ms)}
+      {u.tokens != null && <> · CLI 自报 {formatTokenCount(u.tokens)} Token</>}
+    </div>
+  )
+}
+
+/** v0.1.538：额度区（定版预览口径）——绑 Key 型显示绑定账户余额 + 来源标注、
+ *  从未获取显示「余额未获取」；账号型显示进度条（探测有结果时）或灰字口径，
+ *  灰字态不出现任何数字；none 不渲染（卡上不出现额度区） */
+function QuotaArea({ view }: { view: QuotaView }) {
+  if (view.kind === 'none') return null
+  if (view.kind === 'bars') {
+    return (
+      <div className="asp-quota" aria-label="剩余额度">
+        {view.bars.map(b => {
+          const tone = b.remainingPct <= 0 ? 'bad' : b.remainingPct <= 20 ? 'warn' : 'ok'
+          return (
+            <div key={b.id} className="asp-quota-row">
+              <span className="asp-quota-label">{b.label}</span>
+              <span className="asp-quota-track"><span className={`asp-quota-fill ${tone}`} style={{ width: `${b.remainingPct}%` }} /></span>
+              {b.remainingPct <= 0
+                ? <span className="asp-quota-pct bad">已耗尽</span>
+                : <span className="asp-quota-pct">剩余 {b.remainingPct}%</span>}
+            </div>
+          )
+        })}
+      </div>
+    )
+  }
+  if (view.kind === 'balance') {
+    return (
+      <div className="asp-quota">
+        <div className="asp-quota-bal">剩余额度 <b>{view.text}</b></div>
+        <div className="asp-quota-note">来自 Key 管理的账户余额</div>
+      </div>
+    )
+  }
+  if (view.kind === 'balance-missing') {
+    return (
+      <div className="asp-quota">
+        <div className="asp-quota-note">余额未获取（到 Key 管理刷新一次余额后，这里会显示）</div>
+      </div>
+    )
+  }
+  return (
+    <div className="asp-quota">
+      <div className="asp-quota-note">{view.text}</div>
+    </div>
+  )
+}
+
+export function AgentSettingsPanel({ settings, onChange, accounts, quotas, detectMap, ledger, onRedetect, vaultEntries, onPruneNow, notify }: {
   settings: AgentSettings
   onChange: (s: AgentSettings) => void
   accounts: Account[]
+  /** v0.1.538：AppState 的额度快照（绑 Key 型剩余额度与 Key 管理同源） */
+  quotas: QuotaSnapshot[]
   detectMap: Record<string, AgentDetectResult>
   ledger: AgentLedgerEntry[]
   onRedetect: () => void
@@ -121,10 +183,10 @@ export function AgentSettingsPanel({ settings, onChange, accounts, detectMap, le
     login === 'yes' || login === 'no' || login === 'unknown' ? login : undefined,
     { probeMissing: def?.credProbeMissing, verifiedAt: def ? settings.verifiedAgents?.[def.id] : undefined },
   )
-  const entryStats = (entryId: string) => {
-    const es = ledger.filter(l => l.agentEntryId === entryId)
-    return { count: es.length, ms: es.reduce((sum, l) => sum + (l.durationMs || 0), 0) }
-  }
+  // v0.1.538：已用统计改走 agentQuota 的账本聚合（本周数/自报 Token 一并算）
+  const entryStats = (entryId: string) => entryUsage(ledger, entryId, Date.now())
+  // v0.1.538：账号型额度探测结果的本机缓存（只存百分比；过期自动回落灰字）
+  const [quotaCache] = useState(loadQuotaCache)
   const addEntry = async (def: AgentDef) => {
     const entry = makeAccountEntry(def.id, settings.accounts, Date.now())
     let path = ''
@@ -342,7 +404,8 @@ export function AgentSettingsPanel({ settings, onChange, accounts, detectMap, le
           <div className="aw-note">新账户先标个名字不会认错：按你在 CLI 界面顶部看到的账号填，如 x998***；现在不填也行，之后点铅笔随时能改。</div>
         )}
         {e.identity && <div className="aw-note">账号：{e.identity}</div>}
-        <div className="aw-note">{stats.count} 件任务 · 累计 {formatDuration(stats.ms)}</div>
+        <UsageLine u={stats} />
+        <QuotaArea view={entryQuotaView(def, e, quotas, quotaCache, Date.now())} />
         {isDsh && (
           <>
             <label className="aw-bind">
@@ -411,6 +474,8 @@ export function AgentSettingsPanel({ settings, onChange, accounts, detectMap, le
           <span className="aw-tag off">仅单账户</span>
           <span className={`asp-login ${singleLogin ?? 'unknown'}`}>{loginText(singleLogin, def)}</span>
         </div>
+        <UsageLine u={agentUsage(ledger, def.id, Date.now())} />
+        <QuotaArea view={agentQuotaView(def, undefined, nativeEntryId(def.id), quotas, quotaCache, Date.now())} />
         <div className="aw-note">{def.multiAccountNote}</div>
         {keychainUnknown && !verifiedAt && <div className="aw-note">登录态由系统钥匙串保管，魔方读不到，以派活结果为准；派活成功一次后这里会显示「已验证」。</div>}
         {def.loginCommandNative && !(keychainUnknown && !!verifiedAt) && (
@@ -440,7 +505,8 @@ export function AgentSettingsPanel({ settings, onChange, accounts, detectMap, le
           <b>默认（现有登录）</b>
           <span className="aw-tag off">原生目录</span>
         </div>
-        <div className="aw-note">{stats.count} 件任务 · 累计 {formatDuration(stats.ms)}</div>
+        <UsageLine u={stats} />
+        <QuotaArea view={agentQuotaView(def, undefined, nativeEntryId(def.id), quotas, quotaCache, Date.now())} />
         <div className="aw-note">使用自身登录账号（免 Key），魔方只派活与盯进度，不记细账；直接在应用里登录即可，魔方不经手账号密码。</div>
       </div>
     )
@@ -497,26 +563,31 @@ export function AgentSettingsPanel({ settings, onChange, accounts, detectMap, le
               {installed && def.headlessCli && avail.state === 'ready' && <div className="aw-note">{avail.reason}，魔方只派活与盯进度，不记细账</div>}
               {installed && avail.state === 'blocked' && <div className="aw-note warn">{avail.reason}</div>}
               {installed && def.kind === 'shell' && (
-                <label className="aw-bind">
-                  <span>供 Key 绑定</span>
-                  <select
-                    value={bindingValue(settings.bindings[def.id])}
-                    onChange={e => {
-                      const b = parseBinding(e.target.value)
-                      const bindings = { ...settings.bindings }
-                      if (b) bindings[def.id] = b; else delete bindings[def.id]
-                      set({ bindings })
-                    }}>
-                    <option value="">未绑定（不可委派）</option>
-                    <option value="free">免费路线（自动）</option>
-                    {def.selfLogin && <option value="self">使用自身登录（如订阅账号）</option>}
-                    {keyAccounts.map(a => (
-                      <option key={a.id} value={`account:${a.id}`}>
-                        {a.label || PROVIDER_MAP[a.providerId]?.name || a.providerId}（{PROVIDER_MAP[a.providerId]?.shortName ?? a.providerId}）
-                      </option>
-                    ))}
-                  </select>
-                </label>
+                <>
+                  <label className="aw-bind">
+                    <span>供 Key 绑定</span>
+                    <select
+                      value={bindingValue(settings.bindings[def.id])}
+                      onChange={e => {
+                        const b = parseBinding(e.target.value)
+                        const bindings = { ...settings.bindings }
+                        if (b) bindings[def.id] = b; else delete bindings[def.id]
+                        set({ bindings })
+                      }}>
+                      <option value="">未绑定（不可委派）</option>
+                      <option value="free">免费路线（自动）</option>
+                      {def.selfLogin && <option value="self">使用自身登录（如订阅账号）</option>}
+                      {keyAccounts.map(a => (
+                        <option key={a.id} value={`account:${a.id}`}>
+                          {a.label || PROVIDER_MAP[a.providerId]?.name || a.providerId}（{PROVIDER_MAP[a.providerId]?.shortName ?? a.providerId}）
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  {/* v0.1.538：空壳型平台级已用（账本按 Agent 聚合）与剩余额度（绑定的账户余额） */}
+                  <UsageLine u={agentUsage(ledger, def.id, Date.now())} />
+                  <QuotaArea view={agentQuotaView(def, settings.bindings[def.id], nativeEntryId(def.id), quotas, quotaCache, Date.now())} />
+                </>
               )}
             </div>
           )}

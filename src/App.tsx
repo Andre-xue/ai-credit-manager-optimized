@@ -1881,7 +1881,7 @@ function App() {
 
           {tab === 'workshop' && <WorkshopView accounts={state.accounts} sessionPwd={sessionPwd} notify={notify} settings={state.settings} serviceController={isPhone ? undefined : serviceController} onUnlock={unlockSession} openSignal={wsSignal} onOpenTab={(tb) => openTab(tb as Tab)} />}
 
-          {tab === 'agents' && <AgentWorkbench accounts={state.accounts} sessionPwd={sessionPwd} notify={notify} onUnlocked={unlockSession} onAutoUnlocked={adoptAutoUnlock} />}
+          {tab === 'agents' && <AgentWorkbench accounts={state.accounts} quotas={state.quotas} sessionPwd={sessionPwd} notify={notify} onUnlocked={unlockSession} onAutoUnlocked={adoptAutoUnlock} />}
 
           {/* 翻译助手宿主（v0.1.440）：全局快捷键/截图事件在此跑翻译并弹小窗。
               v0.1.473：Alt+E 输入翻译改开置顶输入小窗（宿主直连 Rust），不再

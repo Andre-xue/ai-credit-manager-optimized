@@ -39,6 +39,8 @@ import { parseCliOutput, parseCliIdentity } from '../core/agentOutput'
 import { runDelivery, deliveryPresentation, deliveryChipLabel, createBridgeDeliveryProvider } from '../core/agentDelivery'
 import { WORKSHOP_SKILLS, buildSkillTaskText, type WorkshopSkill } from '../core/workshopSkills'
 import { buildUsageView, buildModelChoices } from '../core/agentUsageView'
+import { entryQuotaView, quotaHint, loadQuotaCache } from '../core/agentQuota'
+import type { QuotaSnapshot } from '../core/types'
 import { loadProbeStore } from '../core/probeCenter'
 import { onLocalStoreHydrated } from '../core/localStore'
 import {
@@ -82,8 +84,10 @@ interface ReviewRun {
 let uidSeq = 0
 const uid = () => `task-${Date.now()}-${++uidSeq}`
 
-export function AgentWorkbench({ accounts, sessionPwd, notify, onUnlocked, onAutoUnlocked }: {
+export function AgentWorkbench({ accounts, quotas, sessionPwd, notify, onUnlocked, onAutoUnlocked }: {
   accounts: Account[]
+  /** v0.1.538：AppState 额度快照（账户卡/派活选择器的剩余额度与 Key 管理同源） */
+  quotas: QuotaSnapshot[]
   sessionPwd: string
   notify: (m: string, kind?: 'ok' | 'err') => void
   /** v0.1.518：原地解锁框验密成功后把密码按 manual 态接管进 App 会话（App 既有
@@ -95,6 +99,8 @@ export function AgentWorkbench({ accounts, sessionPwd, notify, onUnlocked, onAut
   const desktop = isDesktopApp()
   const [view, setView] = useState<View>('board')
   const [settings, setSettings] = useState<AgentSettings>(() => loadAgentSettings())
+  // v0.1.538：账号型额度探测结果的本机缓存（与设置卡共用同一份口径，只存百分比）
+  const [quotaCache] = useState(loadQuotaCache)
   const [detectMap, setDetectMap] = useState<Record<string, AgentDetectResult>>({})
   const [tasks, setTasks] = useState<AgentTask[]>(() => loadAgentTasks())
   const [ledger, setLedger] = useState<AgentLedgerEntry[]>(() => loadAgentLedger())
@@ -1396,7 +1402,7 @@ export function AgentWorkbench({ accounts, sessionPwd, notify, onUnlocked, onAut
 
       {view === 'settings' && (
         <AgentSettingsPanel
-          settings={settings} onChange={setSettings} accounts={accounts} detectMap={detectMap} ledger={ledger}
+          settings={settings} onChange={setSettings} accounts={accounts} quotas={quotas} detectMap={detectMap} ledger={ledger}
           onRedetect={() => void runDetect()} vaultEntries={vaultEntries}
           onPruneNow={() => { void runPrune('手动清理') }}
           notify={notify}
@@ -1541,12 +1547,15 @@ export function AgentWorkbench({ accounts, sessionPwd, notify, onUnlocked, onAut
                   <span className="aw-entry-label">用哪个账户：</span>
                   <button className={`aw-entry-chip ${entryPick === 'auto' ? 'on' : ''}`} onClick={() => setEntryPick('auto')}>自动（最久未用）</button>
                   {entries.map(e => {
+                    // v0.1.538：行内小字额度提示（与设置卡同一数据源：agentQuota 视图模型）
+                    const hint = quotaHint(entryQuotaView(selDef, e, quotas, quotaCache, Date.now()))
+                    const hintEl = hint ? <span className={`aw-entry-q ${hint.tone}`}> · {hint.text}</span> : null
                     // v0.1.517：DSH 条目不看登录态（官方 API 路线无登录概念），看 Key 配置状态
                     if (selDef.id === 'dsh') {
                       const ks = dshEntryKeyState(e, ledger.some(l => l.agentEntryId === e.id && l.status === 'done'))
                       return (
                         <button key={e.id} className={`aw-entry-chip ${entryPick === e.id ? 'on' : ''}`} onClick={() => setEntryPick(e.id)}>
-                          {entryDisplayName(e)} · {ks.text}
+                          {entryDisplayName(e)} · {ks.text}{hintEl}
                         </button>
                       )
                     }
@@ -1560,7 +1569,7 @@ export function AgentWorkbench({ accounts, sessionPwd, notify, onUnlocked, onAut
                         {entryDisplayName(e)}{login === 'yes' ? ' · 已登录' : login === 'no' ? ' · 未登录'
                           : settings.verifiedAgents?.[selDef.id] ? ' · 已验证'
                           : login === 'unknown' && selDef.credProbeMissing === 'unknown' ? ' · 待派活验证'
-                          : login ? ` · ${chipText}` : ''}
+                          : login ? ` · ${chipText}` : ''}{hintEl}
                       </button>
                     )
                   })}
@@ -1582,11 +1591,14 @@ export function AgentWorkbench({ accounts, sessionPwd, notify, onUnlocked, onAut
                       <b>{a.name}</b><span>{a.kind === 'account' ? '账号登录型 · 免 Key' : '空壳型 · 供 Key'}</span>
                     </button>
                   ))}
-                  {pickerEntries.map(({ agent, entry }) => (
-                    <button key={`${agent.id}:${entry.id}`} onClick={() => { setTargetAgent(agent.id); setEntryPick(entry.id); setInput(prev => prev.replace(/(^|\s)#([^\s#]*)$/, `$1#${agent.name} `)) }}>
-                      <b>{agent.name} · {entryDisplayName(entry)}</b><span>账户条目</span>
-                    </button>
-                  ))}
+                  {pickerEntries.map(({ agent, entry }) => {
+                    const hint = quotaHint(entryQuotaView(agent, entry, quotas, quotaCache, Date.now()))
+                    return (
+                      <button key={`${agent.id}:${entry.id}`} onClick={() => { setTargetAgent(agent.id); setEntryPick(entry.id); setInput(prev => prev.replace(/(^|\s)#([^\s#]*)$/, `$1#${agent.name} `)) }}>
+                        <b>{agent.name} · {entryDisplayName(entry)}</b><span>账户条目{hint ? ` · ${hint.text}` : ''}</span>
+                      </button>
+                    )
+                  })}
                   {pickerCommands.length > 0 && <div className="aw-picker-group">原生命令</div>}
                   {pickerCommands.map(c => (
                     <button key={c.id} onClick={() => { setInput(prev => prev.replace(/(^|\s)#([^\s#]*)$/, '$1')); if (c.id === 'compact') dispatchCompact(); else setPendingReview(true) }}>
