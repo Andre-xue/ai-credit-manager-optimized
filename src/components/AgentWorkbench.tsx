@@ -11,9 +11,9 @@ import {
   loadAgentSettings, saveAgentSettings, loadAgentTasks, saveAgentTasks,
   loadDispatchDraft, saveDispatchDraft, resolveDispatchDraft, type AgentDispatchDraft,
   loadAgentLedger, saveAgentLedger, summarizeLedger, ledgerSpentSince,
-  effectiveDispatch, multiAccountCapable, pickEntryLru, fillLoginGuide,
+  effectiveDispatch, multiAccountCapable, pickEntryLru,
   parseSessionId, tierLabel, nativeEntryId,
-  markAgentVerified, loginStateText, entryEnvPairs, entryKeyEnvPairs, dshEntryKeyState, entryDisplayName, setEntryIdentity,
+  markAgentVerified, loginStateText, entryKeyEnvPairs, entryCredDecision, dshEntryKeyState, entryDisplayName, setEntryIdentity,
   type AgentDef, type AgentSettings, type AgentTask, type AgentLedgerEntry, type AgentDetectResult,
   type AgentAccountEntry,
 } from '../core/agents'
@@ -355,25 +355,33 @@ export function AgentWorkbench({ accounts, sessionPwd, notify, onUnlocked, onAut
     return { pairs: entryKeyEnvPairs(entry, plain) }
   }, [ensureVaultPwd])
 
-  /** 多账户条目解析：定条目 + 凭据目录环境变量。未登录（探测确定）/ 读不到隔离目录时给出 error，
-   *  绝不拿其他账户顶替——用错账户比停住更糟。 */
-  const resolveEntryCred = useCallback((def: AgentDef, preferredEntryId?: string):
-    { entry?: AgentAccountEntry; pairs: Array<[string, string]>; error?: string } => {
+  /** 多账户条目解析：定条目 + 凭据目录环境变量。未登录（探测确定）/ 凭据目录
+   *  真的不在了时给出 error，绝不拿其他账户顶替——用错账户比停住更糟。
+   *  v0.1.533：状态改「派活当下现查」这一个条目，不再吃页面挂载时的探测快照：
+   *  快照里没有设置页里刚新建的条目，旧实现把状态缺失误报成「读不到该账户的
+   *  凭据目录」秒拒派活（2026-11-29 真机实证：全新未登录的 agy 隔离条目目录
+   *  明明在、记录也在，却 0ms 被拒）。裁决口径在 entryCredDecision（纯函数）：
+   *  目录真缺失与还没登录分开报，后者带该条目的终端登录命令全文。 */
+  const resolveEntryCred = useCallback(async (def: AgentDef, preferredEntryId?: string):
+    Promise<{ entry?: AgentAccountEntry; pairs: Array<[string, string]>; error?: string }> => {
     if (!multiAccountCapable(def)) return { pairs: [] }
     const st = settingsRef.current
     const entry = st.accounts.find(e => e.id === preferredEntryId && e.agentId === def.id)
       ?? pickEntryLru(st.accounts.filter(e => e.agentId === def.id))
     if (!entry) return { pairs: [] }
-    const status = accountStatusRef.current[entry.id]
-    if (status?.login === 'no') {
-      return { entry, pairs: [], error: `账户「${entryDisplayName(entry)}」还没登录：${fillLoginGuide(def, status.dirPath)}` }
+    let status = accountStatusRef.current[entry.id]
+    const probeIn = entryProbeIn(def, entry)
+    if (probeIn) {
+      const [fresh] = await agentAccountsProbe([probeIn])
+      if (fresh) {
+        status = fresh
+        setAccountStatus(prev => ({ ...prev, [fresh.entryId]: fresh }))
+      }
     }
-    if (entry.credDir === 'isolated') {
-      if (!status?.dirPath) return { entry, pairs: [], error: '读不到该账户的凭据目录，已取消派活（不会拿其他账户顶替）' }
-      // env 型注入凭据目录变量；home 型（Antigravity）注入 HOME=<条目目录>
-      return { entry, pairs: entryEnvPairs(def, entry, status.dirPath) }
-    }
-    return { entry, pairs: [] }
+    const decision = entryCredDecision(def, entry, status)
+    if (!decision.ok) return { entry, pairs: [], error: decision.error }
+    // env 型注入凭据目录变量；home 型（Antigravity）注入 HOME=<条目目录>
+    return { entry, pairs: decision.pairs }
   }, [])
 
   const touchEntryUsed = useCallback((entryId: string) => {
@@ -619,7 +627,7 @@ export function AgentWorkbench({ accounts, sessionPwd, notify, onUnlocked, onAut
     let reviewEnvPairs = envRes.envPairs
     let reviewEntry: AgentAccountEntry | undefined
     if (rDef.headlessCli) {
-      const cred = resolveEntryCred(rDef)
+      const cred = await resolveEntryCred(rDef)
       if (cred.error) { fail(cred.error, rDef.name); return }
       reviewEntry = cred.entry
       if (reviewEntry) touchEntryUsed(reviewEntry.id)
@@ -673,7 +681,7 @@ export function AgentWorkbench({ accounts, sessionPwd, notify, onUnlocked, onAut
       let envPairs = envRes.envPairs
       let rEntry: AgentAccountEntry | undefined
       if (rDef.headlessCli) {
-        const cred = resolveEntryCred(rDef, reviewerTask.accountEntryId)
+        const cred = await resolveEntryCred(rDef, reviewerTask.accountEntryId)
         if (cred.error) { fail(cred.error); continue }
         rEntry = cred.entry
         if (rEntry) touchEntryUsed(rEntry.id)
@@ -897,7 +905,7 @@ export function AgentWorkbench({ accounts, sessionPwd, notify, onUnlocked, onAut
       let envPairs = envRes.envPairs
       // 多账户：定条目 + 凭据目录注入；未登录 / 读不到目录如实停住，绝不换账户顶替
       if (def.headlessCli) {
-        const cred = resolveEntryCred(def, task.accountEntryId)
+        const cred = await resolveEntryCred(def, task.accountEntryId)
         if (cred.error) {
           updateTask(task.id, { status: 'failed', endedAt: Date.now(), note: cred.error })
           return

@@ -984,6 +984,19 @@ fn agent_account_delete_dir(agent_id: String, entry_id: String) -> Result<String
 // （两路径跟随 ino 相同 = Ready）+ 小助手 info 模式只查真实文件；try_unlock
 // 的解锁与状态校验一并改走小助手——agy 流程内不再有任何 CLI 调用，链接路
 // 径的值只许出现在文件系统链接/形态函数里，绝不流进任何外部命令。
+// v0.1.533（2026-11-29 03:09 真机实证）：529 验通后用户在终端跑 HOME=<新
+// 条目目录> agy 登录，系统弹「找不到用于储存 "antigravity" 的钥匙串」
+// （按钮 取消/还原为默认，已点取消）——而另一个条目同操作弹的是密码窗
+// （找得到、只是锁着），两次表现不一致。根因：SecKeychainCreate 只建文件、
+// 从不登记搜索列表；钥匙串搜索列表按 HOME 域存放（该 HOME 的
+// Library/Preferences 偏好），以条目 HOME 运行的 agy 只认该域列表，列表
+// 里没有这把串就报找不到。用户早前在 /tmp 隔离 HOME 里用终端建串一次成
+// 功，正是那个建串命令会顺带把新串登记进该 HOME 的列表。修法：小助手扩
+// register 模式（SecKeychainAddToSearchList），Rust 以 HOME=<条目目录>
+// 启动它，登记只落隔离 HOME 域；建串流程末尾必登记（失败如实报错不留半
+// 成品），存量条目由设置面板探测时与派活前解锁时静默补登记自愈。红线不
+// 变：登记对象只许是真实文件 agy.keychain-db，绝不对 login 链接路径调
+// 任何外部命令，绝不碰用户真实 HOME 的钥匙串与搜索列表。
 
 /// 条目目录 / 钥匙串链接 / 钥匙串真实文件 / 密码文件的路径配对（纯函数，可单测）
 /// ——四者只由 home 与 entry_id 决定：条目目录 = creds/antigravity/<entry_id>，
@@ -1135,7 +1148,7 @@ fn agent_agy_try_unlock(helper: &std::path::Path, real: &std::path::Path, link: 
         Ok(m) => format!("文件存在（{} 字节）", m.len()),
         Err(_) => "文件不存在".to_string(),
     };
-    let (info_ok, info_err) = agent_agy_keychain_helper(helper, "info", real, "");
+    let (info_ok, info_err) = agent_agy_keychain_helper(helper, "info", real, "", None);
     let info_text = if info_ok {
         format!("{file_part}；小助手状态校验成功")
     } else {
@@ -1151,7 +1164,7 @@ fn agent_agy_try_unlock(helper: &std::path::Path, real: &std::path::Path, link: 
     }
 
     // 只按真实路径解锁（小助手直调 Security framework，不经 CLI）
-    let (ok, err) = agent_agy_keychain_helper(helper, "unlock", real, pw);
+    let (ok, err) = agent_agy_keychain_helper(helper, "unlock", real, pw, None);
     if ok { return Ok(()) }
     attempts.push(("按真实路径解锁".to_string(), err));
 
@@ -1214,22 +1227,28 @@ fn agy_keychain_helper_path(app: &tauri::AppHandle) -> Option<std::path::PathBuf
     None
 }
 
-/// 调直建小助手执行 create / unlock / info（v0.1.528 建、v0.1.529 扩 info）：
+/// 调直建小助手执行 create / unlock / info / register（v0.1.528 建、v0.1.529
+/// 扩 info、v0.1.533 扩 register）：
 /// create/unlock 的密码只经 stdin 传入——绝不走 argv（ps 可见），绝不进返回
-/// 串、日志或任何错误文案；info 不要密码（传空串占位），只按路径打开钥匙串
-/// 回报状态。回 (是否成功, stderr 原文截断 300 字)；stderr 是小助手带回的
-/// OSStatus 与系统信息原文（沿 522 起的诊断口径：失败要让用户能把系统原话
-/// 发给开发者）。
+/// 串、日志或任何错误文案；info/register 不要密码（传空串占位）。回 (是否
+/// 成功, stderr 原文截断 300 字)；stderr 是小助手带回的 OSStatus 与系统信息
+/// 原文（沿 522 起的诊断口径：失败要让用户能把系统原话发给开发者）。
+/// home（v0.1.533）：给子进程覆盖 HOME 环境变量。钥匙串搜索列表按 HOME 域
+/// 存放（$HOME/Library/Preferences 的 com.apple.security 偏好），register
+/// 必须以 HOME=<条目目录> 运行，登记才落进隔离 HOME 域；App 进程自身的
+/// HOME 是用户真实 HOME，不覆盖就会把条目钥匙串登记进真实搜索列表——红线
+/// 不许。create/unlock/info 只按绝对路径操作、与 HOME 域无关，传 None。
 #[cfg(target_os = "macos")]
-fn agent_agy_keychain_helper(helper: &std::path::Path, action: &str, kc: &std::path::Path, pw: &str) -> (bool, String) {
+fn agent_agy_keychain_helper(helper: &std::path::Path, action: &str, kc: &std::path::Path, pw: &str, home: Option<&std::path::Path>) -> (bool, String) {
     use std::io::Write;
-    let spawned = std::process::Command::new(helper)
-        .arg(action)
+    let mut cmd = std::process::Command::new(helper);
+    cmd.arg(action)
         .arg(kc)
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::piped())
-        .spawn();
+        .stderr(std::process::Stdio::piped());
+    if let Some(h) = home { cmd.env("HOME", h); }
+    let spawned = cmd.spawn();
     let mut child = match spawned {
         Ok(c) => c,
         Err(e) => return (false, format!("启动钥匙串直建组件失败：{e}")),
@@ -1257,12 +1276,28 @@ fn agent_agy_keychain_helper(helper: &std::path::Path, action: &str, kc: &std::p
 /// 链接路径弹窗、用户取消即判失败）——链接校验改纯文件系统判定（agent_agy_
 /// kc_state_now == Ready，即 login 跟随到的 ino 与真实文件相同）+ 小助手
 /// info 模式只查真实文件；链接路径从此绝不作为任何外部命令的参数。
+/// 把条目真实钥匙串登记进隔离 HOME 的钥匙串搜索列表（v0.1.533 问题二）：
+/// 以 HOME=<条目目录> 启动小助手走 register（SecKeychainAddToSearchList，
+/// 已在列表里幂等成功）。机制：搜索列表按 HOME 域存放在该 HOME 的
+/// Library/Preferences 偏好里，以该 HOME 运行的 agy/系统工具只认这个域的
+/// 列表——SecKeychainCreate 只建文件从不登记，用户早前在 /tmp 隔离 HOME 里
+/// 用终端建串能一次成功，正是那个建串命令会顺带登记。登记对象永远是真实
+/// 文件 agy.keychain-db（login 链接与它同 ino、agy 按名打开的是同一把串）；
+/// 红线：绝不对 login 链接路径调任何外部命令（529 定案不变），绝不以真实
+/// HOME 启动小助手做登记（会污染用户真实搜索列表）。
+#[cfg(target_os = "macos")]
+fn agent_agy_register_in_search_list(helper: &std::path::Path, entry_dir: &std::path::Path, real: &std::path::Path) -> (bool, String) {
+    agent_agy_keychain_helper(helper, "register", real, "", Some(entry_dir))
+}
+
 /// 步骤：删净两处旧文件/旧链接 → 小助手在真实路径直建 → 小助手按真实路径
 /// unlock 自检（必须成功）→ 在 login.keychain-db 处建硬链接（退符号链接）→
-/// 文件系统形态判定 Ready + 小助手 info 查真实文件。任一步失败回 Err(诊断
+/// 文件系统形态判定 Ready + 小助手 info 查真实文件 → 登记进隔离 HOME 的
+/// 钥匙串搜索列表（v0.1.533：不登记的话终端里以该 HOME 跑 agy 找不到串、
+/// 弹「找不到用于储存 "antigravity" 的钥匙串」）。任一步失败回 Err(诊断
 /// 串)，每步带系统原文；密码绝不进诊断/日志/文案。
 #[cfg(target_os = "macos")]
-fn agent_agy_create_keychain(helper: &std::path::Path, real: &std::path::Path, link: &std::path::Path, pw: &str) -> Result<(), String> {
+fn agent_agy_create_keychain(helper: &std::path::Path, entry_dir: &std::path::Path, real: &std::path::Path, link: &std::path::Path, pw: &str) -> Result<(), String> {
     let mut steps: Vec<(String, String)> = Vec::new();
 
     // 删净目标位置的旧文件/旧链接（含 ≤523 的 login 名实体文件与悬空链接）
@@ -1270,14 +1305,14 @@ fn agent_agy_create_keychain(helper: &std::path::Path, real: &std::path::Path, l
     let _ = std::fs::remove_file(link);
 
     // 小助手只对真实文件（自定义名）直建——login 名从此绝不作为建串目标
-    let (created, create_err) = agent_agy_keychain_helper(helper, "create", real, pw);
+    let (created, create_err) = agent_agy_keychain_helper(helper, "create", real, pw, None);
     if !created {
         steps.push(("建钥匙串".to_string(), format!("Swift 小助手直建失败：{create_err}")));
         return Err(agent_agy_format_diag(&steps));
     }
 
     // 立刻按真实路径自检解锁（同走小助手）：密码配对不上当场失败，不留半成品
-    let (ok, err) = agent_agy_keychain_helper(helper, "unlock", real, pw);
+    let (ok, err) = agent_agy_keychain_helper(helper, "unlock", real, pw, None);
     if !ok {
         steps.push(("解锁自检".to_string(), err));
         return Err(agent_agy_format_diag(&steps));
@@ -1304,9 +1339,18 @@ fn agent_agy_create_keychain(helper: &std::path::Path, real: &std::path::Path, l
     }
 
     // 校验二（小助手 info，只查真实文件）：系统能按真实路径打开这把钥匙串
-    let (info_ok, info_err) = agent_agy_keychain_helper(helper, "info", real, "");
+    let (info_ok, info_err) = agent_agy_keychain_helper(helper, "info", real, "", None);
     if !info_ok {
         steps.push(("真实文件校验".to_string(), format!("小助手打开真实钥匙串失败：{info_err}")));
+        return Err(agent_agy_format_diag(&steps));
+    }
+
+    // 登记（v0.1.533 问题二）：把真实钥匙串登记进隔离 HOME 的搜索列表，
+    // 终端里以该 HOME 跑 agy 才找得到它。没登记的条目等于没法在终端登录，
+    // 属于半成品——如实失败、按 setup 既有口径清理，不留到登录时才炸。
+    let (reg_ok, reg_err) = agent_agy_register_in_search_list(helper, entry_dir, real);
+    if !reg_ok {
+        steps.push(("登记搜索列表".to_string(), format!("小助手登记钥匙串到条目 HOME 的搜索列表失败：{reg_err}")));
         return Err(agent_agy_format_diag(&steps));
     }
 
@@ -1351,7 +1395,7 @@ fn agent_agy_setup_entry(app: tauri::AppHandle, entry_id: String) -> Result<Stri
             None => Err("直建组件缺失：安装包里没有 acm-keychain 组件，无法建钥匙串，请重新安装最新版 AI 魔方".to_string()),
             Some(helper) => match agent_agy_kc_state_now(&kc_real, &kc_link) {
                 AgyKcState::Ready | AgyKcState::LinkMissing => agent_agy_try_unlock(&helper, &kc_real, &kc_link, &pw),
-                AgyKcState::Legacy | AgyKcState::Absent => agent_agy_create_keychain(&helper, &kc_real, &kc_link, &pw),
+                AgyKcState::Legacy | AgyKcState::Absent => agent_agy_create_keychain(&helper, &dir, &kc_real, &kc_link, &pw),
             },
         };
         if let Err(diag) = check {
@@ -1400,6 +1444,13 @@ fn agent_agy_unlock_keychain(app: tauri::AppHandle, entry_id: String) -> Result<
             Some(h) => h,
             None => return Err("这个账户的钥匙串解锁失败：直建组件（acm-keychain）缺失，无法解锁也无法自动重建，请重新安装最新版 AI 魔方后再试".to_string()),
         };
+        // v0.1.533（问题二自愈）：533 前建的条目钥匙串没登记进隔离 HOME 的
+        // 搜索列表——派活前顺手静默补登记（幂等；补不上不挡解锁，agy 侧的
+        // 真实结果会如实落在任务卡上）。设置面板打开时也会补（命令
+        // agent_agy_ensure_search_list），两处覆盖存量条目、不用删重建。
+        if let Some(dir) = agent_account_dir("antigravity", &entry_id, "isolated", "") {
+            let _ = agent_agy_register_in_search_list(&helper, &dir, &kc_real);
+        }
         let diag = match agent_agy_try_unlock(&helper, &kc_real, &kc_link, &pw) {
             Ok(()) => return Ok(()),
             Err(diag) => diag,
@@ -1411,7 +1462,9 @@ fn agent_agy_unlock_keychain(app: tauri::AppHandle, entry_id: String) -> Result<
                 agent_agy_truncate(&diag, 1000)
             ));
         }
-        if let Err(diag2) = agent_agy_create_keychain(&helper, &kc_real, &kc_link, &pw) {
+        let entry_dir = agent_account_dir("antigravity", &entry_id, "isolated", "")
+            .ok_or_else(|| "凭据目录路径不合法".to_string())?;
+        if let Err(diag2) = agent_agy_create_keychain(&helper, &entry_dir, &kc_real, &kc_link, &pw) {
             return Err(format!(
                 "这个账户的钥匙串解锁失败，魔方自动重建后仍解不开：它还没登录过，可以删掉这个条目重新添加一次\n系统原话：\n{}",
                 agent_agy_truncate(&diag2, 1000)
@@ -1423,6 +1476,30 @@ fn agent_agy_unlock_keychain(app: tauri::AppHandle, entry_id: String) -> Result<
     {
         let _ = (&app, &entry_id);
         Ok(())
+    }
+}
+
+/// v0.1.533（问题二自愈）：把存量条目的钥匙串补登记进隔离 HOME 的钥匙串
+/// 搜索列表。设置面板每次探测时对每个 agy 隔离条目静默调用（幂等、无弹窗、
+/// 不读钥匙串内容）；成功（含本来就在列表里）返回 true；非 macOS / 条目
+/// 还没有钥匙串 / 小助手缺失 / 登记失败返回 false——自愈尽力而为、失败不
+/// 打扰用户，派活前解锁命令里还会再补一次。登记机制与红线见
+/// agent_agy_register_in_search_list。
+#[tauri::command]
+fn agent_agy_ensure_search_list(app: tauri::AppHandle, entry_id: String) -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        let kc_real = match agent_agy_keychain_real_path(&entry_id) { Some(p) => p, None => return false };
+        if !kc_real.exists() { return false }
+        let dir = match agent_account_dir("antigravity", &entry_id, "isolated", "") { Some(d) => d, None => return false };
+        let helper = match agy_keychain_helper_path(&app) { Some(h) => h, None => return false };
+        let (ok, _) = agent_agy_register_in_search_list(&helper, &dir, &kc_real);
+        ok
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (&app, &entry_id);
+        false
     }
 }
 
@@ -7175,7 +7252,7 @@ pub fn run() {
         .plugin(tauri_plugin_autostart::init(tauri_plugin_autostart::MacosLauncher::LaunchAgent, Some(vec!["--autostart"])))
         .register_uri_scheme_protocol("acmplugin", |_app, request| plugin_frame_response(request))
         .setup(|app| setup_desktop_shell(app))
-        .invoke_handler(tauri::generate_handler![proxy_usage, call_provider_api, call_cloud_llm, send_notification, open_url, open_protocol_url, open_mic_settings, open_speech_settings, biometric_available, biometric_auth, choose_save_dir, write_file_to_dir, write_binary_to_dir, sync_file_read, sync_file_write, local_store_read, local_store_write, local_store_delete, icloud_drive_dir, video_thumb, media_thumb, gallery_scan, photos_library_dir, update_fast_install, update_fast_download, update_install_downloaded, update_close_arm, update_close_proceed, update_diag_note, update_diag_read, update_diag_dir, photos_db_assets, photos_access_probe, is_app_installed, open_local_app, detect_local_services, get_system_memory_gb, check_local_service, start_local_service, stop_local_service, is_service_app_managed, qwentts_status, qwentts_setup, qwentts_test, qwentts_synthesize, qwentts_cancel_synthesize, tts_test_direct, tts_clone_direct, tts_synthesize_direct, edge_tts_synthesize, voicestudio_test, voicestudio_list, voicestudio_clone, voicestudio_synthesize, fetch_local_models, choose_model_file, ollama_embed, stop_service_by_port, reconcile_local_service, comfyui_api, comfyui_checkpoints, show_main, mini_hide, quit_app, set_window_glass, autostart_is_enabled, autostart_set, silent_start_get, silent_start_set, shortcuts_apply, mini_hover, mini_interacted, icon_display_apply, gateway_set_routes, gateway_start, gateway_stop, gateway_status, plugin_http, plugin_http_b64, plugin_http_media, plugin_frame_put, plugin_frame_remove, plugin_process_start, plugin_process_stop, plugin_process_running, plugin_process_output, agent_detect, agent_launch_app, agent_account_probe, agent_account_create_dir, agent_account_delete_dir, agent_dsh_account_patch, agent_which, agent_agy_setup_entry, agent_agy_unlock_keychain, agent_list_sessions, agent_git_info, agent_worktree_add, agent_worktree_diff, agent_worktree_merge, agent_worktree_remove, agent_run_start, agent_run_poll, agent_run_stop, agent_vault_scan, agent_vault_baseline, agent_vault_poll, agent_vault_list, agent_vault_restore, agent_vault_delete_entries, agent_vault_prune, agent_vault_stats, agent_vault_delete_baseline, open_external_path, mcp_start, mcp_write, mcp_read, mcp_stop, mcp_running, mcp_logs, list_media_apps, open_media_external, open_epic_browser, dlna::dlna_discover, dlna::dlna_play, dlna::dlna_pause, dlna::dlna_resume, dlna::dlna_stop, mail_imap::mail_imap_connect, mail_imap::mail_imap_cancel_connect, mail_imap::mail_imap_disconnect, mail_imap::mail_imap_list_folders, mail_imap::mail_imap_fetch_headers, mail_imap::mail_imap_fetch_message, mail_imap::mail_imap_fetch_structure, mail_imap::mail_imap_fetch_sections, mail_imap::mail_imap_store_flags, mail_imap::mail_imap_delete_messages, mail_imap::mail_imap_folder_counts, mail_imap::mail_imap_idle_start, mail_imap::mail_imap_idle_stop, mail_imap::mail_imap_search_all, mail_imap::mail_oauth_listen_start, mail_imap::mail_oauth_listen_result, mail_imap::mail_oauth_listen_stop, translator::translator_permissions, translator::translator_diag_note, translator::translator_request_accessibility, translator::translator_request_screen, translator::translator_open_settings, translator::translator_shortcuts_apply, translator::translator_get_selection, translator::translator_clipboard_write, translator::translator_clipboard_read, translator::translator_paste_text, translator::translator_show_pop, translator::translator_update_pop, translator::translator_show_input, translator::translator_pop_payload, translator::translator_hide_pop, translator::translator_pop_set_on_top, translator::translator_pop_geom_save, translator::translator_start_capture, translator::translator_capture_finish, translator::translator_capture_cancel, translator::agent_ax_trusted, translator::agent_app_probe, translator::agent_activate_app, translator::agent_paste_deliver])
+        .invoke_handler(tauri::generate_handler![proxy_usage, call_provider_api, call_cloud_llm, send_notification, open_url, open_protocol_url, open_mic_settings, open_speech_settings, biometric_available, biometric_auth, choose_save_dir, write_file_to_dir, write_binary_to_dir, sync_file_read, sync_file_write, local_store_read, local_store_write, local_store_delete, icloud_drive_dir, video_thumb, media_thumb, gallery_scan, photos_library_dir, update_fast_install, update_fast_download, update_install_downloaded, update_close_arm, update_close_proceed, update_diag_note, update_diag_read, update_diag_dir, photos_db_assets, photos_access_probe, is_app_installed, open_local_app, detect_local_services, get_system_memory_gb, check_local_service, start_local_service, stop_local_service, is_service_app_managed, qwentts_status, qwentts_setup, qwentts_test, qwentts_synthesize, qwentts_cancel_synthesize, tts_test_direct, tts_clone_direct, tts_synthesize_direct, edge_tts_synthesize, voicestudio_test, voicestudio_list, voicestudio_clone, voicestudio_synthesize, fetch_local_models, choose_model_file, ollama_embed, stop_service_by_port, reconcile_local_service, comfyui_api, comfyui_checkpoints, show_main, mini_hide, quit_app, set_window_glass, autostart_is_enabled, autostart_set, silent_start_get, silent_start_set, shortcuts_apply, mini_hover, mini_interacted, icon_display_apply, gateway_set_routes, gateway_start, gateway_stop, gateway_status, plugin_http, plugin_http_b64, plugin_http_media, plugin_frame_put, plugin_frame_remove, plugin_process_start, plugin_process_stop, plugin_process_running, plugin_process_output, agent_detect, agent_launch_app, agent_account_probe, agent_account_create_dir, agent_account_delete_dir, agent_dsh_account_patch, agent_which, agent_agy_setup_entry, agent_agy_unlock_keychain, agent_agy_ensure_search_list, agent_list_sessions, agent_git_info, agent_worktree_add, agent_worktree_diff, agent_worktree_merge, agent_worktree_remove, agent_run_start, agent_run_poll, agent_run_stop, agent_vault_scan, agent_vault_baseline, agent_vault_poll, agent_vault_list, agent_vault_restore, agent_vault_delete_entries, agent_vault_prune, agent_vault_stats, agent_vault_delete_baseline, open_external_path, mcp_start, mcp_write, mcp_read, mcp_stop, mcp_running, mcp_logs, list_media_apps, open_media_external, open_epic_browser, dlna::dlna_discover, dlna::dlna_play, dlna::dlna_pause, dlna::dlna_resume, dlna::dlna_stop, mail_imap::mail_imap_connect, mail_imap::mail_imap_cancel_connect, mail_imap::mail_imap_disconnect, mail_imap::mail_imap_list_folders, mail_imap::mail_imap_fetch_headers, mail_imap::mail_imap_fetch_message, mail_imap::mail_imap_fetch_structure, mail_imap::mail_imap_fetch_sections, mail_imap::mail_imap_store_flags, mail_imap::mail_imap_delete_messages, mail_imap::mail_imap_folder_counts, mail_imap::mail_imap_idle_start, mail_imap::mail_imap_idle_stop, mail_imap::mail_imap_search_all, mail_imap::mail_oauth_listen_start, mail_imap::mail_oauth_listen_result, mail_imap::mail_oauth_listen_stop, translator::translator_permissions, translator::translator_diag_note, translator::translator_request_accessibility, translator::translator_request_screen, translator::translator_open_settings, translator::translator_shortcuts_apply, translator::translator_get_selection, translator::translator_clipboard_write, translator::translator_clipboard_read, translator::translator_paste_text, translator::translator_show_pop, translator::translator_update_pop, translator::translator_show_input, translator::translator_pop_payload, translator::translator_hide_pop, translator::translator_pop_set_on_top, translator::translator_pop_geom_save, translator::translator_start_capture, translator::translator_capture_finish, translator::translator_capture_cancel, translator::agent_ax_trusted, translator::agent_app_probe, translator::agent_activate_app, translator::agent_paste_deliver])
         .build(tauri::generate_context!())
         .expect("error while running tauri application");
     // macOS：主窗口隐藏到菜单栏常驻后，点击 Dock 图标只会发来 Reopen 事件；

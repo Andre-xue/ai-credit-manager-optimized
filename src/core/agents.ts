@@ -109,6 +109,50 @@ export function entryEnvPairs(def: AgentDef, entry: AgentAccountEntry, dirPath: 
   return []
 }
 
+/** 派活前置检查需要的条目状态（结构口径，与 agentBridge 的 AgentAccountStatus 对齐） */
+export interface EntryCredStatus {
+  dirPath: string
+  dirExists: boolean
+  login: 'yes' | 'no' | 'unknown'
+}
+
+export type EntryCredDecision =
+  | { ok: true; pairs: Array<[string, string]> }
+  | { ok: false; error: string }
+
+/** 派活前置检查的裁决（纯函数，v0.1.533）：调用方必须先拿「派活当下现查」的条目
+ *  状态进来（见 AgentWorkbench.resolveEntryCred——旧实现吃页面挂载时的探测快照，
+ *  快照里没有设置页里刚新建的条目，状态整个缺失被误报成「读不到该账户的凭据
+ *  目录」，2026-11-29 真机实证：全新未登录的 agy 隔离条目 0ms 秒拒，而条目记录、
+ *  凭据目录、.kcpass 在设备直读下全都在）。两种失败必须分开报：
+ *  (a) 凭据目录真的缺失（dirExists=false 或状态整个拿不到）→ 目录问题口径 +
+ *      自愈指引（删条目重建），不许再用含混的「读不到」；
+ *  (b) 目录在、只是还没登录（login='no'）→ 明说「还没登录」并经 fillLoginGuide
+ *      带上该条目的终端登录命令全文（含真实目录路径）。
+ *  绝不拿其他账户顶替——用错账户比停住更糟，这条红线不变。 */
+export function entryCredDecision(
+  def: AgentDef, entry: AgentAccountEntry, status: EntryCredStatus | undefined,
+): EntryCredDecision {
+  const name = entryDisplayName(entry)
+  if (entry.credDir === 'isolated') {
+    if (!status || !status.dirPath || !status.dirExists) {
+      const where = status?.dirPath ? `（${status.dirPath}）` : ''
+      return {
+        ok: false,
+        error: `账户「${name}」的凭据目录不见了${where}，已取消派活（不会拿其他账户顶替）。多半是条目没建完整、或目录被移动/删掉了：请到设置 · Agent 管理删掉这张账户卡，再重新添加账户`,
+      }
+    }
+    if (status.login === 'no') {
+      return { ok: false, error: `账户「${name}」还没登录：${fillLoginGuide(def, status.dirPath)}` }
+    }
+    return { ok: true, pairs: entryEnvPairs(def, entry, status.dirPath) }
+  }
+  if (status?.login === 'no') {
+    return { ok: false, error: `账户「${name}」还没登录：${fillLoginGuide(def, status.dirPath)}` }
+  }
+  return { ok: true, pairs: [] }
+}
+
 /** v0.1.517：DSH 条目 Key 绑定的环境注入（纯函数）——条目绑了 Key 管理账户且调用方
  *  解出了明文 Key 时，以官方认的环境变量名注入子进程；与 entryEnvPairs 并列叠加，
  *  原生/隔离条目同口径。Key 只进子进程环境：不落盘、不进 UI 文案与日志。 */

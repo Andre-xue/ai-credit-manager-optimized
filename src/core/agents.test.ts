@@ -6,7 +6,7 @@ import {
   loadAgentSettings, saveAgentSettings, markAgentVerified, loginStateText,
   loadDispatchDraft, saveDispatchDraft, resolveDispatchDraft, defaultDispatchDraft,
   type AgentDispatchDraft,
-  multiAccountCapable, normalizeAccountEntries, entryEnvPairs, loginCommandFor, nativeEntryId,
+  multiAccountCapable, normalizeAccountEntries, entryEnvPairs, entryCredDecision, loginCommandFor, nativeEntryId,
   entryDisplayName, renameAccountEntry, setEntryIdentity,
   entryDeleteConfirmText, entryDeleteNotice, fillLoginGuide,
   type AgentSettings, type AgentLedgerEntry,
@@ -248,6 +248,67 @@ describe('v0.1.512（④）：Antigravity HOME 型多条目', () => {
     })
     expect(loginCommandFor(agy, ent('isolated'), '/dir/agy/e2')).toBe('HOME=/dir/agy/e2 agy')
     expect(loginCommandFor(agy, ent('native'), '')).toBe('agy')
+  })
+  // v0.1.533 问题一：派活前置检查裁决——目录真缺失与还没登录必须分开报，
+  // 旧误报文案「读不到该账户的凭据目录」不许再出现
+  it('entryCredDecision：未登录的隔离条目报「还没登录」并带真实路径的登录命令全文', () => {
+    const agy = agentDef('antigravity')!
+    const dir = '/Users/u/.ai-credit-manager/agents/creds/antigravity/ent-antigravity-x-0'
+    const ent = { id: 'ent-antigravity-x-0', agentId: 'antigravity', label: '账号A', credDir: 'isolated' as const, enabled: true, createdAt: 1 }
+    const d = entryCredDecision(agy, ent, { dirPath: dir, dirExists: true, login: 'no' })
+    expect(d.ok).toBe(false)
+    if (!d.ok) {
+      expect(d.error).toContain('还没登录')
+      expect(d.error).toContain(`HOME=${dir} agy`)
+      expect(d.error).not.toContain('读不到该账户的凭据目录')
+    }
+  })
+  it('entryCredDecision：凭据目录真的不在了报目录问题 + 自愈指引（删卡重加）', () => {
+    const agy = agentDef('antigravity')!
+    const dir = '/Users/u/.ai-credit-manager/agents/creds/antigravity/ent-antigravity-x-0'
+    const ent = { id: 'ent-antigravity-x-0', agentId: 'antigravity', label: '账号A', credDir: 'isolated' as const, enabled: true, createdAt: 1 }
+    for (const st of [
+      { dirPath: dir, dirExists: false, login: 'unknown' as const },
+      undefined,
+    ]) {
+      const d = entryCredDecision(agy, ent, st)
+      expect(d.ok).toBe(false)
+      if (!d.ok) {
+        expect(d.error).toContain('凭据目录不见了')
+        expect(d.error).toContain('删掉这张账户卡')
+        expect(d.error).toContain('重新添加账户')
+        expect(d.error).not.toContain('读不到该账户的凭据目录')
+      }
+    }
+  })
+  it('entryCredDecision：目录在、登录态未知（agy 口径）→ 放行并注入 HOME', () => {
+    const agy = agentDef('antigravity')!
+    const dir = '/Users/u/.ai-credit-manager/agents/creds/antigravity/ent-antigravity-x-0'
+    const ent = { id: 'ent-antigravity-x-0', agentId: 'antigravity', label: '账号A', credDir: 'isolated' as const, enabled: true, createdAt: 1 }
+    const d = entryCredDecision(agy, ent, { dirPath: dir, dirExists: true, login: 'unknown' })
+    expect(d).toEqual({ ok: true, pairs: [['HOME', dir]] })
+  })
+  it('entryCredDecision：DSH 隔离条目现查到目录即放行（DSH_HOME 注入），目录没了同样分开报', () => {
+    const dsh = agentDef('dsh')!
+    const ent = { id: 'ent-dsh-x-0', agentId: 'dsh', label: '账号B', credDir: 'isolated' as const, enabled: true, createdAt: 1 }
+    expect(entryCredDecision(dsh, ent, { dirPath: '/x/dsh/e1', dirExists: true, login: 'unknown' }))
+      .toEqual({ ok: true, pairs: [['DSH_HOME', '/x/dsh/e1']] })
+    const d = entryCredDecision(dsh, ent, { dirPath: '/x/dsh/e1', dirExists: false, login: 'unknown' })
+    expect(d.ok).toBe(false)
+    if (!d.ok) expect(d.error).toContain('凭据目录不见了')
+  })
+  it('entryCredDecision：原生条目只拦确定未登录，其余放行且不注入', () => {
+    const codex = agentDef('codex-desktop')!
+    const ent = { id: 'native-codex-desktop', agentId: 'codex-desktop', label: '默认（现有登录）', credDir: 'native' as const, enabled: true, createdAt: 0 }
+    const d = entryCredDecision(codex, ent, { dirPath: '/Users/u/.codex', dirExists: true, login: 'no' })
+    expect(d.ok).toBe(false)
+    if (!d.ok) {
+      expect(d.error).toContain('还没登录')
+      expect(d.error).toContain('codex login')
+    }
+    expect(entryCredDecision(codex, ent, { dirPath: '/Users/u/.codex', dirExists: true, login: 'unknown' }))
+      .toEqual({ ok: true, pairs: [] })
+    expect(entryCredDecision(codex, ent, undefined)).toEqual({ ok: true, pairs: [] })
   })
 })
 

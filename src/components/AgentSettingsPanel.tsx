@@ -10,7 +10,7 @@ import {
 } from '../core/agents'
 import {
   agentAccountsProbe, agentAccountCreateDir, agentAccountDeleteDir, agentWhich, agentRunStart, agentRunPoll, agentRunStop,
-  entryProbeIn, agentAgySetupEntry, splitAgySetupError,
+  entryProbeIn, agentAgySetupEntry, agentAgyEnsureSearchList, splitAgySetupError,
   type AgentAccountStatus, type AgentAccountProbeIn,
 } from '../core/agentBridge'
 import { selectPruneVictims, vaultTotals, formatBytes, formatDuration, type VaultEntry } from '../core/agentVault'
@@ -96,6 +96,13 @@ export function AgentSettingsPanel({ settings, onChange, accounts, detectMap, le
         const p = entryProbeIn(d, { id: nativeEntryId(d.id), credDir: 'native' })
         if (p) probes.push(p)
       }
+    }
+    // v0.1.533（问题二自愈）：533 前建的 agy 隔离条目钥匙串没登记进隔离 HOME
+    // 的搜索列表，用户在终端以该 HOME 跑 agy 登录会弹「找不到钥匙串」。面板
+    // 每次探测时顺手静默补登记（幂等、无弹窗、不打扰），装上 533 打开本页即
+    // 愈，不用删条目重建；派活前解锁命令里还会再补一次。
+    for (const e of settings.accounts) {
+      if (e.agentId === 'antigravity' && e.credDir === 'isolated') void agentAgyEnsureSearchList(e.id)
     }
     if (!probes.length) return
     let cancelled = false

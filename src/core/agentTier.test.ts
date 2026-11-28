@@ -261,6 +261,21 @@ describe('v0.1.517：DSH 条目 Key 绑定注入与状态口径', () => {
     expect(codex.probeExistsMeans).toBeUndefined()
     expect(codex.missingMeans).toBe('unknown')
   })
+  it('探测合成（v0.1.533）：agy/codex 隔离条目缺失即确定未登录，原生口径不动', () => {
+    // agy 隔离：查状态目录 .gemini/antigravity-cli；不存在 ⟺ agy 没在这个
+    // HOME 跑过 ⟺ 还没登录（'no'）；存在仍只证明跑过（'unknown'）
+    const agyIso = entryProbeIn(agentDef('antigravity')!, { id: 'ent-antigravity-x-0', credDir: 'isolated' })!
+    expect(agyIso.probePath).toBe('.gemini/antigravity-cli')
+    expect(agyIso.missingMeans).toBe('no')
+    expect(agyIso.probeExistsMeans).toBe('unknown')
+    // agy 原生：登录在钥匙串/原生目录，缺失不下结论
+    const agyNat = entryProbeIn(agentDef('antigravity')!, { id: 'native-antigravity', credDir: 'native' })!
+    expect(agyNat.missingMeans).toBe('unknown')
+    // codex 隔离：建目录时已预置凭据存文件，auth.json 不在 = 还没登录
+    const codexIso = entryProbeIn(agentDef('codex-desktop')!, { id: 'ent-codex-x-0', credDir: 'isolated' })!
+    expect(codexIso.missingMeans).toBe('no')
+    expect(codexIso.probeFile).toBe('auth.json')
+  })
   it('DSH 就绪文案不再写「自身登录免 Key」，如实说明官方 API 路线', () => {
     const detFull: AgentDetectResult = { id: 'dsh', installed: true, via: 'cli', path: '/bin/dsh', cliPath: '/bin/dsh' }
     const s = { ...defaultAgentSettings(), enabled: { dsh: true } }

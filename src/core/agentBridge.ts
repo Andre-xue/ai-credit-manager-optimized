@@ -62,8 +62,18 @@ export function entryProbeIn(def: AgentDef, entry: Pick<AgentAccountEntry, 'id' 
   }
   if (def.credIsolation === 'home' && entry.credDir === 'isolated') {
     // 状态目录在跑过一次 agy 后就在（登录前也会建），只证明跑过、不证明已登录：
-    // 登录态保持 unknown，靠首次派活成功落「已验证」标记（与原生条目同口径）
-    return { ...base, probeFile: '', probePath: '.gemini/antigravity-cli', probeExistsMeans: 'unknown' }
+    // 存在时登录态保持 unknown，靠首次派活成功落「已验证」标记（与原生条目同口径）。
+    // v0.1.533：缺失时改判 'no'——状态目录不存在 ⟺ agy 从没在这个条目 HOME 下
+    // 跑过 ⟺ 确定还没登录（原生条目的目录是 agy 本体在用的，不适用这条）。
+    // 派活前置检查与条目卡状态自此能把「还没登录」与「目录不见了」分开报，
+    // 不再把未登录的新条目误报成「读不到凭据目录」。
+    return { ...base, probeFile: '', probePath: '.gemini/antigravity-cli', probeExistsMeans: 'unknown', missingMeans: 'no' }
+  }
+  if (def.id === 'codex-desktop' && entry.credDir === 'isolated') {
+    // v0.1.533：隔离条目建目录时 Rust 已预置 cli_auth_credentials_store = "file"
+    // （agent_account_create_dir），登录只会落本目录的 auth.json——文件不在 =
+    // 确定还没登录。原生条目可能走系统钥匙串保管，保持 'unknown' 不动。
+    return { ...base, missingMeans: 'no' }
   }
   if (def.probeInconclusive) {
     // v0.1.517（DSH）：探测只为拿凭据目录路径（隔离条目派活要 DSH_HOME），登录态
@@ -302,6 +312,17 @@ export async function agentAgyUnlockKeychain(entryId: string): Promise<void> {
   const inv = invokeFn()
   if (!inv) throw new Error('仅桌面端可用')
   await inv('agent_agy_unlock_keychain', { entryId })
+}
+
+/** v0.1.533（问题二）：存量条目自愈——把条目钥匙串补登记进隔离 HOME 的钥匙串
+ *  搜索列表（533 前建的条目只有文件、没登记，用户在终端以该 HOME 跑 agy 会弹
+ *  「找不到用于储存 "antigravity" 的钥匙串」）。静默补登记：成功/已登记返回
+ *  true，非 macOS、无钥匙串或补不上返回 false；调用方一律不打扰用户（派活前
+ *  解锁命令里还会再补一次）。 */
+export async function agentAgyEnsureSearchList(entryId: string): Promise<boolean> {
+  const inv = invokeFn()
+  if (!inv) return false
+  try { return !!(await inv<boolean>('agent_agy_ensure_search_list', { entryId })) } catch { return false }
 }
 
 /** v0.1.528：拆 setup 失败文案——Rust 报错格式固定为「人话原因\n系统原话：\n
