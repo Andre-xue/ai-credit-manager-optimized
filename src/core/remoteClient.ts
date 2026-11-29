@@ -25,7 +25,7 @@ async function httpRequest(url: string, method: 'GET' | 'POST', body?: unknown, 
     return { status: res.status, text: typeof res.data === 'string' ? res.data : JSON.stringify(res.data ?? '') }
   }
   const ctrl = new AbortController()
-  const timer = window.setTimeout(() => ctrl.abort(), timeoutMs)
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs)
   try {
     const res = await fetch(url, {
       method, signal: ctrl.signal,
@@ -33,7 +33,7 @@ async function httpRequest(url: string, method: 'GET' | 'POST', body?: unknown, 
       body: body ? JSON.stringify(body) : undefined,
     })
     return { status: res.status, text: await res.text() }
-  } finally { window.clearTimeout(timer) }
+  } finally { clearTimeout(timer) }
 }
 
 // ---------- 地址解析（v0.1.549） ----------
@@ -89,14 +89,28 @@ export interface RemoteProbe {
   latencyMs: number | null
 }
 
-async function pingDirect(addr: string, port: number): Promise<number | null> {
-  if (!addr) return null
+/**
+ * 带原文的连通性探测（v0.1.554）：通返回延迟；不通把传输层原文带出来，
+ * 供配对 UI 收进可展开详情——主文案永远是人话，原文只作排查线索。
+ * 请求与配对/消息共用 httpRequest：原生端走 CapacitorHttp 原生层，
+ * 避开 WebView 对 http:// 局域网地址的明文拦截（543 起的既有封装）。
+ */
+export async function pingRemoteDetailed(addr: string, port: number): Promise<{ ok: true; latencyMs: number } | { ok: false; detail: string }> {
+  if (!addr) return { ok: false, detail: '地址为空' }
+  const url = `${directBaseUrl(addr, port)}/remote/ping`
   const t0 = Date.now()
   try {
-    const r = await httpRequest(`${directBaseUrl(addr, port)}/remote/ping`, 'GET', undefined, 2500)
-    if (r.status === 200 && r.text.includes('"ok"')) return Date.now() - t0
-  } catch { /* 不可达 */ }
-  return null
+    const r = await httpRequest(url, 'GET', undefined, 3000)
+    if (r.status === 200 && r.text.includes('"ok"')) return { ok: true, latencyMs: Date.now() - t0 }
+    return { ok: false, detail: `GET ${url} → HTTP ${r.status}${r.text ? `：${r.text.slice(0, 200)}` : ''}` }
+  } catch (e) {
+    return { ok: false, detail: `GET ${url} → ${e instanceof Error ? e.message : String(e)}` }
+  }
+}
+
+async function pingDirect(addr: string, port: number): Promise<number | null> {
+  const p = await pingRemoteDetailed(addr, port)
+  return p.ok ? p.latencyMs : null
 }
 
 /** 指定地址直连探测（屏幕远程指定通道时用）：通返回延迟 ms，不通返回 null */
@@ -128,8 +142,31 @@ export async function probeRemoteHost(host: RemoteHostRecord): Promise<RemotePro
 
 // ---------- 配对（手机发起） ----------
 export interface PairingUi {
-  onStatus: (s: 'sent' | 'awaiting-confirm' | 'bad-code') => void
+  onStatus: (s: 'connecting' | 'sent' | 'awaiting-confirm' | 'bad-code') => void
 }
+
+/**
+ * 配对失败（v0.1.554）：message 是给人看的人话主文案，detail 收传输层原文，
+ * UI 把 detail 放进可展开区——原文不许直接当主文案糊到用户脸上，
+ * 但排查时必须拿得到（543/549 两次真机配对翻车都卡在「不知道为什么连不上」）。
+ */
+export class PairError extends Error {
+  detail: string
+  constructor(message: string, detail = '') {
+    super(message)
+    this.detail = detail
+  }
+}
+
+/**
+ * 连不上 Mac 时的人话主文案。两条根因都是 2026-11-29 真机实证、必须点名：
+ * ① Mac 系统防火墙没把 AI 魔方放进「允许传入连接」名单时，配对请求根本
+ * 到不了 Mac；② 手机 Wi-Fi 若设了手动代理指向 Mac 上的 Clash（:7890），
+ * 请求 Mac 自己会被 Clash 规则甩去远程节点、私有地址到不了——解法是把
+ * Mac 地址加进该 Wi-Fi 的「不使用代理的网址」名单。两者在手机端表现完全
+ * 一样（连不上），只能并列给出自查路径。
+ */
+export const PAIR_UNREACHABLE_HINT = '连不上这台 Mac：确认手机和 Mac 连同一个 Wi-Fi；如果 Mac 开了系统防火墙，需要在防火墙选项里允许 AI 魔方接受传入连接；如果手机 Wi-Fi 设了手动代理（经电脑上的 Clash 等），把 Mac 的地址加进该 Wi-Fi 的『不使用代理的网址』名单再试'
 
 function sleep(ms: number): Promise<void> { return new Promise(r => setTimeout(r, ms)) }
 
@@ -156,21 +193,18 @@ async function finishPairing(
   return rec
 }
 
-function pairError(status: string, result: Record<string, unknown> | null): Error {
+function pairError(status: string, result: Record<string, unknown> | null): PairError {
   switch (status) {
-    case 'bad-code': return new Error(`配对码不正确${typeof result?.attemptsLeft === 'number' ? `（还剩 ${result.attemptsLeft} 次机会）` : ''}`)
-    case 'locked': return new Error('配对码输错满 5 次，已锁定；请让 Mac 重新生成配对码')
-    case 'expired': return new Error('配对码已过期（5 分钟有效）；请让 Mac 重新生成')
-    case 'rejected': return new Error('Mac 上拒绝了这次配对')
-    case 'no-session': return new Error('Mac 上还没有生成配对码；请先在 Mac 的远程访问设置里点「生成配对码」')
-    default: return new Error(`配对失败（${status}）`)
+    case 'bad-code': return new PairError(`配对码不正确${typeof result?.attemptsLeft === 'number' ? `（还剩 ${result.attemptsLeft} 次机会）` : ''}`)
+    case 'locked': return new PairError('配对码输错满 5 次，已锁定；请让 Mac 重新生成配对码')
+    case 'expired': return new PairError('配对码已过期（5 分钟有效）；请让 Mac 重新生成')
+    case 'rejected': return new PairError('Mac 上拒绝了这次配对')
+    case 'no-session': return new PairError('Mac 上还没有生成配对码；请先在 Mac 的远程访问设置里点「生成配对码」')
+    default: return new PairError(`配对失败（${status}）`)
   }
 }
 
-/** 连不上 Mac 时给用户的人话（原生 HTTP 层的 Java 异常原文不许直达 UI） */
-const CONNECT_HINT = '连不上 Mac：确认手机和 Mac 连的是同一个 Wi-Fi、地址照 Mac 远程设置里显示的原样填、Mac 上远程访问开关开着'
-
-/** 局域网/Tailscale 直连配对：向 Mac 的远程服务发请求并轮询状态 */
+/** 局域网/Tailscale 直连配对：先 ping 探连通性，再发配对请求并轮询状态 */
 export async function pairViaDirect(addr: string, port: number, code: string, deviceName: string, ui: PairingUi): Promise<RemoteHostRecord> {
   // 防御性归一化：即使调用方把「IP:端口」原文当 addr 传进来，也先拆干净——
   // 保证拼出的 URL 只有一个端口段、配对成功后存进记录的 lanAddr 是纯 host。
@@ -179,6 +213,14 @@ export async function pairViaDirect(addr: string, port: number, code: string, de
     addr = reparsed.host
     if (reparsed.port !== REMOTE_DEFAULT_PORT) port = reparsed.port
   }
+  ui.onStatus('connecting')
+  // 配对前先 ping（v0.1.554）：不通多半是网络/防火墙问题（真机实证：Mac
+  // 防火墙没放行时请求根本到不了 Mac），直接给带防火墙指引的人话、原文收
+  // 详情；不再等配对请求超时、更不许把所有失败混成一句「连不上」。
+  // ping 与配对请求都走 httpRequest：原生端是 CapacitorHttp 原生通道，
+  // 不受 WebView 明文策略影响。
+  const ping = await pingRemoteDetailed(addr, port)
+  if (!ping.ok) throw new PairError(PAIR_UNREACHABLE_HINT, ping.detail)
   const kp = await generateEcdhKeyPair()
   const pairingId = `pair-${randomHex(8)}`
   let r: HttpResult
@@ -186,8 +228,12 @@ export async function pairViaDirect(addr: string, port: number, code: string, de
     r = await httpRequest(`${directBaseUrl(addr, port)}/remote/pair/request`, 'POST', {
       pairingId, deviceName, code, pubKey: kp.publicKeyB64,
     }, 6000)
-  } catch { throw new Error(CONNECT_HINT) }
-  if (r.status !== 200) throw new Error(`连不上 Mac 的远程服务（HTTP ${r.status}），确认 Mac 上远程访问已开启、地址填对`)
+  } catch (e) {
+    throw new PairError('Mac 能连上，但配对请求发不过去，请重试', `POST ${directBaseUrl(addr, port)}/remote/pair/request → ${e instanceof Error ? e.message : String(e)}`)
+  }
+  if (r.status !== 200) {
+    throw new PairError(`Mac 能连上，但配对请求被拒（HTTP ${r.status}），请重试`, r.text.slice(0, 200))
+  }
   ui.onStatus('sent')
   const deadline = Date.now() + 5 * 60_000
   let toldAwaiting = false
@@ -197,7 +243,9 @@ export async function pairViaDirect(addr: string, port: number, code: string, de
     try {
       const s = await httpRequest(`${directBaseUrl(addr, port)}/remote/pair/status`, 'POST', { pairingId }, 5000)
       j = JSON.parse(s.text) as { status: string; result?: string }
-    } catch { throw new Error('与 Mac 的连接中断了：确认两边网络没断、Mac 没睡着，再重新配对') }
+    } catch (e) {
+      throw new PairError('与 Mac 的连接中断了：确认两边网络没断、Mac 没睡着，再重新配对', e instanceof Error ? e.message : String(e))
+    }
     if (j.status === 'awaiting-confirm') {
       if (!toldAwaiting) { toldAwaiting = true; ui.onStatus('awaiting-confirm') }
       continue
@@ -209,16 +257,17 @@ export async function pairViaDirect(addr: string, port: number, code: string, de
     }
     throw pairError(j.status, null)
   }
-  throw new Error('配对超时：Mac 上一直没有确认')
+  throw new PairError('配对超时：Mac 上一直没有确认')
 }
 
 /** 中转配对：手机要先知道 Mac 的中转盒子 id（在 Mac 远程设置里看） */
 export async function pairViaRelay(relayBase: string, relayBox: string, code: string, deviceName: string, ui: PairingUi): Promise<RemoteHostRecord> {
+  ui.onStatus('connecting')
   const kp = await generateEcdhKeyPair()
   const pairingId = `pair-${randomHex(8)}`
   try {
     await relaySendTo(relayBase, relayBox, { kind: 'pair-request', pairingId, deviceName, code, pubKey: kp.publicKeyB64 })
-  } catch { throw new Error('连不上中转服务器：确认手机网络正常、Mac 上远程访问已开启，再重试') }
+  } catch (e) { throw new PairError('连不上中转服务器：确认手机网络正常、Mac 上远程访问已开启，再重试', e instanceof Error ? e.message : String(e)) }
   ui.onStatus('sent')
   const deadline = Date.now() + 5 * 60_000
   let toldAwaiting = false
@@ -239,7 +288,7 @@ export async function pairViaRelay(relayBase: string, relayBox: string, code: st
       throw pairError(status, (m.result as Record<string, unknown>) ?? null)
     }
   }
-  throw new Error('配对超时：Mac 没有回应（确认 Mac 开着且远程访问已开启）')
+  throw new PairError('配对超时：Mac 没有回应（确认 Mac 开着且远程访问已开启）')
 }
 
 // ---------- 中转收发 ----------

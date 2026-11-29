@@ -7324,6 +7324,9 @@ struct ScreenInner {
     stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
     child_alive: bool,
     stderr_tail: String,
+    /// 本轮（自上次手动开启起）已自动重启次数与最近一次退出原因（v0.1.554）
+    restart_count: u32,
+    last_exit: String,
     seq: u64,
     generation: u64,
 }
@@ -7344,6 +7347,8 @@ fn screen_inner() -> &'static std::sync::Mutex<ScreenInner> {
         stop: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true)),
         child_alive: false,
         stderr_tail: String::new(),
+        restart_count: 0,
+        last_exit: String::new(),
         seq: 0,
         generation: 0,
     }))
@@ -7492,7 +7497,9 @@ fn screen_helper_conn(stream: std::net::TcpStream, generation: u64) {
             }
         }
     }
-    // 助手断开：若不是主动关停，置 error 并把 stderr 尾巴带出来给用户看
+    // 助手连接断开：进程还活着只是连接断了 → 这里置 error 并带 stderr 尾巴；
+    // 进程已退出 → wait 线程的 screen_handle_unexpected_exit 会带退出码与
+    // 自动重启安排统一收尾，这里不许抢先写一句没原因的「已退出」（v0.1.554）。
     let stopped = {
         let g = match screen_inner().lock() { Ok(g) => g, Err(_) => return };
         g.stop.load(std::sync::atomic::Ordering::SeqCst) || g.generation != generation
@@ -7501,13 +7508,13 @@ fn screen_helper_conn(stream: std::net::TcpStream, generation: u64) {
         if let Ok(mut g) = screen_inner().lock() {
             g.input_tx = None;
             g.viewers.clear();
-            if g.state != "off" {
+            if g.state != "off" && g.child_alive {
                 g.state = "error".to_string();
                 if g.message.is_empty() {
                     g.message = if g.stderr_tail.is_empty() {
-                        "屏幕捕获助手已退出".to_string()
+                        "屏幕捕获助手连接已断开".to_string()
                     } else {
-                        format!("屏幕捕获助手已退出：{}", g.stderr_tail)
+                        format!("屏幕捕获助手连接已断开：{}", g.stderr_tail)
                     };
                 }
             }
@@ -7516,14 +7523,130 @@ fn screen_helper_conn(stream: std::net::TcpStream, generation: u64) {
     }
 }
 
+/// 屏幕助手自动重启上限（v0.1.554）：异常退出后最多自动拉起 3 次，退避 2s → 5s → 15s。
+const SCREEN_RESTART_MAX: u32 = 3;
+
+/// 自动重启策略（纯函数，可单测）：已自动重启 restarts_done 次后再次异常
+/// 退出，还要不要重启、等多久。超过上限返回 None——不无限拉活一个必然
+/// 崩溃的助手，转而把退出原因留在错误文案里让用户处理。
+fn screen_restart_decision(restarts_done: u32) -> Option<std::time::Duration> {
+    match restarts_done {
+        0 => Some(std::time::Duration::from_secs(2)),
+        1 => Some(std::time::Duration::from_secs(5)),
+        2 => Some(std::time::Duration::from_secs(15)),
+        _ => None,
+    }
+}
+
+/// 助手异常退出的统一收尾：拼退出原因（退出码/信号 + stderr 尾巴）→ 按
+/// 策略安排自动重启或落终局错误，错误文案必须带原因，不许只剩「已退出」。
+/// generation 不匹配（已有新一代助手）或已关停（state=off）时直接返回，
+/// 不许迟到的旧 wait 线程覆盖新状态。
+fn screen_handle_unexpected_exit(generation: u64, status: std::process::ExitStatus) {
+    let exit_info = match status.code() {
+        Some(c) => format!("退出码 {}", c),
+        None => format!("{}", status),
+    };
+    let delay = {
+        let mut g = match screen_inner().lock() { Ok(g) => g, Err(_) => return };
+        if g.generation != generation || g.state == "off" { return; }
+        g.viewers.clear();
+        g.input_tx = None;
+        let detail = if g.stderr_tail.is_empty() {
+            exit_info.clone()
+        } else {
+            format!("{}；{}", exit_info, g.stderr_tail)
+        };
+        g.last_exit = detail.clone();
+        match screen_restart_decision(g.restart_count) {
+            Some(d) => {
+                g.restart_count += 1;
+                g.state = "error".to_string();
+                g.message = format!(
+                    "屏幕捕获助手退出（{}），{} 秒后自动重启（第 {}/{} 次）",
+                    detail, d.as_secs(), g.restart_count, SCREEN_RESTART_MAX
+                );
+                Some(d)
+            }
+            None => {
+                g.state = "error".to_string();
+                g.message = format!(
+                    "屏幕捕获助手已退出（{}）；已自动重启 {} 次仍失败，请把屏幕远程关掉再打开一次",
+                    detail, SCREEN_RESTART_MAX
+                );
+                None
+            }
+        }
+    };
+    screen_emit_status();
+    if let Some(d) = delay {
+        std::thread::spawn(move || {
+            std::thread::sleep(d);
+            // 退避期间用户可能已关停或手动重开：逐项核对，不满足就放弃这一轮，
+            // 不许把用户刚关掉的捕获又拉起来（开关即权威）。
+            let go = match screen_inner().lock() {
+                Ok(g) => g.generation == generation
+                    && g.state != "off"
+                    && !g.child_alive
+                    && !g.stop.load(std::sync::atomic::Ordering::SeqCst),
+                Err(_) => false,
+            };
+            if !go { return; }
+            if let Some(app) = REMOTE_APP.get() {
+                if let Err(e) = screen_spawn_helper(app) {
+                    if let Ok(mut g) = screen_inner().lock() {
+                        if g.generation == generation && g.state != "off" {
+                            g.state = "error".to_string();
+                            g.message = format!("屏幕捕获助手自动重启失败：{}", e);
+                        }
+                    }
+                    screen_emit_status();
+                }
+            }
+        });
+    }
+}
+
 #[tauri::command]
 fn screen_cast_start(app: tauri::AppHandle) -> Result<String, String> {
     let _ = REMOTE_APP.set(app.clone());
     {
+        let mut g = screen_inner().lock().map_err(|_| "屏幕远程状态锁定失败".to_string())?;
+        if g.child_alive { return Ok("屏幕捕获已在运行".to_string()); }
+        // 手动开启 = 新一轮：自动重启计数清零、旧退出原因清掉
+        g.restart_count = 0;
+        g.last_exit = String::new();
+    }
+    screen_spawn_helper(&app)
+}
+
+#[cfg(test)]
+mod screen_restart_tests {
+    use super::*;
+
+    #[test]
+    fn restart_backoff_within_cap() {
+        assert_eq!(screen_restart_decision(0), Some(std::time::Duration::from_secs(2)));
+        assert_eq!(screen_restart_decision(1), Some(std::time::Duration::from_secs(5)));
+        assert_eq!(screen_restart_decision(2), Some(std::time::Duration::from_secs(15)));
+    }
+
+    #[test]
+    fn restart_gives_up_after_cap() {
+        assert_eq!(screen_restart_decision(SCREEN_RESTART_MAX), None);
+        assert_eq!(screen_restart_decision(3), None);
+        assert_eq!(screen_restart_decision(100), None);
+    }
+}
+
+/// 拉起一轮屏幕捕获助手（手动开启与自动重启共用同一条路径，不变量一致：
+/// generation 递增隔离旧连接、stderr 尾巴持续收集、wait 线程守异常退出）。
+fn screen_spawn_helper(app: &tauri::AppHandle) -> Result<String, String> {
+    {
         let g = screen_inner().lock().map_err(|_| "屏幕远程状态锁定失败".to_string())?;
         if g.child_alive { return Ok("屏幕捕获已在运行".to_string()); }
     }
-    let path = screencast_helper_path(&app).ok_or_else(|| "未找到屏幕捕获组件（acm-screencast）".to_string())?;
+    let path = screencast_helper_path(app).ok_or_else(|| "未找到屏幕捕获组件（acm-screencast）".to_string())?;
     let listener = std::net::TcpListener::bind(("127.0.0.1", 0))
         .map_err(|e| format!("回环监听绑定失败：{}", e))?;
     let port = listener.local_addr().map_err(|e| e.to_string())?.port();
@@ -7602,20 +7725,12 @@ fn screen_cast_start(app: tauri::AppHandle) -> Result<String, String> {
             if let Some(status) = exited {
                 if let Ok(mut g) = screen_inner().lock() {
                     g.child_alive = false;
-                    if !stop_wait.load(std::sync::atomic::Ordering::SeqCst) && g.state != "off" && g.generation == generation {
-                        g.state = "error".to_string();
-                        if g.message.is_empty() {
-                            g.message = if g.stderr_tail.is_empty() {
-                                format!("屏幕捕获助手已退出（{}）", status)
-                            } else {
-                                format!("屏幕捕获助手已退出（{}）：{}", status, g.stderr_tail)
-                            };
-                        }
-                        g.viewers.clear();
-                        g.input_tx = None;
-                    }
                 }
-                screen_emit_status();
+                // 主动关停（stop 置位）不算异常退出：状态由 screen_stop_internal
+                // 收尾；其余一律走统一收尾（带退出原因 + 自动重启策略）。
+                if !stop_wait.load(std::sync::atomic::Ordering::SeqCst) {
+                    screen_handle_unexpected_exit(generation, status);
+                }
                 break;
             }
             std::thread::sleep(std::time::Duration::from_millis(700));
@@ -7646,6 +7761,8 @@ fn screen_stop_internal() {
         g.input_tx = None;
         g.keys.clear();
         g.child_alive = false;
+        g.restart_count = 0;
+        g.last_exit = String::new();
     }
     screen_emit_status();
 }

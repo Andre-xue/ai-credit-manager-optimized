@@ -157,6 +157,7 @@ export function RemoteAccessCard({ onOpenAudit }: { onOpenAudit?: () => void }) 
             )}
             {snap.pairConfirm && <div className="aw-note" style={{ marginTop: 6 }}>设备「{snap.pairConfirm.deviceName || '未命名设备'}」已输对码，请在弹窗里确认是否允许配对。</div>}
             {snap.pairNotice && <div className="aw-note" style={{ marginTop: 6 }}>{snap.pairNotice}</div>}
+            <div className="aw-note" style={{ marginTop: 6 }}>手机连不上时，先检查 系统设置 → 网络 → 防火墙 → 选项，确认 AI 魔方在『允许传入连接』名单里。</div>
           </div>
 
           <div className="aw-field">

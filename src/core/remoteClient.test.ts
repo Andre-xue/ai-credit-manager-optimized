@@ -1,5 +1,8 @@
-import { describe, it, expect } from 'vitest'
-import { parseRemoteAddr, directBaseUrl } from './remoteClient'
+import { describe, it, expect, vi, afterEach } from 'vitest'
+import {
+  parseRemoteAddr, directBaseUrl, pingRemoteDetailed, pairViaDirect,
+  PairError, PAIR_UNREACHABLE_HINT, type PairingUi,
+} from './remoteClient'
 
 describe('parseRemoteAddr（v0.1.549 配对地址归一化）', () => {
   it('纯 IP：无端口用默认 18923', () => {
@@ -35,6 +38,70 @@ describe('parseRemoteAddr（v0.1.549 配对地址归一化）', () => {
     expect(parseRemoteAddr('192.168 .1.20')).toBeNull()
     expect(parseRemoteAddr(':18932')).toBeNull()
     expect(parseRemoteAddr('fd00::1')).toBeNull() // 裸 IPv6 不解析
+  })
+})
+
+const jsonRes = (status: number, body: string) => ({ status, text: async () => body })
+
+describe('pingRemoteDetailed（v0.1.554 带原文连通性探测）', () => {
+  afterEach(() => vi.unstubAllGlobals())
+
+  it('ping 通：返回 ok 与延迟', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => jsonRes(200, '{"ok":true}')))
+    const r = await pingRemoteDetailed('192.168.1.20', 18923)
+    expect(r.ok).toBe(true)
+  })
+
+  it('ping 被拒（防火墙挡的典型形态）：ok=false 且 detail 带传输原文', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => { throw new Error('Failed to fetch') }))
+    const r = await pingRemoteDetailed('192.168.1.20', 18923)
+    expect(r.ok).toBe(false)
+    if (!r.ok) {
+      expect(r.detail).toContain('/remote/ping')
+      expect(r.detail).toContain('Failed to fetch')
+    }
+  })
+
+  it('ping 回非 200：detail 带 HTTP 状态', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => jsonRes(500, 'boom')))
+    const r = await pingRemoteDetailed('192.168.1.20', 18923)
+    expect(r.ok).toBe(false)
+    if (!r.ok) expect(r.detail).toContain('HTTP 500')
+  })
+})
+
+describe('pairViaDirect（v0.1.554 配对前 ping 预检 + 分因报错）', () => {
+  afterEach(() => vi.unstubAllGlobals())
+  const ui = (): PairingUi & { seen: string[] } => {
+    const seen: string[] = []
+    return { seen, onStatus: s => { seen.push(s) } }
+  }
+
+  it('ping 不通：抛 PairError，主文案含防火墙指引、detail 是原文，且先报 connecting', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => { throw new Error('Failed to fetch') }))
+    const u = ui()
+    const err = await pairViaDirect('192.168.1.20', 18923, '123456', '测试手机', u).catch(e => e)
+    expect(err).toBeInstanceOf(PairError)
+    expect(err.message).toBe(PAIR_UNREACHABLE_HINT)
+    expect(err.message).toContain('防火墙')
+    expect(err.message).toContain('不使用代理的网址')
+    expect(err.detail).toContain('Failed to fetch')
+    expect(u.seen[0]).toBe('connecting')
+  })
+
+  it('ping 通但码错：报「配对码不正确」，不许混成连不上/防火墙文案', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      if (url.endsWith('/remote/ping')) return jsonRes(200, '{"ok":true}')
+      if (url.endsWith('/remote/pair/request')) return jsonRes(200, '{"ok":true,"status":"pending"}')
+      if (url.endsWith('/remote/pair/status')) return jsonRes(200, '{"status":"bad-code"}')
+      throw new Error('unexpected url ' + url)
+    }))
+    const u = ui()
+    const err = await pairViaDirect('192.168.1.20', 18923, '000000', '测试手机', u).catch(e => e)
+    expect(err).toBeInstanceOf(PairError)
+    expect(err.message).toContain('配对码不正确')
+    expect(err.message).not.toContain('防火墙')
+    expect(u.seen).toContain('sent')
   })
 })
 

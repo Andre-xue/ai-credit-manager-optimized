@@ -90,6 +90,15 @@ jobs:
           echo "Manifest: $MANIFEST"
           python3 assets/inject-android-permissions.py "$MANIFEST"
           python3 assets/inject-android-widget.py "$MANIFEST"
+          # v0.1.554：局域网配对走 http 直连 Mac，安卓明文策略会连原生 HttpURLConnection
+          # 一并拦下（真机实证：浏览器/LocalSend 可达、App 内配对无请求到达）。
+          # 注入 network_security_config 放行明文，并对生成产物做硬断言，缺失即中断。
+          python3 assets/inject-android-cleartext.py "$MANIFEST"
+          grep -q 'android:networkSecurityConfig="@xml/network_security_config"' "$MANIFEST" || { echo "networkSecurityConfig missing in generated manifest"; exit 1; }
+          NSC_XML="$(dirname "$MANIFEST")/res/xml/network_security_config.xml"
+          test -f "$NSC_XML" || { echo "network_security_config.xml missing: $NSC_XML"; exit 1; }
+          grep -q 'cleartextTrafficPermitted="true"' "$NSC_XML" || { echo "cleartextTrafficPermitted missing in $NSC_XML"; exit 1; }
+          echo "cleartext config verified in generated Android project"
 
       - name: Apply unified app icon
         run: |

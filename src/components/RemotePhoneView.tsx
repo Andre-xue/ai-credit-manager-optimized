@@ -2,7 +2,7 @@
 // 看任务板与结果、点放行。状态三态照定版预览：已连接（显通道+延迟）/
 // Mac 已睡眠或不可达（灰字明示）/ 离线（派活本地排队、恢复自动补发）。
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Bot, RefreshCw, Send, Unlink, Wifi, WifiOff } from 'lucide-react'
+import { Bot, Loader2, RefreshCw, Send, Unlink, Wifi, WifiOff } from 'lucide-react'
 import {
   enqueueDispatch, loadDispatchQueue, loadRemoteHost, saveRemoteHost,
   REMOTE_DEFAULT_RELAY,
@@ -10,7 +10,7 @@ import {
 } from '../core/remoteAccess'
 import {
   flushDispatchQueue, pairViaDirect, pairViaRelay, parseRemoteAddr, probeRemoteHost, sendRemote,
-  RemoteSendError, type RemoteProbe,
+  PairError, RemoteSendError, type RemoteProbe,
 } from '../core/remoteClient'
 import { showNotification } from '../core/notifications'
 import { ScreenRemoteView } from './ScreenRemoteView'
@@ -50,6 +50,9 @@ export function RemotePhoneView() {
   const [deviceName, setDeviceName] = useState('我的安卓手机')
   const [pairStatus, setPairStatus] = useState('')
   const [pairBusy, setPairBusy] = useState(false)
+  // 配对失败的结构化呈现（v0.1.554）：人话主文案 + 传输层原文收进可展开详情
+  const [pairError, setPairError] = useState<{ message: string; detail: string } | null>(null)
+  const [pairDetailOpen, setPairDetailOpen] = useState(false)
 
   const refresh = useCallback(async (h: RemoteHostRecord) => {
     const p = await probeRemoteHost(h)
@@ -107,15 +110,20 @@ export function RemotePhoneView() {
     if (channel === 'lan') {
       direct = parseRemoteAddr(lanAddr)
       if (!direct) {
-        setPairStatus('地址格式不对：照 Mac 远程设置里显示的原样填（例如 192.168.1.20:18932），不用自己加 http://、也不要改端口')
+        setPairError({ message: '地址格式不对：照 Mac 远程设置里显示的原样填（例如 192.168.1.20:18932），不用自己加 http://、也不要改端口', detail: '' })
         return
       }
     }
+    // 点下按钮立刻进进行中态（v0.1.554）：先清旧错误、按钮转圈禁用、
+    // 状态行马上显示「正在连接 Mac…」，不许再出现点了没反应的空窗。
+    setPairError(null)
+    setPairDetailOpen(false)
     setPairBusy(true)
-    setPairStatus('正在向 Mac 发起配对…')
+    setPairStatus('正在连接 Mac…')
     try {
       const ui = {
-        onStatus: (st: 'sent' | 'awaiting-confirm' | 'bad-code') => {
+        onStatus: (st: 'connecting' | 'sent' | 'awaiting-confirm' | 'bad-code') => {
+          if (st === 'connecting') setPairStatus('正在连接 Mac…')
           if (st === 'sent') setPairStatus('已发给 Mac，等它核对配对码…')
           if (st === 'awaiting-confirm') setPairStatus('码对了！请在 Mac 上点「允许配对」完成配对')
         },
@@ -127,7 +135,9 @@ export function RemotePhoneView() {
       setPairStatus('')
       setNotice('配对成功，已连上 Mac')
     } catch (e) {
-      setPairStatus(e instanceof Error ? e.message : String(e))
+      setPairStatus('')
+      if (e instanceof PairError) setPairError({ message: e.message, detail: e.detail })
+      else setPairError({ message: e instanceof Error ? e.message : String(e), detail: '' })
     } finally { setPairBusy(false) }
   }
 
@@ -222,9 +232,27 @@ export function RemotePhoneView() {
             </label>
           </div>
           <button className="btn primary" disabled={pairBusy || code.length !== 6 || (channel === 'lan' ? !lanAddr.trim() : !relayBox.trim())} onClick={() => void doPair()}>
-            {pairBusy ? '配对中…' : '开始配对'}
+            {pairBusy ? <><Loader2 size={14} className="spin" /> 配对中…</> : '开始配对'}
           </button>
-          {pairStatus && <div className="aw-note" style={{ marginTop: 8 }}>{pairStatus}</div>}
+          {pairStatus && (
+            <div className="aw-note" style={{ marginTop: 8, display: 'flex', gap: 6, alignItems: 'center' }}>
+              {pairBusy && <Loader2 size={13} className="spin" style={{ flex: 'none' }} />}
+              <span>{pairStatus}</span>
+            </div>
+          )}
+          {pairError && (
+            <div className="aw-note" style={{ marginTop: 8, color: '#d9534f' }}>
+              <span>{pairError.message}</span>
+              {pairError.detail && (
+                <button className="btn sm" style={{ marginLeft: 8 }} onClick={() => setPairDetailOpen(v => !v)}>
+                  {pairDetailOpen ? '收起详情' : '详情'}
+                </button>
+              )}
+              {pairError.detail && pairDetailOpen && (
+                <pre style={{ whiteSpace: 'pre-wrap', wordBreak: 'break-word', fontSize: 12, marginTop: 6, color: 'var(--text)' }}>{pairError.detail}</pre>
+              )}
+            </div>
+          )}
           <div className="aw-note" style={{ marginTop: 8 }}>全程端到端加密：任务内容只在你的手机和 Mac 上是明文，中转只转发密文。</div>
         </div>
       </div>
