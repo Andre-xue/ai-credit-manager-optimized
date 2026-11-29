@@ -516,7 +516,7 @@ export function TranslatorTool({ accounts, sessionPwd, notify }: {
           <section className="trs-card">
             <h4><SlidersHorizontal size={15} /> 翻译服务商</h4>
             {providers.length === 0 && (
-              <p className="trs-note">暂无可用来源：先在「Key 管理」添加账户，或登录云账号使用免费路线。</p>
+              <p className="trs-note">暂无可用来源：先在「Key 管理」添加账户，或检查网络使用免费路线。</p>
             )}
             {providers.length > 0 && (
               <>

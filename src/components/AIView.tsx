@@ -9,9 +9,9 @@ import {
   Pin, PinOff, GripHorizontal, History,
 } from 'lucide-react'
 import {
-  listModels, loadHistory, rotateConversationId,
-  loadModel, saveModel, streamChat, friendlyAiError,
-  type ChatMessage, type AiModel,
+  loadHistory, rotateConversationId,
+  loadModel, saveModel, friendlyAiError,
+  type ChatMessage,
 } from '../core/ai'
 import { saveExportFile } from '../core/saveFile'
 import { openExternal } from '../core/openExternal'
@@ -188,7 +188,7 @@ function saveSessionStore(store: { sessions: ChatSession[]; activeId: string }):
   } catch { /* 忽略 */ }
 }
 
-export function AIView({ notify, accounts, settings, serviceController, prompts, onPromptsChange, onOpenSearch, phoneShell, phoneSync, onRequestLogin, onQuickAction }: {
+export function AIView({ notify, accounts, settings, serviceController, prompts, onPromptsChange, onOpenSearch, phoneShell, phoneSync, onQuickAction }: {
   notify: (m: string, kind?: 'ok' | 'err') => void
   accounts: Account[]
   settings?: import('../core/types').AppSettings
@@ -202,8 +202,6 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
   phoneShell?: boolean
   /** v0.1.547：手机顶栏同步状态片（文案/状态点由 App 按云同步状态算好传入） */
   phoneSync?: { text: string; dot: 'ok' | 'off' | 'busy' | 'err'; onClick: () => void }
-  /** v0.1.547：手机端「去登录」直达（打开 App 的云同步登录弹窗） */
-  onRequestLogin?: () => void
   /** v0.1.547：欢迎区快捷卡跳转（用量/签到），由 App 落到对应页面。
    * v0.1.549：「翻译」卡随工坊在手机端整体取消而摘除。 */
   onQuickAction?: (a: 'usage' | 'checkin') => void
@@ -212,9 +210,7 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
   const [messages, setMessages] = useState<ChatMessage[]>(() => sessionStore.sessions.find(s => s.id === sessionStore.activeId)?.messages ?? [])
   const [input, setInput] = useState('')
   const [generating, setGenerating] = useState(false)
-  const [models, setModels] = useState<AiModel[]>([])
   const [upstreamModels, setUpstreamModels] = useState<UpstreamModel[]>([])
-  const [needLogin, setNeedLogin] = useState(false)
   // v0.1.543：完整选择存档（分类/平台/模型/引擎/推理）在挂载时一次性读入，
   // 各状态以它初始化——切模块重挂载与整 App 重启都先按存档恢复，回显不等目录。
   const [savedSel] = useState(() => loadModelSelection())
@@ -488,26 +484,9 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
     if (longPressRef.current !== null) { window.clearTimeout(longPressRef.current); longPressRef.current = null }
   }
 
-  // 加载模型列表：空列表给明确提示，不硬编码兜底
-  useEffect(() => {
-    let alive = true
-    listModels().then(list => {
-      if (!alive) return
-      setNeedLogin(false)
-      setModels(list)
-      const saved = loadModel()
-      if (saved && (saved.startsWith('own:') || saved.startsWith('up:'))) return  // 恢复的是自有账户/免费通道模型，由 allOptions 匹配（下方 effect）
-      const picked = saved && list.some(m => m.id === saved) ? saved : list[0]?.id
-      if (picked) setModel(picked)
-    }).catch(e => {
-      if (!alive) return
-      const msg = String((e as Error)?.message ?? e)
-      // 未登录云同步时免费模型不可用：不弹错误 toast，只在模型菜单里给登录提示
-      if (msg.includes('401') || msg.toLowerCase().includes('login')) { setNeedLogin(true); return }
-      notify(t('模型加载失败：{msg}', { msg: friendlyAiError(e) }))
-    })
-    return () => { alive = false }
-  }, [notify])
+  // v0.1.563：原 WorkBuddy 云端免费清单（listModels 走云网关）已随云端路线摘除；
+  // 模型选择恢复统一由下方对账 effect 按存档（acm.ai.selection / acm.ai.model）在
+  // allOptions 里匹配，存档指向已下线路线时回落并提示（见对账 effect 内处理）。
 
   // 内置免费通道（Zen / Kilo）：清单跟随上游拉取。拉空/失败自动重试（启动瞬间网络/代理
   // 未就绪是最常见的一次性失败，旧版只拉一次且静默，会整会话都缺这批模型——2026-11-21 实测）；
@@ -660,8 +639,7 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
     setChainOpen(false)
   }
   // 免费模型 + 用户自己的账户模型，按分类联动过滤
-  const freeOptions = useMemo(() => models.map(m => ({ key: m.id, label: m.name, account: null as Account | null, category: '免费模型' as ModelCategory, free: true, localModel: undefined as string | undefined, upstream: undefined as UpstreamSource | undefined, apisFree: undefined as boolean | undefined })), [models])
-  // 内置免费通道模型（Zen / Kilo）：与云端免费模型同列「免费模型」分类，标签带来源后缀区分
+  // 内置免费通道模型（Zen / Kilo）：同列「免费模型」分类，标签带来源后缀区分
   const upstreamOptions = useMemo(() => upstreamModels.map(m => ({
     key: `up:${m.source}:${m.id}`,
     label: `${m.name} · ${UPSTREAM_LABEL[m.source]}`,
@@ -730,7 +708,7 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
     upstream: undefined as UpstreamSource | undefined,
     apisFree: undefined as boolean | undefined,
   })), [localModels])
-  const allOptions = useMemo(() => [...freeOptions, ...upstreamOptions, ...apisFreeOptions, ...ownOptions, ...localOptions], [freeOptions, upstreamOptions, apisFreeOptions, ownOptions, localOptions])
+  const allOptions = useMemo(() => [...upstreamOptions, ...apisFreeOptions, ...ownOptions, ...localOptions], [upstreamOptions, apisFreeOptions, ownOptions, localOptions])
   const visibleOptions = useMemo(() => allOptions.filter(o => o.category === category), [category, allOptions])
   const selectedOption = allOptions.find(o => o.key === model) ?? null
   // 三段选择器（v0.1.496）：当前分类的选项按平台分组（第二段的数据来源，纯视图分组）
@@ -778,8 +756,8 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
         price: o.free ? 0 : null,
         // v0.1.527：非聊天/视觉功能（生图/视频/语音/嵌入/重排）不拿聊天请求冒烟，只吃被动播种
         autoProbe: fn === 'chat' || fn === 'vision',
-        // WorkBuddy 云端免费走账号池网关：同池每轮主动只测一个（护栏⑦），其余吃被动数据
-        poolKey: (!o.upstream && !o.apisFree && !o.localModel) ? 'wb-cloud' : undefined,
+        // v0.1.563：原 WorkBuddy 云端免费目标的 poolKey 护栏（同池每轮只测一个）随
+        // 云端路线摘除——现存非账户目标（Zen/Kilo/APIsFree/本地）无共享池，不再设 poolKey。
       })
     }
     for (const o of ownOptions) {
@@ -913,11 +891,8 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
       const r = await testFreeAiOption(toFreeAiOption(opt), 12000)
       if (r.ok) {
         recordProbeOutcome(t.id, { ok: true, ms: r.ms, source: 'active' })
-        // v0.1.531：云端免费路线的视觉候选追加真读图校验（走流式多模态真发图）；
-        // Zen/Kilo 上游与 APIsFreeLLM 的图片通道口径未核实，不在此下视觉结论（保持未测）
-        if (!opt.upstream && !opt.apisFree) {
-          await probeVisionChallenge(t, async (prompt, img) => streamChat(opt.key, [], prompt, () => {}, undefined, [img]))
-        }
+        // Zen/Kilo 上游与 APIsFreeLLM 的图片通道口径未核实，不在此下视觉结论（保持未测）；
+        // 原云端免费路线的流式真读图校验已随该路线于 v0.1.563 摘除。
       }
       else { const c = classifyProbeError(new Error(r.error || '测活失败')); recordProbeOutcome(t.id, { ok: false, source: 'active', failKind: c.kind, failReason: c.reason, retryAfterSec: c.retryAfterSec }) }
       return
@@ -1109,9 +1084,18 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
   const engines = enginesInfo.engines
   const selectedEngine = engines.find(e => e.id === engineId) ?? null
 
+  // v0.1.563：已选模型是已下线的 WorkBuddy 云端路线（其选项键是无前缀的裸模型 id，
+  // 现存路线键都带 own:/up:/apisfree:/local: 前缀）时，回落要明示告知、不许静默换。
+  // 同一裸键只提示一次。
+  const cloudVanishRef = useRef('')
   useEffect(() => {
     // 兜底：当前分类不在展示列表（如旧存档停在生图型），或当前模型已不在选项里，先清掉再重选
     if (!AI_CATEGORIES.includes(category) || (model && allOptions.length > 0 && !allOptions.some(o => o.key === model))) {
+      if (model && allOptions.length > 0 && !allOptions.some(o => o.key === model)
+        && !/^(own:|up:|apisfree:|local:)/.test(model) && cloudVanishRef.current !== model) {
+        cloudVanishRef.current = model
+        notify(t('之前选中的云端模型已下线，已为你改选当前分类的可用模型'))
+      }
       setModel('')
       if (!AI_CATEGORIES.includes(category)) setCategory('免费模型')
       return
@@ -1220,7 +1204,9 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
   }, [engineSource, loadingEngines, engines, engineId, currentAccount, engineEcho, notify])
 
   /** 统一取回复：用户自己的账户走其 API，否则走平台免费模型 */
-  const getReply = async (content: string, history: ChatMessage[], signal?: AbortSignal, images?: string[], voiceMode = false, optKey?: string, onDelta?: (d: string) => void, convId?: string): Promise<string> => {
+  // v0.1.563：原 signal / convId 参数只服务已摘除的云端流式路线（中止与网关会话
+  // 关联），现存路线均不消费，一并去掉。
+  const getReply = async (content: string, history: ChatMessage[], images?: string[], voiceMode = false, optKey?: string, onDelta?: (d: string) => void): Promise<string> => {
     const opt = allOptions.find(o => o.key === (optKey ?? model))
     const isFirstReply = !history.some(m => m.role === 'assistant')
     const systemPrompt = voiceMode
@@ -1268,15 +1254,16 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
     // 语音模式：关闭推理、只带最近 2 条上下文，最大限度缩短首字延迟
     const effectiveReasoning = voiceMode ? undefined : toReasoningEffort(reasoning)
     const voiceHistory = voiceMode ? history.slice(-2) : history
-    // ---- 免费路线自动切换链（v0.1.433）：候选只含免费类（云端/Zen/Kilo、已验证启用的
+    // ---- 免费路线自动切换链（v0.1.433）：候选只含免费类（Zen/Kilo、已验证启用的
     // Inferbase / One AI / AnyAPI、WorkBuddy 账号池、APIsFreeLLM 兜底、TokenRouter 末位
-    // （v0.1.514，只用其免费模型））；自有付费账户永不被自动切入 ----
+    // （v0.1.514，只用其免费模型））；自有付费账户永不被自动切入。
+    // （v0.1.563：原云端免费候选已随 WorkBuddy 云端路线摘除。） ----
     const chainMsgs = [{ role: 'system', content: effectiveSystemPrompt }, ...voiceHistory.map(m => ({ role: m.role, content: m.content })), { role: 'user', content }]
     const chainFid = (o: (typeof allOptions)[number]) => (o.apisFree ? APISFREE_MODEL : (o.upstream ? o.key.slice(`up:${o.upstream}:`.length) : o.key))
     type AiCand = { id: string; label: string; kind: string; opt?: (typeof allOptions)[number]; acct?: Account; pool?: boolean }
     const buildAiChain = (selectedKey?: string, excludeId?: string): { cands: AiCand[]; byId: Map<string, AiCand> } => {
       const list: AiCand[] = []
-      for (const o of allOptions.filter(x => x.free)) list.push({ id: o.key, label: o.label, kind: o.apisFree ? 'apisfree' : (o.upstream ?? 'cloud'), opt: o })
+      for (const o of allOptions.filter(x => x.free)) list.push({ id: o.key, label: o.label, kind: o.apisFree ? 'apisfree' : o.upstream!, opt: o })
       // v0.1.550：已停用账户永不被自动切入——四条门槛账户候选统一叠 isAccountEnabled
       // 条件（ownOptions 已排除停用账户，这里防的是「已选保留原位」的停用账户漏进链）
       for (const o of allOptions.filter(x => x.account?.providerId === 'inferbase')) {
@@ -1300,15 +1287,15 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
     }
     // v0.1.504 被动探测：免费链每次真实尝试的成败顺手记入全局探测中心（零额外额度）。
     // 候选→目标：免费选项=选项键；已验证自有账户=其默认引擎目标；账号池不是单个模型，不记。
-    const aiChainAttempt = async (cand: AiCand, ctx: { markEmitted: () => void }): Promise<string> => {
+    // v0.1.563：原云端流式路线的 markEmitted/首字延迟计量随该路线摘除——现存路线
+    // 均为整段返回，被动探测延迟按整次耗时记（与上游路线一直以来的口径一致）。
+    const aiChainAttempt = async (cand: AiCand): Promise<string> => {
       const t0 = Date.now()
-      let firstDeltaAt = 0
-      const wrappedCtx = { markEmitted: () => { if (!firstDeltaAt) firstDeltaAt = Date.now(); ctx.markEmitted() } }
       try {
-        const text = await aiChainAttemptInner(cand, wrappedCtx)
+        const text = await aiChainAttemptInner(cand)
         const targetId = cand.opt ? cand.id : cand.acct ? `own:${cand.acct.id}:${defaultChatEngine(cand.acct.providerId) ?? enginesFor(cand.acct.providerId)[0]?.id ?? ''}` : ''
         if (targetId && probeTargetsRef.current.some(x => x.id === targetId)) {
-          recordProbeOutcome(targetId, { ok: true, ms: (firstDeltaAt || Date.now()) - t0, source: 'passive' })
+          recordProbeOutcome(targetId, { ok: true, ms: Date.now() - t0, source: 'passive' })
         }
         return text
       } catch (e) {
@@ -1320,7 +1307,7 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
         throw e
       }
     }
-    const aiChainAttemptInner = async (cand: AiCand, ctx: { markEmitted: () => void }): Promise<string> => {
+    const aiChainAttemptInner = async (cand: AiCand): Promise<string> => {
       if (cand.pool) {
         const r = await poolChat(resolvePwd(), chainMsgs)
         return r.text
@@ -1350,8 +1337,9 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
         if (onDelta) onDelta(text); else setStreamingText(text)
         return text
       }
-      // 云端免费走流式：已吐字后失败由 chain 判定为 partial，不自动重发（避免回答混杂）
-      return streamChat(o.key, voiceHistory, content, delta => { ctx.markEmitted(); if (onDelta) onDelta(delta); else setStreamingText(prev => prev + delta) }, signal, images, effectiveReasoning, effectiveSystemPrompt, convId)
+      // 免费选项构造上只剩上游/APIsFree 两类（云端免费已于 v0.1.563 摘除）；
+      // 走到这里说明选项数据异常，如实报错不静默兜底。
+      throw new Error('所选免费路线已下线，请重新选择模型')
     }
     const aiChainAvailability = (cand: AiCand): ChainAvailability | null => {
       if (cand.acct && (!cand.acct.encryptedKey || !resolvePwd())) return { available: false, probe: false, reason: '保险箱未解锁，无法使用该账户路线' }
@@ -1362,7 +1350,7 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
       const { cands, byId } = buildAiChain(selectedKey, excludeId)
       return runFreeChain(
         cands.map(c => ({ id: c.id, label: c.label, kind: c.kind } satisfies ChainCandidate)),
-        (cand, ctx) => aiChainAttempt(byId.get(cand.id)!, ctx),
+        (cand) => aiChainAttempt(byId.get(cand.id)!),
         { extraAvailability: cand => aiChainAvailability(byId.get(cand.id)!) },
       )
     }
@@ -1506,14 +1494,14 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
       recordProbeOutcome(opt.key, { ok: true, ms: Date.now() - localT0, source: 'passive' })
       return r.text
     }
-    // 免费模型（云端免费 / Zen / Kilo / APIsFreeLLM）：自动模式走 freeChain 切换链——
+    // 免费模型（Zen / Kilo / APIsFreeLLM）：自动模式走 freeChain 切换链——
     // 首选遇限流/额度/5xx/超时/空响应/网络问题时切下一条免费路线（含已验证 Inferbase 与
     // 账号池），切换原因明示，冷却/熔断中的路线自动跳过；流式已吐字后失败不重发。
     // 手动锁定或指定 optKey（对比/换 Key 重试）时只跑所选路线，失败原样抛出。
     if (opt?.free) {
       if (optKey || loadChainMode() === 'locked') {
-        const single: AiCand = { id: opt.key, label: opt.label, kind: opt.apisFree ? 'apisfree' : (opt.upstream ?? 'cloud'), opt }
-        return aiChainAttempt(single, { markEmitted: () => {} })
+        const single: AiCand = { id: opt.key, label: opt.label, kind: opt.apisFree ? 'apisfree' : opt.upstream!, opt }
+        return aiChainAttempt(single)
       }
       try {
         const res = await runAiChain(opt.key)
@@ -1529,8 +1517,9 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
         throw e
       }
     }
-    // 自有账户等其他模型：流式输出
-    return streamChat((model || 'auto'), voiceHistory, content, delta => { if (onDelta) onDelta(delta); else setStreamingText(prev => prev + delta) }, signal, images, effectiveReasoning, effectiveSystemPrompt, convId)
+    // 走到这里说明所选模型不在任何现存路线里（典型是已下线的云端路线残留选择，
+    // 对账 effect 通常已先行回落并提示）：如实报错，不静默换模型、更不换到付费账户。
+    throw new Error('所选模型已下线或不存在，请重新选择模型')
   }
 
   // 报错自动换 Key：调用失败（鉴权/额度类）时，若同平台还有别的可用账户，给出「一键切换重试」
@@ -1623,7 +1612,7 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
       let answer = ''
       let failoverNote = ''
       try {
-        answer = await getReply(aiText, messages, controller.signal, imageUrls, false, optKey)
+        answer = await getReply(aiText, messages, imageUrls, false, optKey)
       } catch (firstErr) {
         // 自动故障转移：鉴权/额度/限流类失败且同平台有备用账户时，自动换备用 Key 重试（最多 2 个），
         // 全部失败才落到外层 catch（保留手动换 Key 重试条）
@@ -1638,7 +1627,7 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
         let switched = ''
         for (const alt of alts) {
           try {
-            answer = await getReply(aiText, messages, controller.signal, imageUrls, false, alt.key)
+            answer = await getReply(aiText, messages, imageUrls, false, alt.key)
             switched = alt.account!.label
             break
           } catch (e2) { lastErr = e2 }
@@ -1815,8 +1804,7 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
     setCompareRuns(compareKeys.map(k => ({ key: k, label: allOptions.find(x => x.key === k)?.label ?? k, status: 'loading' as const, text: '', ms: 0 })))
     await Promise.all(compareKeys.map(async (k) => {
       const t0 = Date.now()
-      // 每列用独立 conversationId（共用主会话 id 并行发流会被网关互相顶掉）；失败自动重试一次
-      const convId = `cmp-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
+      // 失败自动重试一次
       const errText = (e: unknown): string => {
         if (e instanceof Error) return e.message || t('调用失败')
         if (typeof e === 'string') return e // Tauri invoke 拒绝值是字符串（Rust 侧的真实报错）
@@ -1829,9 +1817,9 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
             setCompareRuns(prev => prev ? prev.map(r => r.key === k ? { ...r, text: '' } : r) : prev)
             await new Promise(r => setTimeout(r, 800))
           }
-          const ans = await getReply(content, history, controller.signal, undefined, false, k, (d) => {
+          const ans = await getReply(content, history, undefined, false, k, (d) => {
             setCompareRuns(prev => prev ? prev.map(r => r.key === k ? { ...r, text: r.text + d } : r) : prev)
-          }, convId)
+          })
           setCompareRuns(prev => prev ? prev.map(r => r.key === k ? { ...r, status: 'done' as const, text: ans || r.text, ms: Date.now() - t0 } : r) : prev)
           lastErr = null
           break
@@ -2120,17 +2108,13 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
   // 免费模型：选中即测活，结果以通知反馈（v0.1.496 起第三段只展示模型名，列表内不再打标）
   const toFreeAiOption = (o: (typeof allOptions)[number]): FreeAiOption => ({
     key: o.key, label: o.label,
-    group: o.apisFree ? 'APIsFreeLLM 兜底通道' : (o.upstream ? (o.upstream === 'zen' ? 'Zen 免费通道' : 'Kilo 免费通道') : '云端免费'),
-    source: o.apisFree ? 'apisfree' : (o.upstream ?? 'cloud'), modelId: freeModelIdOf(o),
+    group: o.apisFree ? 'APIsFreeLLM 兜底通道' : (o.upstream === 'zen' ? 'Zen 免费通道' : 'Kilo 免费通道'),
+    source: o.apisFree ? 'apisfree' : o.upstream!, modelId: freeModelIdOf(o),
   })
   const selectFreeModel = (o: (typeof visibleOptions)[number]) => {
     setModel(o.key); saveModel(o.key); closePop()
     const id = freeModelIdOf(o)
-    const opt: FreeAiOption = {
-      key: o.key, label: o.label,
-      group: o.apisFree ? 'APIsFreeLLM 兜底通道' : (o.upstream ? (o.upstream === 'zen' ? 'Zen 免费通道' : 'Kilo 免费通道') : '云端免费'),
-      source: o.apisFree ? 'apisfree' : (o.upstream ?? 'cloud'), modelId: id,
-    }
+    const opt: FreeAiOption = { ...toFreeAiOption(o), modelId: id }
     void testFreeAiOption(opt).then(r => {
       // v0.1.504：选中即测活的结果同时记入全局探测中心（被动数据源之一）
       if (r.ok) recordProbeOutcome(o.key, { ok: true, ms: r.ms, source: 'passive' })
@@ -2167,14 +2151,9 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
       .map(x => x.g)
   }, [platformGroups, probeTargets, probeStore])
 
-  // 模型列表空状态（平台列/模型列共用）：未登录云同步时免费分类的提示分壳——
-  // 桌面保留原指引（侧边栏底部同步条真实存在）；手机端没有侧边栏，v0.1.547 改为
-  // 一句说明 + 「去登录」按钮直达登录弹窗，不留文字死路。
-  const modelEmptyState = category === '免费模型' && needLogin
-    ? (phoneShell
-      ? <div className="ai-model-empty">{t('免费模型需先登录云同步')}<button className="btn sm primary ai-login-btn" onClick={() => onRequestLogin?.()}>{t('去登录')}</button></div>
-      : <div className="ai-model-empty">{t('免费模型需先登录云同步：点左侧边栏底部的同步状态条即可登录')}</div>)
-    : <div className="ai-model-empty">{t('该分类暂无模型，请到 API Key 管理页添加')}</div>
+  // 模型列表空状态（平台列/模型列共用）。v0.1.563 前免费分类未登录云同步时有
+  // 专门的「去登录」提示，随 WorkBuddy 云端路线摘除已无此状态，统一走通用文案。
+  const modelEmptyState = <div className="ai-model-empty">{t('该分类暂无模型，请到 API Key 管理页添加')}</div>
 
   // 第二段「平台」列表（v0.1.541：悬浮弹窗左列；点选只切平台上下文、不关窗，
   // 自有账户平台顺带选中该账户，与旧下拉口径一致）
@@ -3379,7 +3358,7 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
         voiceURI={botProfile.voiceURI}
         onSend={async (text) => {
           // 语音通话：用口语化提示，回复简短自然；不写入文字对话记录，全程只朗读
-          return getReply(text, messages, undefined, undefined, true)
+          return getReply(text, messages, undefined, true)
         }}
         onClose={() => setCallOpen(false)}
         notify={notify}

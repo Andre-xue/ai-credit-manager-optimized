@@ -127,7 +127,7 @@ export function ChatTranslateView({ accounts, notify, settings, serviceControlle
   const send = async () => {
     const text = input.trim()
     if (!text || busy) return
-    if (engine === 'freeai' && !freeAi.selected) { notify(t('暂无可用免费 AI 模型：云端免费需先在 AI 助手登录云账号；或检查网络后重试')); return }
+    if (engine === 'freeai' && !freeAi.selected) { notify(t('暂无可用免费 AI 模型：请检查网络后重试，或在 Key 管理添加账户')); return }
     setInput('')
     setMessages(prev => [...prev, { id: `u-${Date.now()}`, role: 'user', text, at: Date.now() }])
     setBusy(true)

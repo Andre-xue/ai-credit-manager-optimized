@@ -5,8 +5,9 @@
 // - 自有账户：每个账户自成一个平台，平台名 = 服务商简称（PROVIDER_MAP
 //   shortName）；同分类里出现同名平台（同服务商多账户）时回退用账户
 //   备注名区分，避免两行同名无法分辨。
-// - 云端免费模型（WorkBuddy 云端清单）：归「WorkBuddy」平台。
 // - 内置免费通道：按来源归「Zen」/「Kilo」平台；APIsFreeLLM 单独成平台。
+// - 无来源标记的选项（防御兜底，正常构造路径不会产生）：归「免费通道」平台。
+//   （v0.1.563 前此处是 WorkBuddy 云端免费清单，随云端路线摘除已无此来源。）
 // - 本地 Ollama 模型：归「Ollama」平台。
 // 第三段「模型」：自有账户平台下是该账户的引擎列表（在 AIView 里处理）；
 // 其余平台下就是平台内的选项本身，展示名去掉标签里的来源后缀。
@@ -35,7 +36,7 @@ export function platformKeyOf(o: CascadeOptionLike): string {
   if (o.upstream) return `up:${o.upstream}`
   if (o.apisFree) return 'apisfree'
   if (o.localModel) return 'ollama'
-  return 'workbuddy'
+  return 'free'
 }
 
 /** 平台显示名：只给平台名，不带分类标签、不带模型名 */
@@ -44,7 +45,7 @@ export function platformNameOf(o: CascadeOptionLike): string {
   if (o.upstream) return UPSTREAM_LABEL[o.upstream]
   if (o.apisFree) return 'APIsFreeLLM'
   if (o.localModel) return 'Ollama'
-  return 'WorkBuddy'
+  return '免费通道'
 }
 
 /** 选项作为「模型」展示的名字：去掉标签里的来源后缀，只留模型名 */

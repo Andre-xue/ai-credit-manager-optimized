@@ -1,7 +1,7 @@
 {
   "name": "ai-credit-manager",
   "private": true,
-  "version": "0.1.562",
+  "version": "0.1.563",
   "type": "module",
   "description": "AI 积分管家 - 统一管理各家 AI 平台的积分、额度、用量与 API Key（合规版：只读官方接口 + 跳转本人操作）",
   "scripts": {
@@ -29,7 +29,6 @@
     "@tauri-apps/plugin-notification": "^2.0.0",
     "@tauri-apps/plugin-process": "^2.4.0",
     "@tauri-apps/plugin-updater": "^2.14.1",
-    "@tencent-ai/workbuddy-cloud-sdk": "^0.1.4-dev.71e5d1e.202611161655",
     "capacitor-voice-recorder": "^7.0.6",
     "docx": "^9.16.0",
     "dompurify": "^3.5.0",

@@ -154,7 +154,7 @@ export interface TranslateOptions {
   onProgress?: (done: number, total: number) => void
 }
 
-/** 用免费 AI 模型翻译（云端免费 / Zen / Kilo 通道，提示词与本地引擎同款） */
+/** 用免费 AI 模型翻译（Zen / Kilo / APIsFreeLLM 通道，提示词与本地引擎同款） */
 async function translateByFreeAi(opt: FreeAiOption, text: string, target: string): Promise<string> {
   const system = `你是一个专业翻译引擎。把用户输入的文本翻译成${target}。只输出译文，不要解释、不要加引号、不要加任何前缀。保留原文的段落结构与换行。`
   const out = await freeAiChat(opt, system, text)

@@ -82,8 +82,6 @@ import {
 } from './core/io'
 import { openExternal, openTool, isDesktopApp, isNativeApp, isAppInstalled, biometricAvailable, biometricAuth, biometricLabel } from './core/openExternal'
 import { createNavHistory, navNavigate, navBack, closeTopOverlay, useOverlayRegistration, type NavHistoryState } from './core/navBack'
-import { cloud } from './core/cloud'
-import { mirrorCloudSession, restoreCloudSessionMirror } from './core/sessionMirror'
 import { UpdateModal } from './components/UpdateModal'
 import { UpdateReadyPrompt } from './components/UpdateReadyPrompt'
 import { APP_VERSION, currentPlatform, loadAutoUpdateEnabled, saveAutoUpdateEnabled, onSilentUpdatePrefChange, syncSilentUpdatePrefUi, readUpdateDiag, openUpdateDiagDir } from './core/updater'
@@ -661,36 +659,6 @@ function App() {
   useOverlayRegistration('service-preview', !!servicePreview, () => setServicePreview(null))
   useOverlayRegistration('export', exportOpen, () => setExportOpen(false))
   const [, setSyncTick] = useState(0)
-
-  // 云会话镜像还原（v0.1.311 机制保留）：WorkBuddy 云同步通道已于 v0.1.562 摘除，
-  // 但 AI 助手的 WorkBuddy 云端模型路线仍共用同一 cloud 会话（core/ai.ts），已登录
-  // 用户的会话靠镜像还原续命。此处只还原镜像，不再做同步初始化，也不再处理
-  // 微信/WorkBuddy OAuth 回调（登录入口已按拍板改为自建账号登录）。
-  useEffect(() => { void restoreCloudSessionMirror() }, [])
-
-  // 会话镜像维护：登录与每次续期后刷新镜像；被动失效（句柄过期等）不动镜像，
-  // 下次启动可先还原镜像再续期。（v0.1.562 起云同步退出入口已随通道摘除，镜像随
-  // 会话自然过期失效；此机制仅为 AI 云端模型路线的既有会话续命。）
-  useEffect(() => {
-    try {
-      const unsub = cloud.auth.onAuthStateChange((event, session) => {
-        if (session && (event === 'SIGNED_IN' || event === 'TOKEN_REFRESHED' || event === 'INITIAL_SESSION')) {
-          void mirrorCloudSession()
-          window.setTimeout(() => { void mirrorCloudSession() }, 1200)
-        }
-      })
-      return () => { try { unsub() } catch { /* ignore */ } }
-    } catch { /* SDK 不支持订阅时忽略 */ }
-  }, [])
-
-  // 切后台/关页前再镜像一次会话：手机进程随时可能被系统回收，先把最新句柄存进耐久存储
-  useEffect(() => {
-    const save = () => { void mirrorCloudSession() }
-    const onVis = () => { if (document.visibilityState === 'hidden') save() }
-    document.addEventListener('visibilitychange', onVis)
-    window.addEventListener('pagehide', save)
-    return () => { document.removeEventListener('visibilitychange', onVis); window.removeEventListener('pagehide', save) }
-  }, [])
 
   // ---- 备用同步通道（v0.1.352）：WebDAV / iCloud Drive，与云同步独立，云端不可用时照常工作 ----
   const altSyncBusy = useRef(false)
@@ -1599,7 +1567,6 @@ function App() {
               dot: !cubeUser ? 'off' : altSyncing ? 'busy' : altSyncError ? 'err' : 'ok',
               onClick: () => { if (!cubeUser) { setCubeLoginOpen(true); return } if (!altSyncing) void runAltSync(true) },
             } : undefined}
-            onRequestLogin={isPhone ? () => setCubeLoginOpen(true) : undefined}
             onQuickAction={isPhone ? (a) => { if (a === 'usage') openTab('usage'); else openTab('checkin') } : undefined}
           />}
           {tab === 'more' && isPhone && <PhoneMoreView

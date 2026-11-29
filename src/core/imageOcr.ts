@@ -1,9 +1,14 @@
 // 图片 OCR + 纯文字译文图：
-// 图片 → data URL → 云端视觉模型（streamChat images）识别文字 → 翻译 → Canvas 生成排版好的译文图。
+// 图片 → data URL → 视觉模型（由调用方注入：自有账户视觉模型或本地视觉模型）
+// 识别文字 → 翻译 → Canvas 生成排版好的译文图。
 // OCR 失败由调用方跳过、保留原流程，不阻断其他文件。
+// v0.1.563：OCR 原先借 WorkBuddy 云端视觉模型（streamChat），该路线摘除后改由
+// 调用方按当前所选引擎注入视觉调用；没有视觉通道时由调用方给出人话原因。
 
-import { streamChat } from './ai'
 import { layoutName, type TranslatePair, type BilingualLayout } from './translate'
+
+/** 视觉调用：给提示词与图片 data URL，返回模型回复文本（发不出/失败由实现方抛错） */
+export type VisionCall = (prompt: string, imageDataUrl: string) => Promise<string>
 
 /** File / ArrayBuffer → data URL */
 export async function fileToDataUrl(file: File | Blob): Promise<string> {
@@ -16,21 +21,12 @@ export async function fileToDataUrl(file: File | Blob): Promise<string> {
 }
 
 /**
- * 用云端视觉模型识别图片中的文字。
+ * 用调用方注入的视觉模型识别图片中的文字。
  * 返回识别出的纯文本（按行）；失败抛错由调用方跳过。
  */
-export async function ocrImage(dataUrl: string, model: string): Promise<string> {
-  const system = '你是一个 OCR 文字识别引擎。仔细识别图片中的所有文字，按原有阅读顺序逐行输出。只输出识别到的文字，不要解释、不要加引号、不要漏字，也不要描述图片内容。如果没有文字，输出空字符串。'
-  const text = await streamChat(
-    model || 'auto',
-    [],
-    '请识别这张图片上的全部文字。',
-    () => {},
-    undefined,
-    [dataUrl],
-    undefined,
-    system,
-  )
+export async function ocrImage(dataUrl: string, visionCall: VisionCall): Promise<string> {
+  const prompt = '你是一个 OCR 文字识别引擎。仔细识别图片中的所有文字，按原有阅读顺序逐行输出。只输出识别到的文字，不要解释、不要加引号、不要漏字，也不要描述图片内容。如果没有文字，输出空字符串。\n\n请识别这张图片上的全部文字。'
+  const text = await visionCall(prompt, dataUrl)
   return text.trim()
 }
 

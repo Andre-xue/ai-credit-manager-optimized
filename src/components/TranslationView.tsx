@@ -8,7 +8,7 @@ import {
   buildHtml, buildPlain, buildPrintHtml, layoutName, layoutSuffix, TARGET_LANGUAGES, SOURCE_LANGUAGES, FREE_ENGINES,
   type TranslateFile, type TranslateEngine, type FreeEngine, type BilingualLayout, type ExportFormat,
 } from '../core/translate'
-import { fetchLocalChatModels, fetchProviderModels } from '../core/providerCall'
+import { fetchLocalChatModels, fetchProviderModels, callChatWithImage, callLocalChat } from '../core/providerCall'
 import { decryptSecret, getBiometricPassword } from '../core/crypto'
 import { enginesFor, enginesFromRemote } from '../data/engines'
 import { detectLocalServices } from '../core/localServices'
@@ -221,7 +221,7 @@ export function TranslationView({ accounts, notify, settings, serviceController,
     if (!files.length) { notify(t('请先导入文件')); return }
     if (engine === 'account' && !accountId) { notify(t('请先在 API Key 管理添加模型账户')); return }
     if (engine === 'local' && (!localBase.trim() || !localModel.trim())) { notify(t('请先设置本地服务地址并拉取/填写翻译模型')); return }
-    if (engine === 'freeai' && !freeAi.selected) { notify(t('暂无可用免费 AI 模型：云端免费需先在 AI 助手登录云账号；或检查网络后重试')); return }
+    if (engine === 'freeai' && !freeAi.selected) { notify(t('暂无可用免费 AI 模型：请检查网络后重试，或在 Key 管理添加账户')); return }
     const localOpts = { localBase: localBase.trim(), localModel: localModel.trim(), freeAi: freeAi.selected }
     setTranslating(true)
     const out: TransResult[] = []
@@ -230,9 +230,29 @@ export function TranslationView({ accounts, notify, settings, serviceController,
         const f = files[i]
         setProgress(t('翻译中 {cur}/{all}：{name}', { cur: i + 1, all: files.length, name: f.name }))
         if (f.category === 'image' && f.source) {
-          // 图片：云端视觉模型 OCR → 翻译识别出的文字
+          // 图片：视觉模型 OCR → 翻译识别出的文字。v0.1.563 起 OCR 不再走已下线的
+          // WorkBuddy 云端路线，改用当前引擎的视觉通道：自有账户（所选引擎须为视觉
+          // 模型）或本地服务；免费引擎没有图片通道，选中时如实报错跳过（下方 catch）。
           try {
-            const ocrText = await ocrImage(f.source, 'auto')
+            const visionCall = async (prompt: string, img: string): Promise<string> => {
+              if (engine === 'account' && account?.encryptedKey) {
+                const pwd = getBiometricPassword()
+                if (!pwd) throw new Error('图片 OCR 需要先解锁主密码，以使用自有账户的视觉模型')
+                const key = await decryptSecret(account.encryptedKey, pwd)
+                const eng = engineId || engines[0]?.id || ''
+                if (!eng) throw new Error('该账户没有可用的视觉模型')
+                const r = await callChatWithImage(account, key, eng, prompt, img)
+                if (!r.ok) throw new Error(r.error || '视觉模型调用失败')
+                return r.text
+              }
+              if (engine === 'local' && localBase.trim() && localModel.trim()) {
+                const r = await callLocalChat(localBase.trim(), localModel.trim(), [{ role: 'user', content: prompt }], [img])
+                if (!r.ok) throw new Error(r.error || '本地视觉模型调用失败')
+                return r.text
+              }
+              throw new Error('图片 OCR 需要视觉模型：请把翻译引擎切到「自有账户」（选视觉模型）或「本地服务」；原云端 OCR 已下线')
+            }
+            const ocrText = await ocrImage(f.source, visionCall)
             const paras = ocrToParagraphs(ocrText)
             if (!paras.length) { notify(t('「{name}」未识别到文字，跳过', { name: f.name })); continue }
             const srcText = paras.join('\n\n')

@@ -1,4 +1,4 @@
-// 免费 AI 模型选择（AI 翻译两页共用）：加载云端免费 + Zen/Kilo 免费通道选项并分组展示。
+// 免费 AI 模型选择（AI 翻译两页共用）：加载 Zen/Kilo 免费通道 + APIsFreeLLM 兜底选项并分组展示。
 
 import { useEffect, useState } from 'react'
 import { loadFreeAiOptions, type FreeAiOption } from '../core/freeAi'
@@ -30,7 +30,7 @@ export function FreeAiModelSelect({ options, value, onChange, disabled }: {
     <div className="tr-field">
       <label>{t('免费模型')}</label>
       <select className="select" value={value} onChange={e => onChange(e.target.value)} disabled={disabled || options.length === 0}>
-        {options.length === 0 && <option value="">{t('暂无可用免费模型（云端需先登录）')}</option>}
+        {options.length === 0 && <option value="">{t('暂无可用免费模型（请检查网络后重试）')}</option>}
         {groups.map(g => (
           <optgroup key={g} label={t(g)}>
             {options.filter(o => o.group === g).map(o => <option key={o.key} value={o.key}>{o.label}</option>)}

@@ -86,7 +86,7 @@ export function RouteSelect({ data, routeKey, setRouteKey }: { data: WorkshopRou
         <span>使用模型</span>
         <select className="select" value={routeKey} onChange={e => setRouteKey(e.target.value)} disabled={!data || data.routes.length === 0}>
           {!data && <option value="">加载中…</option>}
-          {data && data.routes.length === 0 && <option value="">无可用模型（先在 AI 助手登录云账号或添加账户）</option>}
+          {data && data.routes.length === 0 && <option value="">无可用模型（先添加账户或检查网络）</option>}
           {data?.routes.map(r => <option key={r.key} value={r.key}>{r.label}</option>)}
         </select>
       </label>

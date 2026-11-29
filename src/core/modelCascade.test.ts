@@ -5,7 +5,7 @@ type Opt = CascadeOptionLike & { key: string }
 const own = (id: string, providerId: string, label: string): Opt => ({
   key: `own:${id}`, label, account: { id, providerId, label },
 })
-const cloud = (id: string, name: string): Opt => ({ key: id, label: name, account: null })
+const bare = (id: string, name: string): Opt => ({ key: id, label: name, account: null })
 const up = (source: 'zen' | 'kilo', id: string, name: string): Opt => ({
   key: `up:${source}:${id}`, label: `${name} · ${source === 'zen' ? 'Zen' : 'Kilo'}`, account: null, upstream: source,
 })
@@ -25,17 +25,17 @@ describe('三段选择器级联分组（v0.1.496）', () => {
     expect(groups.map(g => g.platformName)).toEqual(['DeepSeek 主号', 'DeepSeek 备用'])
   })
 
-  it('云端免费模型归 WorkBuddy 平台且同组', () => {
-    const groups = groupOptionsByPlatform([cloud('m1', 'Auto'), cloud('m2', 'Hy4')])
+  it('无来源标记的免费模型归「免费通道」平台且同组（v0.1.563：原 WorkBuddy 云端组已摘除）', () => {
+    const groups = groupOptionsByPlatform([bare('m1', 'Auto'), bare('m2', 'Hy4')])
     expect(groups).toHaveLength(1)
-    expect(groups[0].platformKey).toBe('workbuddy')
-    expect(groups[0].platformName).toBe('WorkBuddy')
+    expect(groups[0].platformKey).toBe('free')
+    expect(groups[0].platformName).toBe('免费通道')
     expect(groups[0].options.map(o => o.key)).toEqual(['m1', 'm2'])
   })
 
   it('免费分类：Zen / Kilo / APIsFreeLLM 各自成平台，顺序按首次出现', () => {
-    const groups = groupOptionsByPlatform([cloud('m1', 'Auto'), up('zen', 'z1', 'MiMo'), apisFree(), up('zen', 'z2', 'GLM'), up('kilo', 'k1', 'Kimi')])
-    expect(groups.map(g => g.platformName)).toEqual(['WorkBuddy', 'Zen', 'APIsFreeLLM', 'Kilo'])
+    const groups = groupOptionsByPlatform([bare('m1', 'Auto'), up('zen', 'z1', 'MiMo'), apisFree(), up('zen', 'z2', 'GLM'), up('kilo', 'k1', 'Kimi')])
+    expect(groups.map(g => g.platformName)).toEqual(['免费通道', 'Zen', 'APIsFreeLLM', 'Kilo'])
     expect(groups[1].options.map(o => o.key)).toEqual(['up:zen:z1', 'up:zen:z2'])
   })
 
@@ -49,7 +49,7 @@ describe('三段选择器级联分组（v0.1.496）', () => {
   it('模型展示名去掉来源后缀，只留模型名', () => {
     expect(modelNameOf(up('zen', 'z1', 'MiMo V2.6'))).toBe('MiMo V2.6')
     expect(modelNameOf(apisFree())).toBe('llama-3.3-70b')
-    expect(modelNameOf(cloud('m1', 'Auto'))).toBe('Auto')
+    expect(modelNameOf(bare('m1', 'Auto'))).toBe('Auto')
     expect(modelNameOf(local('qwen3:8b'))).toBe('qwen3:8b')
   })
 
@@ -58,7 +58,7 @@ describe('三段选择器级联分组（v0.1.496）', () => {
     expect(platformNameOf(own('a9', 'inferbase', 'Inferbase'))).toBe('Inferbase')
     expect(platformNameOf(own('a10', 'oneai', 'One AI'))).toBe('One AI')
     expect(platformNameOf(apisFree())).toBe('APIsFreeLLM')
-    expect(platformKeyOf(cloud('m1', 'Auto'))).toBe('workbuddy')
+    expect(platformKeyOf(bare('m1', 'Auto'))).toBe('free')
   })
 
   it('空列表返回空分组', () => {

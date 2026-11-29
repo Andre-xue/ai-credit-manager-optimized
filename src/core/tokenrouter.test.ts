@@ -208,9 +208,9 @@ describe('TokenRouter 免费链落位（末位）', () => {
   it('orderChainCandidates：无首选时 tokenrouter 排在 apisfree / wbpool / anyapi 之后', () => {
     const list = [
       { id: 'tr', kind: 'tokenrouter' }, { id: 'af', kind: 'apisfree' }, { id: 'wp', kind: 'wbpool' },
-      { id: 'aa', kind: 'anyapi' }, { id: 'ib', kind: 'inferbase' }, { id: 'cl', kind: 'cloud' },
+      { id: 'aa', kind: 'anyapi' }, { id: 'ib', kind: 'inferbase' }, { id: 'zn', kind: 'zen' },
     ]
-    expect(orderChainCandidates('', list).map(x => x.id)).toEqual(['cl', 'ib', 'aa', 'wp', 'af', 'tr'])
+    expect(orderChainCandidates('', list).map(x => x.id)).toEqual(['zn', 'ib', 'aa', 'wp', 'af', 'tr'])
   })
 })
 

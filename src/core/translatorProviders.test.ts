@@ -30,11 +30,11 @@ function fixture(): { data: WorkshopRouteData; accounts: Account[] } {
   const accounts = [acct('a1', 'deepseek', 'DeepSeek 官方'), acct('a2', 'moma', 'MoMA')]
   const data: WorkshopRouteData = {
     freeOptions: [
-      { key: 'cloud:m1', label: 'CloudMock', group: '云端免费', source: 'cloud', modelId: 'm1' },
+      { key: 'up:kilo:m1', label: 'KiloMock', group: 'Kilo 免费通道', source: 'kilo', modelId: 'm1' },
       { key: 'zen:m2', label: 'ZenMock', group: 'Zen 免费通道', source: 'zen' as never, modelId: 'm2' },
     ],
     routes: [
-      { kind: 'free', key: 'free:cloud:m1', label: '免费 · CloudMock' },
+      { kind: 'free', key: 'free:up:kilo:m1', label: '免费 · KiloMock' },
       { kind: 'free', key: 'free:zen:m2', label: '免费 · ZenMock' },
       { kind: 'account', key: 'acct:a1', label: 'DeepSeek 官方', accountId: 'a1', engine: 'deepseek-flash' },
       { kind: 'account', key: 'acct:a2', label: 'MoMA（MoMA 待实测，未启用）', accountId: 'a2', engine: 'jiutian-35b', disabledReason: 'MoMA 待实测' },
@@ -48,7 +48,7 @@ describe('v0.1.477 buildProviderInfos', () => {
   it('全部来源列全：免费路线逐条、自有账户、账号池；默认全启用', () => {
     const { data, accounts } = fixture()
     const infos = buildProviderInfos(data, accounts, {})
-    expect(infos.map(i => i.key)).toEqual(['free:cloud:m1', 'free:zen:m2', 'acct:a1', 'acct:a2', 'wbpool'])
+    expect(infos.map(i => i.key)).toEqual(['free:up:kilo:m1', 'free:zen:m2', 'acct:a1', 'acct:a2', 'wbpool'])
     expect(infos.every(i => i.enabled)).toBe(true)
   })
 
@@ -93,7 +93,7 @@ describe('v0.1.477 buildProviderInfos', () => {
 describe('v0.1.477 pickTranslatorEngine', () => {
   it('用户选中的已启用服务商优先（哪怕不是最快）', () => {
     const { data, accounts } = fixture()
-    const infos = buildProviderInfos(data, accounts, { 'free:cloud:m1': { ms: 300 }, 'acct:a1': { ms: 5000 } })
+    const infos = buildProviderInfos(data, accounts, { 'free:up:kilo:m1': { ms: 300 }, 'acct:a1': { ms: 5000 } })
     expect(pickTranslatorEngine(infos, 'acct:a1')!.key).toBe('acct:a1')
   })
 
@@ -101,7 +101,7 @@ describe('v0.1.477 pickTranslatorEngine', () => {
     const { data, accounts } = fixture()
     const infos = buildProviderInfos(data, accounts, {
       'acct:a1': { enabled: false, ms: 100 },
-      'free:cloud:m1': { ms: 2400 },
+      'free:up:kilo:m1': { ms: 2400 },
       'free:zen:m2': { ms: 800 },
     })
     expect(pickTranslatorEngine(infos, 'acct:a1')!.key).toBe('free:zen:m2')
@@ -109,7 +109,7 @@ describe('v0.1.477 pickTranslatorEngine', () => {
 
   it('没有任何测速数据时取第一个已启用', () => {
     const { data, accounts } = fixture()
-    const infos = buildProviderInfos(data, accounts, { 'free:cloud:m1': { enabled: false } })
+    const infos = buildProviderInfos(data, accounts, { 'free:up:kilo:m1': { enabled: false } })
     expect(pickTranslatorEngine(infos, '')!.key).toBe('free:zen:m2')
   })
 
@@ -130,9 +130,9 @@ describe('v0.1.477 enabledProviderSummaries（小窗下拉过滤）', () => {
       'acct:a1': { ms: 900 },
     })
     const sums = enabledProviderSummaries(infos)
-    expect(sums.map(s => s.key)).toEqual(['free:cloud:m1', 'acct:a1', 'acct:a2', 'wbpool'])
+    expect(sums.map(s => s.key)).toEqual(['free:up:kilo:m1', 'acct:a1', 'acct:a2', 'wbpool'])
     expect(sums.find(s => s.key === 'acct:a1')!.ms).toBe(900)
-    expect(sums.find(s => s.key === 'free:cloud:m1')!.ms).toBeUndefined()
+    expect(sums.find(s => s.key === 'free:up:kilo:m1')!.ms).toBeUndefined()
   })
 })
 
@@ -165,7 +165,7 @@ describe('v0.1.480 组总开关：关组整体隐匿、引擎回落、全关零�
   it('关掉对话组：DeepSeek 不进摘要、引擎回落到其他组最快者', () => {
     const { data, accounts } = fixture()
     const infos = buildProviderInfos(data, accounts, {
-      'acct:a1': { ms: 100 }, 'free:zen:m2': { ms: 800 }, 'free:cloud:m1': { ms: 2400 },
+      'acct:a1': { ms: 100 }, 'free:zen:m2': { ms: 800 }, 'free:up:kilo:m1': { ms: 2400 },
     }, { chat: false })
     const ds = infos.find(i => i.key === 'acct:a1')!
     expect(ds.groupEnabled).toBe(false)

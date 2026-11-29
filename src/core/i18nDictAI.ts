@@ -206,10 +206,9 @@ export const PART_AI: Record<string, Partial<Record<Lang, string>>> = {
   '正在解锁密钥…': { 'zh-TW': '正在解鎖金鑰…', en: 'Unlocking key…', ja: 'キーを解錠中…', ko: '키 잠금 해제 중…' },
   '模型分类': { 'zh-TW': '模型分類', en: 'Model category', ja: 'モデルカテゴリ', ko: '모델 분류' },
   '切换模型': { 'zh-TW': '切換模型', en: 'Switch model', ja: 'モデルを切り替え', ko: '모델 전환' },
-  '免费模型需先登录云同步：点左侧边栏底部的同步状态条即可登录': { 'zh-TW': '免費模型需先登入雲端同步：點左側邊欄底部的同步狀態列即可登入', en: 'Free models require cloud sync sign-in: tap the sync status bar at the bottom of the left sidebar to sign in', ja: '無料モデルにはクラウド同期へのログインが必要です：左サイドバー下部の同期ステータスバーをタップしてログインしてください', ko: '무료 모델은 클라우드 동기화 로그인이 필요합니다: 왼쪽 사이드바 하단의 동기화 상태 표시줄을 눌러 로그인하세요' },
   '该分类暂无模型，请到 API Key 管理页添加': { 'zh-TW': '該分類暫無模型，請到 API Key 管理頁新增', en: 'No models in this category yet. Add one on the API Keys page', ja: 'このカテゴリにはまだモデルがありません。APIキー管理ページで追加してください', ko: '이 분류에 아직 모델이 없습니다. API 키 관리 페이지에서 추가하세요' },
   // v0.1.547 手机端：登录提示去桌面话 + 上拉面板/欢迎区新文案
-  '免费模型需先登录云同步': { 'zh-TW': '免費模型需先登入雲端同步', en: 'Free models require cloud sync sign-in', ja: '無料モデルにはクラウド同期へのログインが必要です', ko: '무료 모델은 클라우드 동기화 로그인이 필요합니다' },
+  '之前选中的云端模型已下线，已为你改选当前分类的可用模型': { 'zh-TW': '之前選中的雲端模型已下線，已為你改選目前分類的可用模型', en: 'The cloud model you had selected has been retired; switched to an available model in the current category', ja: '以前選択していたクラウドモデルは終了したため、現在のカテゴリの利用可能なモデルに切り替えました', ko: '이전에 선택한 클라우드 모델이 종료되어 현재 분류의 사용 가능한 모델로 변경했습니다' },
   '去登录': { 'zh-TW': '去登入', en: 'Sign in', ja: 'ログインする', ko: '로그인하기' },
   '类型 / 平台 / 模型 / 推理都在这里选': { 'zh-TW': '類型 / 平台 / 模型 / 推理都在這裡選', en: 'Type / platform / model / reasoning — all picked here', ja: 'タイプ / プラットフォーム / モデル / 推論はすべてここで選択', ko: '유형 / 플랫폼 / 모델 / 추론을 모두 여기서 선택' },
   '{n} 个模型': { 'zh-TW': '{n} 個模型', en: '{n} models', ja: '{n} モデル', ko: '모델 {n}개' },

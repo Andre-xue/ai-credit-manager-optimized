@@ -1,5 +1,5 @@
 // AI 工坊共用对话通道：工具页不重复造模型选择，统一走「免费模型 / 自有账户」两条现成路线。
-// 免费模型走 freeAi（云端免费需登录云账号；Zen/Kilo 免登录），自有账户走保险箱解密 + callChat。
+// 免费模型走 freeAi（Zen/Kilo/APIsFreeLLM，免登录），自有账户走保险箱解密 + callChat。
 // v0.1.433：自动模式下走 freeChain 切换链（限流/额度/5xx/超时/空响应自动切下一条免费路线并
 // 明示原因）；手动锁定模式保持单路线行为（失败只报真实原因）。自有付费账户不被自动切入，
 // 只有用户手动选它作首选时才排第一位，它失败后也只切免费路线。
@@ -131,8 +131,9 @@ export interface WorkshopChatParams {
   user: string
   /** 自动切换发生时回调（界面明示实际路线与原因）；不传则切换仍发生但无额外提示 */
   onChainNote?: (msg: string) => void
-  /** 流式增量回调（累计全文，v0.1.473 翻译助手用）：仅云端免费路线真回调，
-   * 其余路线（上游免费/自有账户/账号池）传输层非流式、不回调，整段返回 */
+  /** 流式增量回调（累计全文，v0.1.473 翻译助手用）：原云端免费路线是唯一真回调
+   * 的路线、已于 v0.1.563 摘除；现存路线（上游免费/自有账户/账号池）传输层均
+   * 非流式、不回调，整段返回 */
   onPartial?: (full: string) => void
   /** 输出 token 上限（v0.1.473 翻译请求瘦身）：目前仅自有账户路线透传给 callChat */
   maxTokens?: number
@@ -212,12 +213,12 @@ function workshopRouteChainKind(route: WorkshopRoute, params: WorkshopChatParams
     return 'account'
   }
   const opt = params.freeOptions.find(o => `free:${o.key}` === route.key)
-  return opt?.source ?? 'cloud'
+  return opt?.source ?? 'other'
 }
 
 /**
  * 组装自动模式的候选路线：首选（用户所选，含自有付费账户）+ 全部免费类路线
- * （云端/Zen/Kilo/APIsFreeLLM 免费选项、已验证启用的 Inferbase / One AI、WorkBuddy 账号池）。
+ * （Zen/Kilo/APIsFreeLLM 免费选项、已验证启用的 Inferbase / One AI、WorkBuddy 账号池）。
  * 自有付费账户除首选外不进候选——自动切换不会悄悄切到要花钱的账户。
  */
 export async function buildWorkshopChainRoutes(params: WorkshopChatParams): Promise<WorkshopRoute[]> {

@@ -1405,11 +1405,10 @@ Object.assign(D, {
 Object.assign(D, {
   '免费 AI 模型': { 'zh-TW': '免費 AI 模型', en: 'Free AI models', ja: '無料AIモデル', ko: '무료 AI 모델' },
   '免费模型': { 'zh-TW': '免費模型', en: 'Free model', ja: '無料モデル', ko: '무료 모델' },
-  '云端免费': { 'zh-TW': '雲端免費', en: 'Cloud free', ja: 'クラウド無料', ko: '클라우드 무료' },
   'Zen 免费通道': { 'zh-TW': 'Zen 免費通道', en: 'Zen free channel', ja: 'Zen無料チャネル', ko: 'Zen 무료 채널' },
+  '暂无可用免费模型（请检查网络后重试）': { 'zh-TW': '暫無可用免費模型（請檢查網路後重試）', en: 'No free models available (check your network and retry)', ja: '利用可能な無料モデルがありません（ネットワークを確認して再試行してください）', ko: '사용 가능한 무료 모델이 없습니다(네트워크를 확인하고 다시 시도하세요)' },
+  '暂无可用免费 AI 模型：请检查网络后重试，或在 Key 管理添加账户': { 'zh-TW': '暫無可用免費 AI 模型：請檢查網路後重試，或在 Key 管理新增帳戶', en: 'No free AI models available: check your network and retry, or add an account in API Key management', ja: '利用可能な無料AIモデルがありません。ネットワークを確認して再試行するか、キー管理でアカウントを追加してください', ko: '사용 가능한 무료 AI 모델이 없습니다. 네트워크를 확인하고 다시 시도하거나 키 관리에서 계정을 추가하세요' },
   'Kilo 免费通道': { 'zh-TW': 'Kilo 免費通道', en: 'Kilo free channel', ja: 'Kilo無料チャネル', ko: 'Kilo 무료 채널' },
-  '暂无可用免费模型（云端需先登录）': { 'zh-TW': '暫無可用免費模型（雲端需先登入）', en: 'No free models available (cloud requires sign-in first)', ja: '利用可能な無料モデルがありません（クラウドはログインが必要）', ko: '사용 가능한 무료 모델이 없습니다(클라우드는 먼저 로그인 필요)' },
-  '暂无可用免费 AI 模型：云端免费需先在 AI 助手登录云账号；或检查网络后重试': { 'zh-TW': '暫無可用免費 AI 模型：雲端免費需先在 AI 助手登入雲帳號；或檢查網路後重試', en: 'No free AI models available: cloud free models require signing in to your cloud account in AI Assistant first, or check your network and retry', ja: '利用可能な無料AIモデルがありません。クラウド無料モデルはAIアシスタントでクラウドアカウントへのログインが必要です。またはネットワークを確認して再試行してください', ko: '사용 가능한 무료 AI 모델이 없습니다. 클라우드 무료 모델은 AI 어시스턴트에서 클라우드 계정에 먼저 로그인해야 합니다. 또는 네트워크를 확인하고 다시 시도하세요' },
   '请先选择一个免费 AI 模型': { 'zh-TW': '請先選擇一個免費 AI 模型', en: 'Please select a free AI model first', ja: 'まず無料AIモデルを選択してください', ko: '먼저 무료 AI 모델을 선택하세요' },
 })
 
@@ -1506,10 +1505,9 @@ Object.assign(D, {
 
 // ---- 补齐批次 40：文档问答免费模型 + 会话镜像（v0.1.311） ----
 Object.assign(D, {
+  '暂无可用免费模型（Zen/Kilo 需联网拉取）': { 'zh-TW': '暫無可用免費模型（Zen/Kilo 需聯網取得）', en: 'No free models available (Zen/Kilo need network access)', ja: '利用可能な無料モデルがありません（Zen/Kilo は通信が必要です）', ko: '사용 가능한 무료 모델이 없습니다(Zen/Kilo는 네트워크 필요)' },
+  '免费模式无需 Ollama 与 API Key：文档以关键词检索方式入库与检索，回答走所选免费模型（Zen / Kilo 免登录，联网拉取）。': { 'zh-TW': '免費模式無需 Ollama 與 API Key：文件以關鍵詞檢索方式入庫與檢索，回答走所選免費模型（Zen / Kilo 免登入，聯網取得）。', en: 'Free mode needs no Ollama or API key: documents use keyword search and answers come from the selected free model (Zen / Kilo need no sign-in; fetched over the network).', ja: '無料モードは Ollama も API キーも不要です：文書はキーワード検索で登録・検索し、回答は選択した無料モデルが行います（Zen / Kilo はログイン不要、通信で取得）。', ko: '무료 모드는 Ollama와 API 키가 필요 없습니다: 문서는 키워드 검색으로 등록·검색하고 답변은 선택한 무료 모델이 제공합니다(Zen/Kilo는 로그인 불필요, 네트워크로 가져옴).' },
   '加载免费模型中…': { 'zh-TW': '載入免費模型中…', en: 'Loading free models…', ja: '無料モデルを読み込み中…', ko: '무료 모델 로딩 중…' },
-  '暂无可用免费模型（云端免费需先登录账号，Zen/Kilo 需联网拉取）': { 'zh-TW': '暫無可用免費模型（雲端免費需先登入帳號，Zen/Kilo 需聯網取得）', en: 'No free models available (cloud free needs sign-in; Zen/Kilo need network)', ja: '利用可能な無料モデルがありません（クラウド無料はログイン、Zen/Kilo は通信が必要です）', ko: '사용 가능한 무료 모델이 없습니다(클라우드 무료는 로그인, Zen/Kilo는 네트워크 필요)' },
-  '暂无可用免费模型（云端免费需登录账号，Zen/Kilo 需联网拉取）': { 'zh-TW': '暫無可用免費模型（雲端免費需登入帳號，Zen/Kilo 需聯網取得）', en: 'No free models available (cloud free needs an account; Zen/Kilo need network)', ja: '利用可能な無料モデルがありません（クラウド無料はアカウント、Zen/Kilo は通信が必要です）', ko: '사용 가능한 무료 모델이 없습니다(클라우드 무료는 계정, Zen/Kilo는 네트워크 필요)' },
-  '免费模式无需 Ollama 与 API Key：文档以关键词检索方式入库与检索，回答走所选免费模型（云端免费需先登录云账号；Zen / Kilo 免登录）。': { 'zh-TW': '免費模式無需 Ollama 與 API Key：文件以關鍵詞檢索方式入庫與檢索，回答走所選免費模型（雲端免費需先登入雲帳號；Zen / Kilo 免登入）。', en: 'Free mode needs no Ollama or API key: documents use keyword search and answers come from the selected free model (cloud free needs a cloud account; Zen / Kilo need no sign-in).', ja: '無料モードは Ollama も API キーも不要です：文書はキーワード検索で登録・検索し、回答は選択した無料モデルが行います（クラウド無料はログインが必要、Zen / Kilo は不要）。', ko: '무료 모드는 Ollama와 API 키가 필요 없습니다: 문서는 키워드 검색으로 등록·검색하고 답변은 선택한 무료 모델이 제공합니다(클라우드 무료는 로그인 필요, Zen/Kilo는 불필요).' },
 })
 
 // ---- 补齐批次 39：生成后自动保存到数据存储文件夹（v0.1.310） ----

@@ -109,13 +109,13 @@ describe('健康状态：冷却 / 熔断 / 密钥失效', () => {
 })
 
 describe('orderChainCandidates 排序', () => {
-  it('首选置顶，其余按 cloud→zen→kilo→inferbase→wbpool→apisfree', () => {
+  it('首选置顶，其余按 zen→kilo→inferbase→oneai→wbpool→apisfree（v0.1.563 起 cloud 类别已摘除）', () => {
     const list = [
       { id: 'af', kind: 'apisfree' }, { id: 'kl', kind: 'kilo' }, { id: 'ib', kind: 'inferbase' },
-      { id: 'zn', kind: 'zen' }, { id: 'cl', kind: 'cloud' }, { id: 'wp', kind: 'wbpool' },
+      { id: 'zn', kind: 'zen' }, { id: 'oa', kind: 'oneai' }, { id: 'wp', kind: 'wbpool' },
     ]
-    expect(orderChainCandidates('kl', list).map(x => x.id)).toEqual(['kl', 'cl', 'zn', 'ib', 'wp', 'af'])
-    expect(orderChainCandidates('', list).map(x => x.id)).toEqual(['cl', 'zn', 'kl', 'ib', 'wp', 'af'])
+    expect(orderChainCandidates('kl', list).map(x => x.id)).toEqual(['kl', 'zn', 'ib', 'oa', 'wp', 'af'])
+    expect(orderChainCandidates('', list).map(x => x.id)).toEqual(['zn', 'kl', 'ib', 'oa', 'wp', 'af'])
   })
 })
 

@@ -238,7 +238,7 @@ export function DocQAView({ accounts, sessionPwd, onUnlock, notify, thinkingMode
     if (!docs.length) { notify(t('请先导入文档')); return }
     if (!embeddingReady) { notify(t('请先开启 Ollama 服务并确认嵌入模型已安装')); return }
     if (!answerReady) {
-      notify(serviceType === 'cloud' ? t('请先在 API Key 管理添加「通用型/文本（文字）型」模型账户') : serviceType === 'free' ? t('暂无可用免费模型（云端免费需先登录账号，Zen/Kilo 需联网拉取）') : t('请先开启 Ollama 服务并等待本地模型加载')); return
+      notify(serviceType === 'cloud' ? t('请先在 API Key 管理添加「通用型/文本（文字）型」模型账户') : serviceType === 'free' ? t('暂无可用免费模型（Zen/Kilo 需联网拉取）') : t('请先开启 Ollama 服务并等待本地模型加载')); return
     }
     setAnswering(true); setAnswer(''); setSources([])
     try {
@@ -249,7 +249,7 @@ export function DocQAView({ accounts, sessionPwd, onUnlock, notify, thinkingMode
       const prompt = buildContextPrompt(q, hits)
       const msgs = [{ role: 'user', content: prompt }]
       if (serviceType === 'free') {
-        // 免费回答：云端免费 / Zen / Kilo 通道，无需 Key 与主密码
+        // 免费回答：Zen / Kilo / APIsFreeLLM 通道，无需 Key 与主密码
         const text = await freeAiChat(selectedFree!, '你是文档问答助手。只依据用户给出的文档内容回答问题；文档中没有的内容要明确说明不知道，不要编造。', prompt)
         setAnswer(text)
       } else if (serviceType === 'cloud') {
@@ -313,7 +313,7 @@ export function DocQAView({ accounts, sessionPwd, onUnlock, notify, thinkingMode
             <label>{t('回答模型')}</label>
             {serviceType === 'free' ? (
               <select className="select" value={selectedFree?.key ?? ''} onChange={e => setFreeKey(e.target.value)} disabled={importing || answering || freeOptions.length === 0}>
-                {freeOptions.length === 0 && <option value="">{freeLoading ? t('加载免费模型中…') : t('暂无可用免费模型（云端免费需登录账号，Zen/Kilo 需联网拉取）')}</option>}
+                {freeOptions.length === 0 && <option value="">{freeLoading ? t('加载免费模型中…') : t('暂无可用免费模型（Zen/Kilo 需联网拉取）')}</option>}
                 {freeGroups.map(([group, opts]) => (
                   <optgroup key={group} label={t(group)}>
                     {opts.map(o => <option key={o.key} value={o.key}>{o.label}</option>)}
@@ -370,7 +370,7 @@ export function DocQAView({ accounts, sessionPwd, onUnlock, notify, thinkingMode
           <div className="docqa-hint-line">{t('云端模式无需 Ollama：文档将以关键词检索方式入库与检索。开启 Ollama 后可获得更精准的向量检索。')}</div>
         )}
         {serviceType === 'free' && !serviceOn && (
-          <div className="docqa-hint-line">{t('免费模式无需 Ollama 与 API Key：文档以关键词检索方式入库与检索，回答走所选免费模型（云端免费需先登录云账号；Zen / Kilo 免登录）。')}</div>
+          <div className="docqa-hint-line">{t('免费模式无需 Ollama 与 API Key：文档以关键词检索方式入库与检索，回答走所选免费模型（Zen / Kilo 免登录，联网拉取）。')}</div>
         )}
       </div>
 

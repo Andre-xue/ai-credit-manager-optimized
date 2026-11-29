@@ -1,11 +1,11 @@
 // 免费 AI 模型（供 AI 翻译等模块复用 AI 助手的免费来源）：
-// 1) 云端免费模型（WorkBuddy 网关 listModels，需登录云账号；未登录时该组为空）；
-// 2) 上游免费通道 Zen / Kilo（免 Key 匿名直连，清单缓存 6 小时）；
-// 3) APIsFreeLLM 兜底通道（v0.1.433，免 Key；仅在用户开启且真实测活通过后才出现）。
+// 1) 上游免费通道 Zen / Kilo（免 Key 匿名直连，清单缓存 6 小时）；
+// 2) APIsFreeLLM 兜底通道（v0.1.433，免 Key；仅在用户开启且真实测活通过后才出现）。
+// v0.1.563：原「云端免费」来源（WorkBuddy 云端模型路线）已整条摘除，本模块不再
+// 依赖任何云账号登录。
 // 过滤规则：只保留能做文本对话的模型——嵌入（embedding）与语音（audio）类不能翻译，直接剔除；
 // 视觉语言（VL）模型保留（文本对话照常可用）。
 
-import { listModels, streamChat, type AiModel } from './ai'
 import { fetchUpstreamFreeModels, chatUpstream, UPSTREAM_LABEL, type UpstreamModel, type UpstreamSource } from './upstreamFree'
 import { detectModelCapability, capabilityChatCapable } from './modelCapability'
 import { apisFreeReady, chatApisFree, APISFREE_MODEL } from './apisFree'
@@ -13,8 +13,8 @@ import { apisFreeReady, chatApisFree, APISFREE_MODEL } from './apisFree'
 export interface FreeAiOption {
   key: string
   label: string
-  group: '云端免费' | 'Zen 免费通道' | 'Kilo 免费通道' | 'APIsFreeLLM 兜底通道'
-  source: 'cloud' | UpstreamSource | 'apisfree'
+  group: 'Zen 免费通道' | 'Kilo 免费通道' | 'APIsFreeLLM 兜底通道'
+  source: UpstreamSource | 'apisfree'
   modelId: string
 }
 
@@ -24,13 +24,9 @@ export function isTranslatableFreeModel(modelId: string): boolean {
   return cap !== 'embedding' && cap !== 'audio'
 }
 
-/** 合并三路来源为选项列表（纯函数，便于测试） */
-export function buildFreeAiOptions(cloud: AiModel[], upstream: UpstreamModel[]): FreeAiOption[] {
+/** 合并两路来源为选项列表（纯函数，便于测试） */
+export function buildFreeAiOptions(upstream: UpstreamModel[]): FreeAiOption[] {
   const out: FreeAiOption[] = []
-  for (const m of cloud) {
-    if (m.disabled || !isTranslatableFreeModel(m.id)) continue
-    out.push({ key: `cloud:${m.id}`, label: m.name || m.id, group: '云端免费', source: 'cloud', modelId: m.id })
-  }
   for (const m of upstream) {
     if (!isTranslatableFreeModel(m.id)) continue
     out.push({
@@ -52,13 +48,11 @@ export function filterChatCapableFreeOptions(opts: FreeAiOption[]): FreeAiOption
   return opts.filter(o => capabilityChatCapable(detectModelCapability(o.modelId).capability))
 }
 
-/** 拉取全部免费 AI 模型选项；单路失败不影响其他路（云端未登录时仅剩 Zen/Kilo） */
+/** 拉取全部免费 AI 模型选项；单路失败不影响其他路 */
 export async function loadFreeAiOptions(): Promise<FreeAiOption[]> {
-  let cloud: AiModel[] = []
-  try { cloud = await listModels() } catch { /* 未登录云账号：云端组为空 */ }
   let upstream: UpstreamModel[] = []
   try { upstream = await fetchUpstreamFreeModels() } catch { /* 网络失败：上游组为空 */ }
-  const out = buildFreeAiOptions(cloud, upstream)
+  const out = buildFreeAiOptions(upstream)
   // APIsFreeLLM 兜底：只有用户开启且在自己网络下真实测活通过后才列出，未测通不出现、不冒充可用
   if (apisFreeReady()) {
     out.push({ key: `apisfree:${APISFREE_MODEL}`, label: `${APISFREE_MODEL} · APIsFreeLLM`, group: 'APIsFreeLLM 兜底通道', source: 'apisfree', modelId: APISFREE_MODEL })
@@ -67,17 +61,12 @@ export async function loadFreeAiOptions(): Promise<FreeAiOption[]> {
 }
 
 /** 用所选免费模型完成一次对话（翻译场景：system 提示 + 单条文本）。
- * opts（v0.1.473）：onPartial 仅云端路线（streamChat）真回调增量，其余路线
- * 传输层非流式、不回调；reasoningEffort 透传云端与上游（压思考耗时）。 */
+ * opts（v0.1.473）：onPartial 为流式增量回调预留——现存路线传输层均为非流式、
+ * 不回调（原云端流式路线已于 v0.1.563 摘除）；reasoningEffort 透传上游（压思考耗时）。 */
 export async function freeAiChat(
   opt: FreeAiOption, system: string, text: string,
   opts?: { onPartial?: (full: string) => void; reasoningEffort?: 'minimal' | 'low' | 'medium' | 'high' },
 ): Promise<string> {
-  if (opt.source === 'cloud') {
-    // 独立 conversationId，避免与 AI 助手页面的对话流互相冲突被网关拒绝
-    const convId = `tr-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`
-    return streamChat(opt.modelId, [], text, opts?.onPartial ?? (() => {}), undefined, undefined, opts?.reasoningEffort, system, convId)
-  }
   if (opt.source === 'apisfree') {
     return chatApisFree([
       { role: 'system', content: system },
@@ -99,7 +88,7 @@ export function classifyFreeTestError(e: unknown): string {
   if (/freeusagelimit|quota|额度|insufficient|429|rate.?limit|限流/.test(low)) return '免费额度已耗尽或被限流'
   if (/timeout|timed out|超时/.test(low)) return '响应超时'
   if (/refused|policy|child_safety|拒绝/.test(low)) return `上游拒绝请求：${msg.slice(0, 80)}`
-  if (/401|403|unauthor|login|登录/.test(low)) return '需要先登录云账号'
+  if (/401|403|unauthor/.test(low)) return '上游接口拒绝访问'
   if (/network|fetch|网络|econn|dns|connect/.test(low)) return '网络不通'
   return msg.slice(0, 80) || '未知错误'
 }

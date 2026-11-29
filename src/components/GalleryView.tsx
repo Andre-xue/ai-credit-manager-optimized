@@ -275,7 +275,7 @@ export function GalleryView({ accounts, sessionPwd, notify, onBack }: {
     // 这里按视觉口径（名录/规则命中即可，不要求先过真读图探测）重新组装。
     const freeAll = routeData.freeOptionsAll ?? routeData.freeOptions
     const freeVision: WorkshopRoute[] = freeAll
-      .filter(o => o.source !== 'cloud' && isVisionModelId(o.modelId))
+      .filter(o => isVisionModelId(o.modelId))
       .map(o => ({ kind: 'free' as const, key: `free:${o.key}`, label: `免费 · ${o.label}` }))
     const base = routeData.routes.filter(r => {
       if (r.kind !== 'account') return false
@@ -745,7 +745,7 @@ function GalModelSelect({ routes, freeOptions, routeKey, setRouteKey, sourceOf }
       <span className="gal-modelsel-l">使用模型</span>
       <button type="button" className="gal-modelsel-btn" disabled={routes.length === 0}
         aria-expanded={open} onClick={() => setOpen(o => !o)}>
-        <span className="gal-modelsel-cur">{cur ? cur.label : routes.length === 0 ? '无可用模型（先在 AI 助手登录云账号或添加账户）' : '请选择模型'}</span>
+        <span className="gal-modelsel-cur">{cur ? cur.label : routes.length === 0 ? '无可用模型（先添加账户或检查网络）' : '请选择模型'}</span>
         <ChevronDown size={14} className={open ? 'gal-modelsel-chev open' : 'gal-modelsel-chev'} />
       </button>
       {cur && <div className="gal-model-intro">{describeVisionModel(visionRouteModelId(cur, freeOptions))}{sourceOf?.(cur) ? ` · ${sourceOf(cur)}` : ''}</div>}
