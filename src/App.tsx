@@ -105,6 +105,8 @@ import {
 } from './core/persistentUnlock'
 import { useServiceController, type ServiceController } from './core/useServiceController'
 import { watchKeyboardVisibility } from './core/keyboardVisibility'
+import { SCREEN_FULLSCREEN_EVENT } from './core/screenRemote'
+import { loadAutoFullscreenPref, saveAutoFullscreenPref } from './core/screenZoom'
 import { ServiceSwitch } from './components/ServiceSwitch'
 import { CubeAccountLoginModal } from './components/CubeAccountLogin'
 import { CubeSyncSectionBody, CubeAccountSectionBody } from './components/CubeAccountSection'
@@ -892,6 +894,16 @@ function App() {
     return watchKeyboardVisibility(setKbNavHidden)
   }, [isPhone])
 
+  // ---- v0.1.568：屏幕远程横屏全屏时底部导航退场（ScreenRemoteView 经
+  // SCREEN_FULLSCREEN_EVENT 通知），退出全屏恢复。仅手机壳挂载。 ----
+  const [screenFsHidden, setScreenFsHidden] = useState(false)
+  useEffect(() => {
+    if (!isPhone) return
+    const onFs = (e: Event) => setScreenFsHidden(!!(e as CustomEvent<{ active?: boolean }>).detail?.active)
+    window.addEventListener(SCREEN_FULLSCREEN_EVENT, onFs)
+    return () => window.removeEventListener(SCREEN_FULLSCREEN_EVENT, onFs)
+  }, [isPhone])
+
   const lowQuota = views.filter((v) => v.usagePercent >= 80)
   const runningOut = views.filter((v) =>
     v.forecast?.level === 'exhausted' || v.forecast?.level === 'critical' ||
@@ -1332,7 +1344,7 @@ function App() {
     sidebarVisible ? '' : 'sidebar-collapsed',
     // v0.1.547：手机端底部导航常驻，has-bottom-nav（内容底部留白）不再依赖开关
     // v0.1.564：键盘弹起、底栏隐藏期间一并撤掉底部留白，输入区拿回全高
-    (state.settings.showBottomNav || isPhone) && !kbNavHidden ? 'has-bottom-nav' : '',
+    (state.settings.showBottomNav || isPhone) && !kbNavHidden && !screenFsHidden ? 'has-bottom-nav' : '',
     sidebarVisible && closedNavGroups.length > 0 ? 'nav-any-closed' : '',
   ].filter(Boolean).join(' ')
 
@@ -1953,7 +1965,7 @@ function App() {
             待签角标随之移到更多页的签到行）；键盘弹起时整栏隐藏（kbNavHidden）。
           - 非手机壳：沿用旧行为（仅设置「底部菜单栏」开启时显示旧五入口）。 */}
       {(isPhone || state.settings.showBottomNav) && (isPhone ? (
-        <nav className={`bottom-nav phone-bottom-nav${kbNavHidden ? ' nav-kb-hidden' : ''}`} aria-label={t('主导航')}>
+        <nav className={`bottom-nav phone-bottom-nav${kbNavHidden ? ' nav-kb-hidden' : ''}${screenFsHidden ? ' nav-fs-hidden' : ''}`} aria-label={t('主导航')}>
           {([
             { id: 'agents' as Tab, label: t('工作台'), icon: Bot, active: tab === 'agents' },
             { id: 'ai' as Tab, label: t('助手'), icon: Sparkles, active: tab === 'ai' },
@@ -5886,6 +5898,8 @@ function SettingsView({ state, onChange, notify, onOpenVault, onClear, onChangeP
   // ---- 余额自动刷新间隔（本机偏好） ----
   const [patrolHours, setPatrolHours] = useState<number>(() => loadPatrolHours())
   const [toolCalling, setToolCalling] = useState<boolean>(() => loadToolCallingEnabled())
+  // ---- 屏幕远程「横过来自动全屏」（仅手机端、本机偏好，v0.1.568） ----
+  const [autoFullscreen, setAutoFullscreen] = useState<boolean>(() => loadAutoFullscreenPref())
   // ---- 阅览方式（仅桌面端、本机偏好）：AI 生成的视频/图片用哪个本机软件打开 ----
   const [viewerPrefs, setViewerPrefs] = useState<ViewerPrefs>(() => loadViewerPrefs())
   const [mediaApps, setMediaApps] = useState<MediaAppInfo[]>([])
@@ -6329,6 +6343,9 @@ function SettingsView({ state, onChange, notify, onOpenVault, onClear, onChangeP
             </SettingsRow>
             {isPhone && <SettingsRow title="底部导航" desc="固定显示在屏幕底部（助手 / 工坊 / 看板 / 工作台 / 更多），任何页面都能切换，不再使用侧边栏抽屉">
               <span className="settings-static-pill">常驻</span>
+            </SettingsRow>}
+            {isPhone && <SettingsRow title="横过来自动全屏" desc="看 Mac 画面（屏幕远程）时把手机横过来，画面自动进入横屏全屏；关掉则只用画面右下角的全屏按钮手动进入。仅这台手机生效，不同步到其他设备">
+              <Toggle checked={autoFullscreen} onChange={v => { setAutoFullscreen(v); saveAutoFullscreenPref(v) }} />
             </SettingsRow>}
           </SettingsSection>)}
 

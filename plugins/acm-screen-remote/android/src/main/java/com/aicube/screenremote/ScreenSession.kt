@@ -2,7 +2,6 @@ package com.aicube.screenremote
 
 import android.media.MediaCodec
 import android.media.MediaFormat
-import android.view.MotionEvent
 import android.view.Surface
 import org.json.JSONObject
 import java.io.BufferedInputStream
@@ -57,14 +56,15 @@ class ScreenSession(
     private var pps: ByteArray? = null
     private val codecLock = Any()
 
-    // 鼠标模式的虚拟光标（归一化坐标）与触控节流
+    // 鼠标模式的虚拟光标（归一化坐标）与触控节流（v0.1.568 起坐标全归一化：
+    // 手势分工与缩放逆变换在插件层完成，这里只收画面归一化坐标 0..1）
     private var cursorX = 0.5
     private var cursorY = 0.5
-    private var lastTouchX = 0f
-    private var lastTouchY = 0f
+    private var lastNx = 0.0
+    private var lastNy = 0.0
+    private var downNx = 0.0
+    private var downNy = 0.0
     private var downAtMs = 0L
-    private var downX = 0f
-    private var downY = 0f
     private var touchDownSent = false
     private var lastMoveSentMs = 0L
 
@@ -294,50 +294,84 @@ class ScreenSession(
         sendJson(obj)
     }
 
-    /** 触摸入口（插件的 SurfaceView 监听转交）：坐标是视图内像素 */
-    fun handleTouch(action: Int, x: Float, y: Float, viewW: Int, viewH: Int) {
+    // 鼠标模式「轻点」判定阈值（归一化位移）：旧口径 24px / 典型视图宽 ~800 ≈ 0.03
+    private val tapSlopNorm = 0.03
+
+    /**
+     * 单指按下（插件手势层转交，坐标为画面归一化 0..1、已按当前缩放逆变换）。
+     * 触控模式 = 直接在该点按住（拖拽起点）；鼠标模式 = 记下起点、等滑动移光标。
+     */
+    fun touchDown(nx: Double, ny: Double) {
         if (!controlAllowed || !running) return
+        val cx = nx.coerceIn(0.0, 1.0)
+        val cy = ny.coerceIn(0.0, 1.0)
+        lastNx = cx; lastNy = cy
+        if (mode == "touch") {
+            sendMouse("down", cx, cy)
+            touchDownSent = true
+        } else {
+            downNx = cx; downNy = cy
+            downAtMs = System.currentTimeMillis()
+        }
+    }
+
+    /** 单指移动：触控模式转发拖拽（16ms 节流）；鼠标模式按位移推虚拟光标 */
+    fun touchMove(nx: Double, ny: Double) {
+        if (!controlAllowed || !running) return
+        val cx = nx.coerceIn(0.0, 1.0)
+        val cy = ny.coerceIn(0.0, 1.0)
         val now = System.currentTimeMillis()
         if (mode == "touch") {
-            val nx = (x / viewW).coerceIn(0f, 1f).toDouble()
-            val ny = (y / viewH).coerceIn(0f, 1f).toDouble()
-            when (action) {
-                MotionEvent.ACTION_DOWN -> { sendMouse("down", nx, ny); touchDownSent = true }
-                MotionEvent.ACTION_MOVE -> {
-                    if (touchDownSent && now - lastMoveSentMs >= 16) {
-                        lastMoveSentMs = now
-                        sendMouse("move", nx, ny)
-                    }
-                }
-                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                    if (touchDownSent) { sendMouse("up", nx, ny); touchDownSent = false }
-                }
+            lastNx = cx; lastNy = cy
+            if (touchDownSent && now - lastMoveSentMs >= 16) {
+                lastMoveSentMs = now
+                sendMouse("move", cx, cy)
             }
         } else {
-            // 鼠标（触控板）模式：滑动移光标，轻点 = 在光标处点击
-            when (action) {
-                MotionEvent.ACTION_DOWN -> {
-                    lastTouchX = x; lastTouchY = y
-                    downAtMs = now; downX = x; downY = y
-                }
-                MotionEvent.ACTION_MOVE -> {
-                    val dx = (x - lastTouchX) / viewW * 1.4
-                    val dy = (y - lastTouchY) / viewH * 1.4
-                    lastTouchX = x; lastTouchY = y
-                    cursorX = (cursorX + dx).coerceIn(0.0, 1.0)
-                    cursorY = (cursorY + dy).coerceIn(0.0, 1.0)
-                    if (now - lastMoveSentMs >= 16) {
-                        lastMoveSentMs = now
-                        sendMouse("move", cursorX, cursorY)
-                    }
-                }
-                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                    val moved = kotlin.math.abs(x - downX) + kotlin.math.abs(y - downY)
-                    if (now - downAtMs < 300 && moved < 24f) {
-                        sendMouse("click", cursorX, cursorY)
-                    }
-                }
+            val dx = cx - lastNx
+            val dy = cy - lastNy
+            lastNx = cx; lastNy = cy
+            cursorX = (cursorX + dx * 1.4).coerceIn(0.0, 1.0)
+            cursorY = (cursorY + dy * 1.4).coerceIn(0.0, 1.0)
+            if (now - lastMoveSentMs >= 16) {
+                lastMoveSentMs = now
+                sendMouse("move", cursorX, cursorY)
             }
+        }
+    }
+
+    /** 单指抬起：触控模式收束拖拽；鼠标模式短按小位移 = 在光标处点击 */
+    fun touchUp(nx: Double, ny: Double) {
+        if (!controlAllowed || !running) return
+        val cx = nx.coerceIn(0.0, 1.0)
+        val cy = ny.coerceIn(0.0, 1.0)
+        lastNx = cx; lastNy = cy
+        if (mode == "touch") {
+            if (touchDownSent) {
+                sendMouse("up", cx, cy)
+                touchDownSent = false
+            }
+        } else {
+            val moved = kotlin.math.abs(cx - downNx) + kotlin.math.abs(cy - downNy)
+            if (System.currentTimeMillis() - downAtMs < 300 && moved < tapSlopNorm) {
+                sendMouse("click", cursorX, cursorY)
+            }
+            downAtMs = 0L
+        }
+    }
+
+    /**
+     * 双指手势接管时取消未完成的单指输入：触控模式补发 up 收束 Mac 侧拖拽
+     * （不然 Mac 会以为鼠标一直按着）；鼠标模式作废待决点击（downAtMs 清零）。
+     */
+    fun cancelPendingTouch() {
+        if (mode == "touch") {
+            if (touchDownSent) {
+                sendMouse("up", lastNx, lastNy)
+                touchDownSent = false
+            }
+        } else {
+            downAtMs = 0L
         }
     }
 

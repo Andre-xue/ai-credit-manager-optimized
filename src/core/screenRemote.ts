@@ -14,20 +14,37 @@ import { pingRemoteAddr, probeRemoteHost, sendRemote, RemoteSendError } from './
 // ---------- 原生插件（本地包 acm-screen-remote，Kotlin 实现） ----------
 export interface ScreenStateEvent { state: 'connecting' | 'live' | 'error' | 'closed'; message?: string }
 export interface ScreenStatsEvent { fps: number; bitrateKbps: number; width: number; height: number; rttMs: number }
+/** v0.1.568：原生层缩放倍率变化（双指手势/复位后回传，供壳显示「复位缩放」入口） */
+export interface ScreenZoomEvent { scale: number }
+/** v0.1.568：原生层画面右下角 ⛶ 按钮点击（DOM 被原生画面层覆盖、放不下按钮，故按钮在原生层） */
+export interface ScreenChromeEvent { action: 'enterFullscreen' }
 
 export interface ScreenRemotePlugin {
   startSession(options: Record<string, unknown>): Promise<void>
   stopSession(): Promise<void>
-  show(options: { x: number; y: number; width: number; height: number }): Promise<void>
+  show(options: { x: number; y: number; width: number; height: number; chrome?: boolean }): Promise<void>
   hide(): Promise<void>
   setMode(options: { mode: 'touch' | 'mouse' }): Promise<void>
   sendText(options: { text: string }): Promise<void>
   sendKey(options: { key: string }): Promise<void>
+  /** v0.1.568：方向锁定/放开（landscape=锁横屏、user=跟随物理方向、default=不干预） */
+  setOrientation(options: { mode: 'landscape' | 'user' | 'default' }): Promise<void>
+  /** v0.1.568：缩放复位到 100% 适配 */
+  resetZoom(): Promise<void>
   addListener(eventName: 'screenState', listenerFunc: (e: ScreenStateEvent) => void): Promise<PluginListenerHandle>
   addListener(eventName: 'screenStats', listenerFunc: (e: ScreenStatsEvent) => void): Promise<PluginListenerHandle>
+  addListener(eventName: 'screenZoom', listenerFunc: (e: ScreenZoomEvent) => void): Promise<PluginListenerHandle>
+  addListener(eventName: 'screenChrome', listenerFunc: (e: ScreenChromeEvent) => void): Promise<PluginListenerHandle>
 }
 
 export const ScreenRemoteNative = registerPlugin<ScreenRemotePlugin>('ScreenRemote')
+
+// ---------- 全屏时底栏退场（v0.1.568：ScreenRemoteView 发、App 壳收） ----------
+export const SCREEN_FULLSCREEN_EVENT = 'acm-screen-fullscreen'
+
+export function emitScreenFullscreen(active: boolean): void {
+  try { window.dispatchEvent(new CustomEvent(SCREEN_FULLSCREEN_EVENT, { detail: { active } })) } catch { /* 非窗口环境忽略 */ }
+}
 
 // ---------- 通道门（纯函数，可测） ----------
 export type ScreenChannel = 'lan' | 'tailscale' | 'relay'

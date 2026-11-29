@@ -347,6 +347,7 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--primary); }
 /* v0.1.564：软键盘弹起时底栏整栏隐藏（core/keyboardVisibility 双信号判定后加类），
    键盘收起自动恢复；直接 display:none 不做动画——键盘动画期间不跟随抖动 */
 .phone-shell .bottom-nav.nav-kb-hidden { display: none; }
+.phone-shell .bottom-nav.nav-fs-hidden { display: none; }
 :root[data-theme="dark"] .phone-shell .bottom-nav { background: rgba(24, 22, 34, .92); }
 :root[data-theme="warm"] .phone-shell .bottom-nav { background: rgba(255, 253, 248, .94); }
 .phone-shell { background: var(--bg) !important; }

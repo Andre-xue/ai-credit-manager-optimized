@@ -1,10 +1,26 @@
 package com.aicube.screenremote
 
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
+import android.content.pm.ActivityInfo
+import android.graphics.Color
+import android.graphics.SurfaceTexture
+import android.graphics.drawable.GradientDrawable
+import android.os.Handler
+import android.os.Looper
 import android.util.Base64
-import android.view.SurfaceHolder
-import android.view.SurfaceView
+import android.view.GestureDetector
+import android.view.Gravity
+import android.view.MotionEvent
+import android.view.ScaleGestureDetector
+import android.view.Surface
+import android.view.TextureView
 import android.view.View
+import android.view.ViewConfiguration
 import android.view.ViewGroup
+import android.widget.FrameLayout
+import android.widget.ImageButton
 import com.getcapacitor.JSObject
 import com.getcapacitor.Plugin
 import com.getcapacitor.PluginCall
@@ -12,25 +28,69 @@ import com.getcapacitor.PluginMethod
 import com.getcapacitor.annotation.CapacitorPlugin
 
 /**
- * 屏幕远程原生层（v0.1.546，v0.1.558 修闪退）：在 WebView 之上叠一层
- * SurfaceView 播 Mac 的实时画面（MediaCodec 硬解），触摸在原生层拦截后
- * 经加密长连接回传。网页层只负责会话建立与 UI，逐帧数据不经过 WebView。
+ * 屏幕远程原生层（v0.1.546，v0.1.558 修闪退，v0.1.568 二期）：在 WebView 之上
+ * 叠一层原生画面（MediaCodec 硬解），触摸在原生层拦截后经加密长连接回传。
+ * 网页层只负责会话建立与 UI，逐帧数据不经过 WebView。
  *
- * v0.1.558 闪退根因：Capacitor 8 的 WebView 父容器是 CoordinatorLayout，
- * 旧代码把 FrameLayout.LayoutParams 直接赋给它的子 View（layoutParams =），
- * 布局时强转 CoordinatorLayout.LayoutParams 抛 ClassCastException——发生
- * 在 webView.post 的裸 runnable 里、无人接 → 进程被带走（点「打开 Mac
- * 画面」即闪退回桌面，真机两次复现）。修法：定位一律用 MarginLayoutParams
- * 新增（父容器 addView 时会按自身类型安全转换）、已有参数原地改字段，
- * 绝不跨类型赋值；且全部入口与 posted 任务都 try/catch 兜底，失败经
- * screenState 事件回人话错误给网页层显示，绝不让异常逃出进程。
+ * v0.1.558 闪退根因（勿重蹈）：Capacitor 8 的 WebView 父容器是
+ * CoordinatorLayout，把 FrameLayout.LayoutParams 直接赋给它的子 View 会在
+ * 布局时强转抛 ClassCastException。定位一律用 MarginLayoutParams 新增（父
+ * 容器 addView 时按自身类型安全转换）、已有参数原地改字段；全部入口与
+ * posted 任务都 try/catch 兜底，失败经 screenState 事件回人话错误。
+ *
+ * v0.1.568 结构变更（横屏全屏 + 双指缩放）：
+ * - SurfaceView 换 TextureView 并套一层裁剪容器（FrameLayout = 壳给的区
+ *   域）：SurfaceView 的内容铺满自身、无「视图内裁剪」能力，做不了卡片内
+ *   缩放；TextureView 是普通 View，缩放靠把播放 View 摆成显示矩形大小、
+ *   由容器裁掉溢出（z>1 露中间、z<1 留黑边），数学见 ScreenZoomMath。
+ * - 手势分工在本层：双指永远本地缩放（ScaleGestureDetector + pinch 锚点
+ *   变换）；仅观看时单指拖动 = 平移、双击 = 复位；控制时单指照常发 Mac
+ *   （坐标按当前缩放逆变换——播放 View 本地坐标 / 视图尺寸即画面归一化，
+ *   与缩放态无关，见 routeSingleTouch 的映射）；控制且已放大时点按先扣住
+ *   一个双击窗口，双击则复位缩放、不把两次点按误发成 Mac 双击。
+ * - 画面右下角的 ⛶ 全屏按钮长在本层（DOM 盖不住原生画面层）：点击经
+ *   screenChrome 事件回壳进入横屏全屏；缩放倍率经 screenZoom 事件回壳。
  */
 @CapacitorPlugin(name = "ScreenRemote")
 class ScreenRemotePlugin : Plugin() {
 
-    private var surfaceView: SurfaceView? = null
+    private var container: FrameLayout? = null
+    private var textureView: TextureView? = null
+    private var chromeButton: ImageButton? = null
     private var session: ScreenSession? = null
-    private var surfaceReady = false
+    private var textureSurface: Surface? = null
+
+    // 区域（父容器像素，show() 给定）与流信息（startSession 给定）
+    private var baseX = 0
+    private var baseY = 0
+    private var baseW = 0
+    private var baseH = 0
+    private var streamW = 0
+    private var streamH = 0
+    private var controlAllowed = true
+    private var chromeEnabled = false
+
+    // 缩放态（区域像素口径，与 ScreenZoomMath 同式）
+    private var zoomScale = 1.0
+    private var zoomPanX = 0.0
+    private var zoomPanY = 0.0
+    private var lastZoomNotified = 1.0
+
+    private val mainHandler = Handler(Looper.getMainLooper())
+
+    // 手势状态
+    private var scaleDetector: ScaleGestureDetector? = null
+    private var viewGestureDetector: GestureDetector? = null
+    private var pinching = false
+    private var swallowRest = false
+    private var lastFocusAreaX = 0.0
+    private var lastFocusAreaY = 0.0
+    // 控制模式已放大时的点按仲裁：扣住点按等双击窗口
+    private var heldDown: Pair<Float, Float>? = null
+    private var heldUp: Pair<Float, Float>? = null
+    private var heldDragging = false
+    private var secondTapSwallow = false
+    private var flushRunnable: Runnable? = null
 
     private fun notifyError(message: String) {
         try {
@@ -39,6 +99,14 @@ class ScreenRemotePlugin : Plugin() {
             obj.put("message", message)
             notifyListeners("screenState", obj)
         } catch (_: Exception) { /* 通知失败也不能再抛 */ }
+    }
+
+    private fun notifyZoom() {
+        try {
+            val obj = JSObject()
+            obj.put("scale", zoomScale)
+            notifyListeners("screenZoom", obj)
+        } catch (_: Exception) { /* 忽略 */ }
     }
 
     // ---------- 会话 ----------
@@ -57,14 +125,27 @@ class ScreenRemotePlugin : Plugin() {
                 call.reject("会话密钥格式不对"); return
             }
             if (key.size != 32) { call.reject("会话密钥长度不对"); return }
-            val controlAllowed = call.getBoolean("controlAllowed") ?: true
+            val control = call.getBoolean("controlAllowed") ?: true
             val width = call.getInt("width") ?: 0
             val height = call.getInt("height") ?: 0
+
+            controlAllowed = control
+            streamW = width
+            streamH = height
+            resetZoomState()
+            // 新流尺寸下重设纹理缓冲尺寸（视图操作须回 UI 线程）
+            bridge.webView.post {
+                try {
+                    if (streamW > 0 && streamH > 0) {
+                        textureView?.surfaceTexture?.setDefaultBufferSize(streamW, streamH)
+                    }
+                } catch (_: Exception) { /* 忽略 */ }
+            }
 
             session?.stop()
             val s = ScreenSession(
                 addr = addr, port = port, deviceId = deviceId, token = token,
-                key = key, controlAllowed = controlAllowed,
+                key = key, controlAllowed = control,
                 streamWidth = width, streamHeight = height,
                 onState = { state, message ->
                     try {
@@ -87,9 +168,7 @@ class ScreenRemotePlugin : Plugin() {
                 },
             )
             session = s
-            if (surfaceReady) {
-                surfaceView?.holder?.surface?.let { s.attachSurface(it) }
-            }
+            textureSurface?.let { s.attachSurface(it) }
             s.start()
             call.resolve()
         } catch (e: Exception) {
@@ -119,23 +198,24 @@ class ScreenRemotePlugin : Plugin() {
             val y = call.getDouble("y") ?: 0.0
             val w = call.getDouble("width") ?: 0.0
             val h = call.getDouble("height") ?: 0.0
+            chromeEnabled = call.getBoolean("chrome") ?: false
             // 不用 Plugin.activity：Capacitor 8 里它的类型是 AppCompatActivity，
             // 插件 classpath 没有 appcompat 会编译失败。改走 WebView 贴回 UI 线程、
             // 画面层挂 WebView 父容器。
             val webView = bridge.webView
             webView.post {
                 try {
-                    val sv = ensureSurfaceView()
+                    val fl = ensureViews()
                     val density = webView.resources.displayMetrics.density
-                    positionSurface(
-                        sv,
-                        (x * density).toInt(),
-                        (y * density).toInt(),
-                        (w * density).toInt().coerceAtLeast(1),
-                        (h * density).toInt().coerceAtLeast(1),
-                    )
-                    sv.visibility = View.VISIBLE
-                    sv.bringToFront()
+                    baseX = (x * density).toInt()
+                    baseY = (y * density).toInt()
+                    baseW = (w * density).toInt().coerceAtLeast(1)
+                    baseH = (h * density).toInt().coerceAtLeast(1)
+                    positionContainer(fl, baseX, baseY, baseW, baseH)
+                    fl.visibility = View.VISIBLE
+                    fl.bringToFront()
+                    applyZoom(notify = false)
+                    updateChromeVisibility()
                 } catch (e: Exception) {
                     notifyError("画面层打开失败：${e.message ?: "未知原因"}")
                 }
@@ -151,7 +231,9 @@ class ScreenRemotePlugin : Plugin() {
         try {
             bridge.webView.post {
                 try {
-                    surfaceView?.visibility = View.GONE
+                    cancelHeldTap()
+                    container?.visibility = View.GONE
+                    chromeButton?.visibility = View.GONE
                 } catch (_: Exception) { /* 忽略 */ }
             }
             call.resolve()
@@ -161,19 +243,19 @@ class ScreenRemotePlugin : Plugin() {
     }
 
     /**
-     * 把画面层定位到 (x, y, w, h)（像素）。父容器是 CoordinatorLayout：
+     * 把裁剪容器定位到 (x, y, w, h)（像素）。父容器是 CoordinatorLayout：
      * 新增时用 MarginLayoutParams（addView 内部会按父容器类型安全转换并
      * 保留边距）；已挂载时只原地改现有参数对象的字段——绝不把一种
      * LayoutParams 直接赋给另一种父容器的子 View（v0.1.558 闪退根因）。
      */
-    private fun positionSurface(sv: SurfaceView, x: Int, y: Int, w: Int, h: Int) {
-        val cur = sv.layoutParams
-        if (sv.parent == null) {
+    private fun positionContainer(fl: FrameLayout, x: Int, y: Int, w: Int, h: Int) {
+        val cur = fl.layoutParams
+        if (fl.parent == null) {
             val parent = bridge.webView.parent as? ViewGroup ?: return
             val lp = ViewGroup.MarginLayoutParams(w, h)
             lp.leftMargin = x
             lp.topMargin = y
-            parent.addView(sv, lp)
+            parent.addView(fl, lp)
             return
         }
         if (cur is ViewGroup.MarginLayoutParams) {
@@ -181,43 +263,387 @@ class ScreenRemotePlugin : Plugin() {
             cur.height = h
             cur.leftMargin = x
             cur.topMargin = y
-            sv.layoutParams = cur // 同一对象回填，仅触发重新布局
+            fl.layoutParams = cur // 同一对象回填，仅触发重新布局
         } else if (cur != null) {
             cur.width = w
             cur.height = h
-            sv.requestLayout()
+            fl.requestLayout()
         }
     }
 
-    private fun ensureSurfaceView(): SurfaceView {
-        surfaceView?.let { return it }
-        val sv = SurfaceView(bridge.context)
-        sv.holder.addCallback(object : SurfaceHolder.Callback {
-            override fun surfaceCreated(holder: SurfaceHolder) {
-                surfaceReady = true
-                try { session?.attachSurface(holder.surface) } catch (_: Exception) { /* 会话层自理 */ }
+    private fun ensureViews(): FrameLayout {
+        container?.let { return it }
+        val ctx = bridge.context
+        val density = ctx.resources.displayMetrics.density
+        val fl = FrameLayout(ctx)
+        fl.setBackgroundColor(Color.BLACK)
+
+        val tv = TextureView(ctx)
+        tv.isOpaque = true
+        tv.surfaceTextureListener = object : TextureView.SurfaceTextureListener {
+            override fun onSurfaceTextureAvailable(st: SurfaceTexture, width: Int, height: Int) {
+                try {
+                    if (streamW > 0 && streamH > 0) st.setDefaultBufferSize(streamW, streamH)
+                    val surf = Surface(st)
+                    textureSurface = surf
+                    try { session?.attachSurface(surf) } catch (_: Exception) { /* 会话层自理 */ }
+                    applyZoom(notify = false)
+                } catch (_: Exception) { /* 忽略 */ }
             }
 
-            override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {}
+            override fun onSurfaceTextureSizeChanged(st: SurfaceTexture, width: Int, height: Int) {}
 
-            override fun surfaceDestroyed(holder: SurfaceHolder) {
-                surfaceReady = false
+            override fun onSurfaceTextureDestroyed(st: SurfaceTexture): Boolean {
                 try { session?.detachSurface() } catch (_: Exception) { /* 会话层自理 */ }
+                try { textureSurface?.release() } catch (_: Exception) { /* 忽略 */ }
+                textureSurface = null
+                return true
+            }
+
+            override fun onSurfaceTextureUpdated(st: SurfaceTexture) {}
+        }
+        installTouch(tv)
+        fl.addView(tv, FrameLayout.LayoutParams(1, 1))
+        textureView = tv
+
+        // 画面右下角 ⛶ 全屏按钮（原生层）：半透明深色圆角底 + 白色展开图标
+        val btn = ImageButton(ctx)
+        val bg = GradientDrawable()
+        bg.shape = GradientDrawable.RECTANGLE
+        bg.cornerRadius = 10f * density
+        bg.setColor(Color.argb(150, 14, 14, 18))
+        btn.background = bg
+        try {
+            btn.setImageResource(R.drawable.ic_screen_expand)
+        } catch (_: Exception) { /* 图标缺失时按钮仍可点（壳里另有旋转自动全屏兜底） */ }
+        btn.contentDescription = "横屏全屏"
+        btn.setPadding((8 * density).toInt(), (8 * density).toInt(), (8 * density).toInt(), (8 * density).toInt())
+        btn.setOnClickListener {
+            try {
+                val obj = JSObject()
+                obj.put("action", "enterFullscreen")
+                notifyListeners("screenChrome", obj)
+            } catch (_: Exception) { /* 忽略 */ }
+        }
+        val blp = FrameLayout.LayoutParams((40 * density).toInt(), (40 * density).toInt())
+        blp.gravity = Gravity.BOTTOM or Gravity.END
+        val m = (8 * density).toInt()
+        blp.setMargins(0, 0, m, m)
+        btn.visibility = View.GONE
+        fl.addView(btn, blp)
+        chromeButton = btn
+
+        val parent = bridge.webView.parent as? ViewGroup
+        parent?.addView(fl, ViewGroup.MarginLayoutParams(1, 1))
+        container = fl
+        return fl
+    }
+
+    private fun updateChromeVisibility() {
+        val btn = chromeButton ?: return
+        btn.visibility = if (chromeEnabled && container?.visibility == View.VISIBLE) View.VISIBLE else View.GONE
+    }
+
+    // ---------- 缩放 ----------
+
+    private fun resetZoomState() {
+        zoomScale = 1.0
+        zoomPanX = 0.0
+        zoomPanY = 0.0
+        lastZoomNotified = 1.0
+    }
+
+    /** 把播放 View 摆成当前缩放态的显示矩形（容器内 FrameLayout 参数，原点可为负） */
+    private fun applyZoom(notify: Boolean) {
+        val tv = textureView ?: return
+        if (baseW <= 0 || baseH <= 0) return
+        val d = ScreenZoomMath.dispRect(
+            baseW.toDouble(), baseH.toDouble(), zoomScale, zoomPanX, zoomPanY,
+        )
+        val cur = tv.layoutParams
+        val lp = if (cur is FrameLayout.LayoutParams) cur else FrameLayout.LayoutParams(1, 1)
+        lp.width = d.w.toInt().coerceAtLeast(1)
+        lp.height = d.h.toInt().coerceAtLeast(1)
+        lp.leftMargin = d.x.toInt()
+        lp.topMargin = d.y.toInt()
+        lp.gravity = Gravity.TOP or Gravity.START
+        tv.layoutParams = lp
+        if (notify || kotlin.math.abs(zoomScale - lastZoomNotified) > 0.001) {
+            lastZoomNotified = zoomScale
+            notifyZoom()
+        }
+    }
+
+    @PluginMethod
+    fun resetZoom(call: PluginCall) {
+        try {
+            bridge.webView.post {
+                try {
+                    cancelHeldTap()
+                    try { session?.cancelPendingTouch() } catch (_: Exception) { /* 忽略 */ }
+                    resetZoomState()
+                    applyZoom(notify = true)
+                } catch (_: Exception) { /* 忽略 */ }
+            }
+            call.resolve()
+        } catch (_: Exception) {
+            call.resolve()
+        }
+    }
+
+    // ---------- 方向 ----------
+
+    @PluginMethod
+    fun setOrientation(call: PluginCall) {
+        val mode = call.getString("mode") ?: "default"
+        try {
+            bridge.webView.post {
+                try {
+                    val act = findActivity(bridge.webView.context)
+                    if (act == null) {
+                        call.reject("找不到当前窗口，方向设置未生效")
+                        return@post
+                    }
+                    act.requestedOrientation = when (mode) {
+                        "landscape" -> ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+                        "user" -> ActivityInfo.SCREEN_ORIENTATION_USER
+                        else -> ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                    }
+                    call.resolve()
+                } catch (e: Exception) {
+                    call.reject("方向设置失败：${e.message ?: "未知原因"}")
+                }
+            }
+        } catch (e: Exception) {
+            call.reject("方向设置失败：${e.message ?: "未知原因"}")
+        }
+    }
+
+    /** 从任意 Context 沿 ContextWrapper 链找 Activity（只用框架类，不引 appcompat） */
+    private fun findActivity(context: Context): Activity? {
+        var ctx: Context? = context
+        while (ctx is ContextWrapper) {
+            if (ctx is Activity) return ctx
+            ctx = ctx.baseContext
+        }
+        return null
+    }
+
+    // ---------- 手势 ----------
+
+    private fun installTouch(tv: TextureView) {
+        val ctx = tv.context
+        scaleDetector = ScaleGestureDetector(ctx, object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
+            override fun onScaleBegin(detector: ScaleGestureDetector): Boolean {
+                pinching = true
+                // 双指接管：先收束/作废未完成的单指输入，Mac 侧不留半截拖拽
+                cancelHeldTap()
+                try { session?.cancelPendingTouch() } catch (_: Exception) { /* 忽略 */ }
+                val d = currentDisp()
+                lastFocusAreaX = d.x + detector.focusX
+                lastFocusAreaY = d.y + detector.focusY
+                return true
+            }
+
+            override fun onScale(detector: ScaleGestureDetector): Boolean {
+                val d = currentDisp()
+                val fx = d.x + detector.focusX
+                val fy = d.y + detector.focusY
+                val r = ScreenZoomMath.pinchTransform(
+                    baseW.toDouble(), baseH.toDouble(), zoomScale, zoomPanX, zoomPanY,
+                    lastFocusAreaX, lastFocusAreaY, fx, fy,
+                    zoomScale * detector.scaleFactor,
+                )
+                zoomScale = r.z
+                zoomPanX = r.panX
+                zoomPanY = r.panY
+                lastFocusAreaX = fx
+                lastFocusAreaY = fy
+                applyZoom(notify = false)
+                return true
+            }
+
+            override fun onScaleEnd(detector: ScaleGestureDetector) {
+                lastZoomNotified = zoomScale
+                notifyZoom()
             }
         })
-        sv.setOnTouchListener { v, ev ->
+        viewGestureDetector = GestureDetector(ctx, object : GestureDetector.SimpleOnGestureListener() {
+            override fun onScroll(
+                e1: MotionEvent?, e2: MotionEvent, distanceX: Float, distanceY: Float,
+            ): Boolean {
+                // 仅观看模式：单指拖动 = 平移画面（distance 为自上次事件的位移）
+                val p = ScreenZoomMath.clampPan(
+                    baseW.toDouble(), baseH.toDouble(), zoomScale,
+                    zoomPanX - distanceX, zoomPanY - distanceY,
+                )
+                zoomPanX = p.panX
+                zoomPanY = p.panY
+                applyZoom(notify = false)
+                return true
+            }
+
+            override fun onDoubleTap(e: MotionEvent): Boolean {
+                resetZoomState()
+                applyZoom(notify = true)
+                return true
+            }
+        })
+        tv.setOnTouchListener { v, ev ->
             try {
-                val s = session
-                if (s != null) {
-                    s.handleTouch(ev.actionMasked, ev.x, ev.y, v.width.coerceAtLeast(1), v.height.coerceAtLeast(1))
-                }
+                routeTouch(v, ev)
             } catch (_: Exception) { /* 触摸处理异常不许崩 */ }
             true
         }
-        val parent = bridge.webView.parent as? ViewGroup
-        parent?.addView(sv, ViewGroup.MarginLayoutParams(1, 1))
-        surfaceView = sv
-        return sv
+    }
+
+    private fun currentDisp(): ScreenZoomMath.DispRect =
+        ScreenZoomMath.dispRect(baseW.toDouble(), baseH.toDouble(), zoomScale, zoomPanX, zoomPanY)
+
+    /** 视图本地坐标 → 画面归一化：播放 View 恒显示整幅画面，local/视图尺寸即归一化（与缩放态无关） */
+    private fun normOf(v: View, x: Float, y: Float): Pair<Double, Double> {
+        val w = v.width.coerceAtLeast(1)
+        val h = v.height.coerceAtLeast(1)
+        return Pair((x / w).toDouble(), (y / h).toDouble())
+    }
+
+    private fun routeTouch(v: View, ev: MotionEvent) {
+        if (baseW <= 0 || baseH <= 0) return // 区域未定（show 未到）时手势无意义
+        scaleDetector?.onTouchEvent(ev)
+        if (pinching || ev.pointerCount > 1) {
+            if (ev.actionMasked == MotionEvent.ACTION_POINTER_UP && ev.pointerCount == 2) {
+                // 双指剩一指：剩余手指的后续事件全吞，直到全部抬起（不许变成 Mac 输入）
+                pinching = false
+                swallowRest = true
+            }
+            if (ev.actionMasked == MotionEvent.ACTION_UP || ev.actionMasked == MotionEvent.ACTION_CANCEL) {
+                pinching = false
+                swallowRest = false
+            }
+            return
+        }
+        if (swallowRest) {
+            if (ev.actionMasked == MotionEvent.ACTION_UP || ev.actionMasked == MotionEvent.ACTION_CANCEL) {
+                swallowRest = false
+            }
+            return
+        }
+        val s = session ?: return
+        if (!controlAllowed) {
+            // 仅观看：单指手势全归本地（拖动平移/双击复位），不发任何输入
+            viewGestureDetector?.onTouchEvent(ev)
+            return
+        }
+        if (zoomScale == 1.0) {
+            forwardToSession(s, v, ev)
+            return
+        }
+        routeZoomedControlTouch(s, v, ev)
+    }
+
+    /** z=1 时单指直通会话层（按下/移动/抬起按动作转交，坐标在入口处归一化） */
+    private fun forwardToSession(s: ScreenSession, v: View, ev: MotionEvent) {
+        val (nx, ny) = normOf(v, ev.x, ev.y)
+        when (ev.actionMasked) {
+            MotionEvent.ACTION_DOWN -> s.touchDown(nx, ny)
+            MotionEvent.ACTION_MOVE -> s.touchMove(nx, ny)
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> s.touchUp(nx, ny)
+        }
+    }
+
+    /**
+     * 控制模式且已放大（z≠1）时的点按仲裁：点按先扣住一个双击窗口——
+     * 窗口内来第二次按下 = 双击复位缩放（两次点按都不发 Mac）；窗口内拖出
+     * 阈值 = 立即补发按下转拖拽；窗口到期 = 补发点按（Mac 收到一次普通点击）。
+     * 代价仅限放大态的点按延迟一个双击窗口（约 300ms），z=1 时零延迟直通。
+     */
+    private fun routeZoomedControlTouch(s: ScreenSession, v: View, ev: MotionEvent) {
+        when (ev.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                if (heldDown != null) {
+                    // 双击：复位缩放，两次点按都吞掉
+                    cancelHeldTap()
+                    secondTapSwallow = true
+                    resetZoomState()
+                    applyZoom(notify = true)
+                } else {
+                    heldDown = Pair(ev.x, ev.y)
+                    heldUp = null
+                    heldDragging = false
+                    scheduleFlush(s, v)
+                }
+            }
+            MotionEvent.ACTION_MOVE -> {
+                val held = heldDown
+                if (held != null && !heldDragging) {
+                    val dist = kotlin.math.abs(ev.x - held.first) + kotlin.math.abs(ev.y - held.second)
+                    val slop = ViewConfiguration.get(v.context).scaledTouchSlop
+                    if (dist > slop) {
+                        cancelFlush()
+                        val (nx, ny) = normOf(v, held.first, held.second)
+                        s.touchDown(nx, ny)
+                        heldDragging = true
+                        val (mx, my) = normOf(v, ev.x, ev.y)
+                        s.touchMove(mx, my)
+                    }
+                } else if (heldDragging) {
+                    val (mx, my) = normOf(v, ev.x, ev.y)
+                    s.touchMove(mx, my)
+                }
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                if (secondTapSwallow) {
+                    secondTapSwallow = false
+                    return
+                }
+                if (heldDragging) {
+                    val (nx, ny) = normOf(v, ev.x, ev.y)
+                    s.touchUp(nx, ny)
+                    heldDown = null
+                    heldDragging = false
+                    cancelFlush()
+                } else if (heldDown != null) {
+                    // 点按完成：先记下抬起位置，等双击窗口到期由 flush 一并补发
+                    heldUp = Pair(ev.x, ev.y)
+                }
+            }
+        }
+    }
+
+    private fun scheduleFlush(s: ScreenSession, v: View) {
+        cancelFlush()
+        val r = Runnable {
+            flushRunnable = null
+            val held = heldDown ?: return@Runnable
+            val (nx, ny) = normOf(v, held.first, held.second)
+            val up = heldUp
+            if (up != null) {
+                s.touchDown(nx, ny)
+                val (ux, uy) = normOf(v, up.first, up.second)
+                s.touchUp(ux, uy)
+                heldDown = null
+                heldUp = null
+            } else {
+                // 长按未抬：补发按下并转入直通拖拽，后续 move/up 走 heldDragging 分支
+                s.touchDown(nx, ny)
+                heldDragging = true
+            }
+        }
+        flushRunnable = r
+        mainHandler.postDelayed(r, ViewConfiguration.getDoubleTapTimeout().toLong())
+    }
+
+    private fun cancelFlush() {
+        flushRunnable?.let { mainHandler.removeCallbacks(it) }
+        flushRunnable = null
+    }
+
+    /** 丢弃扣住的点按（不发送）；若已补发成拖拽则由会话层 cancelPendingTouch 收束 */
+    private fun cancelHeldTap() {
+        cancelFlush()
+        heldDown = null
+        heldUp = null
+        heldDragging = false
     }
 
     // ---------- 控制 ----------
