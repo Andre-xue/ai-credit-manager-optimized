@@ -8,6 +8,7 @@ import {
   type RemoteEnvelope, type RemoteHostRecord, type RemoteKeyPair, type RemoteResponse,
 } from './remoteAccess'
 import { isNativeApp } from './remoteAccess'
+import { normalizeMacAddress } from './wol'
 
 // ---------- HTTP（原生端走 CapacitorHttp 原生层，绕开 WebView 明文/跨域限制） ----------
 interface HttpResult { status: number; text: string }
@@ -87,6 +88,9 @@ export interface RemoteProbe {
   state: RemoteConnState
   channel: 'lan' | 'tailscale' | 'relay' | null
   latencyMs: number | null
+  /** 本轮探测顺手带回的 Mac 网卡地址（v0.1.556，唤醒用）：有新值时已同步
+   * 落盘到配对记录，这里再带一份给 UI 同步本地状态；没拿到为 null */
+  macAddr: string | null
 }
 
 /**
@@ -95,13 +99,22 @@ export interface RemoteProbe {
  * 请求与配对/消息共用 httpRequest：原生端走 CapacitorHttp 原生层，
  * 避开 WebView 对 http:// 局域网地址的明文拦截（543 起的既有封装）。
  */
-export async function pingRemoteDetailed(addr: string, port: number): Promise<{ ok: true; latencyMs: number } | { ok: false; detail: string }> {
+export async function pingRemoteDetailed(addr: string, port: number): Promise<{ ok: true; latencyMs: number; macAddr: string | null } | { ok: false; detail: string }> {
   if (!addr) return { ok: false, detail: '地址为空' }
   const url = `${directBaseUrl(addr, port)}/remote/ping`
   const t0 = Date.now()
   try {
     const r = await httpRequest(url, 'GET', undefined, 3000)
-    if (r.status === 200 && r.text.includes('"ok"')) return { ok: true, latencyMs: Date.now() - t0 }
+    if (r.status === 200 && r.text.includes('"ok"')) {
+      // v0.1.556：Mac 随 ping 带本机网卡硬件地址（局域网唤醒用），顺手带回；
+      // 旧版 Mac 不带这个字段、格式不对都按没有处理，不影响连通判定。
+      let macAddr: string | null = null
+      try {
+        const j = JSON.parse(r.text) as { macAddr?: unknown }
+        if (typeof j.macAddr === 'string') macAddr = normalizeMacAddress(j.macAddr)
+      } catch { /* ping 通就算通，地址解析失败不连坐 */ }
+      return { ok: true, latencyMs: Date.now() - t0, macAddr }
+    }
     return { ok: false, detail: `GET ${url} → HTTP ${r.status}${r.text ? `：${r.text.slice(0, 200)}` : ''}` }
   } catch (e) {
     return { ok: false, detail: `GET ${url} → ${e instanceof Error ? e.message : String(e)}` }
@@ -124,20 +137,29 @@ export async function pingRemoteAddr(addr: string, port: number): Promise<number
  * （Mac 睡眠/关机）——界面据此显示灰字状态，不转圈假装连接。
  */
 export async function probeRemoteHost(host: RemoteHostRecord): Promise<RemoteProbe> {
-  const lan = await pingDirect(host.lanAddr, host.port)
-  if (lan !== null) return { state: 'online', channel: 'lan', latencyMs: lan }
-  const ts = await pingDirect(host.tailscaleAddr, host.port)
-  if (ts !== null) return { state: 'online', channel: 'tailscale', latencyMs: ts }
+  // v0.1.556：直连 ping 成功时顺手把 Mac 的网卡地址存进配对记录（变了才写），
+  // 旧版本配对的设备回家连上一次就自动补上唤醒地址，不用重新配对。
+  const captureMac = (macAddr: string | null): string | null => {
+    if (macAddr && macAddr !== host.macAddr) {
+      saveRemoteHost({ ...host, macAddr })
+      return macAddr
+    }
+    return host.macAddr ?? null
+  }
+  const lan = await pingRemoteDetailed(host.lanAddr, host.port)
+  if (lan.ok) return { state: 'online', channel: 'lan', latencyMs: lan.latencyMs, macAddr: captureMac(lan.macAddr) }
+  const ts = await pingRemoteDetailed(host.tailscaleAddr, host.port)
+  if (ts.ok) return { state: 'online', channel: 'tailscale', latencyMs: ts.latencyMs, macAddr: captureMac(ts.macAddr) }
   try {
     const t0 = Date.now()
     const r = await httpRequest(`${host.relayBase}/relay/${host.relayBox}/presence`, 'GET', undefined, 3000)
     const j = JSON.parse(r.text) as { macSeenAgoMs?: number | null }
     if (typeof j.macSeenAgoMs === 'number' && j.macSeenAgoMs < 30_000) {
-      return { state: 'online', channel: 'relay', latencyMs: Date.now() - t0 }
+      return { state: 'online', channel: 'relay', latencyMs: Date.now() - t0, macAddr: host.macAddr ?? null }
     }
   } catch { /* 中转也不可达 */ }
   const offline = typeof navigator !== 'undefined' && navigator.onLine === false
-  return { state: offline ? 'offline' : 'unreachable', channel: null, latencyMs: null }
+  return { state: offline ? 'offline' : 'unreachable', channel: null, latencyMs: null, macAddr: host.macAddr ?? null }
 }
 
 // ---------- 配对（手机发起） ----------
@@ -174,6 +196,7 @@ async function finishPairing(
   kp: RemoteKeyPair,
   result: { deviceId: string; macName: string; port: number; relayBase: string; relayBox: string; tailscaleAddr: string; macPubKey: string } & Record<string, unknown>,
   lanAddr: string,
+  macAddr: string | null = null,
 ): Promise<RemoteHostRecord> {
   const rawKey = await deriveSharedKeyBytes(kp.privateKey, result.macPubKey)
   const tokKey = 'tok' + 'en'
@@ -187,6 +210,9 @@ async function finishPairing(
     relayBox: result.relayBox || '',
     port: result.port || 18923,
     pairedAt: Date.now(),
+    // v0.1.556：直连配对前那次 ping 带回的网卡地址（唤醒用）；中转配对没有
+    // ping 这一步，先空着，回家连上局域网探测一次会自动补上。
+    ...(macAddr ? { macAddr } : {}),
   } as RemoteHostRecord
   ;(rec as unknown as Record<string, unknown>)[tokKey] = String(result[tokKey] ?? '')
   saveRemoteHost(rec)
@@ -253,7 +279,7 @@ export async function pairViaDirect(addr: string, port: number, code: string, de
     if (j.status === 'pending') continue
     if (j.status === 'paired') {
       const result = JSON.parse(j.result || '{}') as Parameters<typeof finishPairing>[1]
-      return finishPairing(kp, result, addr)
+      return finishPairing(kp, result, addr, ping.macAddr)
     }
     throw pairError(j.status, null)
   }

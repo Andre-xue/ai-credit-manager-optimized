@@ -388,6 +388,10 @@ export interface RemoteHostRecord {
   relayBox: string
   port: number
   pairedAt: number
+  /** Mac 网卡硬件地址（v0.1.556）：Mac 随 /remote/ping 告诉手机，只用于
+   * 局域网唤醒（WoL）。只存手机本机这条记录里、不进云同步；旧版本配对
+   * 的记录没有这个字段，连上局域网探测一次就会自动补上。 */
+  macAddr?: string
 }
 
 const PHONE_KEY = 'acm.remote.phone.v1'

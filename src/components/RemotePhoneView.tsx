@@ -2,9 +2,10 @@
 // 看任务板与结果、点放行。状态三态照定版预览：已连接（显通道+延迟）/
 // Mac 已睡眠或不可达（灰字明示）/ 离线（派活本地排队、恢复自动补发）。
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Bot, Loader2, Mic, RefreshCw, Send, Square, Unlink, Volume2, Wifi, WifiOff } from 'lucide-react'
+import { Bot, Loader2, Mic, Power, RefreshCw, Send, Square, Unlink, Volume2, Wifi, WifiOff } from 'lucide-react'
 import { joinDictationText, startSpeechInput, type SpeechInputSession } from '../core/speechInput'
 import { speakResultAloud, stopResultAloud } from '../core/resultReadAloud'
+import { wakeMac } from '../core/wol'
 import {
   enqueueDispatch, loadDispatchQueue, loadRemoteHost, saveRemoteHost,
   REMOTE_DEFAULT_RELAY,
@@ -52,6 +53,24 @@ export function RemotePhoneView() {
   const dictBaseRef = useRef('')
   // 结果朗读（v0.1.555）：点「朗读」才播（Edge 免费音色），再点停，播完自动复位
   const [speakingId, setSpeakingId] = useState<string | null>(null)
+
+  // 唤醒 Mac（v0.1.556，手机端专属）：Mac 睡着时向局域网广播 magic packet。
+  // 发送状态三态：idle/sending/sent（sent 带实际发出的包数，作明确反馈）
+  const [wolState, setWolState] = useState<'idle' | 'sending' | 'sent'>('idle')
+  const [wolSent, setWolSent] = useState(0)
+
+  const doWake = async () => {
+    if (!host || wolState === 'sending') return
+    setWolState('sending')
+    try {
+      const r = await wakeMac(host)
+      setWolSent(r.sent)
+      setWolState('sent')
+    } catch (e) {
+      setWolState('idle')
+      setNotice(e instanceof Error ? e.message : String(e))
+    }
+  }
 
   useEffect(() => () => {
     speechRef.current?.stop()
@@ -106,6 +125,9 @@ export function RemotePhoneView() {
   const refresh = useCallback(async (h: RemoteHostRecord) => {
     const p = await probeRemoteHost(h)
     setProbe(p)
+    // v0.1.556：探测顺手带回的网卡地址同步进本地状态（probeRemoteHost 已落盘），
+    // 唤醒按钮的可用性跟着它走，不用等下次进页面
+    if (p.macAddr && p.macAddr !== h.macAddr) setHost({ ...h, macAddr: p.macAddr })
     if (p.state !== 'online') return
     try {
       const r = await sendRemote('task.list', undefined, p.channel ?? undefined)
@@ -331,6 +353,36 @@ export function RemotePhoneView() {
         </div>
         {queueCount > 0 && <div className="aw-note" style={{ marginTop: 6 }}>离线队列里还有 {queueCount} 条派活，连上 Mac 后自动补发。</div>}
         {notice && <div className="aw-note" style={{ marginTop: 6 }}>{notice}</div>}
+        {/* 唤醒 Mac（v0.1.556）：直连在线时 Mac 本来就醒着、不显示；其余状态
+            （不可达/手机离线/经中转连着）都显示，置灰时把原因写在按钮下面 */}
+        {(probe === null || probe.state !== 'online' || probe.channel === 'relay') && (() => {
+          const noMac = !host.macAddr
+          const relayOnline = probe?.state === 'online' && probe.channel === 'relay'
+          const phoneOffline = probe?.state === 'offline'
+          const canWake = !noMac && !relayOnline && !phoneOffline && wolState !== 'sending'
+          return (
+            <div style={{ marginTop: 10, borderTop: '1px solid var(--border)', paddingTop: 10 }}>
+              <button className="btn" disabled={!canWake} onClick={() => void doWake()}>
+                {wolState === 'sending'
+                  ? <><Loader2 size={14} className="spin" /> 正在发送…</>
+                  : <><Power size={14} /> {wolState === 'sent' ? '再发一次唤醒信号' : '唤醒 Mac'}</>}
+              </button>
+              {noMac && (
+                <div className="aw-note" style={{ marginTop: 6 }}>还没存下这台 Mac 的网卡地址，暂时用不了唤醒：在家和 Mac 连同一个 Wi-Fi 时打开这个页面，地址会自动补上；要是还没有，重新配对一次就好。</div>
+              )}
+              {relayOnline && (
+                <div className="aw-note" style={{ marginTop: 6 }}>现在是经自建中转连着 Mac（不在同一个局域网），唤醒信号只能在家里同一个 Wi-Fi 下发，这里先置灰。</div>
+              )}
+              {phoneOffline && !noMac && (
+                <div className="aw-note" style={{ marginTop: 6 }}>手机现在没联网，连上家里 Wi-Fi 后再唤醒。</div>
+              )}
+              {wolState === 'sent' && (
+                <div className="aw-note" style={{ marginTop: 6 }}>已向局域网发出唤醒信号（共 {wolSent} 个包）。Mac 醒过来要十几秒，稍等一下看上面的连接状态，连上会自动恢复。</div>
+              )}
+              <div className="aw-note" style={{ marginTop: 6 }}>唤醒前提：Mac 插着电，且系统设置里开着「唤醒以供网络访问」。合盖睡眠时走 Wi-Fi 唤醒不是每次都成功，没醒的话打开盖子或按一下电源键即可。</div>
+            </div>
+          )
+        })()}
       </div>
 
       <ScreenRemoteView probe={probe} />

@@ -19,7 +19,8 @@
     "@capacitor/local-notifications": "^8.3.1",
     "@capacitor/preferences": "^8.0.1",
     "@capacitor/splash-screen": "^8.0.2",
-    "acm-screen-remote": "file:../plugins/acm-screen-remote"
+    "acm-screen-remote": "file:../plugins/acm-screen-remote",
+    "acm-wol": "file:../plugins/acm-wol"
   },
   "devDependencies": {
     "@capacitor/cli": "^8.6.3"

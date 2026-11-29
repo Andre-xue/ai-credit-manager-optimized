@@ -1,0 +1,1 @@
+{"capacitor":{"android":{"src":"android"}},"description":"AI 魔方局域网唤醒（Wake-on-LAN）安卓原生插件：向局域网广播发送 magic packet，唤醒睡眠中的 Mac","files":["android/"],"keywords":["capacitor","plugin","android"],"license":"MIT","name":"acm-wol","version":"0.1.0"}

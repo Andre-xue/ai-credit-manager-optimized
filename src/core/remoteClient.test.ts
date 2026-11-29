@@ -1,8 +1,9 @@
 import { describe, it, expect, vi, afterEach } from 'vitest'
 import {
-  parseRemoteAddr, directBaseUrl, pingRemoteDetailed, pairViaDirect,
+  parseRemoteAddr, directBaseUrl, pingRemoteDetailed, pairViaDirect, probeRemoteHost,
   PairError, PAIR_UNREACHABLE_HINT, type PairingUi,
 } from './remoteClient'
+import type { RemoteHostRecord } from './remoteAccess'
 
 describe('parseRemoteAddr（v0.1.549 配对地址归一化）', () => {
   it('纯 IP：无端口用默认 18923', () => {
@@ -68,6 +69,24 @@ describe('pingRemoteDetailed（v0.1.554 带原文连通性探测）', () => {
     expect(r.ok).toBe(false)
     if (!r.ok) expect(r.detail).toContain('HTTP 500')
   })
+
+  it('ping 带 macAddr（v0.1.556）：归一化后带回，唤醒地址走这条路', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => jsonRes(200, '{"ok":true,"service":"ai-cube-remote","version":1,"macAddr":"3C:22:FB:11:22:33"}')))
+    const r = await pingRemoteDetailed('192.168.1.20', 18923)
+    expect(r.ok).toBe(true)
+    if (r.ok) expect(r.macAddr).toBe('3c:22:fb:11:22:33')
+  })
+
+  it('ping 不带 macAddr（旧版 Mac）或地址是坏的：macAddr 为 null、连通判定不受影响', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => jsonRes(200, '{"ok":true}')))
+    const r1 = await pingRemoteDetailed('192.168.1.20', 18923)
+    expect(r1.ok).toBe(true)
+    if (r1.ok) expect(r1.macAddr).toBeNull()
+    vi.stubGlobal('fetch', vi.fn(async () => jsonRes(200, '{"ok":true,"macAddr":"00:00:00:00:00:00"}')))
+    const r2 = await pingRemoteDetailed('192.168.1.20', 18923)
+    expect(r2.ok).toBe(true)
+    if (r2.ok) expect(r2.macAddr).toBeNull()
+  })
 })
 
 describe('pairViaDirect（v0.1.554 配对前 ping 预检 + 分因报错）', () => {
@@ -102,6 +121,37 @@ describe('pairViaDirect（v0.1.554 配对前 ping 预检 + 分因报错）', () 
     expect(err.message).toContain('配对码不正确')
     expect(err.message).not.toContain('防火墙')
     expect(u.seen).toContain('sent')
+  })
+})
+
+describe('probeRemoteHost（v0.1.556 探测顺手带回网卡地址）', () => {
+  afterEach(() => vi.unstubAllGlobals())
+  const host = (macAddr?: string): RemoteHostRecord => ({
+    deviceId: 'dev-1', macName: '家里 Mac', token: 't', keyCipher: 'k',
+    lanAddr: '192.168.1.20', tailscaleAddr: '', relayBase: '', relayBox: '',
+    port: 18923, pairedAt: 0, ...(macAddr ? { macAddr } : {}),
+  })
+
+  it('ping 带 macAddr：探测结果带回归一化地址（落盘在 node 测环境无 localStorage 时静默跳过）', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => jsonRes(200, '{"ok":true,"macAddr":"3C:22:FB:11:22:33"}')))
+    const p = await probeRemoteHost(host())
+    expect(p.state).toBe('online')
+    expect(p.channel).toBe('lan')
+    expect(p.macAddr).toBe('3c:22:fb:11:22:33')
+  })
+
+  it('记录里已有地址、这次 ping 没带：保留旧地址不清空', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => jsonRes(200, '{"ok":true}')))
+    const p = await probeRemoteHost(host('3c:22:fb:11:22:33'))
+    expect(p.state).toBe('online')
+    expect(p.macAddr).toBe('3c:22:fb:11:22:33')
+  })
+
+  it('全不通：macAddr 仍回记录里的旧值（唤醒按钮靠它）', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => { throw new Error('Failed to fetch') }))
+    const p = await probeRemoteHost(host('3c:22:fb:11:22:33'))
+    expect(p.state).not.toBe('online')
+    expect(p.macAddr).toBe('3c:22:fb:11:22:33')
   })
 })
 

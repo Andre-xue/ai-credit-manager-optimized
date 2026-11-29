@@ -1656,7 +1656,7 @@ fn agent_agy_ensure_search_list(app: tauri::AppHandle, entry_id: String) -> bool
 
 #[cfg(test)]
 mod remote_lan_ip_tests {
-    use super::remote_pick_lan_ip;
+    use super::{remote_pick_lan_ip, remote_pick_mac, RemoteIface};
     use std::net::Ipv4Addr;
 
     fn ip(s: &str) -> Ipv4Addr { s.parse().unwrap() }
@@ -1681,6 +1681,44 @@ mod remote_lan_ip_tests {
         assert_eq!(remote_pick_lan_ip(&[ip("172.20.0.5"), ip("10.1.1.1")]), Some(ip("10.1.1.1")));
         // 172.32 已出 RFC1918 的 /12 范围，不算私有
         assert_eq!(remote_pick_lan_ip(&[ip("172.32.0.5")]), None);
+    }
+
+    fn iface(name: &str, ipv4: Option<&str>, mac: Option<[u8; 6]>) -> RemoteIface {
+        RemoteIface { name: name.to_string(), ipv4: ipv4.map(|s| ip(s)), mac }
+    }
+
+    #[test]
+    fn pick_mac_prefers_lan_ip_owner() {
+        // 承载局域网 IP 的网卡优先于 en0（插着网线时 Wi-Fi 不是唤醒口）
+        let list = vec![
+            iface("en0", Some("192.168.1.30"), Some([0x3c, 0x22, 0xfb, 0x00, 0x00, 0x01])),
+            iface("en7", Some("192.168.1.48"), Some([0x00, 0x50, 0xb6, 0x00, 0x00, 0x02])),
+        ];
+        assert_eq!(remote_pick_mac(&list, Some(ip("192.168.1.48"))), Some("00:50:b6:00:00:02".to_string()));
+    }
+
+    #[test]
+    fn pick_mac_falls_back_to_en0_then_en_star() {
+        let wifi_only = vec![
+            iface("utun4", None, None),
+            iface("en0", Some("192.168.1.48"), Some([0x3c, 0x22, 0xfb, 0x11, 0x22, 0x33])),
+        ];
+        assert_eq!(remote_pick_mac(&wifi_only, None), Some("3c:22:fb:11:22:33".to_string()));
+        let no_en0 = vec![
+            iface("en9", None, Some([0x00, 0x50, 0xb6, 0x00, 0x00, 0x09])),
+            iface("en5", None, Some([0x00, 0x50, 0xb6, 0x00, 0x00, 0x05])),
+        ];
+        assert_eq!(remote_pick_mac(&no_en0, None), Some("00:50:b6:00:00:05".to_string()));
+    }
+
+    #[test]
+    fn pick_mac_rejects_zero_and_multicast() {
+        let bad = vec![
+            iface("en0", Some("192.168.1.48"), Some([0, 0, 0, 0, 0, 0])),
+            iface("en1", None, Some([0x01, 0x00, 0x5e, 0x00, 0x00, 0x01])),
+        ];
+        assert_eq!(remote_pick_mac(&bad, Some(ip("192.168.1.48"))), None);
+        assert_eq!(remote_pick_mac(&[], None), None);
     }
 }
 
@@ -7140,6 +7178,109 @@ fn remote_local_ip() -> String {
     }
 }
 
+/** 网卡信息（名称 + IPv4 + 硬件地址），供挑局域网唤醒（WoL）用的 MAC 地址 */
+struct RemoteIface {
+    name: String,
+    ipv4: Option<std::net::Ipv4Addr>,
+    mac: Option<[u8; 6]>,
+}
+
+/** 枚举本机网卡（getifaddrs 一次遍历，AF_INET 与链路层条目按接口名合并）：
+ * 链路层地址 macOS/BSD 走 AF_LINK（sockaddr_dl，sdl_data 前 nlen 字节是
+ * 接口名、其后 alen 字节是地址），Linux 走 AF_PACKET（sockaddr_ll）。
+ * 跳过回环接口的硬件地址（lo 的伪地址唤不醒任何东西）。 */
+#[cfg(unix)]
+fn remote_interface_list() -> Vec<RemoteIface> {
+    let mut out: Vec<RemoteIface> = Vec::new();
+    unsafe {
+        let mut ifap: *mut libc::ifaddrs = std::ptr::null_mut();
+        if libc::getifaddrs(&mut ifap) != 0 || ifap.is_null() { return out; }
+        let mut cur = ifap;
+        while !cur.is_null() {
+            let ifa = &*cur;
+            if !ifa.ifa_name.is_null() && !ifa.ifa_addr.is_null() {
+                let name = std::ffi::CStr::from_ptr(ifa.ifa_name).to_string_lossy().into_owned();
+                let flags = ifa.ifa_flags as u32;
+                let is_loopback = flags & (libc::IFF_LOOPBACK as u32) != 0;
+                let family = (*ifa.ifa_addr).sa_family as i32;
+                let idx = match out.iter().position(|i| i.name == name) {
+                    Some(p) => p,
+                    None => {
+                        out.push(RemoteIface { name: name.clone(), ipv4: None, mac: None });
+                        out.len() - 1
+                    }
+                };
+                let slot = &mut out[idx];
+                if family == libc::AF_INET {
+                    let sin = &*(ifa.ifa_addr as *const libc::sockaddr_in);
+                    slot.ipv4 = Some(std::net::Ipv4Addr::from(u32::from_be(sin.sin_addr.s_addr)));
+                } else if !is_loopback {
+                    #[cfg(any(target_os = "macos", target_os = "ios", target_os = "freebsd", target_os = "openbsd", target_os = "netbsd"))]
+                    if family == libc::AF_LINK {
+                        let sdl = &*(ifa.ifa_addr as *const libc::sockaddr_dl);
+                        if sdl.sdl_alen == 6 {
+                            let base = sdl.sdl_data.as_ptr() as *const u8;
+                            let off = sdl.sdl_nlen as usize;
+                            let mut mac = [0u8; 6];
+                            for (i, b) in mac.iter_mut().enumerate() { *b = *base.add(off + i); }
+                            slot.mac = Some(mac);
+                        }
+                    }
+                    #[cfg(target_os = "linux")]
+                    if family == libc::AF_PACKET {
+                        let sll = &*(ifa.ifa_addr as *const libc::sockaddr_ll);
+                        if sll.sll_halen == 6 {
+                            let mut mac = [0u8; 6];
+                            mac.copy_from_slice(&sll.sll_addr[..6]);
+                            slot.mac = Some(mac);
+                        }
+                    }
+                }
+            }
+            cur = ifa.ifa_next;
+        }
+        libc::freeifaddrs(ifap);
+    }
+    out
+}
+
+/** 从网卡列表里挑唤醒用的硬件地址（纯函数，选取口径单测覆盖）：跳过全零与
+ * 组播地址；优先承载局域网 IP 的那块网卡（手机连的就是它、睡眠唤醒也归它
+ * 管）；其次 en0（Mac 的 Wi-Fi）；再其次其它 en*（有线/扩展坞）；最后任一
+ * 可用。返回小写冒号格式，挑不到返回 None。 */
+fn remote_pick_mac(ifaces: &[RemoteIface], lan_ip: Option<std::net::Ipv4Addr>) -> Option<String> {
+    fn usable(mac: &[u8; 6]) -> bool {
+        mac.iter().any(|b| *b != 0) && mac[0] & 1 == 0
+    }
+    fn fmt(mac: &[u8; 6]) -> String {
+        mac.iter().map(|b| format!("{:02x}", b)).collect::<Vec<_>>().join(":")
+    }
+    let with_mac: Vec<&RemoteIface> = ifaces.iter().filter(|i| i.mac.map(|m| usable(&m)).unwrap_or(false)).collect();
+    if let Some(lan) = lan_ip {
+        if let Some(i) = with_mac.iter().find(|i| i.ipv4 == Some(lan)) {
+            return i.mac.map(|m| fmt(&m));
+        }
+    }
+    if let Some(i) = with_mac.iter().find(|i| i.name == "en0") {
+        return i.mac.map(|m| fmt(&m));
+    }
+    if let Some(i) = with_mac.iter().filter(|i| i.name.starts_with("en")).min_by(|a, b| a.name.cmp(&b.name)) {
+        return i.mac.map(|m| fmt(&m));
+    }
+    with_mac.first().and_then(|i| i.mac.map(|m| fmt(&m)))
+}
+
+/** 本机唤醒用硬件地址；取不到返回空串（ping 就不带 macAddr 字段） */
+fn remote_local_mac() -> String {
+    #[cfg(unix)]
+    {
+        let ifaces = remote_interface_list();
+        let lan = remote_pick_lan_ip(&remote_interface_ips());
+        if let Some(m) = remote_pick_mac(&ifaces, lan) { return m; }
+    }
+    String::new()
+}
+
 fn remote_handle_conn(mut stream: std::net::TcpStream) {
     use std::io::Read;
     let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(150)));
@@ -7205,8 +7346,15 @@ fn remote_handle_conn(mut stream: std::net::TcpStream) {
     }
 
     if method == "GET" && path == "/remote/ping" {
-        let body = serde_json::json!({ "ok": true, "service": "ai-cube-remote", "version": 1 }).to_string();
-        gateway_write(&mut stream, 200, "OK", "application/json", body.as_bytes());
+        let mut body = serde_json::json!({ "ok": true, "service": "ai-cube-remote", "version": 1 });
+        // v0.1.556：随 ping 带上本机网卡硬件地址，手机存下来用于局域网唤醒
+        // （WoL）。已配对设备每 10 秒探测都会路过 ping，不必重新配对就能
+        // 补上；新配对在发请求前也先 ping，同一路径拿到。取不到就不带字段。
+        let mac = remote_local_mac();
+        if !mac.is_empty() {
+            body["macAddr"] = serde_json::Value::String(mac);
+        }
+        gateway_write(&mut stream, 200, "OK", "application/json", body.to_string().as_bytes());
         return;
     }
 
