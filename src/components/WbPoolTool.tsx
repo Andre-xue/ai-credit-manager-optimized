@@ -7,9 +7,10 @@ import { recordCheckinOutcome } from '../core/checkinRun'
 import {
   listPoolMeta, addPoolAccount, removePoolAccount, poolCredBox, migrateLegacyWorkbuddyCred,
   getPoolState, patchPoolState, poolModels, poolChat, poolAccountStatuses, poolClaimOne,
-  getPoolModelPref, setPoolModelPref, orderPoolCandidates,
-  type PoolAccountMeta, type PoolAccountState, type PoolAccountStatus, type WbModel,
+  getPoolModelPref, orderPoolCandidates,
+  type PoolAccountMeta, type PoolAccountState, type PoolAccountStatus,
 } from '../core/wbPool'
+import { PoolModelSelect } from './PoolModelSelect'
 
 /**
  * WorkBuddy 账号池管理（v0.1.359 上线；v0.1.488 从工坊独立页迁入「每日签到」页的
@@ -25,8 +26,6 @@ export function WbPoolPanel({ sessionPwd, onUnlock, notify }: {
   const [poolState, setPoolState] = useState<Record<string, PoolAccountState>>({})
   const [expires, setExpires] = useState<Record<string, number>>({})
   const [statuses, setStatuses] = useState<PoolAccountStatus[]>([])
-  const [models, setModels] = useState<WbModel[]>([])
-  const [model, setModel] = useState(() => getPoolModelPref())
   const [busy, setBusy] = useState('')
   const [authing, setAuthing] = useState(false)
   const [testInput, setTestInput] = useState('你好，简单介绍一下你自己')
@@ -52,9 +51,8 @@ export function WbPoolPanel({ sessionPwd, onUnlock, notify }: {
     setBusy('status')
     try {
       setStatuses(await poolAccountStatuses(sessionPwd))
-      // 状态刷新可能刚轮换过 token，目录若还没拉到就串行补拉一次
-      const ms = await poolModels(sessionPwd).catch(() => [])
-      if (ms.length) setModels(ms)
+      // 状态刷新可能刚轮换过 token，顺手预热模型目录缓存（选择器组件自己读缓存）
+      await poolModels(sessionPwd).catch(() => [])
     }
     finally { setBusy('') }
   }, [sessionPwd])
@@ -70,8 +68,7 @@ export function WbPoolPanel({ sessionPwd, onUnlock, notify }: {
       void loadExpires(sessionPwd, list)
       await refreshStatuses()
       if (dead) return
-      const ms = await poolModels(sessionPwd).catch(() => [])
-      if (!dead && ms.length) setModels(ms)
+      await poolModels(sessionPwd).catch(() => [])
     })()
     return () => { dead = true }
   }, [sessionPwd, reloadLocal, loadExpires, refreshStatuses])
@@ -141,7 +138,7 @@ export function WbPoolPanel({ sessionPwd, onUnlock, notify }: {
     if (!testInput.trim()) return
     setBusy('test'); setTestReply(''); setTestMeta('')
     try {
-      const r = await poolChat(sessionPwd, [{ role: 'user', content: testInput.trim() }], { model: model || undefined })
+      const r = await poolChat(sessionPwd, [{ role: 'user', content: testInput.trim() }], { model: getPoolModelPref() || undefined })
       setTestReply(r.text)
       setTestMeta(`由「${r.accountLabel}」应答 · 模型 ${r.model}`)
     } catch (e) {
@@ -239,12 +236,8 @@ export function WbPoolPanel({ sessionPwd, onUnlock, notify }: {
           <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
             <label className="ws-route" style={{ margin: 0 }}>
               <span>池默认模型</span>
-              <select className="select" value={model} onChange={e => { setModel(e.target.value); setPoolModelPref(e.target.value) }}>
-                <option value="">自动（目录第一个）</option>
-                {models.map(mo => <option key={mo.id} value={mo.id}>{mo.name}{mo.credits ? ` · ${mo.credits} 倍率` : ''}</option>)}
-              </select>
+              <PoolModelSelect sessionPwd={sessionPwd} />
             </label>
-            {models.length === 0 && <span style={{ fontSize: 12.5, color: 'var(--text-3)' }}>模型目录还没拉到，刷新状态后会自动重试</span>}
           </div>
           <div style={{ display: 'flex', gap: 8, marginTop: 10 }}>
             <input className="input" style={{ flex: 1 }} value={testInput} onChange={e => setTestInput(e.target.value)}

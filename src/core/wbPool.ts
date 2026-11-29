@@ -259,11 +259,66 @@ export function getPoolModelPref(): string {
   try { return localStorage.getItem(MODEL_KEY) ?? '' } catch { return '' }
 }
 
+/** 池模型偏好变化的同窗广播事件名（v0.1.544：签到中心与翻译面板两处选择器共用同一偏好） */
+export const POOL_MODEL_PREF_EVENT = 'acm-wbpool-model-pref'
+
 export function setPoolModelPref(model: string): void {
   try { localStorage.setItem(MODEL_KEY, model) } catch { /* 忽略 */ }
+  // 同窗广播：storage 事件在同文档不触发，两处选择器靠这个事件即时同步
+  try {
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent(POOL_MODEL_PREF_EVENT, { detail: model }))
+    }
+  } catch { /* 忽略 */ }
+}
+
+/** 订阅池模型偏好变化（同窗广播 + 跨窗 storage 事件），返回退订函数 */
+export function onPoolModelPrefChange(cb: (model: string) => void): () => void {
+  if (typeof window === 'undefined') return () => {}
+  const onEvt = () => cb(getPoolModelPref())
+  const onStorage = (e: StorageEvent) => { if (e.key === MODEL_KEY) cb(getPoolModelPref()) }
+  window.addEventListener(POOL_MODEL_PREF_EVENT, onEvt)
+  window.addEventListener('storage', onStorage)
+  return () => {
+    window.removeEventListener(POOL_MODEL_PREF_EVENT, onEvt)
+    window.removeEventListener('storage', onStorage)
+  }
 }
 
 export interface WbModel { id: string; name: string; credits: string }
+
+/** id 短后缀：末 6 位起，同组内撞了就逐位加长，保证组内唯一 */
+function poolModelIdSuffix(id: string, group: WbModel[]): string {
+  let len = Math.min(6, id.length)
+  while (len < id.length && group.some(m => m.id !== id && m.id.slice(-len) === id.slice(-len))) len++
+  return id.slice(-len)
+}
+
+/**
+ * 池模型选项文案（v0.1.544，签到中心与翻译面板共用同一函数，保证两处显示一致）：
+ * 官方目录本身有同名不同 id 的条目（如两个「Hy4 flash」，倍率 x0.00 与 x0.03），
+ * 不消歧用户分不清。不重名 → 原名不加后缀；同名 → 附倍率（如「Hy4 flash（x0.00）」），
+ * 倍率也相同或缺失时再附 id 短后缀。只改文案、不动顺序与默认选中。
+ */
+export function poolModelOptionLabels(models: WbModel[]): Map<string, string> {
+  const out = new Map<string, string>()
+  const byName = new Map<string, WbModel[]>()
+  for (const m of models) {
+    const g = byName.get(m.name) ?? []
+    g.push(m)
+    byName.set(m.name, g)
+  }
+  for (const m of models) {
+    const group = byName.get(m.name) ?? [m]
+    if (group.length <= 1) { out.set(m.id, m.name); continue }
+    const parts: string[] = []
+    const creditsShared = group.filter(x => x.credits === m.credits).length > 1
+    if (m.credits) parts.push(m.credits)
+    if (!m.credits || creditsShared) parts.push(poolModelIdSuffix(m.id, group))
+    out.set(m.id, `${m.name}（${parts.join(' · ')}）`)
+  }
+  return out
+}
 
 let modelCache: { at: number; models: WbModel[] } | null = null
 

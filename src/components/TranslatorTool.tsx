@@ -24,6 +24,7 @@ import {
 } from '../core/translatorProviders'
 import type { FreeAiOption } from '../core/freeAi'
 import { acceleratorFromEvent } from '../core/hotkey'
+import { PoolModelSelect } from './PoolModelSelect'
 
 // 果冻开关（与设置页 Toggle 同款 jelly 动画，本地复制一份避免跨文件耦合）
 function JellyToggle({ checked, onChange, disabled }: { checked: boolean; onChange: (v: boolean) => void; disabled?: boolean }) {
@@ -597,7 +598,13 @@ export function TranslatorTool({ accounts, sessionPwd, notify }: {
                               </p>
                             )}
                             {selProvider.kind === 'wbpool' ? (
-                              <p className="trs-prov-note">模型由账号池自动调度，没有逐个模型开关。</p>
+                              <div>
+                                <div className="trs-prov-poolmodel">
+                                  <span className="trs-prov-poolmodel-label">池模型</span>
+                                  <PoolModelSelect sessionPwd={sessionPwd} noteClassName="trs-prov-note" />
+                                </div>
+                                <p className="trs-prov-note">池模型全池共用一个，可在这里选，与签到中心的账号池管理同步。</p>
+                              </div>
                             ) : selProvider.models.length === 0 ? (
                               <p className="trs-prov-note">还没有可选的文本模型：先到「Key 管理」对这个账户做一次健康检查，拉到它的模型目录后这里会自动同步。</p>
                             ) : selProvider.models.filter(m => m.visible).length === 0 ? (
