@@ -98,7 +98,7 @@ import { fetchProviderModels } from './core/providerCall'
 import { pullPayload, pushPayload, applyPayload, getLastSyncAt, getClientId, checkRemoteVersion, setBaseline, getRemoteVersion, type PullResult } from './core/sync'
 import { loadWebdavConfig, saveWebdavConfig, loadIcloudSyncConfig, saveIcloudSyncConfig, webdavIO, icloudIO, syncChannel, loadAltStatus, webdavTest, webdavHttpBlocked, DEFAULT_WEBDAV, type ChannelIO, type WebdavConfig } from './core/altSync'
 import { loadCloudBackupPrefs, saveCloudBackupPrefs, cloudBackupDue, cloudBackupLastAt, createCloudSnapshot, listCloudSnapshots, deleteCloudSnapshot, getCloudSnapshot, saveBackupToIcloudDrive, type CloudBackupPrefs, type SnapshotMeta } from './core/cloudSnapshots'
-import { autoCheckinTick, resolveAutoCheckinPassword } from './core/checkinRun'
+import { autoCheckinTick, resolveAutoCheckinPassword, countPendingCheckins } from './core/checkinRun'
 import { freeGamesCheckDue, runFreeGamesAutoRefresh, summarizeCheckResult } from './core/freeGames'
 import { migrateAllOperationalCreds } from './core/credMigration'
 import {
@@ -115,6 +115,7 @@ const ChatTranslateView = lazy(() => import('./components/ChatTranslateView').th
 const LocalImageView = lazy(() => import('./components/LocalImageView').then(m => ({ default: m.LocalImageView })))
 const LocalVideoView = lazy(() => import('./components/LocalVideoView').then(m => ({ default: m.LocalVideoView })))
 const WorkshopView = lazy(() => import('./components/WorkshopView').then(m => ({ default: m.WorkshopView })))
+const CheckinTool = lazy(() => import('./components/CheckinTool').then(m => ({ default: m.CheckinTool })))
 const AgentWorkbench = lazy(() => import('./components/AgentWorkbench').then(m => ({ default: m.AgentWorkbench })))
 const AIView = lazy(() => import('./components/AIView').then(m => ({ default: m.AIView })))
 const VoiceSettings = lazy(() => import('./components/VoiceSettings').then(m => ({ default: m.VoiceSettings })))
@@ -1060,6 +1061,37 @@ function App() {
     !state.checkins.some((c) => c.providerId === t.id && c.date === todayISO() && c.done),
   )
 
+  // 真签到中心待签数（v0.1.552）：手机端角标/看板卡用它，不用上面工具大全的
+  // pendingCheckins。来源与签到页同一口径（countPendingCheckins 逐来源查实时
+  // 状态数 claimable），仅手机端计算；桌面端角标维持工具大全口径不动。
+  const [realPendingCheckins, setRealPendingCheckins] = useState(0)
+  const realPendingBusyRef = useRef(false)
+  useEffect(() => {
+    if (!isPhone) return
+    let alive = true
+    const refresh = () => {
+      if (realPendingBusyRef.current) return
+      realPendingBusyRef.current = true
+      void countPendingCheckins(sessionPwd || undefined)
+        .then(n => { if (alive) setRealPendingCheckins(n) })
+        .catch(() => { /* 查不到就保留上次数字 */ })
+        .finally(() => { realPendingBusyRef.current = false })
+    }
+    refresh()
+    const onStorage = (e: StorageEvent) => { if (e.key === 'acm.checkin.lastRun.v1') refresh() }
+    window.addEventListener('focus', refresh)
+    window.addEventListener('storage', onStorage)
+    window.addEventListener('acm-checkin-done', refresh)
+    return () => {
+      alive = false
+      window.removeEventListener('focus', refresh)
+      window.removeEventListener('storage', onStorage)
+      window.removeEventListener('acm-checkin-done', refresh)
+    }
+  }, [isPhone, sessionPwd, tab])
+  /** 角标/看板卡展示的待签数：手机 = 真签到中心口径，桌面 = 工具大全口径（现状） */
+  const checkinBadgeCount = isPhone ? realPendingCheckins : pendingCheckins.length
+
   const lowQuota = views.filter((v) => v.usagePercent >= 80)
   const runningOut = views.filter((v) =>
     v.forecast?.level === 'exhausted' || v.forecast?.level === 'critical' ||
@@ -1809,7 +1841,7 @@ function App() {
           </div>}
           <div className="bento-greeting">
             <h2>{runningOut.length ? t('今天先处理这 {n} 件', { n: runningOut.length }) : t('今天一切正常')}</h2>
-            {runningOut.length ? <span className="bento-alert-pill">{t('{n} 个账户告急', { n: runningOut.length })}</span> : pendingCheckins.length ? <span className="bento-alert-pill warn">{t('{n} 个待签到', { n: pendingCheckins.length })}</span> : <span className="bento-alert-pill ok">{t('额度健康')}</span>}
+            {runningOut.length ? <span className="bento-alert-pill">{t('{n} 个账户告急', { n: runningOut.length })}</span> : checkinBadgeCount ? <span className="bento-alert-pill warn">{t('{n} 个待签到', { n: checkinBadgeCount })}</span> : <span className="bento-alert-pill ok">{t('额度健康')}</span>}
           </div>
           <section className="bento-grid" aria-label={t('概览')}>
             <div className="bento-tile bento-main">
@@ -1820,8 +1852,8 @@ function App() {
             </div>
             <button className="bento-tile bento-amber" onClick={() => openTab('checkin')}>
               <div className="bento-label">{t('今日待签到')}</div>
-              <div className="bento-num">{pendingCheckins.length}<small> {t('个')}</small></div>
-              <div className="bento-sub">{pendingCheckins.length ? t('去领取免费额度 →') : t('今日已全部完成')}</div>
+              <div className="bento-num">{checkinBadgeCount}<small> {t('个')}</small></div>
+              <div className="bento-sub">{checkinBadgeCount ? t('去领取免费额度 →') : t('今日已全部完成')}</div>
             </button>
             <button className="bento-tile bento-red" onClick={() => openTab('usage')}>
               <div className="bento-label">{t('即将耗尽')}</div>
@@ -1901,14 +1933,23 @@ function App() {
           }} onEditQuota={(accountId) => setQuotaTarget(accountId)} notify={notify} />
           </>}
 
-          {tab === 'checkin' && <AgentToolsView
-            key={checkinNonce}
-            onRefresh={() => setCheckinNonce(n => n + 1)}
-            onBack={isPhone ? undefined : () => openTab('workshop')}
-            checkins={state.checkins} notify={notify}
-            onToggle={(pid, aid) => setState(s => toggleCheckin(s, pid, aid))}
-            catalogNews={catalogNews} onCatalogNewsAck={ackCatalogNews}
-          />}
+          {/* v0.1.552：手机端签到格直达真签到中心（CheckinTool），工具大全只留桌面。
+              549 曾把签到格接到本 tab，而本 tab 渲染的是工具大全（AgentToolsView），
+              真签到中心只挂在工坊里、工坊手机端已删，导致手机上无入口——本版纠正。 */}
+          {tab === 'checkin' && (isPhone ? (
+            <div className="phone-checkin">
+              <CheckinTool sessionPwd={sessionPwd} onUnlock={unlockSession} notify={notify} />
+            </div>
+          ) : (
+            <AgentToolsView
+              key={checkinNonce}
+              onRefresh={() => setCheckinNonce(n => n + 1)}
+              onBack={() => openTab('workshop')}
+              checkins={state.checkins} notify={notify}
+              onToggle={(pid, aid) => setState(s => toggleCheckin(s, pid, aid))}
+              catalogNews={catalogNews} onCatalogNewsAck={ackCatalogNews}
+            />
+          ))}
 
 
           {tab === 'chat-translate' && <ChatTranslateView accounts={state.accounts} notify={notify} settings={state.settings} serviceController={isPhone ? undefined : serviceController} onBack={() => openWorkshopTool('translate')} />}
@@ -2132,7 +2173,7 @@ function App() {
         <nav className="bottom-nav phone-bottom-nav" aria-label={t('主导航')}>
           {([
             { id: 'ai' as Tab, label: t('助手'), icon: Sparkles, active: tab === 'ai' },
-            { id: 'checkin' as Tab, label: t('签到'), icon: CalendarCheck2, active: tab === 'checkin', badge: pendingCheckins.length > 0 ? pendingCheckins.length : undefined },
+            { id: 'checkin' as Tab, label: t('签到'), icon: CalendarCheck2, active: tab === 'checkin', badge: checkinBadgeCount > 0 ? checkinBadgeCount : undefined },
             { id: 'dashboard' as Tab, label: t('看板'), icon: LayoutDashboard, active: tab === 'dashboard' },
             { id: 'agents' as Tab, label: t('工作台'), icon: Bot, active: tab === 'agents' },
             { id: 'more' as Tab, label: t('更多'), icon: MoreHorizontal, active: tab === 'more' || tab === 'keys' || tab === 'usage' || tab === 'calendar' || tab === 'report' || tab === 'voice' || tab === 'plugins' },

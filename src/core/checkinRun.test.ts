@@ -3,6 +3,7 @@ import { webcrypto } from 'node:crypto'
 import {
   resolveAutoCheckinPassword, autoCheckinTick, setAutoCheckinEnabled,
   getAutoCheckinEnabled, readLastCheckinRun, checkinRunIsToday, clearLastCheckinRun,
+  countPendingCheckins,
 } from './checkinRun'
 import { initVault, saveBiometricPassword, clearBiometricPassword, encryptSecret } from './crypto'
 import { addPoolAccount } from './wbPool'
@@ -202,5 +203,45 @@ describe('checkinRun.clearLastCheckinRun (v0.1.426)', () => {
     clearLastCheckinRun()
     seedLastRun(Date.now())
     expect(checkinRunIsToday(readLastCheckinRun())).toBe(true)
+  })
+})
+
+describe('checkinRun.countPendingCheckins (v0.1.552)', () => {
+  /** WorkBuddy 状态桩：checkedIn=true 时今日已签（claimed），否则可签（claimable） */
+  function stubWbStatus(checkedIn: boolean): () => void {
+    const origFetch = globalThis.fetch
+    globalThis.fetch = (async (url: unknown) => {
+      const u = String(url)
+      if (u.includes('checkin-activity-status')) {
+        return { status: 200, text: async () => JSON.stringify({ data: { todayCheckedIn: checkedIn, active: true, streakDays: 5, dailyCredit: 100 } }) }
+      }
+      return { status: 404, text: async () => '{}' }
+    }) as typeof fetch
+    return () => { globalThis.fetch = origFetch }
+  }
+  let restoreFetch: () => void
+  beforeEach(() => { localStorage.clear(); clearBiometricPassword() })
+  afterEach(() => { restoreFetch?.() })
+
+  it('没有任何签到来源时待签数为 0', async () => {
+    restoreFetch = stubWbStatus(false)
+    await expect(countPendingCheckins(PWD)).resolves.toBe(0)
+  })
+
+  it('与签到页同口径：池账号状态 claimable 计 1，claimed 计 0', async () => {
+    await seedPoolAccount()
+    restoreFetch = stubWbStatus(false)
+    await expect(countPendingCheckins(PWD)).resolves.toBe(1)
+    restoreFetch()
+    restoreFetch = stubWbStatus(true)
+    await expect(countPendingCheckins(PWD)).resolves.toBe(0)
+  })
+
+  it('上游不可达时不抛错、该来源不计', async () => {
+    await seedPoolAccount()
+    const origFetch = globalThis.fetch
+    globalThis.fetch = (async () => { throw new Error('network down') }) as typeof fetch
+    restoreFetch = () => { globalThis.fetch = origFetch }
+    await expect(countPendingCheckins(PWD)).resolves.toBe(0)
   })
 })

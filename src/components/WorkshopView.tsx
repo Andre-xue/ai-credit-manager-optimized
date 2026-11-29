@@ -107,12 +107,13 @@ export function RouteSelect({ data, routeKey, setRouteKey }: { data: WorkshopRou
   )
 }
 
-export function ToolShell({ title, desc, onBack, wide, children }: { title: string; desc: string; onBack: () => void; wide?: boolean; children: React.ReactNode }) {
+export function ToolShell({ title, desc, onBack, wide, children }: { title: string; desc: string; onBack?: () => void; wide?: boolean; children: React.ReactNode }) {
   const [nonce, setNonce] = useState(0)
   return (
     <div className={`ws-tool${wide ? ' ws-tool-wide' : ''}`}>
       <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
-        <button className="btn sm ghost" onClick={onBack}><ArrowLeft size={14} /> 返回工坊</button>
+        {/* onBack 缺省 = 独立成页（如手机端签到中心直达），不显示「返回工坊」 */}
+        {onBack && <button className="btn sm ghost" onClick={onBack}><ArrowLeft size={14} /> 返回工坊</button>}
         <button className="btn sm ghost" title="刷新本页" onClick={() => setNonce(n => n + 1)}><RefreshCw size={14} /></button>
       </div>
       <h3 className="ws-tool-title">{title}</h3>

@@ -2,8 +2,8 @@ import {
   hasCheckinCred, loadCheckinCred, getCheckinStatus, claimCheckin,
   getWorkbuddyStatus, claimWorkbuddy, getMinimaxStatus, claimMinimax,
 } from './checkin'
-import { listPoolMeta, poolCredBox, migrateLegacyWorkbuddyCred } from './wbPool'
-import { listMmMeta, mmCredBox, migrateLegacyMinimaxCred } from './mmPool'
+import { listPoolMeta, poolCredBox, migrateLegacyWorkbuddyCred, poolAccountStatuses } from './wbPool'
+import { listMmMeta, mmCredBox, migrateLegacyMinimaxCred, mmAccountStatuses } from './mmPool'
 import { getPlatformEnabled, platformMeta, TOKEN_PLATFORM_IDS } from './checkinPlatforms'
 import { listTokenMeta, loadTokenSecret, hasAnyTokenAccounts } from './tokenPool'
 import { getTokenStatus, claimToken } from './tokenCheckin'
@@ -92,6 +92,34 @@ export async function autoCheckinTick(sessionPwd: string, notify?: (msg: string)
   const run = await runAllCheckins(pwd ?? undefined)
   if (sessionPwd && notify) notify(`自动签到完成：${summarizeCheckinRun(run)}`)
   return 'ran'
+}
+
+/**
+ * 全平台待签到数（v0.1.552）：与签到页完全同一口径——逐个来源查实时状态，
+ * 数 state === 'claimable' 的账号（WorkBuddy 池 / MiniMax 池 / 令牌类平台）。
+ * 签到页打开时各区块就是这么数的；这里供 App 层角标（手机底部导航签到格、
+ * 手机看板「今日待签到」卡）使用，不另立统计。单个来源查询失败只少算该来源，
+ * 不整体抛错（与签到页各区块独立失败一致）。
+ */
+export async function countPendingCheckins(pwd?: string): Promise<number> {
+  let n = 0
+  try {
+    for (const s of await poolAccountStatuses(pwd)) if (s.status?.state === 'claimable') n++
+  } catch { /* 该来源不可用时不计 */ }
+  try {
+    for (const s of await mmAccountStatuses(pwd)) if (s.status?.state === 'claimable') n++
+  } catch { /* 该来源不可用时不计 */ }
+  for (const pid of TOKEN_PLATFORM_IDS) {
+    for (const meta of listTokenMeta(pid)) {
+      try {
+        const secret = await loadTokenSecret(pid, meta.id, pwd)
+        if (!secret) continue
+        const st = await getTokenStatus(pid, secret)
+        if (st.state === 'claimable') n++
+      } catch { /* 单个账号状态失败不计 */ }
+    }
+  }
+  return n
 }
 
 /** 有没有任何已连接的签到来源 */

@@ -252,7 +252,8 @@ export function CheckinTool({ sessionPwd, onUnlock, notify, onBack }: {
   sessionPwd: string
   onUnlock: (pwd: string) => void
   notify: (msg: string) => void
-  onBack: () => void
+  /** 缺省 = 独立成页（手机端底部导航直达），不显示「返回工坊」按钮 */
+  onBack?: () => void
 }) {
   const [autoOn, setAutoOn] = useState(() => getAutoCheckinEnabled())
   const [poolStatuses, setPoolStatuses] = useState<PoolAccountStatus[]>([])
