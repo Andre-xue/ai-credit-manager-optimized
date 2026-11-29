@@ -18,7 +18,7 @@ class MemStorage {
 // 页签化后一个都不许丢、不许重复。
 const BASELINE: Record<string, string[]> = {
   general: ['外观设计', 'AI 行为', 'AI 助手工具栏', '本地模型服务', '通用', '阅览方式', '提醒通知', '桌面端', '本地统一网关'],
-  data: ['云同步', 'WebDAV 同步', 'iCloud Drive 同步', '云端自动备份', '账号管理', '应用更新', '数据管理', '数据备份', '照片图库授权', '数据存储', '数据概览', '关于'],
+  data: ['云同步', 'WebDAV 同步', 'iCloud Drive 同步', '云端自动备份', '自建账号同步', '账号管理', '自建账号', '账号审核', '应用更新', '数据管理', '数据备份', '照片图库授权', '数据存储', '数据概览', '关于'],
   security: ['操作审计日志', '密钥保险箱'],
 }
 
@@ -44,9 +44,12 @@ describe('settingsTabs（v0.1.478 主设置页右侧横向页签）', () => {
     expect(SETTINGS_SUBTABS.security.map(d => d.label)).toEqual(['保险箱', '审计日志'])
     // 474 的应用更新（含自动更新开关）独立成页签
     expect(SETTINGS_SUBTABS.data.find(d => d.id === 'update')?.sections).toEqual(['应用更新'])
-    // 同步与备份收齐云同步/WebDAV/iCloud/云端自动备份/数据备份
+    // 同步与备份收齐云同步/WebDAV/iCloud/云端自动备份/自建账号同步（v0.1.557）/数据备份
     expect(SETTINGS_SUBTABS.data.find(d => d.id === 'sync')?.sections)
-      .toEqual(['云同步', 'WebDAV 同步', 'iCloud Drive 同步', '云端自动备份', '数据备份'])
+      .toEqual(['云同步', 'WebDAV 同步', 'iCloud Drive 同步', '云端自动备份', '自建账号同步', '数据备份'])
+    // 账号管理收齐账号管理/自建账号/账号审核（v0.1.557）
+    expect(SETTINGS_SUBTABS.data.find(d => d.id === 'account')?.sections)
+      .toEqual(['账号管理', '自建账号', '账号审核'])
   })
 
   it('本地服务页签只在 hasLocal 时可见（平台隔离：手机壳不出现空页签）', () => {

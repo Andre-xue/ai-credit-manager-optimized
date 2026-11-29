@@ -109,6 +109,9 @@ import {
 import { useServiceController, type ServiceController } from './core/useServiceController'
 import { ServiceSwitch } from './components/ServiceSwitch'
 import { CloudLoginModal } from './components/CloudLogin'
+import { CubeAccountLoginModal } from './components/CubeAccountLogin'
+import { CubeSyncSectionBody, CubeAccountSectionBody, CubeAdminSectionBody } from './components/CubeAccountSection'
+import { restoreAccountSession, hasAccountSession, accountIO, logoutAccount, type CubeUser } from './core/accountServer'
 import { CommandPalette, type PaletteItem } from './components/CommandPalette'
 // 性能优化：标签页级代码分割 —— 重型视图按需加载，减小首屏解析与内存占用（本地资源加载近乎瞬时）
 const ChatTranslateView = lazy(() => import('./components/ChatTranslateView').then(m => ({ default: m.ChatTranslateView })))
@@ -636,6 +639,14 @@ function App() {
   // ============ 云同步 ============
   const [cloudUser, setCloudUser] = useState<CloudUser | null>(null)
   const [loginOpen, setLoginOpen] = useState(false)
+  // ============ 自建账号（v0.1.557，与 WorkBuddy 云并列） ============
+  const [cubeUser, setCubeUser] = useState<CubeUser | null>(null)
+  const [cubeLoginOpen, setCubeLoginOpen] = useState(false)
+  useEffect(() => {
+    let live = true
+    void restoreAccountSession().then(u => { if (live && u) setCubeUser(u) })
+    return () => { live = false }
+  }, [])
   // v0.1.549：App 层主要浮层登记进安卓返回栈——返回键先关最顶层浮层再退视图。
   // 覆盖：设置/平台选择/智能粘贴/添加账户表单/保险箱/登录/备份门禁/关于/更新/
   // 额度录入/用量/导入导出系列弹窗；AI 页与 Key 页的浮层在各自组件内登记。
@@ -646,6 +657,7 @@ function App() {
   useOverlayRegistration('account-form', !!formProviderId, () => { setFormProviderId(null); setPasteSecret('') })
   useOverlayRegistration('vault', vaultOpen, () => setVaultOpen(false))
   useOverlayRegistration('login', loginOpen, () => setLoginOpen(false))
+  useOverlayRegistration('cube-login', cubeLoginOpen, () => setCubeLoginOpen(false))
   useOverlayRegistration('backup-gate', !!backupGate, () => setBackupGate(null))
   useOverlayRegistration('update', updateOpen, () => setUpdateOpen(false))
   useOverlayRegistration('quota-entry', !!quotaTarget, () => setQuotaTarget(null))
@@ -865,6 +877,8 @@ function App() {
     const wcfg = await loadWebdavConfig()
     if (wcfg.enabled && wcfg.username.trim()) jobs.push({ label: 'WebDAV', io: webdavIO(wcfg) })
     if (loadIcloudSyncConfig().enabled && isDesktopApp()) jobs.push({ label: 'iCloud Drive', io: icloudIO() })
+    // 自建账号 /data 通道（v0.1.557）：登录后自动并列参与，未登录不挂载、不影响其它通道
+    if (hasAccountSession()) jobs.push({ label: '自建账号', io: accountIO() })
     if (!jobs.length) { if (manual) notify('备用同步通道还没有启用或配置不完整'); return }
     altSyncBusy.current = true
     setAltSyncing(true)
@@ -915,6 +929,21 @@ function App() {
     notify(t('已登录：{name}', { name: user.name ?? t('用户') }))
     await bootstrapCloud(user)
   }, [notify, bootstrapCloud])
+
+  const handleCubeLogin = useCallback(async (user: CubeUser) => {
+    setCubeLoginOpen(false)
+    setCubeUser(user)
+    setState(s => appendAudit(s, makeAuditEntry('自建账号登录', user.email)))
+    notify(`自建账号已登录：${user.email}`)
+    void runAltSync(false)
+  }, [notify, runAltSync])
+
+  const handleCubeLogout = useCallback(async () => {
+    await logoutAccount()
+    setCubeUser(null)
+    setState(s => appendAudit(s, makeAuditEntry('自建账号登出')))
+    notify('已退出自建账号（本机数据不受影响）')
+  }, [notify])
 
   const handleCloudLogout = useCallback(async () => {
     await clearCloudSessionMirror()
@@ -2149,6 +2178,10 @@ function App() {
           onAltSync={() => void runAltSync(true)}
           altSyncing={altSyncing}
           altStatus={altStatus}
+          cubeUser={cubeUser}
+          onCubeLogin={() => setCubeLoginOpen(true)}
+          onCubeLogout={() => void handleCubeLogout()}
+          onCubeUserChanged={setCubeUser}
         />
         return (
           <div className="set-modal-backdrop" onClick={closeSettings}>
@@ -2360,6 +2393,7 @@ function App() {
         }}
       />}
       {loginOpen && <CloudLoginModal onClose={() => setLoginOpen(false)} onSuccess={handleCloudLogin} />}
+      {cubeLoginOpen && <CubeAccountLoginModal onClose={() => setCubeLoginOpen(false)} onSuccess={handleCubeLogin} />}
       {/* 全局搜索入口：桌面端在侧边栏顶部标题行右端（v0.1.493，485/491 的标题栏条已撤），
           ⌘K 亦可唤起。v0.1.549：手机端按 Ethan 定版去掉全部全局搜索入口——原手机壳
           浮钮（非 AI 页）与 AI 页顶栏放大镜（AIView onOpenSearch）均已摘除。 */}
@@ -5970,7 +6004,11 @@ const AI_TOOLBAR_LABELS: Record<string, string> = {
   myData: '引用我的数据', webSearch: '联网搜索', compare: '多模型对比', sessions: '会话列表', prompts: '提示词', clearChat: '清空对话',
 }
 
-function SettingsView({ state, onChange, notify, onOpenVault, onClear, onChangePassword, onResetVault, onBioAvailable, onBioUnlock, bioLabel, sessionPwd, cloudUser, syncing, syncError, lastSyncAt, onLogin, onLogout, onSync, onAltSync, altSyncing, altStatus, onCheckUpdate, auditEntries, onClearAudit, onImportBackup, onRestoreSnapshot, isPhone, onClearData, navSignal }: {
+function SettingsView({ state, onChange, notify, onOpenVault, onClear, onChangePassword, onResetVault, onBioAvailable, onBioUnlock, bioLabel, sessionPwd, cloudUser, syncing, syncError, lastSyncAt, onLogin, onLogout, onSync, onAltSync, altSyncing, altStatus, cubeUser, onCubeLogin, onCubeLogout, onCubeUserChanged, onCheckUpdate, auditEntries, onClearAudit, onImportBackup, onRestoreSnapshot, isPhone, onClearData, navSignal }: {
+  cubeUser?: CubeUser | null
+  onCubeLogin?: () => void
+  onCubeLogout?: () => void
+  onCubeUserChanged?: (u: CubeUser) => void
   onClearData?: (cats: ClearCat[]) => void
   isPhone?: boolean
   /** v0.1.493 深链信号：打开时直达指定大类+页签（侧边栏菜单「操作历史」用），null=普通打开 */
@@ -6903,6 +6941,17 @@ function SettingsView({ state, onChange, notify, onOpenVault, onClear, onChangeP
                 </div>
               )))}
             <p className="set-note">快照是某个时间点的整份数据副本：误删、改坏后可一键回到当时。恢复前会自动把当前状态也存一份快照防手滑。快照内容与云同步口径一致（密钥为密文、本地模型账户默认不含）。</p>
+          </SettingsSection>
+
+          <SettingsSection title="自建账号同步" desc="自建账号服务器（cube.xandr.asia）的数据同步通道，与云同步并列" icon={Cloud} tone="indigo">
+            <CubeSyncSectionBody
+              cubeUser={cubeUser ?? null}
+              accountSyncText={altStatusText(altStatus.account)}
+              altSyncing={altSyncing}
+              onLoginClick={() => onCubeLogin?.()}
+              onLogout={() => onCubeLogout?.()}
+              onSyncNow={onAltSync}
+            />
           </SettingsSection></>)}
 
           {dataSub === 'account' && (<SettingsSection title="账号管理" desc="已登录账号、登录方式与本机可见设备" icon={Fingerprint} tone="blue">
@@ -6932,6 +6981,20 @@ function SettingsView({ state, onChange, notify, onOpenVault, onClear, onChangeP
             ))}
             <div className="voice-hint"><Info size={13} /> {t('当前云服务接口不提供服务端会话列表，这里显示的是本机登记过的设备；同一账号的实际登录设备请到官方账号中心查看。')}</div>
             <button className="btn sm" style={{ marginTop: 8 }} onClick={() => setDevices([...loadDevices()])}><RefreshCw size={13} /> {t('刷新设备列表')}</button>
+          </SettingsSection>)}
+
+          {dataSub === 'account' && (<SettingsSection title="自建账号" desc="自建账号服务器的账号信息、Passkey 与扫码确认" icon={ShieldCheck} tone="blue">
+            <CubeAccountSectionBody
+              cubeUser={cubeUser ?? null}
+              onLoginClick={() => onCubeLogin?.()}
+              onLogout={() => onCubeLogout?.()}
+              onUserChanged={u => onCubeUserChanged?.(u)}
+              notify={notify}
+            />
+          </SettingsSection>)}
+
+          {dataSub === 'account' && (<SettingsSection title="账号审核" desc="管理员专用：审核自建账号的新注册" icon={KeyRound} tone="amber">
+            <CubeAdminSectionBody notify={notify} />
           </SettingsSection>)}
 
           {dataSub === 'update' && (<SettingsSection title="应用更新" desc={t('当前版本 v{ver} · 检查并安装新版本', { ver: APP_VERSION })} icon={RefreshCw} tone="green">

@@ -124,8 +124,8 @@ export function recordChannelError(ch: string, msg: string): void {
   const meta = loadChannelMeta(ch)
   saveChannelMeta(ch, { ...meta, lastError: msg })
 }
-export function loadAltStatus(): Record<'webdav' | 'icloud', ChannelMeta> {
-  return { webdav: loadChannelMeta('webdav'), icloud: loadChannelMeta('icloud') }
+export function loadAltStatus(): Record<'webdav' | 'icloud' | 'account', ChannelMeta> {
+  return { webdav: loadChannelMeta('webdav'), icloud: loadChannelMeta('icloud'), account: loadChannelMeta('account') }
 }
 
 /** 本地内容指纹：与将要推送的载荷口径一致（剥离后的状态 + 保险箱材料） */
@@ -273,7 +273,8 @@ export async function icloudWrite(payload: SyncPayload): Promise<void> {
 // ---------------- 通道同步核心 ----------------
 
 export interface ChannelIO {
-  key: 'webdav' | 'icloud'
+  /** account = 自建账号 /data 通道（v0.1.557），IO 实现在 accountServer.ts */
+  key: 'webdav' | 'icloud' | 'account'
   read: () => Promise<SyncPayload | null>
   write: (payload: SyncPayload) => Promise<void>
 }

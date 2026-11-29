@@ -24,9 +24,9 @@ export const SETTINGS_SUBTABS: Record<SettingsCategory, SettingsSubTabDef[]> = {
     { id: 'misc', label: '通用', sections: ['通用', '阅览方式', '提醒通知', '桌面端'] },
   ],
   data: [
-    { id: 'sync', label: '同步与备份', sections: ['云同步', 'WebDAV 同步', 'iCloud Drive 同步', '云端自动备份', '数据备份'] },
+    { id: 'sync', label: '同步与备份', sections: ['云同步', 'WebDAV 同步', 'iCloud Drive 同步', '云端自动备份', '自建账号同步', '数据备份'] },
     { id: 'update', label: '应用更新', sections: ['应用更新'] },
-    { id: 'account', label: '账号管理', sections: ['账号管理'] },
+    { id: 'account', label: '账号管理', sections: ['账号管理', '自建账号', '账号审核'] },
     { id: 'datamgmt', label: '数据管理', sections: ['数据管理', '照片图库授权', '数据存储', '数据概览', '关于'] },
   ],
   security: [

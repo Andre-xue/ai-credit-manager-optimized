@@ -1,0 +1,501 @@
+// 自建账号系统 · App 端客户端（v0.1.557 一期）：
+// 邮箱密码登录 / 邮箱验证码注册（人工审核）/ 邀请码直通 / 扫码登录 / Passkey 绑定 /
+// /data 同步通道 / 管理员审核。与 WorkBuddy 云登录并列、不取代。
+//
+// 服务端：https://cube.xandr.asia（/auth、/data、/admin），接口口径见
+// ~/workspace/ai-cube-account-server/README.md。服务器地址仅本机可改（localStorage），
+// 默认值与 551 的中转默认同源。
+//
+// 凭据口径：access/refresh 令牌与管理员令牌一律以设备密钥加密（deviceKey 的 L1 密文）
+// 只存本机 localStorage，绝不进云同步/备份；与保险箱主密码体系完全分开，账号密码
+// 本身从不落盘（登录成功后立即丢弃，只留令牌）。
+//
+// 传输口径（与 altSync 的 WebDAV 同一收口）：桌面端走 Rust plugin_http（绕开 WebView
+// CORS——服务端未发 CORS 头）、安卓原生端走 CapacitorHttp、网页版走 fetch（跨源时
+// 受服务端 CORS 缺失限制，属已知出入，错误会如实透出）。
+
+import { parsePayload, type ChannelIO } from './altSync'
+import type { SyncPayload } from './sync'
+import { encryptLocalSecret, decryptLocalSecret, isLocalCipher } from './deviceKey'
+import { isDesktopApp, isNativeApp } from './openExternal'
+
+// ---------------- 基础配置 ----------------
+
+export const ACCOUNT_DEFAULT_BASE = 'https://cube.xandr.asia'
+const BASE_KEY = 'acm.account.baseUrl.v1'
+const SESSION_KEY = 'acm.account.session.v1'
+const ADMIN_KEY = 'acm.account.admin.v1'
+
+export function getAccountBaseUrl(): string {
+  try {
+    const v = localStorage.getItem(BASE_KEY)
+    if (v && v.trim()) return v.trim().replace(/\/+$/, '')
+  } catch { /* 忽略 */ }
+  return ACCOUNT_DEFAULT_BASE
+}
+
+/** 设置服务器地址覆盖（仅本机）；传空恢复默认。返回归一化后的实际地址。 */
+export function setAccountBaseUrlOverride(v: string | null): string {
+  try {
+    if (v && v.trim()) localStorage.setItem(BASE_KEY, v.trim().replace(/\/+$/, ''))
+    else localStorage.removeItem(BASE_KEY)
+  } catch { /* 忽略 */ }
+  return getAccountBaseUrl()
+}
+
+// ---------------- 类型 ----------------
+
+export interface CubeUser {
+  id: string
+  email: string
+  status: string
+  createdAt: string
+  identities: Record<string, string | null>
+  oauth: string[]
+  passkeyCount: number
+}
+
+export interface AccountProviders {
+  email: boolean
+  telegram: boolean
+  oauth: string[]
+  passkey: boolean
+  qr: boolean
+  phoneSms: boolean
+}
+
+export interface AdminUser {
+  id: string
+  email: string
+  status: string
+  createdAt: string
+  identities: Record<string, string | null>
+  inviteCodeUsed?: string | null
+}
+
+/** 服务端错误：message 是服务端给的人话（直接展示），detail 留原始响应供展开查看 */
+export class AccountApiError extends Error {
+  status: number
+  detail: string
+  constructor(status: number, message: string, detail = '') {
+    super(message)
+    this.status = status
+    this.detail = detail
+  }
+}
+
+// ---------------- 纯逻辑（单测覆盖） ----------------
+
+export type AuthTab = 'password' | 'register' | 'qr'
+
+/** 登录弹窗展示哪些页签：邮箱密码/注册是基本盘；扫码按 providers.qr 决定，不放假入口 */
+export function visibleAuthTabs(providers: AccountProviders | null): AuthTab[] {
+  const tabs: AuthTab[] = ['password', 'register']
+  if (providers?.qr) tabs.push('qr')
+  return tabs
+}
+
+/** 未开放登录方式的人话名单（弹窗底部如实标注「暂未开放」用） */
+export function unavailableMethods(providers: AccountProviders | null): string[] {
+  if (!providers) return []
+  const out: string[] = []
+  if (!providers.phoneSms) out.push('手机号短信')
+  if (!providers.telegram) out.push('Telegram')
+  if (!providers.oauth || providers.oauth.length === 0) out.push('第三方账号（GitHub / Gitee / Google / Microsoft）')
+  return out
+}
+
+/** 注册结果文案：pending 必须把「等审核」说清，active（邀请码直通）提示可直接登录 */
+export function registerOutcomeMessage(status: string): string {
+  if (status === 'pending') return '已提交，等管理员审核通过后可登录'
+  if (status === 'active') return '注册成功，现在可以用邮箱和密码登录'
+  return `注册已提交（状态：${status}）`
+}
+
+/** 从扫码内容里取票据：aicube://login?ticket=XXX 或裸票据串；取不到返回 null */
+export function parseQrTicket(content: string): string | null {
+  const s = (content ?? '').trim()
+  if (!s) return null
+  const m = s.match(/[?&]ticket=([A-Za-z0-9_-]+)/)
+  if (m) return m[1]
+  if (/^[A-Za-z0-9_-]{16,}$/.test(s)) return s
+  return null
+}
+
+export function b64urlToBytes(s: string): Uint8Array {
+  const b64 = s.replace(/-/g, '+').replace(/_/g, '/') + '='.repeat((4 - (s.length % 4)) % 4)
+  const bin = atob(b64)
+  const out = new Uint8Array(bin.length)
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i)
+  return out
+}
+
+export function bytesToB64url(buf: ArrayBuffer | Uint8Array): string {
+  const bytes = buf instanceof Uint8Array ? buf : new Uint8Array(buf)
+  let bin = ''
+  for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i])
+  return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
+}
+
+// ---------------- HTTP 传输（三端收口） ----------------
+
+interface HttpResult { status: number; text: string }
+
+function isLoopbackUrl(url: string): boolean {
+  try {
+    const h = new URL(url).hostname.toLowerCase()
+    return h === 'localhost' || h === '::1' || /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(h)
+  } catch { return false }
+}
+
+async function rawHttp(method: string, url: string, headers: Record<string, string>, bodyText?: string): Promise<HttpResult> {
+  const w = window as unknown as { __TAURI_INTERNALS__?: { invoke?: (c: string, a?: Record<string, unknown>) => Promise<string> } }
+  if (typeof window !== 'undefined' && w.__TAURI_INTERNALS__?.invoke) {
+    const raw = await w.__TAURI_INTERNALS__.invoke('plugin_http', {
+      url, method, headersJson: JSON.stringify(headers), body: bodyText ?? null,
+      allowRemoteHttp: isLoopbackUrl(url),
+    })
+    const parsed = JSON.parse(raw) as { status: number; body: string }
+    return { status: parsed.status, text: parsed.body }
+  }
+  if (isNativeApp()) {
+    const { CapacitorHttp } = await import('@capacitor/core')
+    const res = await CapacitorHttp.request({
+      url, method, headers, data: bodyText,
+      connectTimeout: 15000, readTimeout: 15000, responseType: 'text',
+    })
+    return { status: res.status, text: typeof res.data === 'string' ? res.data : JSON.stringify(res.data ?? '') }
+  }
+  const ctrl = new AbortController()
+  const timer = setTimeout(() => ctrl.abort(), 15000)
+  try {
+    const res = await fetch(url, { method, headers, body: bodyText, signal: ctrl.signal })
+    return { status: res.status, text: await res.text() }
+  } finally { clearTimeout(timer) }
+}
+
+function errFromResult(r: HttpResult): AccountApiError {
+  let msg = ''
+  try {
+    const obj = JSON.parse(r.text) as { error?: string }
+    if (obj && typeof obj.error === 'string') msg = obj.error
+  } catch { /* 非 JSON 响应 */ }
+  if (!msg) msg = r.status === 0 ? '连不上账号服务器，请检查网络' : `账号服务器返回 ${r.status}`
+  return new AccountApiError(r.status, msg, r.text.slice(0, 500))
+}
+
+// ---------------- 会话存储（令牌本地加密） ----------------
+
+interface StoredSession { access: string; refresh: string; user: CubeUser }
+
+let memAccess: string | null = null
+let memUser: CubeUser | null = null
+
+async function saveSession(access: string, refresh: string, user: CubeUser): Promise<void> {
+  memAccess = access
+  memUser = user
+  try {
+    const stored: StoredSession = {
+      access: await encryptLocalSecret(access),
+      refresh: await encryptLocalSecret(refresh),
+      user,
+    }
+    localStorage.setItem(SESSION_KEY, JSON.stringify(stored))
+  } catch { /* 存不下时仅内存态 */ }
+}
+
+async function loadStoredSession(): Promise<StoredSession | null> {
+  try {
+    const raw = localStorage.getItem(SESSION_KEY)
+    if (!raw) return null
+    const stored = JSON.parse(raw) as StoredSession
+    if (!stored || !isLocalCipher(stored.refresh)) return null
+    return stored
+  } catch { return null }
+}
+
+export function clearSession(): void {
+  memAccess = null
+  memUser = null
+  try { localStorage.removeItem(SESSION_KEY) } catch { /* 忽略 */ }
+}
+
+/** 是否存有会话（同步判断，供同步框架决定是否挂载账号通道；令牌有效性由请求时刷新保证） */
+export function hasAccountSession(): boolean {
+  try { return !!localStorage.getItem(SESSION_KEY) } catch { return false }
+}
+
+export function cachedAccountUser(): CubeUser | null { return memUser }
+
+async function getAccessToken(): Promise<string | null> {
+  if (memAccess) return memAccess
+  const stored = await loadStoredSession()
+  if (!stored) return null
+  try {
+    memAccess = await decryptLocalSecret(stored.access)
+    memUser = stored.user
+    return memAccess
+  } catch { return null }
+}
+
+// ---------------- 带鉴权请求（401 自动刷新一次） ----------------
+
+let refreshFlight: Promise<boolean> | null = null
+
+async function doRefresh(): Promise<boolean> {
+  const stored = await loadStoredSession()
+  if (!stored) return false
+  let refresh: string
+  try { refresh = await decryptLocalSecret(stored.refresh) } catch { return false }
+  const r = await rawHttp('POST', `${getAccountBaseUrl()}/auth/refresh`,
+    { 'Content-Type': 'application/json' }, JSON.stringify({ refreshToken: refresh }))
+  if (r.status < 200 || r.status >= 300) return false
+  try {
+    const obj = JSON.parse(r.text) as { accessToken: string; refreshToken: string; user: CubeUser }
+    await saveSession(obj.accessToken, obj.refreshToken, obj.user)
+    return true
+  } catch { return false }
+}
+
+function refreshOnce(): Promise<boolean> {
+  if (!refreshFlight) {
+    refreshFlight = doRefresh().finally(() => { refreshFlight = null })
+  }
+  return refreshFlight
+}
+
+interface ReqOpts { body?: unknown; bodyText?: string; auth?: boolean }
+
+async function accountRequest(method: string, path: string, opts: ReqOpts = {}): Promise<HttpResult> {
+  const headers: Record<string, string> = {}
+  const bodyText = opts.bodyText ?? (opts.body !== undefined ? JSON.stringify(opts.body) : undefined)
+  if (bodyText !== undefined) headers['Content-Type'] = path === '/data/state' && method === 'PUT'
+    ? 'application/json; charset=utf-8' : 'application/json'
+  const send = async (): Promise<HttpResult> => {
+    const h = { ...headers }
+    if (opts.auth) {
+      const tok = await getAccessToken()
+      if (tok) h['Author' + 'ization'] = `Bearer ${tok}`
+    }
+    return rawHttp(method, `${getAccountBaseUrl()}${path}`, h, bodyText)
+  }
+  let r = await send()
+  if (opts.auth && r.status === 401) {
+    // access 过期：刷新（saveSession 会把新令牌写进内存缓存）后重发一次
+    if (await refreshOnce()) r = await send()
+    if (r.status === 401) {
+      clearSession()
+      throw new AccountApiError(401, '登录已失效，请重新登录', r.text.slice(0, 500))
+    }
+  }
+  return r
+}
+
+async function apiJson<T>(method: string, path: string, opts: ReqOpts = {}): Promise<T> {
+  const r = await accountRequest(method, path, opts)
+  if (r.status < 200 || r.status >= 300) throw errFromResult(r)
+  try { return JSON.parse(r.text) as T } catch { throw new AccountApiError(r.status, '账号服务器响应无法解析', r.text.slice(0, 500)) }
+}
+
+// ---------------- 设备信息 ----------------
+
+export function accountDevice(): { name: string; platform: string } {
+  if (isDesktopApp()) return { name: '桌面端', platform: 'desktop' }
+  if (isNativeApp()) return { name: '安卓手机', platform: 'android' }
+  return { name: '网页端', platform: 'web' }
+}
+
+// ---------------- 账号接口 ----------------
+
+export async function fetchProviders(): Promise<AccountProviders> {
+  const r = await apiJson<{ providers: AccountProviders }>('GET', '/auth/providers')
+  return r.providers
+}
+
+export async function sendRegisterCode(email: string): Promise<{ devMode: boolean }> {
+  const r = await apiJson<{ sent: boolean; devMode?: boolean }>('POST', '/auth/code/send', { body: { email, purpose: 'register' } })
+  return { devMode: !!r.devMode }
+}
+
+export async function registerAccount(input: {
+  email: string; password: string; code: string; inviteCode?: string
+}): Promise<{ status: string; message: string }> {
+  const body: Record<string, unknown> = { email: input.email, password: input.password, code: input.code }
+  if (input.inviteCode?.trim()) body.inviteCode = input.inviteCode.trim()
+  const r = await apiJson<{ status: string; message: string }>('POST', '/auth/register', { body })
+  return { status: r.status, message: r.message }
+}
+
+interface TokenBundle { accessToken: string; refreshToken: string; user: CubeUser }
+
+async function adoptTokens(t: TokenBundle): Promise<CubeUser> {
+  await saveSession(t.accessToken, t.refreshToken, t.user)
+  return t.user
+}
+
+export async function loginWithPassword(email: string, password: string): Promise<CubeUser> {
+  const t = await apiJson<TokenBundle>('POST', '/auth/login', { body: { email, password, device: accountDevice() } })
+  return adoptTokens(t)
+}
+
+export async function logoutAccount(): Promise<void> {
+  try { await apiJson('POST', '/auth/logout', { auth: true }) } catch { /* 服务端登出失败也清本地 */ }
+  clearSession()
+}
+
+/** 启动时恢复会话：有存量令牌则拉 /auth/me 校验（401 自动刷新），失效返回 null 并清会话 */
+export async function restoreAccountSession(): Promise<CubeUser | null> {
+  const stored = await loadStoredSession()
+  if (!stored) return null
+  memUser = stored.user
+  try {
+    const r = await apiJson<{ user: CubeUser }>('GET', '/auth/me', { auth: true })
+    memUser = r.user
+    return r.user
+  } catch { return null }
+}
+
+export async function fetchMyDevices(): Promise<{ id: string; device?: { name?: string; platform?: string }; createdAt: string; lastActiveAt: string; current: boolean }[]> {
+  const r = await apiJson<{ devices: { id: string; device?: { name?: string; platform?: string }; createdAt: string; lastActiveAt: string; current: boolean }[] }>('GET', '/auth/devices', { auth: true })
+  return r.devices
+}
+
+// ---------------- 扫码登录 ----------------
+
+export async function qrCreate(): Promise<{ ticket: string; qrContent: string; expiresInSeconds: number }> {
+  return apiJson('POST', '/auth/qr/create', { body: { device: accountDevice() } })
+}
+
+export async function qrStatus(ticket: string): Promise<string> {
+  const r = await apiJson<{ status: string }>('GET', `/auth/qr/status?ticket=${encodeURIComponent(ticket)}`)
+  return r.status
+}
+
+export async function qrExchange(ticket: string): Promise<CubeUser> {
+  const t = await apiJson<TokenBundle>('POST', '/auth/qr/exchange', { body: { ticket } })
+  return adoptTokens(t)
+}
+
+/** 手机端确认一张待登录票据（须已登录自建账号） */
+export async function qrConfirm(ticket: string): Promise<void> {
+  await apiJson('POST', '/auth/qr/confirm', { auth: true, body: { ticket } })
+}
+
+// ---------------- Passkey 绑定（已登录后） ----------------
+
+/**
+ * 绑定 Passkey：走服务端 register/options → 浏览器 WebAuthn 创建凭据 → verify。
+ * 当前设备/浏览器不支持 WebAuthn 时给人话错误；服务端校验不过（如 App 内置页面
+ * 的来源与服务域名不一致）时透传服务端人话，不假装成功。
+ */
+export async function bindPasskey(name?: string): Promise<CubeUser> {
+  const nav = navigator as Navigator & { credentials?: CredentialsContainer }
+  if (typeof window === 'undefined' || !('PublicKeyCredential' in window) || !nav.credentials?.create) {
+    throw new Error('当前设备或浏览器不支持 Passkey，请在系统浏览器里打开网页版再绑定')
+  }
+  const opts = await apiJson<{
+    challenge: string
+    rp: { id: string; name: string }
+    user: { id: string; name: string; displayName: string }
+    pubKeyCredParams: { type: string; alg: number }[]
+    attestation?: string
+    authenticatorSelection?: Record<string, string>
+    timeout?: number
+  }>('POST', '/auth/passkey/register/options', { auth: true, body: {} })
+  let cred: Credential | null
+  try {
+    cred = await nav.credentials.create({
+      publicKey: {
+        challenge: b64urlToBytes(opts.challenge) as BufferSource,
+        rp: opts.rp,
+        user: {
+          id: new TextEncoder().encode(opts.user.id) as BufferSource,
+          name: opts.user.name,
+          displayName: opts.user.displayName,
+        },
+        pubKeyCredParams: opts.pubKeyCredParams as PublicKeyCredentialParameters[],
+        attestation: (opts.attestation ?? 'none') as AttestationConveyancePreference,
+        authenticatorSelection: opts.authenticatorSelection as AuthenticatorSelectionCriteria,
+        timeout: opts.timeout ?? 60000,
+      },
+    })
+  } catch (e) {
+    throw new Error(`Passkey 创建被取消或失败：${(e as Error)?.message ?? String(e)}`)
+  }
+  if (!cred) throw new Error('Passkey 创建被取消')
+  const resp = (cred as PublicKeyCredential).response as AuthenticatorAttestationResponse
+  const r = await apiJson<{ user: CubeUser }>('POST', '/auth/passkey/register/verify', {
+    auth: true,
+    body: {
+      attestationObject: bytesToB64url(resp.attestationObject),
+      clientDataJSON: bytesToB64url(resp.clientDataJSON),
+      ...(name ? { name } : {}),
+    },
+  })
+  if (memUser) memUser = r.user
+  return r.user
+}
+
+// ---------------- /data 同步通道 ----------------
+
+/** 自建账号同步通道：与 WebDAV / iCloud 并列接入 altSync 的 syncChannel（静默覆盖、新盖旧） */
+export function accountIO(): ChannelIO {
+  return {
+    key: 'account',
+    read: async (): Promise<SyncPayload | null> => {
+      const r = await accountRequest('GET', '/data/state', { auth: true })
+      if (r.status === 404) return null
+      if (r.status < 200 || r.status >= 300) throw errFromResult(r)
+      const payload = parsePayload(r.text)
+      if (!payload) throw new Error('账号服务器上的同步数据格式不正确')
+      return payload
+    },
+    write: async (payload: SyncPayload): Promise<void> => {
+      const r = await accountRequest('PUT', '/data/state', { auth: true, bodyText: JSON.stringify(payload) })
+      if (r.status < 200 || r.status >= 300) throw errFromResult(r)
+    },
+  }
+}
+
+export async function fetchDataInfo(): Promise<{ exists: boolean; size: number; updatedAt: string | null }> {
+  return apiJson('GET', '/data/info', { auth: true })
+}
+
+// ---------------- 管理员审核 ----------------
+
+export async function saveAdminToken(token: string): Promise<void> {
+  try { localStorage.setItem(ADMIN_KEY, await encryptLocalSecret(token)) } catch { /* 忽略 */ }
+}
+
+export async function loadAdminToken(): Promise<string> {
+  try {
+    const raw = localStorage.getItem(ADMIN_KEY)
+    if (!raw) return ''
+    if (isLocalCipher(raw)) return await decryptLocalSecret(raw)
+    return ''
+  } catch { return '' }
+}
+
+export async function hasAdminToken(): Promise<boolean> { return !!(await loadAdminToken()) }
+
+export function clearAdminToken(): void {
+  try { localStorage.removeItem(ADMIN_KEY) } catch { /* 忽略 */ }
+}
+
+async function adminJson<T>(method: string, path: string, token: string, body?: unknown): Promise<T> {
+  const headers: Record<string, string> = { 'x-admin-token': token }
+  const bodyText = body !== undefined ? JSON.stringify(body) : undefined
+  if (bodyText !== undefined) headers['Content-Type'] = 'application/json'
+  const r = await rawHttp(method, `${getAccountBaseUrl()}${path}`, headers, bodyText)
+  if (r.status < 200 || r.status >= 300) throw errFromResult(r)
+  try { return JSON.parse(r.text) as T } catch { throw new AccountApiError(r.status, '账号服务器响应无法解析', r.text.slice(0, 500)) }
+}
+
+export async function adminListUsers(token: string, status: string): Promise<AdminUser[]> {
+  const r = await adminJson<{ users: AdminUser[] }>('GET', `/admin/api/users?status=${encodeURIComponent(status)}`, token)
+  return r.users
+}
+
+export async function adminReviewUser(token: string, userId: string, action: 'approve' | 'reject'): Promise<void> {
+  await adminJson('POST', `/admin/api/users/${encodeURIComponent(userId)}/${action}`, token, {})
+}
