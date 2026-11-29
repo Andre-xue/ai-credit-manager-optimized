@@ -60,8 +60,12 @@ class DirectHttpPlugin : Plugin() {
         executor.execute {
             try {
                 // 钉 IP：该客户端只服务这一个目标主机，Dns 对任意查询都回钉住的 IP
+                // （显式 object 实现：OkHttp 4.x 的 Dns 不是 fun interface，SAM lambda 写法编不过）
+                val pinnedDns = object : Dns {
+                    override fun lookup(hostname: String): List<InetAddress> = listOf(target)
+                }
                 val client = OkHttpClient.Builder()
-                    .dns(Dns { listOf(target) })
+                    .dns(pinnedDns)
                     .connectTimeout(connectMs, TimeUnit.MILLISECONDS)
                     .readTimeout(readMs, TimeUnit.MILLISECONDS)
                     .writeTimeout(readMs, TimeUnit.MILLISECONDS)
