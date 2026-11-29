@@ -65,6 +65,7 @@ import { mergeToolbarOrder } from '../core/types'
 import { LOCAL_SERVICE_CHANGED_EVENT, isAccountServiceEnabled, shouldShowLocalCategory } from '../core/localServicesSettings'
 import { decryptSecret, getBiometricPassword, verifyVault } from '../core/crypto'
 import { tryKeychainAutoUnlock, keepUnlockedEnabled, keychainStoreMasterPassword } from '../core/persistentUnlock'
+import { getAiSessionPassword, setAiSessionPassword } from '../core/aiSessionCredential'
 import { PROVIDER_MAP } from '../data/providers'
 import { groupOptionsByPlatform, platformKeyOf, platformNameOf, modelNameOf, isFreeModelName, freeModelsFirst, filterModelsByQuery, composeEngineRows } from '../core/modelCascade'
 import {
@@ -431,7 +432,10 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
     return () => window.removeEventListener(LOCAL_SERVICE_CHANGED_EVENT, onServiceChanged)
   }, [accounts])
   // 自有模型的解密凭据：优先用指纹/人脸模式保存的密码自动解密；纯密码模式则本次会话内输入一次
-  const [aiPwd, setAiPwd] = useState('')
+  // v0.1.567：手机端初始值先看会话级存储（aiSessionCredential）——AIView 随页签
+  // 切换卸载，凭据只存组件 state 时一切页就丢、回助手必重弹（564 真机实证）；
+  // 存模块作用域后重挂载同步带回，不再把「切回来还认不认」押在钥匙串重读上。
+  const [aiPwd, setAiPwd] = useState(() => (phoneShell ? getAiSessionPassword() : ''))
   const [aiPwdInput, setAiPwdInput] = useState('')
   const [aiPwdBusy, setAiPwdBusy] = useState(false)
   const abortRef = useRef<AbortController | null>(null)
@@ -1064,6 +1068,13 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
     return () => { cancelled = true }
   }, [phoneShell])
 
+  // v0.1.567：凭据每次变化同步进会话级存储——手动验证、挂载恢复、通话解锁
+  // 三条写入路径都经 setAiPwd，一处同步全覆盖；切页签回来时上方 useState
+  // 初始值直接带回，本次会话内不再重输（与托管副本是否写成无关）。桌面端不启用。
+  useEffect(() => {
+    if (phoneShell) setAiSessionPassword(aiPwd)
+  }, [aiPwd, phoneShell])
+
   /** 在 AI 页内验证主密码（本次会话记住，验证成功才可用） */
   const verifyAiPwd = async () => {
     if (!aiPwdInput) return
@@ -1076,8 +1087,16 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
       // v0.1.564：手机端验证成功后把密码写进既有「保持解锁」托管通道
       // （deviceKey 加密、仅本机），下次冷启动由上方挂载逻辑静默恢复；
       // 开关关着时不写，保持「每次都要验」的原口径。
+      // v0.1.567：写入结果必须回显——写失败时明说「副本没存上、下次打开
+      // 还要再验」，不许像 564 那样把返回值丢弃、静默装作存好了。本次会话
+      // 内不重输由会话级存储兜底（见上方同步 effect），与副本是否写成无关，
+      // 所以「本次会话无需再次输入」在会话内恒为真、文案与行为对齐。
       if (phoneShell && keepUnlockedEnabled()) {
-        void keychainStoreMasterPassword(aiPwdInput).catch(() => { /* 写托管失败不影响本次会话 */ })
+        const stored = await keychainStoreMasterPassword(aiPwdInput).catch(() => false)
+        notify(stored
+          ? t('已验证，本次会话调用自有模型无需再次输入')
+          : t('已验证，本次会话内不用再输；但本机保持解锁副本没存上，下次打开 App 还要再验一次'))
+        return
       }
       notify(t('已验证，本次会话调用自有模型无需再次输入'))
     } finally { setAiPwdBusy(false) }
