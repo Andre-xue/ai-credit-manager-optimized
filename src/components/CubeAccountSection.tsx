@@ -311,10 +311,14 @@ export function CubeAdminSectionBody({ notify }: { notify: (m: string) => void }
   const doSaveToken = async () => {
     const v = tokenInput.trim()
     if (!v) { setErr('请先粘贴管理员令牌'); return }
-    await saveAdminToken(v)
+    setErr('')
+    try {
+      // saveAdminToken 内部回读校验通过才算成功；失败如实报错：
+      // 不置「已保存」、输入保留方便重试（559 修旧版无条件谎报已保存）
+      await saveAdminToken(v)
+    } catch (e) { setErr(errText(e)); return }
     setTokenInput('')
     setTokenSaved(true)
-    setErr('')
     notify('管理员令牌已保存（本机加密）')
     void loadPending()
   }

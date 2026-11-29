@@ -1,5 +1,18 @@
-import { describe, expect, it, beforeEach } from 'vitest'
+import { describe, expect, it, beforeEach, afterEach, vi } from 'vitest'
 import { webcrypto } from 'node:crypto'
+
+// 559 回归：可控的加密失败开关（默认关，其余用例走真实 deviceKey）
+const encryptGate = vi.hoisted(() => ({ fail: false }))
+vi.mock('./deviceKey', async (importActual) => {
+  const actual = await importActual<typeof import('./deviceKey')>()
+  return {
+    ...actual,
+    encryptLocalSecret: async (plain: string): Promise<string> => {
+      if (encryptGate.fail) throw new Error('模拟加密失败')
+      return actual.encryptLocalSecret(plain)
+    },
+  }
+})
 
 // deviceKey 加密需要 WebCrypto（Node 环境补齐，与 altSync.test.ts 同口径）
 if (!globalThis.crypto?.subtle) {
@@ -22,6 +35,7 @@ import {
   b64urlToBytes, bytesToB64url, getAccountBaseUrl, setAccountBaseUrlOverride,
   hasAccountSession, clearSession, ACCOUNT_DEFAULT_BASE,
   saveAdminToken, loadAdminToken, clearAdminToken,
+  loginWithPassword, cachedAccountUser, type CubeUser,
   type AccountProviders,
 } from './accountServer'
 import { isLocalCipher } from './deviceKey'
@@ -106,5 +120,79 @@ describe('accountServer 会话与管理员令牌存储（设备密钥加密、�
     expect(await loadAdminToken()).toBe('test-admin-token-xyz')
     clearAdminToken()
     expect(await loadAdminToken()).toBe('')
+  })
+})
+
+// 559 回归：保存失败必须如实抛错，不许吞错后让 UI 谎报「已保存」
+const lsObj = globalThis.localStorage as unknown as { setItem: (k: string, v: string) => void }
+let origSetItem: ((k: string, v: string) => void) | null = null
+function patchSetItem(fn: (k: string, v: string) => void) {
+  if (!origSetItem) origSetItem = lsObj.setItem
+  lsObj.setItem = fn
+}
+function restoreSetItem() {
+  if (origSetItem) { lsObj.setItem = origSetItem; origSetItem = null }
+}
+
+describe('accountServer.saveAdminToken 保存失败如实抛错（559 回归）', () => {
+  beforeEach(() => { localStorage.clear(); clearSession(); encryptGate.fail = false })
+  afterEach(() => { restoreSetItem(); encryptGate.fail = false })
+
+  it('localStorage.setItem 抛错 → 抛带人话原因的错、读回为空', async () => {
+    patchSetItem(() => { throw new Error('QuotaExceededError') })
+    await expect(saveAdminToken('tok-1')).rejects.toThrow('管理员令牌没能保存到本机')
+    expect(await loadAdminToken()).toBe('')
+  })
+
+  it('加密失败 → 抛错且不落盘', async () => {
+    encryptGate.fail = true
+    await expect(saveAdminToken('tok-2')).rejects.toThrow('管理员令牌没能保存到本机')
+    expect(localStorage.getItem('acm.account.admin.v1')).toBeNull()
+    expect(await loadAdminToken()).toBe('')
+  })
+
+  it('setItem 静默丢弃（写入不生效）→ 回读校验拦下并抛错', async () => {
+    patchSetItem(() => { /* 静默丢弃 */ })
+    await expect(saveAdminToken('tok-3')).rejects.toThrow('校验没通过')
+    expect(await loadAdminToken()).toBe('')
+  })
+})
+
+describe('accountServer 会话保存失败如实抛错（559 同病：防「登录成功但重启掉线」）', () => {
+  const fakeUser: CubeUser = {
+    id: 'u1', email: 'a@b.c', status: 'active', createdAt: '2026-11-29T00:00:00Z',
+    identities: {}, oauth: [], passkeyCount: 0,
+  }
+  const g = globalThis as unknown as { window?: unknown; fetch?: unknown }
+  let origFetch: unknown
+
+  beforeEach(() => {
+    localStorage.clear(); clearSession(); encryptGate.fail = false
+    g.window = {}
+    origFetch = g.fetch
+    g.fetch = async () => ({
+      status: 200,
+      text: async () => JSON.stringify({ accessToken: 'acc-x', refreshToken: 'ref-x', user: fakeUser }),
+    })
+  })
+  afterEach(() => { restoreSetItem(); g.fetch = origFetch; delete g.window })
+
+  it('会话落盘失败 → 登录如实失败、不留内存/存量会话', async () => {
+    const realSet = lsObj.setItem
+    patchSetItem((k, v) => {
+      if (k === 'acm.account.session.v1') throw new Error('模拟写入失败')
+      realSet(k, v)
+    })
+    await expect(loginWithPassword('a@b.c', 'pw')).rejects.toThrow('登录会话没能保存到本机')
+    expect(hasAccountSession()).toBe(false)
+    expect(cachedAccountUser()).toBeNull()
+  })
+
+  it('对照：落盘正常时登录成功且会话在位', async () => {
+    const user = await loginWithPassword('a@b.c', 'pw')
+    expect(user.email).toBe('a@b.c')
+    expect(hasAccountSession()).toBe(true)
+    clearSession()
+    expect(hasAccountSession()).toBe(false)
   })
 })

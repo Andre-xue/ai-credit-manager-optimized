@@ -191,6 +191,10 @@ interface StoredSession { access: string; refresh: string; user: CubeUser }
 let memAccess: string | null = null
 let memUser: CubeUser | null = null
 
+function causeText(e: unknown): string {
+  return e instanceof Error ? e.message : String(e)
+}
+
 async function saveSession(access: string, refresh: string, user: CubeUser): Promise<void> {
   memAccess = access
   memUser = user
@@ -201,7 +205,18 @@ async function saveSession(access: string, refresh: string, user: CubeUser): Pro
       user,
     }
     localStorage.setItem(SESSION_KEY, JSON.stringify(stored))
-  } catch { /* 存不下时仅内存态 */ }
+    // 回读校验（559）：落盘后必须读得回、且 refresh 解密与原值一致才算保存成功；
+    // 旧写法吞掉写入失败只留内存态，会出现「界面报登录成功、重启就掉线」的自相矛盾。
+    const back = await loadStoredSession()
+    if (!back) throw new Error('保存后读回为空')
+    if ((await decryptLocalSecret(back.refresh)) !== refresh) throw new Error('保存后读回不一致')
+  } catch (e) {
+    // 保存失败如实抛错并回滚内存/存量会话，不许谎报登录成功
+    memAccess = null
+    memUser = null
+    try { localStorage.removeItem(SESSION_KEY) } catch { /* 忽略 */ }
+    throw new Error(`登录会话没能保存到本机（${causeText(e)}），本次登录不生效，请重试`)
+  }
 }
 
 async function loadStoredSession(): Promise<StoredSession | null> {
@@ -464,7 +479,16 @@ export async function fetchDataInfo(): Promise<{ exists: boolean; size: number; 
 // ---------------- 管理员审核 ----------------
 
 export async function saveAdminToken(token: string): Promise<void> {
-  try { localStorage.setItem(ADMIN_KEY, await encryptLocalSecret(token)) } catch { /* 忽略 */ }
+  try {
+    localStorage.setItem(ADMIN_KEY, await encryptLocalSecret(token))
+  } catch (e) {
+    // 旧写法把加密/写入失败全吞了，UI 却报「已保存」，随后读不到又报「未保存」，自相矛盾（559 修）
+    throw new Error(`管理员令牌没能保存到本机（${causeText(e)}），请重试`)
+  }
+  // 回读校验：读回值必须与原令牌一致才算真保存成功
+  if ((await loadAdminToken()) !== token) {
+    throw new Error('管理员令牌保存后校验没通过（读回不一致），请重试')
+  }
 }
 
 export async function loadAdminToken(): Promise<string> {
