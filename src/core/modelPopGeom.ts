@@ -1,0 +1,53 @@
+// 模型选择悬浮弹窗的几何/偏好（v0.1.541，仅本机）：位置与尺寸、置顶、
+// 左右两列折叠态都只存本机 localStorage，不云同步。
+export interface ModelPopGeom { x: number; y: number; w: number; h: number }
+export const POP_GEOM_KEY = 'acm.aiModelPop.geom.v1'
+export const POP_PREFS_KEY = 'acm.aiModelPop.prefs.v1'
+
+/** 夹回可视区：尺寸封顶在视口内、位置不许出界（恢复记忆位置时也走这里） */
+export function clampModelPopGeom(g: ModelPopGeom, vw: number, vh: number): ModelPopGeom {
+  const w = Math.min(Math.max(g.w, 320), Math.max(320, vw - 16))
+  const h = Math.min(Math.max(g.h, 300), Math.max(300, vh - 16))
+  const x = Math.min(Math.max(g.x, 8), Math.max(8, vw - w - 8))
+  const y = Math.min(Math.max(g.y, 8), Math.max(8, vh - h - 8))
+  return { x, y, w, h }
+}
+
+/** 默认位置：输入框上方、水平居中（复位/首次打开用） */
+export function defaultModelPopGeom(vw: number, vh: number): ModelPopGeom {
+  const w = Math.min(780, vw - 16)
+  const h = Math.min(540, vh - 110)
+  return clampModelPopGeom({ x: Math.round((vw - w) / 2), y: Math.max(8, vh - h - 148), w, h }, vw, vh)
+}
+
+export function loadModelPopGeom(): ModelPopGeom | null {
+  try {
+    const raw = localStorage.getItem(POP_GEOM_KEY)
+    if (!raw) return null
+    const g = JSON.parse(raw) as ModelPopGeom
+    if (![g?.x, g?.y, g?.w, g?.h].every(v => typeof v === 'number' && Number.isFinite(v))) return null
+    return g
+  } catch { return null }
+}
+
+export function saveModelPopGeom(g: ModelPopGeom): void {
+  try { localStorage.setItem(POP_GEOM_KEY, JSON.stringify(g)) } catch { /* 忽略 */ }
+}
+
+export function clearModelPopGeom(): void {
+  try { localStorage.removeItem(POP_GEOM_KEY) } catch { /* 忽略 */ }
+}
+
+export interface ModelPopPrefs { pin: boolean; plat: boolean; model: boolean }
+export function loadModelPopPrefs(): ModelPopPrefs {
+  try {
+    const raw = localStorage.getItem(POP_PREFS_KEY)
+    if (!raw) return { pin: false, plat: false, model: false }
+    const p = JSON.parse(raw) as Partial<ModelPopPrefs>
+    return { pin: !!p.pin, plat: !!p.plat, model: !!p.model }
+  } catch { return { pin: false, plat: false, model: false } }
+}
+
+export function saveModelPopPrefs(p: ModelPopPrefs): void {
+  try { localStorage.setItem(POP_PREFS_KEY, JSON.stringify(p)) } catch { /* 忽略 */ }
+}

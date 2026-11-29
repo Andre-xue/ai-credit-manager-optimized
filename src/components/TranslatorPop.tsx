@@ -12,6 +12,7 @@ import {
   formatDurationMs, saveTranslatorEngineKey, loadTranslatorEngineKey,
   type TranslatorProviderSummary,
 } from '../core/translatorProviders'
+import { loadState } from '../core/store'
 
 interface PopPayload {
   source: string
@@ -91,12 +92,26 @@ export function TranslatorPop() {
     }
   }, [payload?.mode])
 
-  // 主题：深色时把窗口底衬（卡片外圈）也压暗，整窗一体；选择仅本机记住
+  // 暖色跟随（v0.1.541，494 遗留）：主窗主题为暖色时小窗同呈暖色（与主窗同一套
+  // 暖色令牌）；读法与迷你窗一致（loadState 读本机共享的 AppState）。主窗在别处
+  // 改主题时靠 storage/focus 事件刷新；本窗手动切到深色后以手动为准、不被暖色盖回。
+  const [appWarm, setAppWarm] = useState<boolean>(() => { try { return loadState().settings.theme === 'warm' } catch { return false } })
   useEffect(() => {
-    document.documentElement.classList.toggle('trs-pop-dark', theme === 'dark')
-  }, [theme])
+    const sync = () => { try { setAppWarm(loadState().settings.theme === 'warm') } catch { /* 忽略 */ } }
+    window.addEventListener('storage', sync)
+    window.addEventListener('focus', sync)
+    return () => { window.removeEventListener('storage', sync); window.removeEventListener('focus', sync) }
+  }, [])
+  const visualTheme: PopTheme | 'warm' = appWarm && theme !== 'dark' ? 'warm' : theme
+  // 主题：深色时把窗口底衬（卡片外圈）也压暗，整窗一体；选择仅本机记住。
+  // 暖色时给 html 打 data-theme=warm，主窗的暖色变量块（redesign.css）随即在本窗生效。
+  useEffect(() => {
+    document.documentElement.classList.toggle('trs-pop-dark', visualTheme === 'dark')
+    if (visualTheme === 'warm') document.documentElement.dataset.theme = 'warm'
+    else delete document.documentElement.dataset.theme
+  }, [visualTheme])
   const toggleTheme = () => {
-    const next: PopTheme = theme === 'dark' ? 'light' : 'dark'
+    const next: PopTheme = visualTheme === 'dark' ? 'light' : 'dark'
     setTheme(next)
     savePopTheme(next)
   }
@@ -360,7 +375,7 @@ export function TranslatorPop() {
   )
 
   return (
-    <div className={`trs-pop ${theme === 'dark' ? 'dark' : ''}`}>
+    <div className={`trs-pop ${visualTheme === 'dark' ? 'dark' : ''} ${visualTheme === 'warm' ? 'warm' : ''}`}>
       <div className="trs-pop-head" onMouseDown={onHeadMouseDown}>
         <span className="trs-pop-title"><GripHorizontal size={13} className="trs-pop-grip" /><Languages size={13} /> 翻译</span>
         <span className="trs-pop-head-btns">

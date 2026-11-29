@@ -91,7 +91,7 @@ import { initAutoUpdate, getAutoUpdateUiState, subscribeAutoUpdate, reopenUpdate
 import { hydrateLocalStore } from './core/localStore'
 import { NOTE_CATEGORIES, buildNote, categoryFromNote, splitNote, defaultCategoryForProvider, isVoiceConfigAccount, VOICE_CONFIG_DISPLAY, type NoteCategory } from './core/modelCategories'
 import { classifyModelFunction, functionDistribution, loadFunctionOverrides, saveFunctionOverride, groupByFunction, FUNCTION_LABEL, FUNCTION_ORDER, type ModelFunction } from './core/modelFunctions'
-import { loadAccountModels, saveAccountModels } from './core/accountModels'
+import { loadAccountModels, saveAccountModels, manualModelsOf, addManualModel, removeManualModel } from './core/accountModels'
 import { effectiveKeyGroups, createKeyGroup, renameKeyGroup, deleteKeyGroup } from './core/keyGroups'
 import { fetchProviderModels } from './core/providerCall'
 import { pullPayload, pushPayload, applyPayload, getLastSyncAt, getClientId, checkRemoteVersion, setBaseline, getRemoteVersion, type PullResult } from './core/sync'
@@ -3877,6 +3877,39 @@ function KeyEditModal({ account, provider, currentKey, onClose, onSave, notify, 
   const [fnFetching, setFnFetching] = useState(false)
   const [fnVer, setFnVer] = useState(0)
   const fnOverrides = useMemo(() => loadFunctionOverrides(), [fnVer])
+  // v0.1.541：手动添加模型（仅本机）——/models 没列出但平台实际可用的模型按名补入；
+  // 展示清单 = 拉取目录 ∪ 手动条目（同 id 以拉取为准，手动条目让位但保留在存储里）
+  const [manualVer, setManualVer] = useState(0)
+  const manualEntries = useMemo(() => manualModelsOf(account.id), [account.id, manualVer]) // eslint-disable-line react-hooks/exhaustive-deps
+  const manualIds = useMemo(() => new Set(manualEntries.map(e => e.id)), [manualEntries])
+  const displayModels = useMemo(
+    () => [...fnModels, ...manualEntries.map(e => e.id).filter(id => !fnModels.includes(id))],
+    [fnModels, manualEntries],
+  )
+  const [newModelId, setNewModelId] = useState('')
+  const [newModelName, setNewModelName] = useState('')
+  const [newModelFn, setNewModelFn] = useState<ModelFunction | ''>('')
+  // 类型缺省按规则预判（名录/规则/手动改类同一分类链），用户可在下拉里改
+  const predictedFn = newModelId.trim() ? classifyModelFunction(account.providerId, newModelId.trim(), undefined, fnOverrides).fn : 'chat'
+  const submitManualModel = () => {
+    const id = newModelId.trim()
+    if (!id) { notify(t('请先填写模型 id')); return }
+    if (fnModels.includes(id)) { notify(t('该模型已在拉取目录中，无需手动添加')); return }
+    if (manualIds.has(id)) { notify(t('该模型已手动添加过')); return }
+    if (!addManualModel(account.id, { id, name: newModelName })) { notify(t('该模型已手动添加过')); return }
+    // 类型随添加写入手动改类（仅本机），之后仍可在列表里改类
+    saveFunctionOverride(account.providerId, id, newModelFn || predictedFn)
+    setNewModelId(''); setNewModelName(''); setNewModelFn('')
+    setManualVer(x => x + 1); setFnVer(x => x + 1)
+    notify(t('已手动添加模型：{id}', { id }))
+  }
+  const deleteManualModel = (id: string) => {
+    removeManualModel(account.id, id)
+    // 添加时写入的改类一并清掉，避免条目删了分类还残留（重新拉取到同名模型时按自动分类走）
+    saveFunctionOverride(account.providerId, id, null)
+    setManualVer(x => x + 1); setFnVer(x => x + 1)
+    notify(t('已删除手动添加的模型：{id}', { id }))
+  }
   const fetchFnModels = async () => {
     if (!currentKey) { notify('请先在本页解锁保险箱（点眼睛查看一次 Key），再拉取模型目录'); return }
     setFnFetching(true)
@@ -3926,29 +3959,37 @@ function KeyEditModal({ account, provider, currentKey, onClose, onSave, notify, 
           </div>
           <div className="field">
             <label>{t('模型功能分布')}</label>
-            {fnModels.length === 0 ? (
+            {displayModels.length === 0 ? (
               <div className="desc">{t('尚未拉取该账户的模型目录。做一次健康检查，或点下方按钮拉取后，这里会按功能自动分类展示（来源：名录 / 规则 / 实测）。')}</div>
             ) : (
               <>
                 <div className="fn-dist-summary">
-                  {functionDistribution(account.providerId, fnModels, undefined, fnOverrides).map(d => (
+                  {functionDistribution(account.providerId, displayModels, undefined, fnOverrides).map(d => (
                     <span key={d.fn} className="fn-dist-chip">{FUNCTION_LABEL[d.fn]} {d.count}</span>
                   ))}
                 </div>
                 <div className="fn-dist-list">
-                  {groupByFunction(fnModels, m => classifyModelFunction(account.providerId, m, undefined, fnOverrides).fn).map(g => (
+                  {groupByFunction(displayModels, m => classifyModelFunction(account.providerId, m, undefined, fnOverrides).fn).map(g => (
                     <div key={g.fn} className="fn-dist-group">
                       <div className="fn-dist-group-title">{FUNCTION_LABEL[g.fn]}<span>{g.items.length}</span></div>
                       {g.items.map(m => {
                         const v = classifyModelFunction(account.providerId, m, undefined, fnOverrides)
+                        const isManual = manualIds.has(m)
+                        const manualOnly = isManual && !fnModels.includes(m)
+                        const manualName = manualEntries.find(e => e.id === m)?.name
                         return (
                           <div key={m} className="fn-dist-row">
-                            <span className="fn-dist-model" title={m}>{m}</span>
-                            <span className="fn-dist-source">{v.source}</span>
+                            <span className="fn-dist-model" title={manualName ? `${manualName}（${m}）` : m}>{m}{manualName ? <span className="fn-dist-manual-name"> · {manualName}</span> : null}</span>
+                            <span className="fn-dist-source">{manualOnly ? t('手动添加') : v.source}</span>
                             <select className="select fn-dist-select" value={v.fn} title={t('手动改类（仅本机记住）')}
                               onChange={e => { saveFunctionOverride(account.providerId, m, e.target.value as ModelFunction); setFnVer(x => x + 1) }}>
                               {FUNCTION_ORDER.map(f => <option key={f} value={f}>{FUNCTION_LABEL[f]}</option>)}
                             </select>
+                            {isManual && (
+                              <button className="icon-btn fn-dist-del" title={t('删除手动添加的模型')} onClick={() => deleteManualModel(m)}>
+                                <Trash2 size={13} />
+                              </button>
+                            )}
                           </div>
                         )
                       })}
@@ -3960,6 +4001,22 @@ function KeyEditModal({ account, provider, currentKey, onClose, onSave, notify, 
             <button className="btn sm" style={{ marginTop: 8 }} disabled={fnFetching} onClick={() => void fetchFnModels()}>
               {fnFetching ? t('拉取中…') : t('拉取模型目录')}
             </button>
+            {/* v0.1.541：手动添加模型——目录里没有、实际能调的模型按名补入（仅本机） */}
+            <div className="fn-manual-add">
+              <div className="fn-manual-add-title">{t('手动添加模型')}</div>
+              <div className="row" style={{ gap: 6 }}>
+                <input className="input" style={{ flex: 2 }} placeholder={t('模型 id，如 moonshot-v1-8k-vision-preview')} value={newModelId} onChange={e => setNewModelId(e.target.value)} />
+                <input className="input" style={{ flex: 1 }} placeholder={t('显示名（可选）')} value={newModelName} onChange={e => setNewModelName(e.target.value)} />
+              </div>
+              <div className="row" style={{ gap: 6, marginTop: 6, alignItems: 'center' }}>
+                <span style={{ fontSize: 12.5, color: 'var(--text-3)' }}>{t('类型')}</span>
+                <select className="select" style={{ flex: 1 }} value={newModelFn || predictedFn} onChange={e => setNewModelFn(e.target.value as ModelFunction)}>
+                  {FUNCTION_ORDER.map(f => <option key={f} value={f}>{FUNCTION_LABEL[f]}</option>)}
+                </select>
+                <button className="btn sm primary" onClick={submitManualModel}>{t('添加')}</button>
+              </div>
+              <div className="desc">{t('平台未在模型目录里列出、但实际能调用的模型可以按名补进来；仅本机保存，重新拉取目录不会丢失。')}</div>
+            </div>
           </div>
           <div className="field">
             <label>{t('保险箱分组（可选）')}</label>

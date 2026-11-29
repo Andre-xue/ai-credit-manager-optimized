@@ -12,6 +12,8 @@ import { loadWorkshopRoutes, type WorkshopRoute, type WorkshopRouteData } from '
 import { loadCaptions, saveCaption, visionTagImage, isVisionModelId, captionMatches, accountVisionRoutes, dedupeVisionRoutes, describeVisionModel, visionRouteModelId, visionSourceOf, loadIndexFails, saveIndexFails, mergeIndexFail, clearIndexFail, type CaptionRec, type IndexFailRec } from '../core/galleryIndex'
 import { isVoiceConfigAccount } from '../core/modelCategories'
 import { loadProbeStore } from '../core/probeCenter'
+import { manualModelsOf } from '../core/accountModels'
+import { classifyModelFunction } from '../core/modelFunctions'
 import { PROVIDER_MAP } from '../data/providers'
 import { fetchProviderModels } from '../core/providerCall'
 import { decryptSecret } from '../core/crypto'
@@ -231,12 +233,27 @@ export function GalleryView({ accounts, sessionPwd, notify, onBack }: {
     for (const acct of candidates) {
       try {
         const key = await decryptSecret(acct.encryptedKey!, sessionPwd)
-        const models = await fetchProviderModels(acct, key)
+        const fetchedModels = await fetchProviderModels(acct, key)
         acctFetchedRef.current.add(acct.id)
         acctFailedRef.current.delete(acct.id)
+        // v0.1.541：手动添加模型合入图库菜单（与助手/翻译同一有效目录口径）
+        const manualHere = manualModelsOf(acct.id)
+        const manualIdsHere = new Set(manualHere.map(e => e.id))
+        const models = [...fetchedModels, ...manualHere.map(e => e.id).filter(id => !fetchedModels.includes(id))]
         // v0.1.527：探测中心的视觉实测结果参与判定（实测优先于分类/规则）
         const probeStore = loadProbeStore()
-        const routes = accountVisionRoutes(acct, models, m => probeStore.results[`own:${acct.id}:${m}`]?.visionOk ?? undefined)
+        const routes = accountVisionRoutes(acct, models, m => {
+          const probe = probeStore.results[`own:${acct.id}:${m}`]?.visionOk ?? undefined
+          if (probe !== undefined) return probe
+          // v0.1.541：手动条目按添加时选定的类型判定——改类按平台存、图库的
+          // 通用判定链不带平台维度读不到，这里对对手动条目补查平台口径
+          if (manualIdsHere.has(m)) {
+            const fn = classifyModelFunction(acct.providerId, m).fn
+            if (fn === 'vision') return true
+            if (fn === 'embedding' || fn === 'rerank') return false
+          }
+          return undefined
+        })
         if (routes.length) setAcctVisionRoutes(prev => [...prev.filter(r => r.kind !== 'account' || r.accountId !== acct.id), ...routes])
       } catch (e) {
         acctFailedRef.current.add(acct.id)
@@ -274,6 +291,10 @@ export function GalleryView({ accounts, sessionPwd, notify, onBack }: {
     const freeAll = routeData.freeOptionsAll ?? routeData.freeOptions
     const mid = visionRouteModelId(r, freeAll)
     const probeOk = r.kind === 'account' ? loadProbeStore().results[`own:${r.accountId}:${mid}`]?.visionOk : undefined
+    // v0.1.541：手动添加的模型如实标「手动」（真读图实测过则仍以实测为准）
+    if (r.kind === 'account' && r.accountId && probeOk !== true && manualModelsOf(r.accountId).some(e => e.id === mid)) {
+      return '视觉来源：手动'
+    }
     const src = visionSourceOf(mid, probeOk ?? undefined)
     return src ? `视觉来源：${src}` : null
   }, [routeData])

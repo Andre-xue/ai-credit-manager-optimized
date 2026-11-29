@@ -86,6 +86,14 @@ export const PART_AI: Record<string, Partial<Record<Lang, string>>> = {
   '导出失败：{error}': { 'zh-TW': '匯出失敗：{error}', en: 'Export failed: {error}', ja: 'エクスポートに失敗しました：{error}', ko: '내보내기 실패: {error}' },
   '未知错误': { 'zh-TW': '未知錯誤', en: 'Unknown error', ja: '不明なエラー', ko: '알 수 없는 오류' },
   '选择模型': { 'zh-TW': '選擇模型', en: 'Select model', ja: 'モデルを選択', ko: '모델 선택' },
+  // v0.1.541：模型选择悬浮弹窗
+  '置顶窗口': { 'zh-TW': '釘選視窗', en: 'Pin window', ja: 'ウィンドウを固定', ko: '창 고정' },
+  '取消置顶': { 'zh-TW': '取消釘選', en: 'Unpin window', ja: '固定を解除', ko: '고정 해제' },
+  '复位位置': { 'zh-TW': '重設位置', en: 'Reset position', ja: '位置をリセット', ko: '위치 초기화' },
+  '展开平台列表': { 'zh-TW': '展開平台列表', en: 'Expand platform list', ja: 'プラットフォーム一覧を展開', ko: '플랫폼 목록 펼치기' },
+  '收起平台列表': { 'zh-TW': '收起平台列表', en: 'Collapse platform list', ja: 'プラットフォーム一覧を折りたたむ', ko: '플랫폼 목록 접기' },
+  '展开模型列表': { 'zh-TW': '展開模型列表', en: 'Expand model list', ja: 'モデル一覧を展開', ko: '모델 목록 펼치기' },
+  '收起模型列表': { 'zh-TW': '收起模型列表', en: 'Collapse model list', ja: 'モデル一覧を折りたたむ', ko: '모델 목록 접기' },
 
   // ---- 模型分类名与说明（动态键，来自 modelCategories.ts） ----
   '免费模型': { 'zh-TW': '免費模型', en: 'Free models', ja: '無料モデル', ko: '무료 모델' },

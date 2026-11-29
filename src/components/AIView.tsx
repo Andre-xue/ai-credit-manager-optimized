@@ -3,9 +3,10 @@
 
 import { useEffect, useRef, useState, useMemo, useCallback, Fragment, type ReactNode } from 'react'
 import {
-  Send, Square, Plus, ChevronDown, ChevronUp, ChevronRight, Copy, Volume2, VolumeX,
+  Send, Square, Plus, ChevronDown, ChevronUp, ChevronRight, ChevronLeft, Copy, Volume2, VolumeX,
   Phone, Layers, ExternalLink, Info, Loader2, FileText, Image as ImageIcon, Video, X, RotateCcw, Mic,
   Search, Download, Database, BookMarked, Columns2, Trash2, MessagesSquare, ArrowLeft, Check, Globe, Shuffle, Lock, Power, Gauge,
+  Pin, PinOff, GripHorizontal,
 } from 'lucide-react'
 import {
   listModels, loadHistory, rotateConversationId,
@@ -77,7 +78,11 @@ import {
   classifyModelFunction, groupByFunction, functionForAccountCategory, loadFunctionOverrides,
   FUNCTION_LABEL, type ModelFunction,
 } from '../core/modelFunctions'
-import { saveAccountModels, accountModelsOf } from '../core/accountModels'
+import { saveAccountModels, accountModelsOf, manualModelsOf } from '../core/accountModels'
+import {
+  clampModelPopGeom, defaultModelPopGeom, loadModelPopGeom, saveModelPopGeom, clearModelPopGeom,
+  loadModelPopPrefs, saveModelPopPrefs, type ModelPopGeom,
+} from '../core/modelPopGeom'
 import {
   fileToAttachment, isTextAttachment, decodeAttachmentText, type PickedAttachment,
 } from '../core/attachments'
@@ -197,12 +202,69 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
   const [needLogin, setNeedLogin] = useState(false)
   const [model, setModel] = useState<string>('')
   const [modelOpen, setModelOpen] = useState(false)
+  // 悬浮弹窗几何/置顶/两列折叠（v0.1.541，仅本机记忆）
+  const [popGeom, setPopGeom] = useState<ModelPopGeom | null>(() => loadModelPopGeom())
+  const [popPin, setPopPin] = useState<boolean>(() => loadModelPopPrefs().pin)
+  const [popPlatCollapsed, setPopPlatCollapsed] = useState<boolean>(() => loadModelPopPrefs().plat)
+  const [popModelCollapsed, setPopModelCollapsed] = useState<boolean>(() => loadModelPopPrefs().model)
+  const popPinRef = useRef(popPin)
+  popPinRef.current = popPin
+  useEffect(() => { saveModelPopPrefs({ pin: popPin, plat: popPlatCollapsed, model: popModelCollapsed }) }, [popPin, popPlatCollapsed, popModelCollapsed])
+  // 打开时把恢复的几何夹回可视区（换过窗口尺寸/分辨率也不能溢出屏幕）
+  useEffect(() => { if (modelOpen) setPopGeom(g => (g ? clampModelPopGeom(g, window.innerWidth, window.innerHeight) : g)) }, [modelOpen])
+  /** 选完是否关窗：置顶时不关（钉住继续浏览/切换），未置顶沿用旧下拉的选完即关 */
+  const closePop = () => { if (!popPinRef.current) setModelOpen(false) }
+  const resetPopGeom = () => { clearModelPopGeom(); setPopGeom(defaultModelPopGeom(window.innerWidth, window.innerHeight)) }
+  // 标题栏拖动：指针位移 + 边缘吸附（12px 内贴边），全程夹在可视区内
+  const onPopHeadPointerDown = (e: React.PointerEvent) => {
+    if ((e.target as HTMLElement).closest('button')) return
+    if (window.innerWidth <= 760) return
+    const start = popGeom ?? defaultModelPopGeom(window.innerWidth, window.innerHeight)
+    const dx = e.clientX - start.x
+    const dy = e.clientY - start.y
+    const move = (ev: PointerEvent) => {
+      let x = ev.clientX - dx
+      let y = ev.clientY - dy
+      const snap = 12
+      if (x < snap) x = 8
+      if (y < snap) y = 8
+      if (x + start.w > window.innerWidth - snap) x = window.innerWidth - start.w - 8
+      if (y + start.h > window.innerHeight - snap) y = window.innerHeight - start.h - 8
+      setPopGeom(clampModelPopGeom({ ...start, x, y }, window.innerWidth, window.innerHeight))
+    }
+    const up = () => {
+      window.removeEventListener('pointermove', move)
+      window.removeEventListener('pointerup', up)
+      setPopGeom(g => { if (g) saveModelPopGeom(g); return g })
+    }
+    window.addEventListener('pointermove', move)
+    window.addEventListener('pointerup', up)
+  }
+  // 右下角缩放：最小 430×330，再小两列就挤不下了
+  const onPopResizePointerDown = (e: React.PointerEvent) => {
+    e.preventDefault()
+    e.stopPropagation()
+    const start = popGeom ?? defaultModelPopGeom(window.innerWidth, window.innerHeight)
+    const sx = e.clientX
+    const sy = e.clientY
+    const move = (ev: PointerEvent) => {
+      const w = Math.min(Math.max(start.w + (ev.clientX - sx), 430), window.innerWidth - start.x - 8)
+      const h = Math.min(Math.max(start.h + (ev.clientY - sy), 330), window.innerHeight - start.y - 8)
+      setPopGeom({ ...start, w, h })
+    }
+    const up = () => {
+      window.removeEventListener('pointermove', move)
+      window.removeEventListener('pointerup', up)
+      setPopGeom(g => { if (g) saveModelPopGeom(g); return g })
+    }
+    window.addEventListener('pointermove', move)
+    window.addEventListener('pointerup', up)
+  }
   // v0.1.513：第三段模型菜单搜索词（纯过滤，不落盘、不是模式开关）；换分类/平台时清空，避免把上一个列表的过滤带过来
   const [modelQuery, setModelQuery] = useState('')
   const [category, setCategory] = useState<ModelCategory>('免费模型')
-  const [categoryOpen, setCategoryOpen] = useState(false)
-  // 三段选择器（v0.1.496）：第二段「平台」的展开态与当前平台上下文（分组键，见 modelCascade）
-  const [platformOpen, setPlatformOpen] = useState(false)
+  // 平台上下文（分组键，见 modelCascade）；v0.1.541 起三段选择器收进悬浮弹窗，
+  // 展开态统一由 modelOpen 表示（弹窗开/关），不再有各段独立的 open 状态
   const [platformKey, setPlatformKey] = useState('')
   useEffect(() => { setModelQuery('') }, [category, platformKey])
   const [streamingText, setStreamingText] = useState('')
@@ -245,11 +307,16 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
   }
   const [enginePanelOpen, setEnginePanelOpen] = useState(false)
   const [engineId, setEngineId] = useState<string>('')
+  // v0.1.541：已选引擎的归属账户 id 与回显名。539 查清的误清根因：旧对账
+  // effect 在目录过渡期（远程目录置空→回落缓存/预置→拉取完成）只要已选 id
+  // 不在当下清单就清掉。现在按归属判定：账户没换就保留选择与回显，id 在新
+  // 目录重新出现时回显自动恢复；账户真换了才清（见下方归属对账 effect）。
+  const engineOwnerRef = useRef<string>('')
+  const [engineEcho, setEngineEcho] = useState<{ id: string; name: string } | null>(null)
   const [remoteEngines, setRemoteEngines] = useState<string[] | null>(null)
   const [engineSource, setEngineSource] = useState<'remote' | 'builtin' | 'none'>('none')
   const [loadingEngines, setLoadingEngines] = useState(false)
   const [reasoning, setReasoning] = useState<ReasoningLevel>(() => defaultReasoningLevel(settings?.thinkingMode))
-  const [reasoningOpen, setReasoningOpen] = useState(false)
   // 设置页「AI 思考模式」开关变化时，同步默认推理等级；不覆盖用户此后手动的选择
   const lastThinkingMode = useRef(settings?.thinkingMode)
   useEffect(() => {
@@ -269,16 +336,24 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
     // 弹窗打开时也刷新一次，确保跨页面/跨标签的改动也能拿到
     return () => window.removeEventListener('acm:cloned-voices-changed', refresh)
   }, [])
-  // 点击下拉列表以外的任意位置（含页面空白、输入框等），关闭所有未选择的弹层
+  // 悬浮弹窗（v0.1.541）：点窗外关闭（置顶时不关，钉住后点别处继续干活）；
+  // Esc 关闭（置顶也关）。开窗按钮本身豁免，免得开/关打架。
   useEffect(() => {
+    if (!modelOpen) return
     const closeOnOutside = (e: MouseEvent) => {
+      if (popPinRef.current) return
       const t = e.target as HTMLElement | null
-      if (t && t.closest('.ai-model-wrap, .reasoning-wrap')) return
-      setCategoryOpen(false); setModelOpen(false); setReasoningOpen(false)
+      if (t && t.closest('.ai-model-pop, .ai-model-open-btn')) return
+      setModelOpen(false)
     }
+    const closeOnEsc = (e: KeyboardEvent) => { if (e.key === 'Escape') setModelOpen(false) }
     document.addEventListener('click', closeOnOutside)
-    return () => document.removeEventListener('click', closeOnOutside)
-  }, [])
+    document.addEventListener('keydown', closeOnEsc)
+    return () => {
+      document.removeEventListener('click', closeOnOutside)
+      document.removeEventListener('keydown', closeOnEsc)
+    }
+  }, [modelOpen])
   // 本地服务在设置页被关闭时：立即清理该服务在本 App 内的缓存（引擎列表/选中态），释放内存。
   // 不触碰系统服务与其他软件，仅重置本组件内存状态。
   useEffect(() => {
@@ -295,6 +370,8 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
       // 重置引擎缓存相关状态，释放内存
       setRemoteEngines(null)
       setEngineId('')
+      engineOwnerRef.current = ''
+      setEngineEcho(null)
       setEngineSource('none')
       setLoadingEngines(false)
       setEnginePanelOpen(false)
@@ -876,13 +953,16 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
 
   /** 菜单/面板里点选一个探测目标（不可用也可点选：探测不拦发送、不拦选择） */
   const selectProbeTarget = (t: ProbeTarget) => {
-    setModelOpen(false)
+    closePop()
     setProbePanelOpen(false)
     if (t.accountId) {
       const o = allOptionsRef.current.find(x => x.account?.id === t.accountId)
       if (o) {
         setCategory(o.category); setModel(o.key); saveModel(o.key)
-        setEngineId(t.id.slice(`own:${t.accountId}:`.length))
+        const eid = t.id.slice(`own:${t.accountId}:`.length)
+        setEngineId(eid)
+        engineOwnerRef.current = t.accountId
+        setEngineEcho({ id: eid, name: eid })
       }
       return
     }
@@ -903,6 +983,12 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
   const canChat = !selectedOption || selectedOption.free || CATEGORY_META[selectedOption.category].canChat
   // 当前自有账户 → 引擎列表：动态拉取优先，内置目录兜底
   const currentAccount = selectedOption?.account ?? null
+  // v0.1.541：点选引擎的统一入口——记归属账户与回显名，配合归属对账 effect 防误清
+  const pickEngine = (id: string, name?: string) => {
+    engineOwnerRef.current = currentAccount?.id ?? ''
+    setEngineId(id)
+    if (id) setEngineEcho({ id, name: name ?? id })
+  }
 
   /**
    * 自有模型解密凭据：与 Key 管理页的解锁状态完全独立。
@@ -932,11 +1018,21 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
   // 目录，助手就用同一份缓存清单，分组/探测/面板全同源。
   const enginesInfo = useMemo(() => {
     if (!currentAccount) return { engines: [] as Engine[], source: 'builtin' as EngineListSource }
-    return effectiveEnginesFor(
+    // v0.1.541：手动添加模型合入——缓存路径已由 accountModelsOf 合并；实时拉取
+    // 路径（remote 优先于缓存）也要并入，否则刚拉完目录手动模型反而消失
+    const manual = manualModelsOf(currentAccount.id)
+    const remote = engineSource === 'remote' && remoteEngines
+      ? [...remoteEngines, ...manual.map(e => e.id).filter(id => !remoteEngines.includes(id))]
+      : null
+    const info = effectiveEnginesFor(
       currentAccount.providerId,
-      engineSource === 'remote' ? remoteEngines : null,
+      remote,
       accountModelsOf(currentAccount.id),
     )
+    // 手动条目带了显示名时菜单里用显示名（调用口径仍是模型 id）
+    const nameOf = new Map(manual.filter(e => e.name).map(e => [e.id, e.name!]))
+    if (!nameOf.size) return info
+    return { ...info, engines: info.engines.map(e => (nameOf.has(e.id) ? { ...e, name: nameOf.get(e.id)! } : e)) }
   }, [currentAccount, engineSource, remoteEngines])
   const engines = enginesInfo.engines
   const selectedEngine = engines.find(e => e.id === engineId) ?? null
@@ -997,14 +1093,19 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
     return () => { alive = false }
   }, [currentAccount, resolvePwd])
 
-  // 引擎列表变化时：保留仍有效的选择；失效（换平台/列表刷新后不在列）即清空回未选，
-  // 不自动替选（v0.1.496 三段选择器口径：第三段未选时按钮显示空）。发送时 engineId
-  // 为空走平台默认引擎（callByCategory 的既有兜底），生效逻辑不变。
+  // 引擎选择的归属对账（v0.1.541 根治 539 误清）：只在「已选引擎的归属账户
+  // 与当前账户不一致」时清选择——换平台/换账户即清（旧口径）；同一账户内
+  // 目录怎么过渡（加载中、拉取失败回落、清单刷新）都不清，已选暂时不在清单
+  // 也保留回显，id 重新出现时回显自动恢复；不自动替选。发送时 engineId 为空
+  // 走平台默认引擎（callByCategory 的既有兜底），生效逻辑不变。
   useEffect(() => {
-    if (currentAccount) {
-      setEngineId(prev => engines.some(e => e.id === prev) ? prev : '')
-    } else setEngineId('')
-  }, [currentAccount, engines])
+    const acctId = currentAccount?.id ?? ''
+    if (engineId && engineOwnerRef.current !== acctId) {
+      engineOwnerRef.current = acctId
+      setEngineId('')
+      setEngineEcho(null)
+    }
+  }, [currentAccount, engineId])
 
   /** 统一取回复：用户自己的账户走其 API，否则走平台免费模型 */
   const getReply = async (content: string, history: ChatMessage[], signal?: AbortSignal, images?: string[], voiceMode = false, optKey?: string, onDelta?: (d: string) => void, convId?: string): Promise<string> => {
@@ -1725,8 +1826,8 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
     return (
       <div key={e.id} role="button" tabIndex={0}
         className={`engine-item ${engineId === e.id ? 'active' : ''}`}
-        onClick={() => { setEngineId(e.id); notify(t('已选引擎：{name}', { name: e.name })) }}
-        onKeyDown={ev => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); setEngineId(e.id) } }}>
+        onClick={() => { pickEngine(e.id, e.name); notify(t('已选引擎：{name}', { name: e.name })) }}
+        onKeyDown={ev => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); pickEngine(e.id, e.name) } }}>
         <span className="engine-icon">{e.reasoning ? '🧠' : '⚡'}</span>
         <span className="engine-info">
           <span className="engine-name">{e.name}
@@ -1843,27 +1944,26 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
   const layoutMode = !enteredChat ? 'welcome' : (hasChat ? 'chat' : 'focus')
 
   // 工具条下拉：分类 / 平台 / 模型三段级联（v0.1.496 定版：每段只展示本段的名字）
-  const categoryDropdown = <div className="ai-model-wrap">
-    <button className="ai-model-btn" onClick={() => { setCategoryOpen(v => !v); setPlatformOpen(false); setModelOpen(false) }} title={t('模型分类')}>
-      <Layers size={13} /> {t(category)} <ChevronDown size={13} />
-    </button>
-    {categoryOpen && <div className="ai-model-menu me-panel-in" key={`cat-${category}`}>
+  // 第一段「分类」（v0.1.541：收进悬浮弹窗顶部标签条；点选只切上下文、不关窗，
+  // 当前分类下已选不在列时才顺带选中首项，与旧下拉口径一致）
+  const categoryChips = (
+    <>
       {AI_CATEGORIES.filter(c => {
         // 本地服务全关时隐藏「本地型」分类；开启任一服务则显示
         if (c === '本地型' && !shouldShowLocalCategory(settings)) return false
         return true
       }).map(c => (
-        <button key={c} className={`ai-model-option ${c === category ? 'active' : ''}`}
+        <button key={c} className={`ai-pop-cat ${c === category ? 'active' : ''}`}
           onClick={() => {
-            setCategory(c); setCategoryOpen(false)
+            setCategory(c)
             const list = allOptions.filter(o => o.category === c)
             if (list.length && !list.some(o => o.key === model)) { setModel(list[0].key); saveModel(list[0].key) }
           }}>
           <span>{CATEGORY_META[c].icon} {t(c)}</span>
         </button>
       ))}
-    </div>}
-  </div>
+    </>
+  )
   // 免费模型：选中即测活，结果以通知反馈（v0.1.496 起第三段只展示模型名，列表内不再打标）
   const toFreeAiOption = (o: (typeof allOptions)[number]): FreeAiOption => ({
     key: o.key, label: o.label,
@@ -1871,7 +1971,7 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
     source: o.apisFree ? 'apisfree' : (o.upstream ?? 'cloud'), modelId: freeModelIdOf(o),
   })
   const selectFreeModel = (o: (typeof visibleOptions)[number]) => {
-    setModel(o.key); saveModel(o.key); setModelOpen(false)
+    setModel(o.key); saveModel(o.key); closePop()
     const id = freeModelIdOf(o)
     const opt: FreeAiOption = {
       key: o.key, label: o.label,
@@ -1914,24 +2014,23 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
       .map(x => x.g)
   }, [platformGroups, probeTargets, probeStore])
 
-  const platformDropdown = <div className="ai-model-wrap">
-    <button className="ai-model-btn" onClick={() => { setPlatformOpen(v => !v); setCategoryOpen(false); setModelOpen(false) }} title={t('模型平台')}>
-      {currentPlatform?.platformName ?? ''} <ChevronDown size={13} />
-    </button>
-    {platformOpen && <div className="ai-model-menu me-panel-in" key={`plat-${category}`}>
+  // 第二段「平台」列表（v0.1.541：悬浮弹窗左列；点选只切平台上下文、不关窗，
+  // 自有账户平台顺带选中该账户，与旧下拉口径一致）
+  const platformList = (
+    <>
       {platformGroups.length === 0 && <div className="ai-model-empty">{category === '免费模型' && needLogin ? t('免费模型需先登录云同步：点左侧边栏底部的同步状态条即可登录') : t('该分类暂无模型，请到 API Key 管理页添加')}</div>}
       {sortedPlatformGroups.map(g => (
         <button key={g.platformKey} className={`ai-model-option ${g.platformKey === platformKey ? 'active' : ''}`}
           onClick={() => {
-            setPlatformKey(g.platformKey); setPlatformOpen(false)
+            setPlatformKey(g.platformKey)
             const first = g.options[0]
             if (first?.account) { setModel(first.key); saveModel(first.key) }
           }}>
           <span>{g.platformName}</span>
         </button>
       ))}
-    </div>}
-  </div>
+    </>
+  )
 
   // 第三段「模型」：按钮与列表只展示模型名；未选时按钮显示空、不自动替选。
   // 自有账户平台下是该账户的引擎列表，菜单底部「全部模型与测速 →」进引擎面板
@@ -1986,11 +2085,15 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
       ? <><span className="probe-dot ok" />{med !== null && <small>{med >= 1000 ? `${(med / 1000).toFixed(1)}s` : `${med}ms`}</small>}</>
       : <span className="probe-dot bad" />}</span>
   }
-  const seg3Label = !currentPlatform
+  // 开窗按钮回显（v0.1.541）：「平台 · 模型 · 推理档位」，永不空白。模型名优先
+  // 当前清单里的已选引擎；目录过渡期清单里暂时没有时，用点选时记下的回显名
+  // 兜底（归属账户一致才用），id 在新目录重新出现后自动切回清单名。
+  const echoModelName = !currentPlatform
     ? ''
     : platformIsAccount
-      ? (selectedEngine?.name ?? '')
+      ? (selectedEngine?.name ?? (engineId && engineEcho?.id === engineId ? engineEcho.name : ''))
       : (selectedOption && platformKeyOf(selectedOption) === currentPlatform.platformKey ? modelNameOf(selectedOption) : '')
+  const popEcho = [currentPlatform?.platformName ?? t(category), echoModelName, t('推理 {level}', { level: reasoning })].filter(Boolean).join(' · ')
   // v0.1.513：第三段列表的搜索过滤 + 免费置顶，排序合成规则——
   // ① 探测口径先定大序（504：可用优先、可用内按速度/有效价格排名；不可用沉底或进底部折叠组）；
   // ② 免费置顶只在「可用」组内做稳定分区（-free/:free 结尾的排前、组内保留探测名次），不跨可用性分组；
@@ -2112,7 +2215,7 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
     <button key={`eng-${e.id}`} className={`ai-model-option ${e.id === engineId ? 'active' : ''}`}
       onClick={() => {
         // v0.1.520：选中立即生效（不阻塞），未测则后台顺手单测；MoMA 合作模型先过扣费确认
-        setEngineId(e.id); setModelOpen(false); setClickProbeNotice(null); notify(t('已选引擎：{name}', { name: e.name }))
+        pickEngine(e.id, e.name); closePop(); setClickProbeNotice(null); notify(t('已选引擎：{name}', { name: e.name }))
         maybeClickProbe(targetForEngine(e), isMomaAccount && !isMomaSelfOperated(e.id), engines.map(x => targetForEngine(x)))
       }}>
       <span className="ai-model-name">{e.name}{(isFreeModelName(e.id) || isFreeModelName(e.name)) && <span className="ai-model-tag">{t('免费')}</span>}{pinned && <span className="ai-model-tag">{pinnedEngineOutsidePool ? t('已选 · 合作模型（可能按量付费）') : t('已选')}</span>}</span>{probeDot(`own:${currentAccount?.id}:${e.id}`)}
@@ -2121,7 +2224,7 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
   const optionRowBtn = (o: (typeof orderedPlatformOptions)[number], pinned: boolean) => (
     <button key={`opt-${o.key}`} className={`ai-model-option ${o.key === model ? 'active' : ''}`}
       onClick={() => {
-        if (o.free) selectFreeModel(o); else { setModel(o.key); saveModel(o.key); setModelOpen(false) }
+        if (o.free) selectFreeModel(o); else { setModel(o.key); saveModel(o.key); closePop() }
         // v0.1.520：同引擎行——选中不阻塞，未测后台单测（平台选项无按量风险，不弹确认）
         setClickProbeNotice(null)
         maybeClickProbe(targetForOption(o), false)
@@ -2146,16 +2249,13 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
       ))}
     </div>
   )
-  const modelDropdown = <div className="ai-model-wrap">
-    <button className={`ai-model-btn ${seg3Label ? '' : 'seg-empty'}`} onClick={() => { if (!modelOpen) { setModelQuery(''); setMenuFnTab(null) } setModelOpen(v => !v); setCategoryOpen(false); setPlatformOpen(false) }} title={t('切换模型')}>
-      {seg3Label} <ChevronDown size={13} />
-    </button>
-    {modelOpen && <div className="ai-model-menu ai-model-menu--wide me-panel-in" key={`model-${category}-${platformKey}`}>
+  // 模型列表主体（v0.1.541：原第三段下拉的菜单内容整体搬进悬浮弹窗的模型列；
+  // 搜索框移到弹窗搜索行，这里只剩列表/功能分组/不可用折叠组，口径与旧菜单一致）
+  const modelListBody = (
+    <>
       {/* v0.1.448：433 的「免费路线切换」模式块已摘除——模式切换全 App 只保留右上角「···」菜单一处（v0.1.439），这里回归纯选择列表 */}
       {/* v0.1.454：APIsFreeLLM 兜底通道控制块（开关/测活/剩余量/详情）也已摘除——通道控制全 App 只留工坊 RouteSelect 一处；通道开启且测通时 free-ai 仍作为普通模型条目出现在这里（apisFreeOptions） */}
       {/* v0.1.504：菜单顶部「一键检测」卡已删除——检测移入功能图标栏的探测中心（全局一份结果），菜单回归纯选择列表 */}
-      {/* v0.1.513：菜单顶部搜索框——纯过滤输入（输入即过滤、清空恢复全量），不是模式开关，不带其他控件 */}
-      {currentPlatform && <div className="ai-model-search"><Search size={13} /><input value={modelQuery} onChange={e => setModelQuery(e.target.value)} placeholder={t('搜索模型…')} autoFocus /></div>}
       {category === '免费模型' && upstreamFreeOn && upstreamErr && <div className="ai-model-empty">{t('Zen / Kilo 免费通道清单没拉到（网络或上游问题），自动重试后仍失败。')}<button className="btn sm" style={{ marginLeft: 8 }} onClick={() => retryUpstream()}>{t('重试')}</button></div>}
       {!currentPlatform && <div className="ai-model-empty">{category === '免费模型' && needLogin ? t('免费模型需先登录云同步：点左侧边栏底部的同步状态条即可登录') : t('该分类暂无模型，请到 API Key 管理页添加')}</div>}
       {currentPlatform && platformIsAccount && <>
@@ -2204,8 +2304,73 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
           </button>
         ))}
       </>}
-    </div>}
-  </div>
+    </>
+  )
+
+  // 悬浮弹窗本体（v0.1.541）：标题栏拖动（边缘吸附）/双击复位、置顶开关、
+  // 右下角缩放、位置与尺寸仅本机记忆；窗内承接四个选择器——类型标签条（顶部）、
+  // 平台列（左、可折叠成窄条）、模型列（右、可折叠）、推理档位（搜索行右侧
+  // 分段控件，与原工具条「推理」共用同一 reasoning 状态与存储，不丢既有档位）。
+  const popGeomEff = clampModelPopGeom(popGeom ?? defaultModelPopGeom(window.innerWidth, window.innerHeight), window.innerWidth, window.innerHeight)
+  const modelPop = modelOpen ? (
+    <div className="ai-model-pop"
+      style={popModelCollapsed
+        // 模型列收起时显式给窄宽（平台列 190 + 折叠条 30 + 间距/内边距 ≈ 276；
+        // 两列都收起时只剩两条窄条 + 搜索行 ≈ 330）——用 auto 会被内容
+        // max-content 反撑得比展开还宽（verify541 U6b 实测）
+        ? { left: popGeomEff.x, top: popGeomEff.y, width: popPlatCollapsed ? 330 : 276, height: popGeomEff.h }
+        : { left: popGeomEff.x, top: popGeomEff.y, width: popGeomEff.w, height: popGeomEff.h }}>
+      <div className="ai-model-pop-head" onPointerDown={onPopHeadPointerDown} onDoubleClick={resetPopGeom}>
+        <span className="ai-model-pop-title"><GripHorizontal size={14} /> {t('选择模型')}</span>
+        <span className="ai-model-pop-head-btns">
+          <button className={`ai-pop-icon-btn ${popPin ? 'active' : ''}`} title={popPin ? t('取消置顶') : t('置顶窗口')} onClick={() => setPopPin(v => !v)}>{popPin ? <PinOff size={13} /> : <Pin size={13} />}</button>
+          <button className="ai-pop-icon-btn" title={t('复位位置')} onClick={resetPopGeom}><RotateCcw size={13} /></button>
+          <button className="ai-pop-icon-btn" title={t('关闭')} onClick={() => setModelOpen(false)}><X size={14} /></button>
+        </span>
+      </div>
+      <div className="ai-model-pop-cats">{categoryChips}</div>
+      <div className="ai-model-pop-searchrow">
+        {currentPlatform
+          ? <div className="ai-model-search"><Search size={13} /><input value={modelQuery} onChange={e => setModelQuery(e.target.value)} placeholder={t('搜索模型…')} autoFocus /></div>
+          : <div className="ai-model-search-spacer" />}
+        <div className="ai-pop-reasoning" role="group">
+          {REASONING_LEVELS.map(l => (
+            <button key={l} className={`ai-pop-reasoning-btn ${reasoning === l ? 'active' : ''}`} title={t(REASONING_DESC[l])}
+              onClick={() => { setReasoning(l); notify(t('{level}：{desc}', { level: l, desc: t(REASONING_DESC[l]) })) }}>
+              {l === 'Off' ? t('关闭') : l}
+            </button>
+          ))}
+        </div>
+      </div>
+      <div className="ai-model-pop-body">
+        {popPlatCollapsed ? (
+          <button className="ai-model-pop-strip" title={t('展开平台列表')} onClick={() => setPopPlatCollapsed(false)}>
+            <ChevronRight size={13} /><span className="ai-model-pop-strip-text">{t('平台')}</span>
+          </button>
+        ) : (
+          <div className="ai-model-pop-plats">
+            <div className="ai-model-pop-colhead"><span>{t('平台')}</span>
+              <button className="ai-pop-icon-btn" title={t('收起平台列表')} onClick={() => setPopPlatCollapsed(true)}><ChevronLeft size={13} /></button>
+            </div>
+            <div className="ai-model-pop-scroll">{platformList}</div>
+          </div>
+        )}
+        {popModelCollapsed ? (
+          <button className="ai-model-pop-strip" title={t('展开模型列表')} onClick={() => setPopModelCollapsed(false)}>
+            <ChevronLeft size={13} /><span className="ai-model-pop-strip-text">{t('模型')}</span>
+          </button>
+        ) : (
+          <div className="ai-model-pop-models">
+            <div className="ai-model-pop-colhead"><span>{t('模型')}</span>
+              <button className="ai-pop-icon-btn" title={t('收起模型列表')} onClick={() => setPopModelCollapsed(true)}><ChevronRight size={13} /></button>
+            </div>
+            <div className="ai-model-pop-scroll models">{modelListBody}</div>
+          </div>
+        )}
+      </div>
+      <div className="ai-model-pop-resize" onPointerDown={onPopResizePointerDown} />
+    </div>
+  ) : null
 
   // ---- 提示词库整页：点「提示词」后整页打开，不再是小弹层 ----
   const shownPrompts = promptQuery.trim()
@@ -2384,10 +2549,11 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
     .filter(items => items.length > 0)
   return (
     <div className={`ai-page ai-layout-${layoutMode}`}>
-      {/* 手机端底部弹层遮罩：任一下拉打开时出现，点空白处关闭（桌面端 CSS 隐藏） */}
-      {(categoryOpen || modelOpen || reasoningOpen) && (
-        <div className="ai-menu-backdrop" onClick={() => { setCategoryOpen(false); setModelOpen(false); setReasoningOpen(false) }} />
+      {/* 手机端遮罩：悬浮弹窗打开时出现，点空白处关闭（桌面端 CSS 隐藏） */}
+      {modelOpen && (
+        <div className="ai-menu-backdrop" onClick={() => setModelOpen(false)} />
       )}
+      {modelPop}
       <div className="ai-shell">
         {/* 顶部栏：朗读开关 / 电话 / 刷新，靠右间距适中 */}
         <div className="ai-topbar">
@@ -2613,30 +2779,15 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
               </div>
             ))}
           </div>}
-          {/* 输入框上方同一行（v0.1.499 合并）：左=分类/平台/模型三段级联成组，右=推理等级 + 添加附件，
-              两组同一水平线垂直居中（497 时分居两行高低错位，Ethan 截图点名）。三段级联为 v0.1.496 定版
-              （原「引擎」按钮已删除，引擎面板从第三段菜单底部进入；菜单向上弹）；「+」与推理菜单行为不变 */}
+          {/* 输入框上方同一行：v0.1.541 起三段级联与推理等级全部收进悬浮弹窗，
+              工具条只留一个开窗按钮（回显「平台 · 模型 · 推理档位」，永不空白），
+              右侧仍是添加附件「+」（499 的同行同高口径不变） */}
           <div className="ai-toolbar" onClick={() => setComposeActive(true)}>
-            {/* v0.1.497：Ollama 服务开关已移入右上功能菜单的横向图标栏最右组（电源图标），此处不再渲染 */}
-            {categoryDropdown}
-            {platformDropdown}
-            {modelDropdown}
+            <button className="ai-model-open-btn" title={t('选择模型')}
+              onClick={() => { if (!modelOpen) { setModelQuery(''); setMenuFnTab(null) } setModelOpen(v => !v) }}>
+              <Layers size={13} /> <span className="ai-model-open-echo">{popEcho}</span> <ChevronDown size={13} />
+            </button>
             <div className="ai-toolbar-right">
-              <div className="reasoning-wrap">
-                <button className="reasoning-btn" onClick={() => setReasoningOpen(v => !v)} title={t(REASONING_DESC[reasoning])}>{t('推理 {level}', { level: reasoning })} <ChevronDown size={12} /></button>
-                {reasoningOpen && <div className="reasoning-menu">
-                  {REASONING_LEVELS.map(l => (
-                    <button key={l} className={`reasoning-option ${l === reasoning ? 'active' : ''}`} title={t(REASONING_DESC[l])}
-                      onClick={() => {
-                        setReasoning(l); setReasoningOpen(false)
-                        notify(t('{level}：{desc}', { level: l, desc: t(REASONING_DESC[l]) }))
-                      }}>
-                      <span className="reasoning-option-label">{l} {l === reasoning && <span>✓</span>}</span>
-                      <small>{t(REASONING_DESC[l])}</small>
-                    </button>
-                  ))}
-                </div>}
-              </div>
               <button className="ai-icon-btn" onClick={() => setAttachPickerOpen(true)} title={t('添加附件（点击选择或拖拽）')}><Plus size={18} /></button>
             </div>
           </div>
@@ -2824,7 +2975,7 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
                   </div>
                   {g.items.map(e => (
                     <button key={e.id} className={`engine-item ${engineId === e.id ? 'active' : ''}`}
-                      onClick={() => { setEngineId(e.id); notify(t('已选引擎：{name}', { name: e.name })) }}>
+                      onClick={() => { pickEngine(e.id, e.name); notify(t('已选引擎：{name}', { name: e.name })) }}>
                       <span className="engine-icon">{e.reasoning ? '🧠' : '⚡'}</span>
                       <span className="engine-info">
                         <span className="engine-name">{e.name}
