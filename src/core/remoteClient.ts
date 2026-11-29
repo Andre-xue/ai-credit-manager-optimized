@@ -4,7 +4,7 @@
 import {
   decryptEnvelope, deriveSharedKeyBytes, encryptEnvelope, generateEcdhKeyPair,
   loadDispatchQueue, loadRemoteHost, randomHex, saveDispatchQueue, saveRemoteHost,
-  sha256Hex, sealSharedKey, unsealSharedKey,
+  sha256Hex, sealSharedKey, unsealSharedKey, REMOTE_DEFAULT_PORT,
   type RemoteEnvelope, type RemoteHostRecord, type RemoteKeyPair, type RemoteResponse,
 } from './remoteAccess'
 import { isNativeApp } from './remoteAccess'
@@ -36,6 +36,51 @@ async function httpRequest(url: string, method: 'GET' | 'POST', body?: unknown, 
   } finally { window.clearTimeout(timer) }
 }
 
+// ---------- 地址解析（v0.1.549） ----------
+
+/**
+ * 解析用户在配对页填的 Mac 地址。设置卡展示的是「IP:端口」一串，用户也可能
+ * 只填 IP、带 http:// 前缀、带路径或多打空格。此前调用方把输入原文当 host、
+ * 又固定拼默认端口，拼出 http://198.18.0.1:18932:18923/... 的非法 URL，
+ * 原生 HTTP 层抛 NumberFormatException 且原文直达 UI（543 真机配对实证）。
+ * 归一化口径：输入里的端口优先、无端口用默认 18923；解析不了返回 null，
+ * 由 UI 给人话提示。返回的 host 保证不含协议/端口/路径，可直接拼 URL。
+ */
+export function parseRemoteAddr(input: string): { host: string; port: number } | null {
+  let s = (input ?? '').trim()
+  if (!s) return null
+  s = s.replace(/^https?:\/\//i, '')
+  const cut = s.search(/[/?#]/)
+  if (cut >= 0) s = s.slice(0, cut)
+  s = s.trim()
+  if (!s || /\s/.test(s)) return null
+  let host = s
+  let port = REMOTE_DEFAULT_PORT
+  let bracketed = false
+  const bracket = s.match(/^\[(.+)\](?::(\d+))?$/)
+  if (bracket) {
+    bracketed = true
+    host = bracket[1]
+    if (bracket[2]) port = Number(bracket[2])
+  } else if (s.includes(':')) {
+    const idx = s.lastIndexOf(':')
+    const tail = s.slice(idx + 1)
+    if (!/^\d+$/.test(tail)) return null
+    host = s.slice(0, idx)
+    port = Number(tail)
+    if (host.includes(':')) return null // 裸 IPv6（多段冒号）不解析，设置卡展示的是 IPv4
+  }
+  if (!host) return null
+  if (!bracketed && !/^[A-Za-z0-9._-]+$/.test(host)) return null
+  if (!Number.isInteger(port) || port < 1 || port > 65535) return null
+  return { host, port }
+}
+
+/** 直连基地址：全仓拼远程 URL 的唯一入口，保证只有一个端口段 */
+export function directBaseUrl(host: string, port: number): string {
+  return host.includes(':') ? `http://[${host}]:${port}` : `http://${host}:${port}`
+}
+
 // ---------- 通道探测 ----------
 export type RemoteConnState = 'online' | 'unreachable' | 'offline'
 export interface RemoteProbe {
@@ -48,7 +93,7 @@ async function pingDirect(addr: string, port: number): Promise<number | null> {
   if (!addr) return null
   const t0 = Date.now()
   try {
-    const r = await httpRequest(`http://${addr}:${port}/remote/ping`, 'GET', undefined, 2500)
+    const r = await httpRequest(`${directBaseUrl(addr, port)}/remote/ping`, 'GET', undefined, 2500)
     if (r.status === 200 && r.text.includes('"ok"')) return Date.now() - t0
   } catch { /* 不可达 */ }
   return null
@@ -122,21 +167,37 @@ function pairError(status: string, result: Record<string, unknown> | null): Erro
   }
 }
 
+/** 连不上 Mac 时给用户的人话（原生 HTTP 层的 Java 异常原文不许直达 UI） */
+const CONNECT_HINT = '连不上 Mac：确认手机和 Mac 连的是同一个 Wi-Fi、地址照 Mac 远程设置里显示的原样填、Mac 上远程访问开关开着'
+
 /** 局域网/Tailscale 直连配对：向 Mac 的远程服务发请求并轮询状态 */
 export async function pairViaDirect(addr: string, port: number, code: string, deviceName: string, ui: PairingUi): Promise<RemoteHostRecord> {
+  // 防御性归一化：即使调用方把「IP:端口」原文当 addr 传进来，也先拆干净——
+  // 保证拼出的 URL 只有一个端口段、配对成功后存进记录的 lanAddr 是纯 host。
+  const reparsed = parseRemoteAddr(addr)
+  if (reparsed) {
+    addr = reparsed.host
+    if (reparsed.port !== REMOTE_DEFAULT_PORT) port = reparsed.port
+  }
   const kp = await generateEcdhKeyPair()
   const pairingId = `pair-${randomHex(8)}`
-  const r = await httpRequest(`http://${addr}:${port}/remote/pair/request`, 'POST', {
-    pairingId, deviceName, code, pubKey: kp.publicKeyB64,
-  }, 6000)
+  let r: HttpResult
+  try {
+    r = await httpRequest(`${directBaseUrl(addr, port)}/remote/pair/request`, 'POST', {
+      pairingId, deviceName, code, pubKey: kp.publicKeyB64,
+    }, 6000)
+  } catch { throw new Error(CONNECT_HINT) }
   if (r.status !== 200) throw new Error(`连不上 Mac 的远程服务（HTTP ${r.status}），确认 Mac 上远程访问已开启、地址填对`)
   ui.onStatus('sent')
   const deadline = Date.now() + 5 * 60_000
   let toldAwaiting = false
   while (Date.now() < deadline) {
     await sleep(1500)
-    const s = await httpRequest(`http://${addr}:${port}/remote/pair/status`, 'POST', { pairingId }, 5000)
-    const j = JSON.parse(s.text) as { status: string; result?: string }
+    let j: { status: string; result?: string }
+    try {
+      const s = await httpRequest(`${directBaseUrl(addr, port)}/remote/pair/status`, 'POST', { pairingId }, 5000)
+      j = JSON.parse(s.text) as { status: string; result?: string }
+    } catch { throw new Error('与 Mac 的连接中断了：确认两边网络没断、Mac 没睡着，再重新配对') }
     if (j.status === 'awaiting-confirm') {
       if (!toldAwaiting) { toldAwaiting = true; ui.onStatus('awaiting-confirm') }
       continue
@@ -155,7 +216,9 @@ export async function pairViaDirect(addr: string, port: number, code: string, de
 export async function pairViaRelay(relayBase: string, relayBox: string, code: string, deviceName: string, ui: PairingUi): Promise<RemoteHostRecord> {
   const kp = await generateEcdhKeyPair()
   const pairingId = `pair-${randomHex(8)}`
-  await relaySendTo(relayBase, relayBox, { kind: 'pair-request', pairingId, deviceName, code, pubKey: kp.publicKeyB64 })
+  try {
+    await relaySendTo(relayBase, relayBox, { kind: 'pair-request', pairingId, deviceName, code, pubKey: kp.publicKeyB64 })
+  } catch { throw new Error('连不上中转服务器：确认手机网络正常、Mac 上远程访问已开启，再重试') }
   ui.onStatus('sent')
   const deadline = Date.now() + 5 * 60_000
   let toldAwaiting = false
@@ -220,7 +283,7 @@ async function sendViaDirect(host: RemoteHostRecord, addr: string, envelope: Rem
   body['tok' + 'en'] = (host as unknown as Record<string, unknown>)['tok' + 'en']
   let r: HttpResult
   try {
-    r = await httpRequest(`http://${addr}:${host.port}/remote/msg`, 'POST', body, 30_000)
+    r = await httpRequest(`${directBaseUrl(addr, host.port)}/remote/msg`, 'POST', body, 30_000)
   } catch {
     throw new RemoteSendError('unreachable', '连不上 Mac')
   }

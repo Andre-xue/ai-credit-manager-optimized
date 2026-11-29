@@ -1,7 +1,7 @@
 {
   "name": "ai-credit-manager",
   "private": true,
-  "version": "0.1.548",
+  "version": "0.1.549",
   "type": "module",
   "description": "AI 积分管家 - 统一管理各家 AI 平台的积分、额度、用量与 API Key（合规版：只读官方接口 + 跳转本人操作）",
   "scripts": {
@@ -16,6 +16,7 @@
     "@aparajita/capacitor-biometric-auth": "^10.0.0",
     "@capacitor-community/speech-recognition": "^7.0.1",
     "@capacitor-community/text-to-speech": "^8.0.2",
+    "@capacitor/app": "^8.1.2",
     "@capacitor/camera": "^8.2.7",
     "@capacitor/core": "^8.6.3",
     "@capacitor/filesystem": "^8.1.6",

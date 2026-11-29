@@ -679,8 +679,10 @@ tbody tr:hover { background: var(--panel-2); }
   background: var(--panel-2, rgba(120, 130, 160, .12)); color: var(--text-3, var(--text-2));
   font-size: 10.5px; font-weight: 600;
 }
-/* 只有模型段可截断（省略号）；平台/类型/推理三段 flex:none 永不截 */
-.ai-echo-model { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+/* 只有模型段可截断（省略号）；平台/类型/推理三段 flex:none 永不截。
+   v0.1.549：模型段给最小宽 4em——占位「未选模型」必须完整可见，不许再被
+   挤成零宽（548 真机实证：46vw 上限下四段总宽超限，唯一可收缩的模型段被压没）。 */
+.ai-echo-model { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 4em; }
 .ai-model-pop {
   position: fixed; z-index: 120; display: flex; flex-direction: column; box-sizing: border-box;
   background: var(--panel); border: 1px solid var(--border); border-radius: 12px;
@@ -757,9 +759,13 @@ tbody tr:hover { background: var(--panel-2); }
 /* 窄屏/手机壳（预览定版）：弹窗贴底全宽，平台列与模型列上下堆叠 */
 @media (max-width: 760px) {
   .ai-model-pop { left: 8px !important; right: 8px; top: auto !important; bottom: 8px; width: auto !important; height: min(72vh, 560px) !important; min-width: 0; }
-  .ai-model-open-echo { max-width: 46vw; }
+  /* v0.1.549：回显不再限 46vw——旧上限 + 模型段可收缩 = 模型段被压成零宽、
+     文字在 DOM 里却肉眼不可见（548 真机实证）。窄屏改用工具条可用全宽，
+     截断只发生在模型段（min-width 4em 保底 + 省略号）。 */
+  .ai-model-open-echo { max-width: 100%; }
 }
 .phone-shell .ai-model-pop { left: 8px !important; right: 8px; top: auto !important; bottom: 8px; width: auto !important; height: min(72vh, 560px) !important; min-width: 0; }
+.phone-shell .ai-model-open-echo { max-width: 100%; }
 @media (max-width: 760px) {
   .ai-model-pop-body { flex-direction: column; }
   .ai-model-pop-plats { width: auto; border-right: none; border-bottom: 1px solid var(--border); padding-right: 0; padding-bottom: 8px; max-height: 138px; }

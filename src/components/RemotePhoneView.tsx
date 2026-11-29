@@ -5,11 +5,11 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { Bot, RefreshCw, Send, Unlink, Wifi, WifiOff } from 'lucide-react'
 import {
   enqueueDispatch, loadDispatchQueue, loadRemoteHost, saveRemoteHost,
-  REMOTE_DEFAULT_PORT, REMOTE_DEFAULT_RELAY,
+  REMOTE_DEFAULT_RELAY,
   type RemoteHostRecord,
 } from '../core/remoteAccess'
 import {
-  flushDispatchQueue, pairViaDirect, pairViaRelay, probeRemoteHost, sendRemote,
+  flushDispatchQueue, pairViaDirect, pairViaRelay, parseRemoteAddr, probeRemoteHost, sendRemote,
   RemoteSendError, type RemoteProbe,
 } from '../core/remoteClient'
 import { showNotification } from '../core/notifications'
@@ -100,6 +100,17 @@ export function RemotePhoneView() {
   }, [host, refresh])
 
   const doPair = async () => {
+    // v0.1.549：先把地址输入归一化（容忍 IP / IP:端口 / 带 http:// / 带路径写法），
+    // 解析不了就地给人话提示、不发请求。此前把输入原文当 host 再拼默认端口，
+    // 拼出双端口非法 URL、原生层 Java 异常直达界面，配对无从进行（真机实证）。
+    let direct: { host: string; port: number } | null = null
+    if (channel === 'lan') {
+      direct = parseRemoteAddr(lanAddr)
+      if (!direct) {
+        setPairStatus('地址格式不对：照 Mac 远程设置里显示的原样填（例如 192.168.1.20:18932），不用自己加 http://、也不要改端口')
+        return
+      }
+    }
     setPairBusy(true)
     setPairStatus('正在向 Mac 发起配对…')
     try {
@@ -110,7 +121,7 @@ export function RemotePhoneView() {
         },
       }
       const rec = channel === 'lan'
-        ? await pairViaDirect(lanAddr.trim(), REMOTE_DEFAULT_PORT, code.trim(), deviceName.trim() || '安卓手机', ui)
+        ? await pairViaDirect(direct!.host, direct!.port, code.trim(), deviceName.trim() || '安卓手机', ui)
         : await pairViaRelay(REMOTE_DEFAULT_RELAY, relayBox.trim(), code.trim(), deviceName.trim() || '安卓手机', ui)
       setHost(rec)
       setPairStatus('')
@@ -190,7 +201,7 @@ export function RemotePhoneView() {
           {channel === 'lan' ? (
             <div className="aw-field">
               <label className="aw-bind"><span>Mac 的局域网地址（在 Mac 远程设置里看）</span>
-                <input value={lanAddr} onChange={e => setLanAddr(e.target.value)} placeholder="如 192.168.1.20" inputMode="decimal" />
+                <input value={lanAddr} onChange={e => setLanAddr(e.target.value)} placeholder="照 Mac 远程设置原样填，如 192.168.1.20:18932" inputMode="decimal" />
               </label>
             </div>
           ) : (

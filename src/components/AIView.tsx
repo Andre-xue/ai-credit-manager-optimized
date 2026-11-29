@@ -15,6 +15,7 @@ import {
 } from '../core/ai'
 import { saveExportFile } from '../core/saveFile'
 import { openExternal } from '../core/openExternal'
+import { useOverlayRegistration } from '../core/navBack'
 import { speakAsync, stopSpeak, getSavedVoice, cleanForAutoSpeech } from '../core/tts'
 import { startSpeechInput, type SpeechInputSession } from '../core/speechInput'
 import { listClonedVoices, type ClonedVoice } from '../core/voiceClone'
@@ -193,7 +194,8 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
   serviceController?: import('../core/useServiceController').ServiceController
   prompts?: PromptTemplate[]
   onPromptsChange?: (p: PromptTemplate[]) => void
-  /** v0.1.481：顶栏胶囊内的全局搜索按钮（打开 App 的命令面板，与 ⌘K 同一个） */
+  /** v0.1.481：顶栏胶囊内的全局搜索按钮（打开 App 的命令面板，与 ⌘K 同一个）。
+   * v0.1.549：手机端已摘除全部全局搜索入口，App 不再传入；桌面 AI 页本就不传。 */
   onOpenSearch?: () => void
   /** v0.1.547：手机壳形态（底部上拉模型面板/顶栏同步片/历史抽屉/欢迎快捷区）；桌面不传 */
   phoneShell?: boolean
@@ -201,8 +203,9 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
   phoneSync?: { text: string; dot: 'ok' | 'off' | 'busy' | 'err'; onClick: () => void }
   /** v0.1.547：手机端「去登录」直达（打开 App 的云同步登录弹窗） */
   onRequestLogin?: () => void
-  /** v0.1.547：欢迎区快捷卡跳转（用量/签到/翻译），由 App 落到对应页面/工坊工具 */
-  onQuickAction?: (a: 'usage' | 'checkin' | 'translate') => void
+  /** v0.1.547：欢迎区快捷卡跳转（用量/签到），由 App 落到对应页面。
+   * v0.1.549：「翻译」卡随工坊在手机端整体取消而摘除。 */
+  onQuickAction?: (a: 'usage' | 'checkin') => void
 }) {
   const [sessionStore, setSessionStore] = useState<{ sessions: ChatSession[]; activeId: string }>(loadSessionStore)
   const [messages, setMessages] = useState<ChatMessage[]>(() => sessionStore.sessions.find(s => s.id === sessionStore.activeId)?.messages ?? [])
@@ -315,6 +318,14 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
   const [callOpen, setCallOpen] = useState(false)
   const [resolvingKey, setResolvingKey] = useState(false)
   const [attachPickerOpen, setAttachPickerOpen] = useState(false)
+  // v0.1.549：AI 页主要浮层登记进安卓返回栈（返回键先关浮层再退视图）。
+  // 覆盖：模型选择（桌面悬浮窗/手机上拉面板共用同一开关）、历史抽屉、
+  // 附件选择、语音通话。未登记：身份/搜索结果/导出等小 popover 与消息内
+  // 浮层——它们点任意处即关、且不遮挡主流程，返回键直接退视图亦可达关闭。
+  useOverlayRegistration('ai-model-picker', modelOpen, () => setModelOpen(false))
+  useOverlayRegistration('ai-history', historySheetOpen, () => setHistorySheetOpen(false))
+  useOverlayRegistration('ai-attach', attachPickerOpen, () => setAttachPickerOpen(false))
+  useOverlayRegistration('ai-call', callOpen, () => setCallOpen(false))
   const [attachments, setAttachments] = useState<PickedAttachment[]>([])
   // 粘贴/拖放添加文件（v0.1.321）：复用附件管线——图片走看图、文本类解码、PDF/Word 发送时解析正文
   const addFiles = async (files: File[]) => {
@@ -2970,7 +2981,6 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
                 <div className="ai-quick-row">
                   <button className="ai-quick-card" onClick={() => onQuickAction?.('usage')}>{t('今日用量小结')}</button>
                   <button className="ai-quick-card" onClick={() => onQuickAction?.('checkin')}>{t('查签到状态')}</button>
-                  <button className="ai-quick-card" onClick={() => onQuickAction?.('translate')}>{t('翻译一段话')}</button>
                 </div>
               )}
             </div>

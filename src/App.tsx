@@ -20,7 +20,7 @@ import {
   Cloud, Database, Volume2, HardDrive, Palette, RotateCcw, Globe, HeartPulse, Loader2,
   Bell, CloudOff, Activity, ClipboardList, Upload, ClipboardPaste, Wrench, History, ChevronDown, ChevronRight, ChevronUp,
   Archive, ArchiveRestore, Puzzle, Folder,
-  ArrowLeft, Bot, MoreHorizontal,
+  ArrowLeft, Bot, MoreHorizontal, SlidersHorizontal,
 } from 'lucide-react'
 import type { AppState, AccountView, ProviderDefinition, CreditUnit, AccountMode, QuotaSnapshot, AppSettings } from './core/types'
 import { isLocalProvider, mergeToolbarOrder } from './core/types'
@@ -81,6 +81,7 @@ import {
   parseAccountsCsv, parseQuotasCsv, isServiceList, parseServiceList, noteCategory,
 } from './core/io'
 import { openExternal, openTool, isDesktopApp, isNativeApp, isAppInstalled, biometricAvailable, biometricAuth, biometricLabel } from './core/openExternal'
+import { createNavHistory, navNavigate, navBack, closeTopOverlay, useOverlayRegistration, type NavHistoryState } from './core/navBack'
 import { cloud, type CloudUser } from './core/cloud'
 import { mirrorCloudSession, clearCloudSessionMirror, restoreCloudSessionMirror, restoreCloudSessionMirrorForce } from './core/sessionMirror'
 import { UpdateModal } from './components/UpdateModal'
@@ -335,8 +336,9 @@ function App() {
   const [tab, setTab] = useState<Tab>(() => {
     const t = new URLSearchParams(location.search).get('tab')
     // 手机客户端已移除文档问答与本地生成：即使外部带参指向这些页也回落到默认页
+    // v0.1.549：手机端整体取消 AI 工坊（含对话翻译），带参指向同样回落
     if (t && ['ai', 'dashboard', 'checkin', 'chat-translate', 'local-image', 'local-video', 'keys', 'usage', 'calendar', 'report', 'voice', 'settings', 'workshop', 'agents', 'more'].includes(t)
-      && !(isPhone && (t === 'docs' || t === 'local-image' || t === 'local-video'))) return t as Tab
+      && !(isPhone && (t === 'docs' || t === 'local-image' || t === 'local-video' || t === 'workshop' || t === 'chat-translate'))) return t as Tab
     return 'ai'
   })
   const [sidebarVisible, setSidebarVisible] = useState<boolean>(() => {
@@ -385,15 +387,48 @@ function App() {
     window.addEventListener(TOGGLE_HISTORY_EVENT, onToggle)
     return () => window.removeEventListener(TOGGLE_HISTORY_EVENT, onToggle)
   }, [])
+  // v0.1.549：安卓原生式返回的视图历史栈（纯逻辑在 core/navBack）。openTab 每次
+  // 真实切页都把当前视图压栈；系统返回键先关浮层（登记表）、再按栈逐级回退，
+  // 栈空且在助手页根部才退出——与原生应用一致。桌面/Web 无系统返回键，不受影响。
+  const navHistRef = useRef<NavHistoryState>(createNavHistory(tab))
   // 统一导航：Claude 风格下"设置"走居中弹窗，其余模块正常切 tab
   const openTab = (id: Tab) => {
     // 手机客户端已移除文档问答与本地生成：任何残留入口跳到这些页时回落到 AI 页
-    if (isPhone && (id === 'local-image' || id === 'local-video')) id = 'ai'
+    // v0.1.549：AI 工坊与对话翻译在手机端整体取消，残留入口同样回落到 AI 页
+    if (isPhone && (id === 'local-image' || id === 'local-video' || id === 'workshop' || id === 'chat-translate')) id = 'ai'
     if (id === 'settings') { setSettingsNav(null); setSettingsOpen(true); if (isPhone) setSidebarVisible(false); return }
+    navHistRef.current = navNavigate(navHistRef.current, id)
     setTab(id)
     if (isPhone) setSidebarVisible(false)
     window.scrollTo(0, 0)
   }
+  // 接管安卓系统返回键（仅原生端；此前从未接管，手势/按键返回直接退出应用）
+  useEffect(() => {
+    if (!isNativeApp()) return
+    let disposed = false
+    let removeListener: (() => void) | null = null
+    void (async () => {
+      try {
+        const { App: CapApp } = await import('@capacitor/app')
+        const handle = await CapApp.addListener('backButton', () => {
+          // 1) 先关最顶层浮层（模型面板/历史抽屉/筛选面板/各类弹窗，见浮层登记表）
+          if (closeTopOverlay()) return
+          // 2) 浮层关完，按视图历史栈逐级回退到上一个视图
+          const { state: next, target } = navBack(navHistRef.current)
+          if (target) {
+            navHistRef.current = next
+            setTab(target as Tab)
+            window.scrollTo(0, 0)
+            return
+          }
+          // 3) 栈空且在根视图（助手页）：退出应用
+          void CapApp.exitApp()
+        })
+        if (disposed) { void handle.remove() } else { removeListener = () => { void handle.remove() } }
+      } catch { /* App 插件不可用（旧安装包）时不接管，保持系统默认行为 */ }
+    })()
+    return () => { disposed = true; removeListener?.() }
+  }, [])
   // v0.1.331：工坊工具直达信号（看板瓷砖等外部入口 → 打开工坊并直达工具页）
   const [wsSignal, setWsSignal] = useState<{ tool: string; n: number } | null>(null)
   const [checkinNonce, setCheckinNonce] = useState(0)
@@ -593,13 +628,31 @@ function App() {
     if (!(await verifyVault(pwd))) { notify('解锁凭据已失效，请重新开启'); return }
     setKeyPageInitialPwd('')
     window.setTimeout(() => setKeyPageInitialPwd(pwd), 0)
-    setTab('keys')
+    openTab('keys')
     notify(t('已通过{bio}验证，正在解锁 API Key 管理页', { bio: t(bioLabel) }))
   }, [notify, bioLabel])
 
   // ============ 云同步 ============
   const [cloudUser, setCloudUser] = useState<CloudUser | null>(null)
   const [loginOpen, setLoginOpen] = useState(false)
+  // v0.1.549：App 层主要浮层登记进安卓返回栈——返回键先关最顶层浮层再退视图。
+  // 覆盖：设置/平台选择/智能粘贴/添加账户表单/保险箱/登录/备份门禁/关于/更新/
+  // 额度录入/用量/导入导出系列弹窗；AI 页与 Key 页的浮层在各自组件内登记。
+  useOverlayRegistration('settings', settingsOpen, closeSettings)
+  useOverlayRegistration('about', aboutOpen, () => setAboutOpen(false))
+  useOverlayRegistration('platform-picker', addOpen, () => setAddOpen(false))
+  useOverlayRegistration('smart-paste', pasteOpen, () => setPasteOpen(false))
+  useOverlayRegistration('account-form', !!formProviderId, () => { setFormProviderId(null); setPasteSecret('') })
+  useOverlayRegistration('vault', vaultOpen, () => setVaultOpen(false))
+  useOverlayRegistration('login', loginOpen, () => setLoginOpen(false))
+  useOverlayRegistration('backup-gate', !!backupGate, () => setBackupGate(null))
+  useOverlayRegistration('update', updateOpen, () => setUpdateOpen(false))
+  useOverlayRegistration('quota-entry', !!quotaTarget, () => setQuotaTarget(null))
+  useOverlayRegistration('usage-modal', usageOpen, () => setUsageOpen(false))
+  useOverlayRegistration('import-data', !!importData, () => setImportData(null))
+  useOverlayRegistration('csv-preview', !!csvPreview, () => setCsvPreview(null))
+  useOverlayRegistration('service-preview', !!servicePreview, () => setServicePreview(null))
+  useOverlayRegistration('export', exportOpen, () => setExportOpen(false))
   const [syncing, setSyncing] = useState(false)
   const [syncError, setSyncError] = useState<string | null>(null)
   const [, setSyncTick] = useState(0)
@@ -1413,6 +1466,7 @@ function App() {
 
   // ---- 全局搜索（Cmd/Ctrl+K） ----
   const [paletteOpen, setPaletteOpen] = useState(false)
+  useOverlayRegistration('command-palette', paletteOpen, () => setPaletteOpen(false))
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && (e.key === 'k' || e.key === 'K')) { e.preventDefault(); setPaletteOpen(v => !v) }
@@ -1703,7 +1757,7 @@ function App() {
       <main className="main">
         <div className={`content ${tab === 'ai' ? 'content-ai' : ''}`}>
           <Suspense fallback={<div className="view-skeleton" aria-label={t('加载中…')}><div className="skel-bar w40" /><div className="skel-bar w80" /><div className="skel-bar w65" /><div className="skel-bar w80" /></div>}>
-          {tab === 'ai' && <AIView notify={notify} accounts={state.accounts} settings={state.settings} serviceController={isPhone ? undefined : serviceController} prompts={state.prompts ?? []} onPromptsChange={(prompts) => setState(s => ({ ...s, prompts }))} onOpenSearch={isPhone ? () => setPaletteOpen(true) : undefined}
+          {tab === 'ai' && <AIView notify={notify} accounts={state.accounts} settings={state.settings} serviceController={isPhone ? undefined : serviceController} prompts={state.prompts ?? []} onPromptsChange={(prompts) => setState(s => ({ ...s, prompts }))}
             phoneShell={isPhone}
             phoneSync={isPhone ? {
               text: !cloudUser ? t('未登录云同步 · 点此登录') : syncing ? t('同步中…') : syncError ? t('同步失败') : t('已云同步'),
@@ -1711,12 +1765,11 @@ function App() {
               onClick: () => { if (!cloudUser) { setLoginOpen(true); return } if (!syncing) void pullCloud() },
             } : undefined}
             onRequestLogin={isPhone ? () => setLoginOpen(true) : undefined}
-            onQuickAction={isPhone ? (a) => { if (a === 'usage') openTab('usage'); else if (a === 'checkin') openTab('checkin'); else openWorkshopTool('translate') } : undefined}
+            onQuickAction={isPhone ? (a) => { if (a === 'usage') openTab('usage'); else openTab('checkin') } : undefined}
           />}
           {tab === 'more' && isPhone && <PhoneMoreView
             onOpenTab={(id) => openTab(id)}
             onOpenSettings={() => openTab('settings')}
-            pendingCheckins={pendingCheckins.length}
             cloud={{
               dot: !cloudUser ? 'off' : syncing ? 'busy' : syncError ? 'err' : 'ok',
               title: !cloudUser ? t('本地模式') : syncing ? t('同步中…') : syncError ? t('同步失败') : t('已云同步'),
@@ -1775,6 +1828,8 @@ function App() {
               <div className="bento-num">{runningOut.length}<small> {t('个')}</small></div>
               <div className="bento-sub">{runningOut.length ? t('{days} 天内优先处理 →', { days: state.settings.alertDays ?? 0 }) : t('{n} 个用量超 80%', { n: lowQuota.length })}</div>
             </button>
+            {/* v0.1.549：手机端无工坊，生图/生视频两卡在手机端不显示（桌面保留） */}
+            {!isPhone && (<>
             <button className="bento-tile bento-green" onClick={() => openWorkshopTool('image')}>
               <div className="bento-label">{t('AI 图像')}</div>
               <div className="bento-action">{t('开始生成 →')}</div>
@@ -1785,6 +1840,7 @@ function App() {
               <div className="bento-action">{t('开始生成 →')}</div>
               <div className="bento-sub">{t('用你的模型账户生视频')}</div>
             </button>
+            </>)}
             <button className="bento-tile bento-violet" onClick={() => openTab('ai')}>
               <div className="bento-label">{t('AI 助手')}</div>
               <div className="bento-action">{t('开始对话 →')}</div>
@@ -1848,7 +1904,7 @@ function App() {
           {tab === 'checkin' && <AgentToolsView
             key={checkinNonce}
             onRefresh={() => setCheckinNonce(n => n + 1)}
-            onBack={() => openTab('workshop')}
+            onBack={isPhone ? undefined : () => openTab('workshop')}
             checkins={state.checkins} notify={notify}
             onToggle={(pid, aid) => setState(s => toggleCheckin(s, pid, aid))}
             catalogNews={catalogNews} onCatalogNewsAck={ackCatalogNews}
@@ -2067,18 +2123,19 @@ function App() {
       })()}
 
       {/* 底部导航：
-          - v0.1.547 手机端：五格常驻（助手 / 工坊 / 看板 / 工作台 / 更多），任何页面可达，
-            不再依赖设置开关与侧边栏抽屉；从「更多」进的子页（Key/用量/日历/签到等）
-            保持「更多」高亮，从工坊进的对话翻译保持「工坊」高亮。
+          - v0.1.547 手机端：五格常驻，任何页面可达，不再依赖设置开关与侧边栏抽屉。
+          - v0.1.549：第二格由「工坊」改为「签到」（直达签到中心），工坊在手机端
+            整体取消；待签角标从「更多」格移到「签到」格；从「更多」进的子页
+            （Key/用量/日历等）保持「更多」高亮。
           - 非手机壳：沿用旧行为（仅设置「底部菜单栏」开启时显示旧五入口）。 */}
       {(isPhone || state.settings.showBottomNav) && (isPhone ? (
         <nav className="bottom-nav phone-bottom-nav" aria-label={t('主导航')}>
           {([
             { id: 'ai' as Tab, label: t('助手'), icon: Sparkles, active: tab === 'ai' },
-            { id: 'workshop' as Tab, label: t('工坊'), icon: Wrench, active: tab === 'workshop' || tab === 'chat-translate' },
+            { id: 'checkin' as Tab, label: t('签到'), icon: CalendarCheck2, active: tab === 'checkin', badge: pendingCheckins.length > 0 ? pendingCheckins.length : undefined },
             { id: 'dashboard' as Tab, label: t('看板'), icon: LayoutDashboard, active: tab === 'dashboard' },
             { id: 'agents' as Tab, label: t('工作台'), icon: Bot, active: tab === 'agents' },
-            { id: 'more' as Tab, label: t('更多'), icon: MoreHorizontal, active: tab === 'more' || tab === 'keys' || tab === 'usage' || tab === 'calendar' || tab === 'checkin' || tab === 'report' || tab === 'voice' || tab === 'plugins', badge: pendingCheckins.length > 0 && tab !== 'checkin' ? pendingCheckins.length : undefined },
+            { id: 'more' as Tab, label: t('更多'), icon: MoreHorizontal, active: tab === 'more' || tab === 'keys' || tab === 'usage' || tab === 'calendar' || tab === 'report' || tab === 'voice' || tab === 'plugins' },
           ]).map(item => {
             const Icon = item.icon
             return (
@@ -2262,14 +2319,9 @@ function App() {
         }}
       />}
       {loginOpen && <CloudLoginModal onClose={() => setLoginOpen(false)} onSuccess={handleCloudLogin} />}
-      {/* 全局搜索入口：桌面端在侧边栏顶部标题行右端（v0.1.493，485/491 的标题栏条已撤）。
-          这里只保留手机壳形态（v0.1.481）：非 AI 页用同款胶囊按钮落在手机顶部预留带内；
-          手机 AI 页的按钮在 AIView 顶栏胶囊内（onOpenSearch 仅手机端传入）。 */}
-      {isPhone && tab !== 'ai' && (
-        <button className="global-search-btn" onClick={() => setPaletteOpen(true)} title={`${t('搜索页面 / 账户 / 工具')} (⌘K)`} aria-label={t('搜索页面 / 账户 / 工具')}>
-          <Search size={17} />
-        </button>
-      )}
+      {/* 全局搜索入口：桌面端在侧边栏顶部标题行右端（v0.1.493，485/491 的标题栏条已撤），
+          ⌘K 亦可唤起。v0.1.549：手机端按 Ethan 定版去掉全部全局搜索入口——原手机壳
+          浮钮（非 AI 页）与 AI 页顶栏放大镜（AIView onOpenSearch）均已摘除。 */}
       {paletteOpen && <CommandPalette items={paletteItems} onClose={() => setPaletteOpen(false)} />}
       {updateOpen && <UpdateModal onClose={() => setUpdateOpen(false)} notify={notify} />}
       <UpdateReadyPrompt />
@@ -3073,6 +3125,8 @@ function KeysView({ state, notify, onOpenVault, onRemoveKeys, onRequestBackup, o
   const [toolExportOpen, setToolExportOpen] = useState(false)
   const [toolExportFormat, setToolExportFormat] = useState<'env' | 'json'>('env')
   const [revealKeyTarget, setRevealKeyTarget] = useState<{ id: string; label: string; plain: string } | null>(null)
+  // v0.1.549：手机端筛选改底部上拉面板（类型/分组/平台三组单选，仍写既有三筛选状态）
+  const [filterSheetOpen, setFilterSheetOpen] = useState(false)
   // 点眼睛查看值（余额/Key）时若未解锁：先记下待查看目标，走解锁流程，解锁成功后自动打开查看
   const [pendingView, setPendingView] = useState<{ kind: 'key' | 'balance'; id: string } | null>(null)
   // v0.1.486 step-up：钥匙串自动解锁态下删除 Key 数据，先走本页解锁验证，成功后继续原删除流程
@@ -3163,6 +3217,9 @@ function KeysView({ state, notify, onOpenVault, onRemoveKeys, onRequestBackup, o
     } finally { setBusy(false) }
   }
 
+  /** 锁定保险箱：清掉本页会话密码与全部已显示明文（桌面工具条与手机状态条共用同一动作） */
+  const lockVault = () => { setRevealed({}); setVaultPwd(''); setUnlockPwd(''); setRevealKeyTarget(null); setShowBalance({}); setPendingView(null); notify('已锁定') }
+
   // 从设置页指纹/人脸解锁跳转进来时，用带入的已验证密码自动解锁本页
   const autoUnlockedRef = useRef('')
   useEffect(() => {
@@ -3210,7 +3267,7 @@ function KeysView({ state, notify, onOpenVault, onRemoveKeys, onRequestBackup, o
           }} />
           <ProviderLogo provider={provider} size={30} />
           <div className="key-card-title">
-            <div className="key-name" title={a.label}>{a.label}</div>
+            <div className="key-name" title={a.label}>{a.label} <span className="type-badge">{typeDisplayOf(a)}</span></div>
             <div className="key-sub">{provider?.shortName ?? a.providerId}</div>
           </div>
           <button className={`health-badge ${busyH ? 'checking' : h ? h.status : 'none'}`} disabled={busyH}
@@ -3246,6 +3303,9 @@ function KeysView({ state, notify, onOpenVault, onRemoveKeys, onRequestBackup, o
         </div>
         <div className="key-card-row">
           <span className="key-card-label">API Key</span>
+          {/* v0.1.549：卡面直接给打码形态（已解锁时用真 Key 指纹；未解锁只给点状占位，
+              不为了显示打码而解密——明文仍只走解锁后的查看路径） */}
+          <span className="mono key-card-masked">{plain ? fingerprint(plain) : '••••••••'}</span>
           <button className="icon-btn" title={t('查看完整 Key（需先解锁保险箱）')}
             onClick={() => {
               if (plain) { onAudit('查看Key', a.label); setRevealKeyTarget({ id: a.id, label: a.label, plain }); return }
@@ -3294,8 +3354,65 @@ function KeysView({ state, notify, onOpenVault, onRemoveKeys, onRequestBackup, o
     )
   }
 
+  // v0.1.549：Key 页浮层登记进安卓返回栈——返回键先关最顶层浮层再退视图。
+  // 覆盖：筛选面板/解锁验证/编辑弹窗/分组管理/粘贴导入/工具导出/查看 Key。
+  useOverlayRegistration('keys-filter-sheet', filterSheetOpen, () => setFilterSheetOpen(false))
+  useOverlayRegistration('keys-unlock', unlockOpen && !vaultPwd, () => setUnlockOpen(false))
+  useOverlayRegistration('keys-edit', !!editing, () => setEditing(null))
+  useOverlayRegistration('keys-groups', groupMgrOpen, () => setGroupMgrOpen(false))
+  useOverlayRegistration('keys-paste-import', pasteImportOpen, () => setPasteImportOpen(false))
+  useOverlayRegistration('keys-tool-export', toolExportOpen, () => setToolExportOpen(false))
+  useOverlayRegistration('keys-reveal', !!revealKeyTarget, () => setRevealKeyTarget(null))
+  const activeFilterCount = (category !== '__all__' ? 1 : 0) + (groupFilter !== '__all__' ? 1 : 0) + (platform !== '__all__' ? 1 : 0)
+  const vaultReady = isVaultInitialized()
+
   return (
     <>
+      {isPhone ? (
+        /* v0.1.549 手机形态（预览定版）：保险箱状态条 + 整宽添加账户 + 统计小条 +
+           一行筛选（面板收三组条件）+ 四格常用操作；数据与回调全部复用桌面同一套，
+           桌面渲染路径在下方三元的另一支、零改动。 */
+        <div className="keys-phone-head">
+          <div className="keys-vault-strip">
+            <span className={`status-dot ${vaultPwd ? 'ok' : vaultReady ? 'busy' : 'off'}`} />
+            <span className="keys-vault-text">{vaultPwd ? t('保险箱已解锁') : vaultReady ? t('保险箱未解锁') : t('保险箱未创建')}</span>
+            {!vaultReady
+              ? <button className="btn sm primary" onClick={onOpenVault}>{t('创建保险箱')}</button>
+              : vaultPwd
+                ? <button className="btn sm" onClick={lockVault}>{t('锁定')}</button>
+                : <button className="btn sm primary" onClick={() => setUnlockOpen(true)}>{t('解锁')}</button>}
+          </div>
+          {onAddAccount && <button className="btn primary keys-add-btn" onClick={onAddAccount}><Plus size={16} /> {t('添加账户')}</button>}
+          <div className="keys-stats-line">{t('共 {n} 个账户 · 额度合计 ¥{x}', { n: keyAccounts.length, x: quotaStats.all.remain.toFixed(1) })}</div>
+          <div className="keys-phone-filter-row">
+            <button className="btn sm" onClick={() => setFilterSheetOpen(true)}>
+              <SlidersHorizontal size={14} /> {t('筛选')}
+              {activeFilterCount > 0 && <span className="keys-filter-badge">{activeFilterCount}</span>}
+            </button>
+            <button className="btn sm" onClick={() => setGroupMgrOpen(true)}>{t('管理分组')}</button>
+            <span className="keys-phone-spacer" />
+            <button className="icon-btn keys-head-icon" onClick={onRefresh} disabled={globalRefreshing} title={t('刷新')} aria-label={t('刷新')}>
+              <RefreshCw size={16} style={globalRefreshing ? { animation: 'acm-spin 1s linear infinite' } : undefined} />
+            </button>
+            <button className="icon-btn keys-head-icon" disabled={checking.size > 0 || keyAccounts.length === 0}
+              onClick={() => void runHealthCheck(keyAccounts)}
+              title={t('健康检查')} aria-label={t('健康检查')}>
+              {checking.size > 0 ? <Loader2 size={16} style={{ animation: 'acm-spin 1s linear infinite' }} /> : <Activity size={16} />}
+            </button>
+          </div>
+          <div className="keys-quick-grid">
+            <label className="keys-quick-cell" title={t('导入备份')}>
+              <Download size={15} style={{ transform: 'rotate(180deg)' }} /> {t('导入')}
+              <input type="file" accept=".json,.csv,.txt,application/json,text/csv" style={{ display: 'none' }} onChange={e => {
+                onImportFile(e.target.files?.[0]); e.target.value = ''
+              }} />
+            </label>
+            {onImportText && <button className="keys-quick-cell" onClick={() => setPasteImportOpen(true)}><ClipboardPaste size={15} /> {t('粘贴导入')}</button>}
+            <button className="keys-quick-cell" onClick={onExport}><Download size={15} /> {t('导出')}</button>
+            {onSmartPaste && <button className="keys-quick-cell" onClick={onSmartPaste}><ClipboardPaste size={15} /> {t('智能粘贴')}</button>}
+          </div>
+        </div>
+      ) : (<>
       <div className="keys-toolbar">
         <GlobalRefreshButton refreshing={globalRefreshing} onRefresh={onRefresh} />
         <button className="btn sm" disabled={checking.size > 0 || keyAccounts.length === 0}
@@ -3314,7 +3431,7 @@ function KeysView({ state, notify, onOpenVault, onRemoveKeys, onRequestBackup, o
           <button className="btn sm" onClick={onExport} title={t('导出备份（不含密钥）')}><Download size={14} /> {t('导出')}</button>
           {!isVaultInitialized() && <button className="btn sm" onClick={onOpenVault}><ShieldCheck size={14} /> {t('创建保险箱')}</button>}
           {vaultPwd ? (
-            <button className="btn sm" onClick={() => { setRevealed({}); setVaultPwd(''); setUnlockPwd(''); setRevealKeyTarget(null); setShowBalance({}); setPendingView(null); notify('已锁定') }}><Lock size={14} /> {t('锁定')}</button>
+            <button className="btn sm" onClick={lockVault}><Lock size={14} /> {t('锁定')}</button>
           ) : (
             <button className="btn sm primary" onClick={() => setUnlockOpen(true)}><Unlock size={14} /> {t('解锁')}</button>
           )}
@@ -3344,8 +3461,9 @@ function KeysView({ state, notify, onOpenVault, onRemoveKeys, onRequestBackup, o
           {platforms.map(p => <option key={p.id} value={p.id}>{PROVIDER_MAP[p.id]?.shortName ?? p.id} ({p.count})</option>)}
         </select>
       </div>
+      </>)}
 
-      {groupsInUse.length === 0 && keyAccounts.length > 0 && (
+      {!isPhone && groupsInUse.length === 0 && keyAccounts.length > 0 && (
         <div className="group-stats">
           <span className="group-stats-label">{t('保险箱分组')}</span>
           <span style={{ fontSize: 12, color: 'var(--text-2)' }}>{t('点任意 Key 的「编辑」填写分组，或用上方「管理分组」维护分组清单；分好组后上方「额度」下拉会按组统计剩余额度，也可按组筛选。')}</span>
@@ -3355,7 +3473,17 @@ function KeysView({ state, notify, onOpenVault, onRemoveKeys, onRequestBackup, o
       {isPhone ? (
         <div className="key-cards">
           {pageItems.length === 0
-            ? <div className="key-cards-empty">{keyAccounts.length === 0 ? t('暂无密钥。添加账户时选择「官方 API」模式即可保存。') : t('当前筛选下没有密钥')}</div>
+            ? (keyAccounts.length === 0 ? (
+              <div className="key-cards-empty keys-empty-proper">
+                <KeyRound size={40} />
+                <div className="keys-empty-title">{t('暂无密钥')}</div>
+                <div className="keys-empty-desc">{t('添加账户时选择「官方 API」模式即可保存。')}</div>
+                <div className="keys-empty-actions">
+                  {onAddAccount && <button className="btn primary" onClick={onAddAccount}><Plus size={15} /> {t('添加账户')}</button>}
+                  {onImportText && <button className="btn" onClick={() => setPasteImportOpen(true)}>{t('粘贴导入')}</button>}
+                </div>
+              </div>
+            ) : <div className="key-cards-empty">{t('当前筛选下没有密钥')}</div>)
             : pageItems.map(a => renderKeyCard(a))}
         </div>
       ) : (
@@ -3527,6 +3655,52 @@ function KeysView({ state, notify, onOpenVault, onRemoveKeys, onRequestBackup, o
         </>}
       />
       <Pager total={filtered.length} page={page} pageSize={PAGE_SIZE} onChange={setPage} />
+
+      {/* v0.1.549：手机端筛选底部上拉面板——类型/分组/平台三组单选 chip，
+          写的仍是既有三筛选状态（与桌面下拉同一数据源、同一过滤口径） */}
+      {isPhone && filterSheetOpen && (
+        <div className="keys-sheet-mask" onClick={() => setFilterSheetOpen(false)}>
+          <div className="keys-sheet" role="dialog" aria-label={t('筛选')} onClick={e => e.stopPropagation()}>
+            <div className="keys-sheet-grab" />
+            <div className="keys-sheet-head">
+              <span>{t('筛选')}</span>
+              <button className="icon-btn" onClick={() => setFilterSheetOpen(false)} aria-label={t('关闭')}><X size={16} /></button>
+            </div>
+            <div className="keys-sheet-group">
+              <div className="keys-sheet-label">{t('类型')}</div>
+              <div className="keys-chip-wrap">
+                <button className={`keys-chip${category === '__all__' ? ' on' : ''}`} onClick={() => setCategory('__all__')}>{t('全部')}</button>
+                {categories.map(c => (
+                  <button key={c} className={`keys-chip${category === c ? ' on' : ''}`} onClick={() => setCategory(c)}>{c} ({keyAccounts.filter(a => categoryOf(a.note) === c).length})</button>
+                ))}
+              </div>
+            </div>
+            <div className="keys-sheet-group">
+              <div className="keys-sheet-label">{t('分组')}</div>
+              <div className="keys-chip-wrap">
+                <button className={`keys-chip${groupFilter === '__all__' ? ' on' : ''}`} onClick={() => { setGroupFilter('__all__'); setPage(1) }}>{t('全部')}</button>
+                {groups.map(g => (
+                  <button key={g} className={`keys-chip${groupFilter === g ? ' on' : ''}`} onClick={() => { setGroupFilter(g); setPage(1) }}>{g} ({keyAccounts.filter(a => a.group === g).length})</button>
+                ))}
+                <button className={`keys-chip${groupFilter === '__none__' ? ' on' : ''}`} onClick={() => { setGroupFilter('__none__'); setPage(1) }}>{t('未分组')} ({keyAccounts.filter(a => !a.group).length})</button>
+              </div>
+            </div>
+            <div className="keys-sheet-group">
+              <div className="keys-sheet-label">{t('平台')}</div>
+              <div className="keys-chip-wrap">
+                <button className={`keys-chip${platform === '__all__' ? ' on' : ''}`} onClick={() => setPlatform('__all__')}>{t('全部')}</button>
+                {platforms.map(p => (
+                  <button key={p.id} className={`keys-chip${platform === p.id ? ' on' : ''}`} onClick={() => setPlatform(p.id)}>{PROVIDER_MAP[p.id]?.shortName ?? p.id} ({p.count})</button>
+                ))}
+              </div>
+            </div>
+            <div className="keys-sheet-foot">
+              <button className="btn" onClick={() => { setCategory('__all__'); setGroupFilter('__all__'); setPlatform('__all__'); setPage(1) }}>{t('重置')}</button>
+              <button className="btn primary" onClick={() => setFilterSheetOpen(false)}>{t('完成')}</button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {groupMgrOpen && (
         <GroupManagerModal

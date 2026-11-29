@@ -945,6 +945,41 @@ span .heat-cell{display:inline-block;width:10px;height:10px;vertical-align:-1px}
 .key-card-actions { display: flex; gap: 8px; padding-top: 10px; }
 .key-card-actions .key-action { width: 34px; height: 34px; }
 
+/* Key 管理手机版头部与筛选面板（v0.1.549，预览定版）：仅手机端渲染（isPhone 分支），
+   桌面工具条/筛选行不受影响。状态条/统计与桌面同源；四格操作等宽同高对齐。 */
+.keys-phone-head { display: flex; flex-direction: column; gap: 10px; margin-bottom: 12px; }
+.keys-vault-strip { display: flex; align-items: center; gap: 8px; background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 9px 12px; }
+.keys-vault-strip .status-dot { margin-top: 0; }
+.keys-vault-text { flex: 1; font-size: 13px; font-weight: 600; color: var(--text); }
+.keys-add-btn { width: 100%; justify-content: center; height: 42px; font-size: 14px; }
+.keys-stats-line { font-size: 12.5px; color: var(--text-3); padding: 0 2px; }
+.keys-phone-filter-row { display: flex; align-items: center; gap: 8px; }
+.keys-phone-filter-row .btn { display: inline-flex; align-items: center; gap: 6px; }
+.keys-filter-badge { background: var(--primary); color: #fff; font-size: 10.5px; font-weight: 700; min-width: 17px; height: 17px; border-radius: 999px; display: inline-grid; place-items: center; padding: 0 4px; }
+.keys-phone-spacer { flex: 1; }
+.keys-head-icon { width: 34px; height: 34px; border: 1px solid var(--border); border-radius: 9px; background: var(--panel); color: var(--text-2); display: inline-flex; align-items: center; justify-content: center; }
+.keys-head-icon:disabled { opacity: .45; }
+.keys-quick-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+.keys-quick-cell { display: inline-flex; align-items: center; justify-content: center; gap: 5px; height: 38px; border: 1px solid var(--border); border-radius: 10px; background: var(--panel); color: var(--text-2); font-size: 12.5px; font-weight: 600; cursor: pointer; font-family: inherit; }
+.keys-quick-cell:active { background: var(--panel-2); }
+.key-card-masked { font-size: 12px; color: var(--text-2); letter-spacing: .5px; }
+.keys-empty-proper { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 48px 20px; color: var(--text-3); }
+.keys-empty-proper > svg { color: var(--text-3); opacity: .55; }
+.keys-empty-title { font-size: 15px; font-weight: 700; color: var(--text); }
+.keys-empty-desc { font-size: 12.5px; color: var(--text-3); text-align: center; }
+.keys-empty-actions { display: flex; gap: 10px; margin-top: 8px; }
+.keys-sheet-mask { position: fixed; inset: 0; z-index: 130; background: rgba(10, 12, 20, .45); display: flex; align-items: flex-end; }
+.keys-sheet { width: 100%; max-height: 78dvh; overflow-y: auto; background: var(--panel); border-radius: 18px 18px 0 0; padding: 8px 16px calc(14px + env(safe-area-inset-bottom)); animation: rise .18s ease; }
+.keys-sheet-grab { width: 36px; height: 4px; border-radius: 999px; background: var(--border); margin: 4px auto 8px; }
+.keys-sheet-head { display: flex; align-items: center; justify-content: space-between; font-size: 15px; font-weight: 700; color: var(--text); margin-bottom: 6px; }
+.keys-sheet-group { padding: 8px 0 2px; }
+.keys-sheet-label { font-size: 12.5px; font-weight: 700; color: var(--text-2); margin-bottom: 8px; }
+.keys-chip-wrap { display: flex; flex-wrap: wrap; gap: 8px; }
+.keys-chip { border: 1px solid var(--border); background: var(--panel-2); color: var(--text-2); border-radius: 999px; padding: 7px 13px; font-size: 13px; cursor: pointer; font-family: inherit; }
+.keys-chip.on { background: rgba(109, 40, 217, .10); border-color: var(--primary); color: var(--primary); font-weight: 600; }
+.keys-sheet-foot { display: flex; gap: 10px; margin-top: 14px; }
+.keys-sheet-foot .btn { flex: 1; justify-content: center; height: 40px; }
+
 /* 手机 AI 页三修 + 底部栏联动（v0.1.247）：
    ① 顶部固定胶囊原为三键设计、现只剩宫格一键 → 收窄为只包住按钮，消除空白标题栏；
    ② AI 页高度锁定：主区不滚、空对话页面不再滑动、消息不被胶囊遮挡；

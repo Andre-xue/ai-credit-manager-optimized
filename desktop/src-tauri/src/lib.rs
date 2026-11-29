@@ -1655,6 +1655,36 @@ fn agent_agy_ensure_search_list(app: tauri::AppHandle, entry_id: String) -> bool
 }
 
 #[cfg(test)]
+mod remote_lan_ip_tests {
+    use super::remote_pick_lan_ip;
+    use std::net::Ipv4Addr;
+
+    fn ip(s: &str) -> Ipv4Addr { s.parse().unwrap() }
+
+    #[test]
+    fn picks_physical_wifi_over_tun() {
+        // 真机翻车现场：TUN 的 198.18.0.1 与 Wi-Fi 的 192.168 共存时选后者
+        let got = remote_pick_lan_ip(&[ip("198.18.0.1"), ip("192.168.1.20")]);
+        assert_eq!(got, Some(ip("192.168.1.20")));
+    }
+
+    #[test]
+    fn rejects_tun_loopback_linklocal_and_public() {
+        assert_eq!(remote_pick_lan_ip(&[ip("198.18.0.1")]), None);
+        assert_eq!(remote_pick_lan_ip(&[ip("127.0.0.1"), ip("169.254.1.1"), ip("8.8.8.8")]), None);
+        assert_eq!(remote_pick_lan_ip(&[]), None);
+    }
+
+    #[test]
+    fn rank_prefers_192_then_10_then_172() {
+        assert_eq!(remote_pick_lan_ip(&[ip("172.16.0.5"), ip("10.0.0.5"), ip("192.168.0.5")]), Some(ip("192.168.0.5")));
+        assert_eq!(remote_pick_lan_ip(&[ip("172.20.0.5"), ip("10.1.1.1")]), Some(ip("10.1.1.1")));
+        // 172.32 已出 RFC1918 的 /12 范围，不算私有
+        assert_eq!(remote_pick_lan_ip(&[ip("172.32.0.5")]), None);
+    }
+}
+
+#[cfg(test)]
 mod agy_path_pairing_tests {
     use super::{agent_agy_format_diag, agent_agy_kc_state, agent_agy_kc_state_now, agent_agy_make_link, agent_agy_paths, agent_agy_search_list_merged, agent_agy_truncate, AgyKcState, AGY_SEARCH_LIST_DICT, AGY_SEARCH_LIST_PLIST_FRESH};
 
@@ -7041,9 +7071,64 @@ fn remote_respond(req_id: String, envelope: String) -> Result<bool, String> {
     }
 }
 
-/** 本机局域网 IP（供设置卡展示给用户填到手机上）；取不到返回空串 */
+/** 从候选 IPv4 列表里挑要展示给用户的局域网地址（纯函数，选取口径单测覆盖）：
+ * 只接受 RFC1918 私有地址（192.168.0.0/16、10.0.0.0/8、172.16.0.0/12），
+ * 天然排除 198.18.0.0/15（Clash 等 TUN 虚拟段）、回环、链路本地与公网地址；
+ * 优先级 192.168 > 10 > 172.16/12（家用 Wi-Fi 最常见的段在前）。 */
+fn remote_pick_lan_ip(candidates: &[std::net::Ipv4Addr]) -> Option<std::net::Ipv4Addr> {
+    fn rank(ip: &std::net::Ipv4Addr) -> Option<u8> {
+        let o = ip.octets();
+        if o[0] == 192 && o[1] == 168 { Some(0) }
+        else if o[0] == 10 { Some(1) }
+        else if o[0] == 172 && (16..=31).contains(&o[1]) { Some(2) }
+        else { None }
+    }
+    candidates.iter()
+        .filter_map(|ip| rank(ip).map(|r| (r, *ip)))
+        .min_by_key(|(r, _)| *r)
+        .map(|(_, ip)| ip)
+}
+
+/** 枚举本机网卡 IPv4 地址（getifaddrs）：跳过未启用与回环接口；
+ * 只负责取地址，选哪个展示由 remote_pick_lan_ip 决定。 */
+#[cfg(unix)]
+fn remote_interface_ips() -> Vec<std::net::Ipv4Addr> {
+    let mut out = Vec::new();
+    unsafe {
+        let mut ifap: *mut libc::ifaddrs = std::ptr::null_mut();
+        if libc::getifaddrs(&mut ifap) != 0 || ifap.is_null() { return out; }
+        let mut cur = ifap;
+        while !cur.is_null() {
+            let ifa = &*cur;
+            let flags = ifa.ifa_flags as u32;
+            if flags & (libc::IFF_UP as u32) != 0 && flags & (libc::IFF_LOOPBACK as u32) == 0 && !ifa.ifa_addr.is_null() {
+                let family = (*ifa.ifa_addr).sa_family as i32;
+                if family == libc::AF_INET {
+                    let sin = &*(ifa.ifa_addr as *const libc::sockaddr_in);
+                    out.push(std::net::Ipv4Addr::from(u32::from_be(sin.sin_addr.s_addr)));
+                }
+            }
+            cur = ifa.ifa_next;
+        }
+        libc::freeifaddrs(ifap);
+    }
+    out
+}
+
+/** 本机局域网 IP（供设置卡展示给用户填到手机上）；取不到返回空串。
+ * v0.1.549：旧实现用 UDP connect 8.8.8.8 取 local_addr——开 Clash TUN 时
+ * 默认路由走虚拟网卡，会取到 198.18.0.0/15 的 TUN 地址，手机在 Wi-Fi 上
+ * 永远连不到（543 真机配对实证）。改成枚举网卡 + remote_pick_lan_ip 挑
+ * 物理网卡上的 RFC1918 私有地址；枚举不到再回落旧 UDP 法。 */
 #[tauri::command]
 fn remote_local_ip() -> String {
+    #[cfg(unix)]
+    {
+        let candidates = remote_interface_ips();
+        if let Some(ip) = remote_pick_lan_ip(&candidates) {
+            return ip.to_string();
+        }
+    }
     let socket = match std::net::UdpSocket::bind("0.0.0.0:0") {
         Ok(s) => s,
         Err(_) => return String::new(),
