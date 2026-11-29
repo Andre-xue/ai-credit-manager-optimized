@@ -1,4 +1,6 @@
-// 自建账号登录弹窗（v0.1.557）：与 WorkBuddy 云登录并列的第二套账号体系。
+// 自建账号登录弹窗（v0.1.557）：AI 魔方自建账号体系的登录入口。
+// v0.1.562 起同时承接原「登录以开启云同步」的全部入口（侧边栏/手机同步条/设置等），
+// 登录后即走自建账号 /data 通道开启云同步。
 // 页签由服务端 /auth/providers 驱动显隐（扫码未开放就不出现，不放假入口）；
 // 注册走邮箱验证码 + 管理员人工审核：pending 时明确提示「已提交，等管理员审核
 // 通过后可登录」；带邀请码注册直接通过。错误一律透传服务端人话，原文收进详情。
@@ -183,7 +185,7 @@ export function CubeAccountLoginModal({ onClose, onSuccess }: {
         <div className="modal-body">
           <div className="notice-box" style={{ marginBottom: 16 }}>
             <ShieldCheck size={15} />
-            <div>AI 魔方自建账号（服务器 cube.xandr.asia），与 WorkBuddy 云登录并列、互不影响。登录后数据多一条同步通道；注册需管理员审核通过后才能登录（有邀请码可免审核）。</div>
+            <div>AI 魔方自建账号（服务器 cube.xandr.asia）：登录后开启云同步，数据经账号服务器在各端之间同步；注册需管理员审核通过后才能登录（有邀请码可免审核）。</div>
           </div>
 
           {/* 560：传输错误已在 accountServer 人话化（消息自带「连不上账号服务器/超时」+ 代理提示），直接展示、不再叠前缀 */}

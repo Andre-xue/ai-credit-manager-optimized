@@ -1,15 +1,15 @@
-// 删除 API Key 前的强制备份：支持密文云备份、本机文件（明文/密文）、本机备忘录（明文）。
+// 删除 API Key 前的强制备份：支持本机文件（明文/密文）、本机备忘录（明文）。
 // 备份文件是自包含的：密文备份带保险箱同步材料，明文备份带解密后的 Key。
+// （原「密文备份到云」走 WorkBuddy 云同步通道，已于 v0.1.562 随该通道一并摘除。）
 
 import type { AppState, Account, CheckinRecord, QuotaSnapshot, UsageEvent } from './types'
 import { isLocalProvider } from './types'
 import { decryptSecret, encryptSecret, fingerprint, getVaultSyncMaterial, applyVaultSyncMaterial, type VaultSyncMaterial } from './crypto'
 import { isNativeApp, isDesktopApp } from './openExternal'
-import { pushPayload } from './sync'
 import { todayISO, uid, latestQuota } from './store'
 import { PROVIDER_MAP } from '../data/providers'
 
-export type KeyBackupMode = 'cloud' | 'local' | 'notes'
+export type KeyBackupMode = 'local' | 'notes'
 export type KeyBackupFormat = 'cipher' | 'plain'
 /** 备份文件容器格式（与明文/密文无关）。
  * json/csv/txt 是可恢复导入的机器格式；md/html/xlsx 是只读清单格式（v0.1.301，
@@ -529,13 +529,4 @@ export async function backupToNotes(backup: KeyBackupFile, fileFormat: BackupFil
   return copied
     ? { ok: true, shared: false, location: '剪贴板' }
     : { ok: false, error: '无法写入剪贴板，请检查浏览器权限' }
-}
-
-/** 密文备份到云：把备份追加到云端载荷，保留已有备份（最多 20 份）。 */
-export async function backupToCloud(backup: KeyBackupFile, appState: AppState): Promise<BackupResult> {
-  if (backup.format !== 'cipher') return { ok: false, error: '云端备份仅支持密文格式' }
-  const result = await pushPayload(appState, [backup])
-  return result.ok
-    ? { ok: true, location: '云端保险箱' }
-    : { ok: false, error: `云端备份失败：${result.error ?? '未知错误'}` }
 }

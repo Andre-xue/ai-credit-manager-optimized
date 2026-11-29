@@ -6,6 +6,9 @@
 // 做法：把 SDK 的 workbuddy-cloud.* 存储项镜像到更耐久的存储（安卓/iOS 用系统
 // Preferences，桌面端用应用数据目录文件）；启动恢复会话前，若 localStorage 里
 // 已无会话键，先从镜像还原再交给 SDK 续期。显式退出登录时同步清镜像，防「退了又回来」。
+// v0.1.562：WorkBuddy 云同步通道已摘除，此镜像现只服务 AI 助手的 WorkBuddy 云端模型
+// 路线（core/ai.ts 共用同一 cloud 会话）——已登录用户的既有会话靠它续命；新的云同步
+// 登录入口已改自建账号（accountServer），不再产生新的 WorkBuddy 云会话。
 
 import { isDesktopApp, isNativeApp } from './openExternal'
 

@@ -82,8 +82,8 @@ import {
 } from './core/io'
 import { openExternal, openTool, isDesktopApp, isNativeApp, isAppInstalled, biometricAvailable, biometricAuth, biometricLabel } from './core/openExternal'
 import { createNavHistory, navNavigate, navBack, closeTopOverlay, useOverlayRegistration, type NavHistoryState } from './core/navBack'
-import { cloud, type CloudUser } from './core/cloud'
-import { mirrorCloudSession, clearCloudSessionMirror, restoreCloudSessionMirror, restoreCloudSessionMirrorForce } from './core/sessionMirror'
+import { cloud } from './core/cloud'
+import { mirrorCloudSession, restoreCloudSessionMirror } from './core/sessionMirror'
 import { UpdateModal } from './components/UpdateModal'
 import { UpdateReadyPrompt } from './components/UpdateReadyPrompt'
 import { APP_VERSION, currentPlatform, loadAutoUpdateEnabled, saveAutoUpdateEnabled, onSilentUpdatePrefChange, syncSilentUpdatePrefUi, readUpdateDiag, openUpdateDiagDir } from './core/updater'
@@ -95,9 +95,8 @@ import { classifyModelFunction, functionDistribution, loadFunctionOverrides, sav
 import { loadAccountModels, saveAccountModels, manualModelsOf, addManualModel, removeManualModel } from './core/accountModels'
 import { effectiveKeyGroups, createKeyGroup, renameKeyGroup, deleteKeyGroup } from './core/keyGroups'
 import { fetchProviderModels } from './core/providerCall'
-import { pullPayload, pushPayload, applyPayload, getLastSyncAt, getClientId, checkRemoteVersion, setBaseline, getRemoteVersion, type PullResult } from './core/sync'
 import { loadWebdavConfig, saveWebdavConfig, loadIcloudSyncConfig, saveIcloudSyncConfig, webdavIO, icloudIO, syncChannel, loadAltStatus, webdavTest, webdavHttpBlocked, DEFAULT_WEBDAV, type ChannelIO, type WebdavConfig } from './core/altSync'
-import { loadCloudBackupPrefs, saveCloudBackupPrefs, cloudBackupDue, cloudBackupLastAt, createCloudSnapshot, listCloudSnapshots, deleteCloudSnapshot, getCloudSnapshot, saveBackupToIcloudDrive, type CloudBackupPrefs, type SnapshotMeta } from './core/cloudSnapshots'
+import { saveBackupToIcloudDrive } from './core/cloudSnapshots'
 import { autoCheckinTick, resolveAutoCheckinPassword, countPendingCheckins } from './core/checkinRun'
 import { freeGamesCheckDue, runFreeGamesAutoRefresh, summarizeCheckResult } from './core/freeGames'
 import { migrateAllOperationalCreds } from './core/credMigration'
@@ -108,7 +107,6 @@ import {
 } from './core/persistentUnlock'
 import { useServiceController, type ServiceController } from './core/useServiceController'
 import { ServiceSwitch } from './components/ServiceSwitch'
-import { CloudLoginModal } from './components/CloudLogin'
 import { CubeAccountLoginModal } from './components/CubeAccountLogin'
 import { CubeSyncSectionBody, CubeAccountSectionBody, CubeAdminSectionBody } from './components/CubeAccountSection'
 import { restoreAccountSession, hasAccountSession, accountIO, logoutAccount, type CubeUser } from './core/accountServer'
@@ -127,7 +125,7 @@ const ReportView = lazy(() => import('./components/ReportView').then(m => ({ def
 const PluginsView = lazy(() => import('./components/PluginsView').then(m => ({ default: m.PluginsView })))
 const PhoneMoreView = lazy(() => import('./components/PhoneMoreView').then(m => ({ default: m.PhoneMoreView })))
 import { appendAudit, makeAuditEntry } from './core/auditLog'
-import { loadDevices, touchCurrentDevice, type DeviceRecord } from './core/accountDevices'
+import { touchCurrentDevice } from './core/accountDevices'
 import { checkKeyHealth, loadKeyHealth, saveKeyHealth, HEALTH_LABEL, type KeyHealthResult } from './core/healthCheck'
 import { KEY_FILTER_ALL, KEY_FILTER_NONE, keyCategories, keyGroups, keyPlatforms, filterKeyAccounts, keyQuotaStats, quotaSelectionDisplay, isAccountEnabled, type KeyQuotaStats } from './core/keyFilters'
 import { inferbaseLimitsText } from './core/inferbase'
@@ -136,7 +134,7 @@ import { anyApiLimitsText } from './core/anyapi'
 import { tokenRouterLimitsText } from './core/tokenrouter'
 import { momaLimitsText } from './core/moma'
 import {
-  buildKeyBackup, backupToCloud, backupToLocalFile, backupToNotes, chooseBackupFolder, importKeyBackup, parseKeyBackup, isReadableFormat,
+  buildKeyBackup, backupToLocalFile, backupToNotes, chooseBackupFolder, importKeyBackup, parseKeyBackup, isReadableFormat,
   type KeyBackupMode, type KeyBackupFormat, type KeyBackupFile, type BackupFileFormat,
 } from './core/keyBackup'
 
@@ -636,10 +634,7 @@ function App() {
     notify(t('已通过{bio}验证，正在解锁 API Key 管理页', { bio: t(bioLabel) }))
   }, [notify, bioLabel])
 
-  // ============ 云同步 ============
-  const [cloudUser, setCloudUser] = useState<CloudUser | null>(null)
-  const [loginOpen, setLoginOpen] = useState(false)
-  // ============ 自建账号（v0.1.557，与 WorkBuddy 云并列） ============
+  // ============ 自建账号（v0.1.557；v0.1.562 起为唯一的云同步登录） ============
   const [cubeUser, setCubeUser] = useState<CubeUser | null>(null)
   const [cubeLoginOpen, setCubeLoginOpen] = useState(false)
   useEffect(() => {
@@ -656,7 +651,6 @@ function App() {
   useOverlayRegistration('smart-paste', pasteOpen, () => setPasteOpen(false))
   useOverlayRegistration('account-form', !!formProviderId, () => { setFormProviderId(null); setPasteSecret('') })
   useOverlayRegistration('vault', vaultOpen, () => setVaultOpen(false))
-  useOverlayRegistration('login', loginOpen, () => setLoginOpen(false))
   useOverlayRegistration('cube-login', cubeLoginOpen, () => setCubeLoginOpen(false))
   useOverlayRegistration('backup-gate', !!backupGate, () => setBackupGate(null))
   useOverlayRegistration('update', updateOpen, () => setUpdateOpen(false))
@@ -666,103 +660,17 @@ function App() {
   useOverlayRegistration('csv-preview', !!csvPreview, () => setCsvPreview(null))
   useOverlayRegistration('service-preview', !!servicePreview, () => setServicePreview(null))
   useOverlayRegistration('export', exportOpen, () => setExportOpen(false))
-  const [syncing, setSyncing] = useState(false)
-  const [syncError, setSyncError] = useState<string | null>(null)
   const [, setSyncTick] = useState(0)
-  const [lastSyncAt, setLastSyncAt] = useState<string | null>(() => getLastSyncAt())
-  const cloudUserRef = useRef<CloudUser | null>(null)
-  const localDirtyRef = useRef(false)   // 本机有尚未推送成功的修改
-  const pushTimer = useRef<number | null>(null)
-  const syncReady = useRef(false)
-  const syncingRef = useRef(false)      // 同步互斥：拉取/推送不可同时进行
-  const skipPushOnce = useRef(false)
-  const lastPullAt = useRef(0)          // 最近一次拉取时间，避免拉取触发的 state 变化又被推回去
-  const myClientId = useRef(getClientId())
 
-  /** 把云端数据应用到本地（仅在确认是其他端更新时调用） */
-  const applyRemote = useCallback((payload: NonNullable<PullResult['payload']>, version: string | null) => {
-    lastPullAt.current = Date.now()
-    skipPushOnce.current = true
-    setBaseline(version)
-    setState(s => applyPayload(payload, s))
-    setLastSyncAt(getLastSyncAt())
-    setSyncError(null)
-    localDirtyRef.current = false
-  }, [])
-
-  // ---- 云端快照恢复（v0.1.330）：把快照内容作为新的当前状态，并推回云端成为同步基准 ----
-  const restoreCloudSnapshot = useCallback(async (snap: { state: AppState; vault: import('./core/crypto').VaultSyncMaterial }): Promise<boolean> => {
-    const payload = { appState: snap.state, vault: snap.vault, clientAt: new Date().toISOString(), clientId: getClientId() }
-    applyRemote(payload, null)
-    const r = await pushPayload(snap.state, undefined, { includeLocal: !!snap.state.settings.syncLocalProviders })
-    return r.ok
-  }, [applyRemote])
-
-  // 统一的登录后初始化：拉取云端；云端为空则把本地作为初始快照上传；完成后才允许自动推送。
-  const bootstrapCloud = useCallback(async (user: CloudUser, announce = true) => {
-    cloudUserRef.current = user
-    setCloudUser(user)
-    syncReady.current = false
-    syncingRef.current = true
-    setSyncing(true)
-    try {
-      const result = await pullPayload()
-      if (!result.ok) {
-        setSyncError(result.error ?? '云端连接失败')
-        if (announce) notify(t('云端连接失败：{err}', { err: result.error ?? '' }))
-      } else if (result.payload) {
-        applyRemote(result.payload, result.remoteVersion)
-        if (announce) notify('已从云端同步最新数据')
-      } else {
-        const pushed = await pushPayload(stateRef.current, undefined, { includeLocal: !!stateRef.current.settings.syncLocalProviders })
-        if (pushed.ok) {
-          setSyncError(null)
-          setLastSyncAt(getLastSyncAt())
-          if (announce) notify('本地数据已上传云端，其他端登录即可同步')
-        } else setSyncError(pushed.error ?? '上传失败')
-      }
-    } finally {
-      syncReady.current = true
-      syncingRef.current = false
-      setSyncing(false)
-    }
-  }, [notify, applyRemote])
-
-  // OAuth 回调必须在守卫之前处理；普通访问恢复会话后同样走 bootstrap。
-  useEffect(() => {
-    ;(async () => {
-      try {
-        const url = new URL(location.href)
-        const provider = url.searchParams.get('provider')
-        if (url.searchParams.has('code') && (provider === 'wechat' || provider === 'workbuddy')) {
-          const handle = provider === 'wechat' ? cloud.auth.handleWechatWebCallback : cloud.auth.handleWorkBuddyCallback
-          const { data: session, error } = await handle.call(cloud.auth)
-          if (error) { notify(t('登录失败：{err}', { err: error.message })); return }
-          if (session) {
-            for (const k of ['code', 'state', 'provider']) url.searchParams.delete(k)
-            history.replaceState(null, '', `${url.pathname}${url.search}${url.hash}`)
-            await bootstrapCloud(session.user)
-            return
-          }
-        }
-        // localStorage 里会话键丢失时（手机 WebView 存储被清理等），先从耐久镜像还原再取会话
-        await restoreCloudSessionMirror()
-        let { data: session } = await cloud.auth.getSession()
-        if (!session) {
-          // 会话键还在但句柄已失效（续期轮换后写回失败/存储被回滚）时上面救不回来：
-          // 把耐久镜像整份写回再重试一次，镜像存的是最近一次成功续期后的状态
-          if (await restoreCloudSessionMirrorForce()) {
-            const retry = await cloud.auth.getSession()
-            session = retry.data
-          }
-        }
-        if (session) { void mirrorCloudSession(); await bootstrapCloud(session.user, false) }
-      } catch { /* 未登录或网络异常时保持本地模式 */ }
-    })()
-  }, [notify, bootstrapCloud])
+  // 云会话镜像还原（v0.1.311 机制保留）：WorkBuddy 云同步通道已于 v0.1.562 摘除，
+  // 但 AI 助手的 WorkBuddy 云端模型路线仍共用同一 cloud 会话（core/ai.ts），已登录
+  // 用户的会话靠镜像还原续命。此处只还原镜像，不再做同步初始化，也不再处理
+  // 微信/WorkBuddy OAuth 回调（登录入口已按拍板改为自建账号登录）。
+  useEffect(() => { void restoreCloudSessionMirror() }, [])
 
   // 会话镜像维护：登录与每次续期后刷新镜像；被动失效（句柄过期等）不动镜像，
-  // 下次启动可先还原镜像再续期；仅用户显式退出时清镜像（见 handleCloudLogout）
+  // 下次启动可先还原镜像再续期。（v0.1.562 起云同步退出入口已随通道摘除，镜像随
+  // 会话自然过期失效；此机制仅为 AI 云端模型路线的既有会话续命。）
   useEffect(() => {
     try {
       const unsub = cloud.auth.onAuthStateChange((event, session) => {
@@ -783,89 +691,6 @@ function App() {
     window.addEventListener('pagehide', save)
     return () => { document.removeEventListener('visibilitychange', onVis); window.removeEventListener('pagehide', save) }
   }, [])
-
-  // 数据变更时防抖推送（仅初始化完成后，且没有其他同步在进行）
-  useEffect(() => {
-    if (!cloudUser || !syncReady.current) return
-    if (skipPushOnce.current) { skipPushOnce.current = false; return }
-    localDirtyRef.current = true   // 有本地修改待推送
-    if (pushTimer.current !== null) window.clearTimeout(pushTimer.current)
-    pushTimer.current = window.setTimeout(async () => {
-      if (syncingRef.current) return
-      if (Date.now() - lastPullAt.current < 1500) return  // 刚拉取过，丢弃这次由拉取引发的回环推送
-      syncingRef.current = true
-      try {
-        const r = await pushPayload(stateRef.current, undefined, { includeLocal: !!stateRef.current.settings.syncLocalProviders })
-        if (r.ok) { setLastSyncAt(getLastSyncAt()); setSyncError(null); localDirtyRef.current = false }
-        else setSyncError(r.error ?? '推送失败')
-      } finally { syncingRef.current = false }
-    }, 1200)
-    return () => { if (pushTimer.current !== null) window.clearTimeout(pushTimer.current) }
-  }, [state, cloudUser])
-
-  /** 检查云端是否有其他端的更新：版本变化且不是自己推的，则拉取并刷新 */
-  const checkRemote = useCallback(async (silent = true) => {
-    if (!cloudUserRef.current || !syncReady.current || syncingRef.current) return
-    // 先占互斥锁再发请求，避免 interval 与 visibilitychange 并发触发重复拉取
-    syncingRef.current = true
-    try {
-      const known = getRemoteVersion()
-      const check = await checkRemoteVersion()
-      if (!check.ok || !check.version) return
-      if (known && check.version === known) return   // 无变化
-      const result = await pullPayload()
-      if (!result.ok) return
-      // 是自己刚推的（比如推送延迟导致基线未更新），只更新基线不覆盖本地
-      if (result.payload?.clientId === myClientId.current) {
-        setBaseline(result.remoteVersion)
-        return
-      }
-      if (result.payload) {
-        // 同步策略（用户 2026-11-20 选定）：静默覆盖、新盖旧——云端是其他端的更新就直接应用，
-        // 本机未推送的修改随之被覆盖，不再弹冲突提醒。applyRemote 会清掉待推送标记，不会把旧数据推回去。
-        applyRemote(result.payload, result.remoteVersion)
-        if (!silent) notify('已从云端同步其他端的最新数据')
-      } else setBaseline(result.remoteVersion)
-    } finally { syncingRef.current = false }
-  }, [applyRemote, notify])
-
-  // 轮询 + 切回前台立即检查：后台/锁屏时暂停轮询，省电省流量
-  useEffect(() => {
-    if (!cloudUser) return
-    let timer: number | null = null
-    const start = () => {
-      if (timer !== null) return
-      void checkRemote()  // 切回前台立即检查一次
-      timer = window.setInterval(() => {
-        if (document.visibilityState === 'visible') void checkRemote()
-      }, 8000)
-    }
-    const stop = () => {
-      if (timer !== null) { window.clearInterval(timer); timer = null }
-    }
-    const onVisible = () => { if (document.visibilityState === 'visible') start(); else stop() }
-    if (document.visibilityState === 'visible') start()
-    document.addEventListener('visibilitychange', onVisible)
-    return () => {
-      stop()
-      document.removeEventListener('visibilitychange', onVisible)
-    }
-  }, [cloudUser, checkRemote])
-
-  // 手动「立即同步」：重新拉取云端覆盖本地
-  const pullCloud = useCallback(async () => {
-    if (!cloudUserRef.current) return
-    setSyncing(true)
-    syncingRef.current = true
-    try {
-      const result = await pullPayload()
-      if (!result.ok) { setSyncError(result.error ?? '拉取失败'); notify(t('拉取失败：{err}', { err: result.error ?? '' })) }
-      else if (result.payload) {
-        applyRemote(result.payload, result.remoteVersion)
-        notify('已同步云端最新数据')
-      } else { setSyncError(null); notify('云端暂无数据') }
-    } finally { syncingRef.current = false; setSyncing(false) }
-  }, [notify, applyRemote])
 
   // ---- 备用同步通道（v0.1.352）：WebDAV / iCloud Drive，与云同步独立，云端不可用时照常工作 ----
   const altSyncBusy = useRef(false)
@@ -889,8 +714,6 @@ function App() {
           const r = await syncChannel(job.io, cur, {
             includeLocal: !!cur.settings.syncLocalProviders,
             apply: next => {
-              skipPushOnce.current = true
-              lastPullAt.current = Date.now()
               stateRef.current = next
               setState(next)
             },
@@ -923,13 +746,6 @@ function App() {
     }
   }, [runAltSync])
 
-  const handleCloudLogin = useCallback(async (user: CloudUser) => {
-    setLoginOpen(false)
-    setState(s => appendAudit(s, makeAuditEntry('云登录', user.name ?? undefined)))
-    notify(t('已登录：{name}', { name: user.name ?? t('用户') }))
-    await bootstrapCloud(user)
-  }, [notify, bootstrapCloud])
-
   const handleCubeLogin = useCallback(async (user: CubeUser) => {
     setCubeLoginOpen(false)
     setCubeUser(user)
@@ -945,23 +761,20 @@ function App() {
     notify('已退出自建账号（本机数据不受影响）')
   }, [notify])
 
-  const handleCloudLogout = useCallback(async () => {
-    await clearCloudSessionMirror()
-    await cloud.auth.signOut()
-    setCloudUser(null)
-    cloudUserRef.current = null
-    syncReady.current = false
-    setSyncError(null)
-    setState(s => appendAudit(s, makeAuditEntry('云登出')))
-    notify('已退出云同步，数据仍保存在本机')
-  }, [notify])
+  // ---- 同步状态面派生（v0.1.562）：WorkBuddy 云同步通道摘除后，侧边栏状态条/菜单
+  // 账户项/手机同步条统一由自建账号登录态 + 备用通道（WebDAV/iCloud/自建账号）状态派生 ----
+  const altLastSyncAt = [altStatus.webdav.lastOkAt, altStatus.icloud.lastOkAt, altStatus.account.lastOkAt]
+    .filter((x): x is string => !!x)
+    .sort()
+    .pop() ?? null
+  const altSyncError = altStatus.webdav.lastError || altStatus.icloud.lastError || altStatus.account.lastError || null
 
-  // 已登录时每 30 秒刷新一次侧边栏「最近同步」相对时间文案
+  // 已登录自建账号时每 30 秒刷新一次侧边栏「最近同步」相对时间文案
   useEffect(() => {
-    if (!cloudUser) return
+    if (!cubeUser) return
     const t = window.setInterval(() => setSyncTick(n => n + 1), 30000)
     return () => window.clearInterval(t)
-  }, [cloudUser])
+  }, [cubeUser])
 
   /** 读取文件：自动识别 JSON 备份 / 账户 CSV / 额度 CSV / 用量 CSV */
   /** 导入文本（文件读入与粘贴导入共用）：按内容识别备份/清单/CSV（v0.1.331 抽出） */
@@ -1032,26 +845,6 @@ function App() {
     }
     if (format === 'json') setState(prev => updateSettings(prev, { lastExportAt: new Date().toISOString() }))
     setState(prev => appendAudit(prev, makeAuditEntry(format === 'json' ? '导出备份' : '导出数据', format.toUpperCase())))
-  }, [notify])
-
-  /** 立即把本地数据推送云端（备份横幅/手动备份用） */
-  const pushCloud = useCallback(async (): Promise<boolean> => {
-    if (!cloudUserRef.current) return false
-    setSyncing(true)
-    syncingRef.current = true
-    try {
-      const r = await pushPayload(stateRef.current, undefined, { includeLocal: !!stateRef.current.settings.syncLocalProviders })
-      if (r.ok) {
-        setLastSyncAt(getLastSyncAt())
-        setSyncError(null)
-        setState(prev => updateSettings(prev, { lastExportAt: new Date().toISOString() }))
-        notify('已备份到云端')
-        return true
-      }
-      setSyncError(r.error ?? '推送失败')
-      notify(t('云端备份失败：{err}', { err: r.error ?? t('未知错误') }))
-      return false
-    } finally { syncingRef.current = false; setSyncing(false) }
   }, [notify])
 
   /** 备份提醒：全平台通用的界面横幅。超过阈值天数未备份即提示。 */
@@ -1288,25 +1081,6 @@ function App() {
     const t = window.setInterval(() => { void runPatrol() }, 60 * 1000)
     return () => window.clearInterval(t)
   }, [sessionPwd])
-
-  // ---- 云端自动备份（v0.1.330）：登录云账号后按本机偏好（开关/间隔/保留份数）定时存整份状态快照 ----
-  // 每 10 分钟看一眼是否到期；到期静默备份，失败不打扰。偏好只存本机，避免多端抢着备。
-  const cloudBackupRunningRef = useRef(false)
-  useEffect(() => {
-    if (!cloudUser) return
-    const tick = async () => {
-      if (cloudBackupRunningRef.current) return
-      const prefs = loadCloudBackupPrefs()
-      if (!cloudBackupDue(prefs)) return
-      cloudBackupRunningRef.current = true
-      try { await createCloudSnapshot(stateRef.current, prefs.keep, '自动备份') }
-      catch { /* 静默 */ }
-      finally { cloudBackupRunningRef.current = false }
-    }
-    void tick()
-    const t = window.setInterval(() => { void tick() }, 10 * 60 * 1000)
-    return () => window.clearInterval(t)
-  }, [cloudUser])
 
   // ---- 自动签到（v0.1.362；v0.1.372 起锁定也能签；v0.1.421 修解锁触发与指纹副本）：本机开关打开后每天静默签一次 ----
   // 启动/解锁时先查一次（effect 依赖 sessionPwd，解锁会立即重跑一次 tick；v0.1.421 前依赖只有
@@ -1667,23 +1441,23 @@ function App() {
             <button
               className="sync-status-bar"
               onClick={() => {
-                if (!cloudUser) { setLoginOpen(true); return }
-                if (!syncing) void pullCloud()
+                if (!cubeUser) { setCubeLoginOpen(true); return }
+                if (!altSyncing) void runAltSync(true)
               }}
-              title={!cloudUser ? t('登录后开启云同步') : syncError ? t('同步失败：{err}，点击重试', { err: syncError }) : t('点击立即同步')}
+              title={!cubeUser ? t('登录后开启云同步') : altSyncError ? t('同步失败：{err}，点击重试', { err: altSyncError }) : t('点击立即同步')}
             >
-              <span className={`status-dot ${!cloudUser ? 'off' : syncing ? 'busy' : syncError ? 'err' : 'ok'}`} />
+              <span className={`status-dot ${!cubeUser ? 'off' : altSyncing ? 'busy' : altSyncError ? 'err' : 'ok'}`} />
               <div className="sync-status-text">
-                <b>{!cloudUser ? t('本地模式') : syncing ? t('同步中…') : syncError ? t('同步失败') : t('已云同步')}</b>
-                <span>{!cloudUser
+                <b>{!cubeUser ? t('本地模式') : altSyncing ? t('同步中…') : altSyncError ? t('同步失败') : t('已云同步')}</b>
+                <span>{!cubeUser
                   ? t('未登录云同步 · 点此登录')
-                  : syncing
-                    ? (cloudUser.name ?? cloudUser.email ?? t('正在与云端同步'))
-                    : syncError
+                  : altSyncing
+                    ? cubeUser.email
+                    : altSyncError
                       ? t('点此重试')
-                      : t('最近 {time} · 点此刷新', { time: syncTimeText(lastSyncAt) })}</span>
+                      : t('最近 {time} · 点此刷新', { time: syncTimeText(altLastSyncAt) })}</span>
               </div>
-              <span className="sync-status-icon">{!cloudUser ? <CloudOff size={16} /> : syncError ? <AlertTriangle size={16} /> : <Cloud size={16} />}</span>
+              <span className="sync-status-icon">{!cubeUser ? <CloudOff size={16} /> : altSyncError ? <AlertTriangle size={16} /> : <Cloud size={16} />}</span>
             </button>
             <div className="sidebar-foot">
               <div className="sidebar-status">
@@ -1709,13 +1483,13 @@ function App() {
               className="side-card"
               aria-haspopup="menu"
               aria-expanded={sideMenuOpen}
-              aria-label={!cloudUser ? t('本地') : t('云端')}
+              aria-label={!cubeUser ? t('本地') : t('云端')}
               onClick={toggleSideMenu}
             >
               <span className="side-card-mark"><img src="./pwa-512.png" alt="" className="app-mark-img" /></span>
               {sidebarVisible && (
                 <span className="side-card-text">
-                  <b>{!cloudUser ? t('本地') : t('云端')}</b>
+                  <b>{!cubeUser ? t('本地') : t('云端')}</b>
                 </span>
               )}
               {sidebarVisible && sidebarUpdateHasDot(autoUpd) && <span className="side-card-dot" />}
@@ -1732,20 +1506,20 @@ function App() {
                     role="menuitem"
                     onClick={() => {
                       setSideMenuOpen(false)
-                      if (!cloudUser) { setLoginOpen(true); return }
+                      if (!cubeUser) { setCubeLoginOpen(true); return }
                       openSettingsAt(SETTINGS_ACCOUNT_TARGET)
                     }}
                   >
                     <span className="side-menu-mark"><img src="./pwa-512.png" alt="" className="app-mark-img" /></span>
                     <span className="side-menu-text">
-                      <b>{!cloudUser ? t('登录云同步') : (cloudUser.name ?? cloudUser.email ?? t('已云同步'))}</b>
-                      <span>{!cloudUser
+                      <b>{!cubeUser ? t('登录云同步') : cubeUser.email}</b>
+                      <span>{!cubeUser
                         ? t('未登录云同步 · 点此登录')
-                        : syncing
+                        : altSyncing
                           ? t('同步中…')
-                          : syncError
+                          : altSyncError
                             ? t('同步失败')
-                            : t('最近 {time} · 点此刷新', { time: syncTimeText(lastSyncAt) })}</span>
+                            : t('最近 {time} · 点此刷新', { time: syncTimeText(altLastSyncAt) })}</span>
                     </span>
                   </button>
                   <div className="side-menu-sep" />
@@ -1821,27 +1595,27 @@ function App() {
           {tab === 'ai' && <AIView notify={notify} accounts={state.accounts} settings={state.settings} serviceController={isPhone ? undefined : serviceController} prompts={state.prompts ?? []} onPromptsChange={(prompts) => setState(s => ({ ...s, prompts }))}
             phoneShell={isPhone}
             phoneSync={isPhone ? {
-              text: !cloudUser ? t('未登录云同步 · 点此登录') : syncing ? t('同步中…') : syncError ? t('同步失败') : t('已云同步'),
-              dot: !cloudUser ? 'off' : syncing ? 'busy' : syncError ? 'err' : 'ok',
-              onClick: () => { if (!cloudUser) { setLoginOpen(true); return } if (!syncing) void pullCloud() },
+              text: !cubeUser ? t('未登录云同步 · 点此登录') : altSyncing ? t('同步中…') : altSyncError ? t('同步失败') : t('已云同步'),
+              dot: !cubeUser ? 'off' : altSyncing ? 'busy' : altSyncError ? 'err' : 'ok',
+              onClick: () => { if (!cubeUser) { setCubeLoginOpen(true); return } if (!altSyncing) void runAltSync(true) },
             } : undefined}
-            onRequestLogin={isPhone ? () => setLoginOpen(true) : undefined}
+            onRequestLogin={isPhone ? () => setCubeLoginOpen(true) : undefined}
             onQuickAction={isPhone ? (a) => { if (a === 'usage') openTab('usage'); else openTab('checkin') } : undefined}
           />}
           {tab === 'more' && isPhone && <PhoneMoreView
             onOpenTab={(id) => openTab(id)}
             onOpenSettings={() => openTab('settings')}
             cloud={{
-              dot: !cloudUser ? 'off' : syncing ? 'busy' : syncError ? 'err' : 'ok',
-              title: !cloudUser ? t('本地模式') : syncing ? t('同步中…') : syncError ? t('同步失败') : t('已云同步'),
-              sub: !cloudUser
+              dot: !cubeUser ? 'off' : altSyncing ? 'busy' : altSyncError ? 'err' : 'ok',
+              title: !cubeUser ? t('本地模式') : altSyncing ? t('同步中…') : altSyncError ? t('同步失败') : t('已云同步'),
+              sub: !cubeUser
                 ? t('未登录云同步 · 点此登录')
-                : syncing
-                  ? (cloudUser.name ?? cloudUser.email ?? t('正在与云端同步'))
-                  : syncError
-                    ? t('同步失败：{err}，点击重试', { err: syncError })
-                    : t('最近 {time} · 点此刷新', { time: syncTimeText(lastSyncAt) }),
-              onClick: () => { if (!cloudUser) { setLoginOpen(true); return } if (!syncing) void pullCloud() },
+                : altSyncing
+                  ? cubeUser.email
+                  : altSyncError
+                    ? t('同步失败：{err}，点击重试', { err: altSyncError })
+                    : t('最近 {time} · 点此刷新', { time: syncTimeText(altLastSyncAt) }),
+              onClick: () => { if (!cubeUser) { setCubeLoginOpen(true); return } if (!altSyncing) void runAltSync(true) },
             }}
           />}
           {tab === 'dashboard' && <>
@@ -1863,7 +1637,7 @@ function App() {
                 <span>{t('开启签到/到期提醒，登录云同步后手机与电脑自动对齐。')}</span>
                 <div style={{ display: 'flex', gap: 6 }}>
                   <button className="btn sm" onClick={() => setSettingsOpen(true)}>{t('开启提醒')}</button>
-                  <button className="btn sm" onClick={() => setLoginOpen(true)}>{t('登录同步')}</button>
+                  <button className="btn sm" onClick={() => setCubeLoginOpen(true)}>{t('登录同步')}</button>
                 </div>
               </div>
             </div>
@@ -2110,7 +1884,6 @@ function App() {
           notify={notify}
           auditEntries={state.audit ?? []}
           onClearAudit={() => { setState(s => ({ ...s, audit: [] })); notify('审计日志已清空') }}
-          onRestoreSnapshot={restoreCloudSnapshot}
           onImportBackup={(imported) => {
             try { localStorage.setItem('acm.state.pre-import-backup', JSON.stringify(state)) } catch { /* 存不下就忽略，不阻断导入 */ }
             // 网关令牌是本机凭据、界面语言是本机偏好：导入备份不覆盖本机的这两项
@@ -2168,13 +1941,6 @@ function App() {
               })()
             })
           }}
-          cloudUser={cloudUser}
-          syncing={syncing}
-          syncError={syncError}
-          lastSyncAt={lastSyncAt}
-          onLogin={() => setLoginOpen(true)}
-          onLogout={handleCloudLogout}
-          onSync={() => void pullCloud()}
           onAltSync={() => void runAltSync(true)}
           altSyncing={altSyncing}
           altStatus={altStatus}
@@ -2392,7 +2158,6 @@ function App() {
           const after = backupGate.after; setBackupGate(null); after()
         }}
       />}
-      {loginOpen && <CloudLoginModal onClose={() => setLoginOpen(false)} onSuccess={handleCloudLogin} />}
       {cubeLoginOpen && <CubeAccountLoginModal onClose={() => setCubeLoginOpen(false)} onSuccess={handleCubeLogin} />}
       {/* 全局搜索入口：桌面端在侧边栏顶部标题行右端（v0.1.493，485/491 的标题栏条已撤），
           ⌘K 亦可唤起。v0.1.549：手机端按 Ethan 定版去掉全部全局搜索入口——原手机壳
@@ -2429,7 +2194,7 @@ function App() {
         <AlertTriangle size={15} />
         <span>{t('已超过 {days} 天未备份数据。', { days: state.settings.backupReminderDays ?? 7 })}</span>
         <button onClick={() => { void doExport('json') }}>{t('立即导出备份')}</button>
-        <button onClick={() => { if (cloudUser) { void pushCloud().then(ok => { if (ok) setBackupDue(false) }) } else setLoginOpen(true) }}>{cloudUser ? t('备份到云端') : t('登录后云备份')}</button>
+        <button onClick={() => { if (cubeUser) { void runAltSync(true); setBackupDue(false) } else setCubeLoginOpen(true) }}>{cubeUser ? t('备份到云端') : t('登录后云备份')}</button>
         <button onClick={() => { try { localStorage.setItem('acm.backup.snoozeUntil', String(Date.now() + 3 * 86400000)) } catch { /* 忽略 */ } setBackupDue(false) }}>{t('3 天后再提醒')}</button>
         <button className="backup-due-close" onClick={() => setBackupDue(false)} title={t('本次忽略')}><X size={14} /></button>
       </div>}
@@ -3948,7 +3713,7 @@ function DeleteBackupModal({ state, accountIds, unlockedPwd, title, confirmLabel
   onClose: () => void
   onDone: () => void
 }) {
-  const [mode, setMode] = useState<KeyBackupMode>('cloud')
+  const [mode, setMode] = useState<KeyBackupMode>('local')
   const [format, setFormat] = useState<KeyBackupFormat>('cipher')
   const [fileFormat, setFileFormat] = useState<BackupFileFormat>('json')
   const [pwd, setPwd] = useState(unlockedPwd ?? '')
@@ -3979,18 +3744,16 @@ function DeleteBackupModal({ state, accountIds, unlockedPwd, title, confirmLabel
         if (!(await verifyVault(p))) { notify('主密码错误'); return }
       }
       const b = await buildKeyBackup(state, accountIds, effectiveFormat, unlockedPwd || pwd)
-      const r = mode === 'cloud'
-        ? await backupToCloud(b, state)
-        : mode === 'local'
-          ? await backupToLocalFile(b, backupDir, fileFormat)
-          : await backupToNotes(b, fileFormat)
+      const r = mode === 'local'
+        ? await backupToLocalFile(b, backupDir, fileFormat)
+        : await backupToNotes(b, fileFormat)
       if (!r.ok) { notify(r.error ?? '备份失败'); return }
       setBackup(b)
       // 备忘录方式：确认码就显示在弹窗里，手输纯属摩擦（Ethan 要求）——生成成功即自动填入输入框；
       // 真正的把关保留在「我已保存」勾选上
       if (mode === 'notes') setCodeInput(b.confirmationCode)
       setLocation(r.location ?? '')
-      notify(mode === 'cloud' ? '密文备份已存入云端' : mode === 'local' ? '备份文件已保存' : '备份内容已就绪，请在备忘录中保存')
+      notify(mode === 'local' ? '备份文件已保存' : '备份内容已就绪，请在备忘录中保存')
     } catch (e) {
       notify((e as Error)?.message ?? '备份失败')
     } finally { setBusy(false) }
@@ -4007,10 +3770,6 @@ function DeleteBackupModal({ state, accountIds, unlockedPwd, title, confirmLabel
           {!backupOnly && <div className="backup-warn"><AlertTriangle size={15} /> {t('删除后只有 5 秒可撤回。请先完成一份长期备份，否则密钥将无法恢复。')}</div>}
 
           <div className="backup-options">
-            <button className={`backup-option ${mode === 'cloud' ? 'active' : ''}`} onClick={() => resetBackup('cloud', 'cipher')} disabled={busy}>
-              <Cloud size={17} />
-              <span><b>{t('密文备份到云')}</b><small>{t('密钥仍为密文，含保险箱材料，可跨设备恢复')}</small></span>
-            </button>
             <button className={`backup-option ${mode === 'local' ? 'active' : ''}`} onClick={() => resetBackup('local', 'cipher')} disabled={busy}>
               <HardDrive size={17} />
               <span><b>{t('备份到本机文件夹')}</b><small>{t('桌面下载到「下载」，手机写入 Documents 目录')}</small></span>
@@ -4059,7 +3818,7 @@ function DeleteBackupModal({ state, accountIds, unlockedPwd, title, confirmLabel
 
           <button className="btn primary" style={{ width: '100%', marginTop: 16 }} onClick={() => void doBackup()} disabled={busy}>
             {busy ? <RefreshCw size={15} className="spin" /> : <ShieldCheck size={15} />}
-            {busy ? t('正在备份…') : mode === 'cloud' ? t('备份到云') : mode === 'local' ? t('生成备份文件') : t('生成备忘录备份内容')}
+            {busy ? t('正在备份…') : mode === 'local' ? t('生成备份文件') : t('生成备忘录备份内容')}
           </button>
 
           {backup && (
@@ -6004,7 +5763,7 @@ const AI_TOOLBAR_LABELS: Record<string, string> = {
   myData: '引用我的数据', webSearch: '联网搜索', compare: '多模型对比', sessions: '会话列表', prompts: '提示词', clearChat: '清空对话',
 }
 
-function SettingsView({ state, onChange, notify, onOpenVault, onClear, onChangePassword, onResetVault, onBioAvailable, onBioUnlock, bioLabel, sessionPwd, cloudUser, syncing, syncError, lastSyncAt, onLogin, onLogout, onSync, onAltSync, altSyncing, altStatus, cubeUser, onCubeLogin, onCubeLogout, onCubeUserChanged, onCheckUpdate, auditEntries, onClearAudit, onImportBackup, onRestoreSnapshot, isPhone, onClearData, navSignal }: {
+function SettingsView({ state, onChange, notify, onOpenVault, onClear, onChangePassword, onResetVault, onBioAvailable, onBioUnlock, bioLabel, sessionPwd, onAltSync, altSyncing, altStatus, cubeUser, onCubeLogin, onCubeLogout, onCubeUserChanged, onCheckUpdate, auditEntries, onClearAudit, onImportBackup, isPhone, onClearData, navSignal }: {
   cubeUser?: CubeUser | null
   onCubeLogin?: () => void
   onCubeLogout?: () => void
@@ -6019,7 +5778,6 @@ function SettingsView({ state, onChange, notify, onOpenVault, onClear, onChangeP
   auditEntries: AppState['audit']
   onClearAudit: () => void
   onImportBackup: (state: AppState) => void
-  onRestoreSnapshot?: (snap: { state: AppState; vault: import('./core/crypto').VaultSyncMaterial }) => Promise<boolean>
   onOpenVault: () => void
   onClear: () => void
   onChangePassword: (oldPwd: string, newPwd: string) => Promise<void>
@@ -6028,13 +5786,6 @@ function SettingsView({ state, onChange, notify, onOpenVault, onClear, onChangeP
   onBioUnlock: () => void
   bioLabel: string
   sessionPwd: string
-  cloudUser: CloudUser | null
-  syncing: boolean
-  syncError: string | null
-  lastSyncAt: string | null
-  onLogin: () => void
-  onLogout: () => void
-  onSync: () => void
   onAltSync: () => void
   altSyncing: boolean
   altStatus: ReturnType<typeof loadAltStatus>
@@ -6093,51 +5844,14 @@ function SettingsView({ state, onChange, notify, onOpenVault, onClear, onChangeP
     try { setMediaApps(await listMediaApps(force)) } catch { /* 扫描失败保持空列表 */ } finally { setMediaAppsLoading(false) }
   }
   useEffect(() => { void scanMediaApps() }, [])
-  // ---- 云端自动备份（v0.1.330，本机偏好）：定时把整份状态快照存云端，可回滚 ----
-  const [cbPrefs, setCbPrefs] = useState<CloudBackupPrefs>(() => loadCloudBackupPrefs())
-  const [cbList, setCbList] = useState<SnapshotMeta[]>([])
-  const [cbBusy, setCbBusy] = useState(false)
-  const [cbConfirmId, setCbConfirmId] = useState<string | null>(null)
-  const patchCb = (next: CloudBackupPrefs) => { setCbPrefs(next); saveCloudBackupPrefs(next) }
-  const refreshCbList = useCallback(async () => {
-    if (!cloudUser) { setCbList([]); return }
-    const r = await listCloudSnapshots()
-    if (r.ok) setCbList(r.list)
-  }, [cloudUser])
-  useEffect(() => { void refreshCbList() }, [refreshCbList])
-  const doCbNow = async () => {
-    setCbBusy(true)
-    const r = await createCloudSnapshot(state, cbPrefs.keep, '手动备份')
-    setCbBusy(false)
-    notify(r.ok ? '云端快照已保存' : `备份失败：${r.error ?? ''}`)
-    if (r.ok) void refreshCbList()
-  }
-  const doCbDelete = async (id: string) => {
-    setCbBusy(true)
-    const r = await deleteCloudSnapshot(state, id)
-    setCbBusy(false)
-    notify(r.ok ? '快照已删除' : `删除失败：${r.error ?? ''}`)
-    if (r.ok) void refreshCbList()
-  }
+  // ---- 保存备份到 iCloud Drive（v0.1.336，独立本地功能；原「云端自动备份」快照节已随
+  // WorkBuddy 云同步通道于 v0.1.562 摘除，此入口移到「数据备份」节保留） ----
   const [icloudBusy, setIcloudBusy] = useState(false)
   const doIcloudSave = async () => {
     setIcloudBusy(true)
     const r = await saveBackupToIcloudDrive(state)
     setIcloudBusy(false)
     notify(r.ok ? `已保存到 iCloud Drive：${(r.path ?? '').split('/').pop()}` : (r.error ?? '保存失败'))
-  }
-  const doCbRestore = async (id: string) => {
-    if (!onRestoreSnapshot) return
-    setCbBusy(true)
-    // 先取目标快照，再存「恢复前」安全快照（顺序反了安全快照可能把目标挤出保留份数）
-    const snap = await getCloudSnapshot(id)
-    if (!snap) { setCbBusy(false); notify('读取快照失败，请重试'); return }
-    await createCloudSnapshot(state, cbPrefs.keep, '恢复前自动备份')
-    const ok = await onRestoreSnapshot(snap)
-    setCbBusy(false)
-    setCbConfirmId(null)
-    notify(ok ? '已恢复到该快照的数据' : '已恢复到本地，但推回云端失败，请点「立即同步」')
-    void refreshCbList()
   }
 
   // ---- 数据存储（仅桌面端、本机偏好）：三类文件的自定义存放文件夹 ----
@@ -6289,7 +6003,6 @@ function SettingsView({ state, onChange, notify, onOpenVault, onClear, onChangeP
     return () => window.removeEventListener('keydown', onKey, true)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [recording, accelAi, accelMini])
-  const [devices, setDevices] = useState<DeviceRecord[]>(() => loadDevices())
 
   // 本地模型服务：检测物理内存 → 档位（Web/手机端检测失败用手动覆盖档位）
   const [memGb, setMemGb] = useState(0)
@@ -6521,7 +6234,7 @@ function SettingsView({ state, onChange, notify, onOpenVault, onClear, onChangeP
           <p>{t('管理你的账户、偏好与数据安全 · 所有设置仅保存在此设备')}</p>
         </div>
         <div className="set-hero-badges">
-          <span className={`set-badge ${cloudUser ? 'on' : ''}`}><Cloud size={13} /> {cloudUser ? t('云同步已开启') : t('仅本机存储')}</span>
+          <span className={`set-badge ${cubeUser ? 'on' : ''}`}><Cloud size={13} /> {cubeUser ? t('云同步已开启') : t('仅本机存储')}</span>
           <span className="set-badge">v{APP_VERSION}</span>
         </div>
       </div>
@@ -6834,25 +6547,22 @@ function SettingsView({ state, onChange, notify, onOpenVault, onClear, onChangeP
 
         {setTab === 'data' && <>
           {subTabChips('data', dataSub)}
-          {dataSub === 'sync' && (<><SettingsSection title="云同步" desc="同一账号跨 Web / 桌面 / 安卓 / 小程序自动同步" icon={Cloud} tone="indigo">
+          {dataSub === 'sync' && (<><SettingsSection title="云同步" desc="自建账号登录后，跨 Web / 桌面 / 安卓自动同步" icon={Cloud} tone="indigo">
             <SettingsRow
-              title={cloudUser ? (cloudUser.name ? t('已登录：{name}', { name: cloudUser.name }) : t('已登录')) : '未登录（仅本机存储）'}
-              desc={cloudUser
-                ? t('数据自动同步 · 最近同步 {time}', { time: lastSyncAt ? new Date(lastSyncAt).toLocaleString(locale()) : t('待同步') })
+              title={cubeUser ? t('已登录：{name}', { name: cubeUser.email }) : '未登录（仅本机存储）'}
+              desc={cubeUser
+                ? `数据自动同步 · ${altStatusText(altStatus.account)}`
                 : '登录后在任意客户端的数据都会自动同步；不登录也可正常本地使用'}
             >
-              {cloudUser ? <div style={{ display: 'flex', gap: 6 }}>
-                <button className="btn sm" onClick={onSync} disabled={syncing}>{syncing ? t('同步中…') : t('立即同步')}</button>
-                <button className="btn sm ghost" onClick={onLogout}>{t('退出')}</button>
-              </div> : <button className="btn sm primary" onClick={onLogin}>{t('登录 / 注册')}</button>}
+              {cubeUser ? <div style={{ display: 'flex', gap: 6 }}>
+                <button className="btn sm" onClick={onAltSync} disabled={altSyncing}>{altSyncing ? t('同步中…') : t('立即同步')}</button>
+                <button className="btn sm ghost" onClick={() => onCubeLogout?.()}>{t('退出')}</button>
+              </div> : <button className="btn sm primary" onClick={() => onCubeLogin?.()}>{t('登录 / 注册')}</button>}
             </SettingsRow>
-            {cloudUser && syncError && <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 8, fontSize: 12.5, color: 'var(--red, #d92d20)' }}>
-              <AlertTriangle size={14} /> {t('同步失败：{err}（点「立即同步」重试）', { err: syncError })}
-            </div>}
             <SettingsRow title="同步本地模型账户" desc="把 Ollama / ComfyUI 等本地模型账户也同步到云端（其他设备上仅显示记录，仍需本机服务才能调用）">
               <Toggle checked={!!s.syncLocalProviders} onChange={v => onChange({ syncLocalProviders: v })} />
             </SettingsRow>
-            <p className="set-note">{t('支持微信扫码、手机号验证码、邮箱验证码、WorkBuddy 账号登录。登录后任意端的增删改会在约 5 秒内自动同步到其他端；同步内容包含账户、额度、签到、用量与加密密钥（密文），各端需用同一主密码解锁。')}</p>
+            <p className="set-note">自建账号（邮箱 + 密码，支持注册、邀请码与扫码确认）登录后走账号服务器的数据通道同步，与下方 WebDAV / iCloud Drive 通道并列，规则一致：静默覆盖、新盖旧；同步内容包含账户、额度、签到、用量与加密密钥（密文），各端需用同一主密码解锁。</p>
           </SettingsSection>
 
           <SettingsSection title="WebDAV 同步" desc="备用通道：同步到你自己的网盘（坚果云等），不依赖云端账号" icon={Cloud} tone="indigo">
@@ -6900,50 +6610,7 @@ function SettingsView({ state, onChange, notify, onOpenVault, onClear, onChangeP
             </SettingsSection>
           )}
 
-          <SettingsSection title="云端自动备份" desc="定时快照存云端，出事可回滚（与云同步互补）" icon={Cloud} tone="indigo">
-            <SettingsRow title="自动备份" desc="开启后本机在 App 运行期间按间隔自动存快照；此偏好仅本机保存，各设备可各自设置">
-              <Toggle checked={cbPrefs.enabled} onChange={v => patchCb({ ...cbPrefs, enabled: v })} />
-            </SettingsRow>
-            <SettingsRow title="备份间隔" desc="自动备份的时间间隔">
-              <select className="select" value={cbPrefs.intervalHours} onChange={e => patchCb({ ...cbPrefs, intervalHours: Number(e.target.value) })}>
-                <option value={6}>每 6 小时</option>
-                <option value={24}>每天</option>
-                <option value={168}>每周</option>
-              </select>
-            </SettingsRow>
-            <SettingsRow title="保留份数" desc="云端最多保留的快照数，超出的最旧一份自动删除">
-              <select className="select" value={cbPrefs.keep} onChange={e => patchCb({ ...cbPrefs, keep: Number(e.target.value) })}>
-                <option value={3}>3 份</option>
-                <option value={5}>5 份</option>
-                <option value={10}>10 份</option>
-              </select>
-            </SettingsRow>
-            <SettingsRow title="立即备份" desc={cloudUser ? (cloudBackupLastAt() ? `上次备份：${new Date(cloudBackupLastAt()).toLocaleString(locale())}` : '还没有备份过') : '登录云账号后可用'}>
-              <button className="btn sm primary" disabled={!cloudUser || cbBusy} onClick={() => void doCbNow()}>{cbBusy ? '处理中…' : '立即备份一次'}</button>
-            </SettingsRow>
-            {isDesktopApp() && (
-              <SettingsRow title="保存到 iCloud Drive" desc="把一份完整备份文件写进这台电脑的 iCloud Drive 文件夹，自动同步到你的 iCloud（内容与云端快照一致，密钥为密文）">
-                <button className="btn sm" disabled={icloudBusy} onClick={() => void doIcloudSave()}>{icloudBusy ? '保存中…' : '保存一份到 iCloud'}</button>
-              </SettingsRow>
-            )}
-            {cloudUser && (cbList.length === 0
-              ? <div className="voice-empty">暂无云端快照</div>
-              : cbList.map(m => (
-                <div key={m.id} className="set-stat" style={{ justifyContent: 'space-between' }}>
-                  <span>{new Date(m.createdAt).toLocaleString(locale())} · {(m.size / 1024).toFixed(0)} KB{m.note ? ` · ${m.note}` : ''}{m.mine ? '' : ' · 其他设备'}</span>
-                  <span style={{ display: 'flex', gap: 6 }}>
-                    {cbConfirmId === m.id
-                      ? <><button className="btn sm" style={{ color: 'var(--red, #d92d20)' }} disabled={cbBusy} onClick={() => void doCbRestore(m.id)}>确认恢复（覆盖当前数据）</button>
-                        <button className="btn sm ghost" onClick={() => setCbConfirmId(null)}>取消</button></>
-                      : <><button className="btn sm" disabled={cbBusy} onClick={() => setCbConfirmId(m.id)}>恢复</button>
-                        <button className="btn sm ghost" disabled={cbBusy} onClick={() => void doCbDelete(m.id)}>删除</button></>}
-                  </span>
-                </div>
-              )))}
-            <p className="set-note">快照是某个时间点的整份数据副本：误删、改坏后可一键回到当时。恢复前会自动把当前状态也存一份快照防手滑。快照内容与云同步口径一致（密钥为密文、本地模型账户默认不含）。</p>
-          </SettingsSection>
-
-          <SettingsSection title="自建账号同步" desc="自建账号服务器（cube.xandr.asia）的数据同步通道，与云同步并列" icon={Cloud} tone="indigo">
+          <SettingsSection title="自建账号同步" desc="自建账号服务器（cube.xandr.asia）的数据同步通道" icon={Cloud} tone="indigo">
             <CubeSyncSectionBody
               cubeUser={cubeUser ?? null}
               accountSyncText={altStatusText(altStatus.account)}
@@ -6953,35 +6620,6 @@ function SettingsView({ state, onChange, notify, onOpenVault, onClear, onChangeP
               onSyncNow={onAltSync}
             />
           </SettingsSection></>)}
-
-          {dataSub === 'account' && (<SettingsSection title="账号管理" desc="已登录账号、登录方式与本机可见设备" icon={Fingerprint} tone="blue">
-            <SettingsRow title="当前账号" desc="已登录账号的 ID 与登录来源">
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                {/* 账号信息必须渲染为可见内容：主题会隐藏 settings-row-desc，写进 desc 等于不显示 */}
-                {cloudUser
-                  ? <span style={{ fontSize: 12.5, color: 'var(--text-2)' }}>{t('ID：{id}… · 来源：{src}', { id: cloudUser.id.slice(0, 12), src: cloudUser.provider ?? (cloudUser.email ? t('邮箱') : cloudUser.phone ? t('手机号') : t('第三方')) })}</span>
-                  : <span style={{ fontSize: 12.5, color: 'var(--text-3)' }}>{t('未登录')}</span>}
-                <button className="btn sm" onClick={onLogin}>{cloudUser ? t('切换账号') : t('登录')}</button>
-              </div>
-            </SettingsRow>
-            {cloudUser && <>
-              <SettingsRow title="账号标识" desc="登录所用的邮箱或手机号">
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                  <span style={{ fontSize: 12.5, color: 'var(--text-2)' }}>{cloudUser.email ?? cloudUser.phone ?? cloudUser.name ?? t('未公开')}</span>
-                  <span className="set-status-dot ok" />
-                </div>
-              </SettingsRow>
-            </>}
-            <div className="voice-section-label" style={{ marginTop: 12 }}>{t('本机可见登录设备')} <span style={{ color: 'var(--text-3)', fontWeight: 400 }}>（{devices.length}）</span></div>
-            {devices.length === 0 ? <div className="voice-empty">{t('暂无设备记录')}</div> : devices.map(d => (
-              <div key={d.clientId} className="set-stat" style={{ justifyContent: 'space-between' }}>
-                <span>{d.label} · {d.platform}</span>
-                <b style={{ fontSize: 11, color: 'var(--text-3)' }}>{new Date(d.lastSeen).toLocaleString(locale())}</b>
-              </div>
-            ))}
-            <div className="voice-hint"><Info size={13} /> {t('当前云服务接口不提供服务端会话列表，这里显示的是本机登记过的设备；同一账号的实际登录设备请到官方账号中心查看。')}</div>
-            <button className="btn sm" style={{ marginTop: 8 }} onClick={() => setDevices([...loadDevices()])}><RefreshCw size={13} /> {t('刷新设备列表')}</button>
-          </SettingsSection>)}
 
           {dataSub === 'account' && (<SettingsSection title="自建账号" desc="自建账号服务器的账号信息、Passkey 与扫码确认" icon={ShieldCheck} tone="blue">
             <CubeAccountSectionBody
@@ -7088,6 +6726,11 @@ function SettingsView({ state, onChange, notify, onOpenVault, onClear, onChangeP
               <button className="btn sm" onClick={() => backupInputRef.current?.click()}><Upload size={13} /> {t('选择备份文件')}</button>
               <input ref={backupInputRef} type="file" accept=".json,application/json" style={{ display: 'none' }} onChange={e => void onBackupFile(e)} />
             </SettingsRow>
+            {isDesktopApp() && (
+              <SettingsRow title="保存到 iCloud Drive" desc="把一份完整备份文件写进这台电脑的 iCloud Drive 文件夹，自动同步到你的 iCloud（内容与导出备份一致，密钥为密文）">
+                <button className="btn sm" disabled={icloudBusy} onClick={() => void doIcloudSave()}>{icloudBusy ? '保存中…' : '保存一份到 iCloud'}</button>
+              </SettingsRow>
+            )}
           </SettingsSection>)}
 
           {dataSub === 'datamgmt' && isDesktopApp() && (<>

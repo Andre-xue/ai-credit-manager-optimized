@@ -44,7 +44,7 @@ export function CubeSyncSectionBody({ cubeUser, accountSyncText, altSyncing, onL
       <div style={rowWrap}>
         <div>
           <div style={rowTitle}>{cubeUser ? `已登录：${cubeUser.email}` : '未登录（此通道未启用）'}</div>
-          <div style={rowDesc}>{cubeUser ? `数据多一条同步通道 · ${accountSyncText}` : '登录自建账号后，数据会经你的服务器（/data）多同步一份，与 WorkBuddy 云、WebDAV 并列，规则一致：静默覆盖、新盖旧'}</div>
+          <div style={rowDesc}>{cubeUser ? `数据多一条同步通道 · ${accountSyncText}` : '登录自建账号后，数据会经你的服务器（/data）多同步一份，与 WebDAV 等通道并列，规则一致：静默覆盖、新盖旧'}</div>
         </div>
         {cubeUser ? (
           <div style={{ display: 'flex', gap: 6, flexShrink: 0 }}>
@@ -92,7 +92,7 @@ export function CubeAccountSectionBody({ cubeUser, onLoginClick, onLogout, onUse
         <div style={rowWrap}>
           <div>
             <div style={rowTitle}>未登录自建账号</div>
-            <div style={rowDesc}>自建账号与 WorkBuddy 云账号并列：登录后多一条自建服务器同步通道，手机端还能扫码确认其他端的登录</div>
+            <div style={rowDesc}>登录后多一条自建服务器同步通道，手机端还能扫码确认其他端的登录</div>
           </div>
           <button className="btn sm primary" style={{ flexShrink: 0 }} onClick={onLoginClick}>登录 / 注册</button>
         </div>

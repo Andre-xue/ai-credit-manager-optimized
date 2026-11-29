@@ -6,12 +6,7 @@ vi.mock('./crypto', () => ({
   getVaultSyncMaterial: vi.fn(() => ({ salt: 's', verify: 'v', biometricPwd: null })),
 }))
 
-vi.mock('./sync', () => ({
-  pushPayload: vi.fn(async () => ({ ok: true, remoteVersion: 'rv' })),
-}))
-
-import { backupToCloud, buildKeyBackup, parseKeyBackup, serializeKeyBackup } from './keyBackup'
-import { pushPayload } from './sync'
+import { buildKeyBackup, parseKeyBackup, serializeKeyBackup } from './keyBackup'
 
 function makeState(): AppState {
   return {
@@ -60,13 +55,6 @@ describe('删除前密钥备份', () => {
 
   it('明文备份缺少主密码时拒绝', async () => {
     await expect(buildKeyBackup(makeState(), ['a1'], 'plain')).rejects.toThrow('明文备份需要验证主密码')
-  })
-
-  it('云备份只接受密文并调用云端推送', async () => {
-    const backup = await buildKeyBackup(makeState(), ['a1'], 'cipher')
-    const r = await backupToCloud(backup, makeState())
-    expect(r.ok).toBe(true)
-    expect(pushPayload).toHaveBeenCalledOnce()
   })
 
   it('JSON / CSV / TXT 三种容器都能被重新识别并解析', async () => {
