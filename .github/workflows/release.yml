@@ -219,6 +219,21 @@ jobs:
           chmod +x desktop/src-tauri/binaries/acm-keychain-aarch64-apple-darwin
           file desktop/src-tauri/binaries/acm-keychain-aarch64-apple-darwin
 
+      # v0.1.546：屏幕捕获小助手（acm_screencast.swift）现编——同 525/528 的
+      # 规矩：仓库里只放占位脚本，打包前 swiftc 现编覆盖，失败即 job 失败，
+      # 绝不把占位文件打包发出去。ScreenCaptureKit 需要 macOS 12.3+，故本
+      # 助手单独用 -target arm64-apple-macosx13.0（App 本体最低版本不受影响，
+      # 助手只在屏幕远程开启时才被拉起）。
+      - name: Build screencast helper from Swift source (macOS)
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          swiftc -O -target arm64-apple-macosx13.0 \
+            -o desktop/src-tauri/binaries/acm-screencast-aarch64-apple-darwin \
+            desktop/src-tauri/screencast/acm_screencast.swift
+          chmod +x desktop/src-tauri/binaries/acm-screencast-aarch64-apple-darwin
+          file desktop/src-tauri/binaries/acm-screencast-aarch64-apple-darwin
+
       # v0.1.536：npm ci 拆为独立 step 且不带签名私钥 env——避免锁定依赖的
       # postinstall 脚本在能读到 TAURI_SIGNING_PRIVATE_KEY 的环境里执行
       # （Sonar githubactions:S8233 附带项）。注意：依赖照常装、postinstall 照常跑，

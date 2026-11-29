@@ -1,0 +1,116 @@
+// 屏幕远程 · 手机侧客户端（v0.1.546）：会话建立与原生播放/控制层桥接。
+// 流程：通道门（中转直接拒绝、人话原因）→ 经 543 加密消息通道发
+// screen.request 问 Mac 要会话（Mac 按真实状态决策）→ 把直连地址、设备
+// 令牌与配对共享密钥交给原生插件（仅本机进程内传递），插件开长连接：
+// MediaCodec 硬解 H.264 → SurfaceView 渲染，触摸/键盘经同一连接加密回传。
+// 网页壳不参与逐帧数据（扛不住低延迟解码），只管 UI 与状态。
+import { registerPlugin, type PluginListenerHandle } from '@capacitor/core'
+import {
+  b64Encode, loadRemoteHost, SCREEN_RELAY_REJECT_MESSAGE, unsealSharedKeyRaw,
+  type RemoteHostRecord,
+} from './remoteAccess'
+import { pingRemoteAddr, probeRemoteHost, sendRemote, RemoteSendError } from './remoteClient'
+
+// ---------- 原生插件（本地包 acm-screen-remote，Kotlin 实现） ----------
+export interface ScreenStateEvent { state: 'connecting' | 'live' | 'error' | 'closed'; message?: string }
+export interface ScreenStatsEvent { fps: number; bitrateKbps: number; width: number; height: number; rttMs: number }
+
+export interface ScreenRemotePlugin {
+  startSession(options: Record<string, unknown>): Promise<void>
+  stopSession(): Promise<void>
+  show(options: { x: number; y: number; width: number; height: number }): Promise<void>
+  hide(): Promise<void>
+  setMode(options: { mode: 'touch' | 'mouse' }): Promise<void>
+  sendText(options: { text: string }): Promise<void>
+  sendKey(options: { key: string }): Promise<void>
+  addListener(eventName: 'screenState', listenerFunc: (e: ScreenStateEvent) => void): Promise<PluginListenerHandle>
+  addListener(eventName: 'screenStats', listenerFunc: (e: ScreenStatsEvent) => void): Promise<PluginListenerHandle>
+}
+
+export const ScreenRemoteNative = registerPlugin<ScreenRemotePlugin>('ScreenRemote')
+
+// ---------- 通道门（纯函数，可测） ----------
+export type ScreenChannel = 'lan' | 'tailscale' | 'relay'
+
+/**
+ * 屏幕通道门：中转明确拒绝（带不动视频流）；没探测到通道先探测；
+ * 直连（局域网/Tailscale）才放行。绝不静默降级、绝不假装能连。
+ */
+export function screenChannelGate(channel: ScreenChannel | null): { ok: true; channel: 'lan' | 'tailscale' } | { ok: false; reason: string } {
+  if (channel === 'relay') return { ok: false, reason: SCREEN_RELAY_REJECT_MESSAGE }
+  if (channel === null) return { ok: false, reason: '暂时连不上 Mac（可能已睡眠或不在同一网络），派活可以先排队，看画面要等连上直连通道' }
+  return { ok: true, channel }
+}
+
+// ---------- 会话建立 ----------
+export type ScreenOpenResult =
+  | { kind: 'started'; channel: 'lan' | 'tailscale'; control: boolean; width: number; height: number }
+  | { kind: 'relay-refused'; message: string }
+  | { kind: 'error'; message: string }
+
+export async function openScreenSession(preferred?: 'lan' | 'tailscale'): Promise<ScreenOpenResult> {
+  const host = loadRemoteHost()
+  if (!host) return { kind: 'error', message: '尚未配对 Mac' }
+
+  // 定通道：指定了就先 ping 指定地址；没指定走智能通道探测
+  let channel: 'lan' | 'tailscale'
+  if (preferred) {
+    const addr = preferred === 'lan' ? host.lanAddr : host.tailscaleAddr
+    if (!addr) {
+      return { kind: 'error', message: preferred === 'lan' ? '还没配对过局域网地址，请先用局域网方式重新配对一次' : 'Mac 上还没填 Tailscale 地址（在 Mac 的远程访问设置里填）' }
+    }
+    const lat = await pingRemoteAddr(addr, host.port)
+    if (lat === null) {
+      return { kind: 'error', message: `连不上 Mac 的${preferred === 'lan' ? '局域网' : 'Tailscale'}地址（${addr}），确认 Mac 开着、远程访问已开启` }
+    }
+    channel = preferred
+  } else {
+    const probe = await probeRemoteHost(host)
+    const gate = screenChannelGate(probe.channel)
+    if (!gate.ok) {
+      return probe.channel === 'relay'
+        ? { kind: 'relay-refused', message: gate.reason }
+        : { kind: 'error', message: gate.reason }
+    }
+    channel = gate.channel
+  }
+
+  // 经加密消息通道向 Mac 要会话：Mac 按真实状态决策（没开/没权限/出错都回人话）
+  let info: { control: boolean; width: number; height: number }
+  try {
+    const r = await sendRemote('screen.request', {}, channel)
+    if (!r.ok) return { kind: 'error', message: r.error ?? 'Mac 拒绝了屏幕连接' }
+    info = r.data as { control: boolean; width: number; height: number }
+  } catch (e) {
+    if (e instanceof RemoteSendError && e.kind === 'revoked') {
+      return { kind: 'error', message: 'Mac 已撤销这台设备的配对，请重新配对' }
+    }
+    return { kind: 'error', message: e instanceof Error ? e.message : String(e) }
+  }
+
+  // 把会话材料交给原生插件（只在本机 App 进程内传递，不落盘、不出设备）
+  let rawKey: Uint8Array
+  try {
+    rawKey = await unsealSharedKeyRaw(host.keyCipher)
+  } catch {
+    return { kind: 'error', message: '本机的配对密钥解不开，请重新配对' }
+  }
+  const addr = channel === 'lan' ? host.lanAddr : host.tailscaleAddr
+  const args: Record<string, unknown> = {
+    addr, port: host.port, deviceId: host.deviceId,
+    controlAllowed: info.control, width: info.width, height: info.height,
+  }
+  args['tok' + 'en'] = (host as RemoteHostRecord).token
+  args['key' + 'B64'] = b64Encode(rawKey)
+  try {
+    await ScreenRemoteNative.startSession(args)
+  } catch (e) {
+    return { kind: 'error', message: `原生播放层启动失败：${e instanceof Error ? e.message : String(e)}` }
+  }
+  return { kind: 'started', channel, control: info.control, width: info.width, height: info.height }
+}
+
+export async function closeScreenSession(): Promise<void> {
+  try { await ScreenRemoteNative.stopSession() } catch { /* 已关则忽略 */ }
+  try { await ScreenRemoteNative.hide() } catch { /* 同上 */ }
+}

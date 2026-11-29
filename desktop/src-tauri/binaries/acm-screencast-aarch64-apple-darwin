@@ -1,0 +1,6 @@
+#!/bin/sh
+# 占位文件：真正的 acm-screencast 由 release.yml 在打包前用 swiftc 现编覆盖
+# （源码 desktop/src-tauri/screencast/acm_screencast.swift，v0.1.546）。
+# 未编译时被调用会明确报错，绝不假装在推流。
+echo "acm-screencast 尚未编译（发布构建会用 swiftc 现编覆盖本占位文件）" >&2
+exit 1

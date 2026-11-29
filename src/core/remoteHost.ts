@@ -3,11 +3,12 @@
 // 业务明文只在本模块与 remoteAccess 内出现；Rust 只转发密文与校验令牌哈希。
 // 远程一切操作经 auditSink 进审计日志（App 注入，落 AppState.audit）。
 import {
-  createPairingSession, decryptEnvelope, deriveSharedKeyBytes, encryptEnvelope,
+  b64Encode, createPairingSession, decryptEnvelope, deriveSharedKeyBytes, encryptEnvelope,
   executeRemoteRequest, generateDeviceToken, generateEcdhKeyPair, generatePairCode,
   loadRemoteDevices, loadRemoteSettings, pairingConfirm, pairingReject, pairingStateAt,
-  pairingTryCode, randomHex, saveRemoteDevices, saveRemoteSettings, sealSharedKey,
-  sha256Hex, unsealSharedKey,
+  pairingTryCode, randomHex, registerRemoteScreenHandler, saveRemoteDevices,
+  saveRemoteSettings, screenRequestDecision, sealSharedKey, sha256Hex, unsealSharedKey,
+  unsealSharedKeyRaw,
   type PairingSession, type RemoteDevice, type RemoteEnvelope, type RemoteSettings,
 } from './remoteAccess'
 
@@ -25,6 +26,17 @@ async function invoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T
 }
 
 // ---------- 状态与订阅（设置卡/确认卡共用） ----------
+/** 屏幕捕获状态（与 Rust screen_cast_status / screen-cast-status 事件同构） */
+export interface ScreenCastStatus {
+  state: string // off / starting / live / permission-missing / error
+  message: string
+  width: number
+  height: number
+  screenRecording: boolean | null
+  axTrusted: boolean | null
+  viewers: number
+}
+
 export interface RemoteHostSnapshot {
   running: boolean
   settings: RemoteSettings
@@ -37,6 +49,7 @@ export interface RemoteHostSnapshot {
   pairNotice: string
   lanIp: string
   relayMacSeen: boolean
+  screen: ScreenCastStatus
 }
 
 let settings: RemoteSettings = loadRemoteSettings()
@@ -63,6 +76,10 @@ function audit(action: string, detail?: string): void {
   try { auditSink?.(action, detail) } catch { /* 审计失败不阻断远程 */ }
 }
 
+let screenStatus: ScreenCastStatus = {
+  state: 'off', message: '', width: 0, height: 0, screenRecording: null, axTrusted: null, viewers: 0,
+}
+
 let snapshotCache: RemoteHostSnapshot | null = null
 export function getRemoteSnapshot(): RemoteHostSnapshot {
   // useSyncExternalStore 要求快照引用稳定：只在 emitChange 时重建
@@ -72,6 +89,7 @@ export function getRemoteSnapshot(): RemoteHostSnapshot {
       pairCode: pairSession && pairingStateAt(pairSession, Date.now()) !== 'expired' ? pairCodePlain : '',
       pairExpiresAt: pairSession?.expiresAt ?? 0,
       pairConfirm, pairNotice, lanIp, relayMacSeen: running && settings.relayEnabled,
+      screen: screenStatus,
     }
   }
   return snapshotCache
@@ -258,6 +276,8 @@ export async function revokeRemoteDevice(deviceId: string): Promise<void> {
   saveRemoteDevices(devices)
   keyCache.delete(deviceId)
   await pushDevicesToRust()
+  // 屏幕帧通道同步撤密钥：Rust 会立即断开该设备的画面连接
+  if (settings.screenEnabled) await pushScreenKeys()
   audit('远程设备撤销', dev?.name ?? deviceId)
   emitChange()
 }
@@ -269,6 +289,7 @@ const ACTION_AUDIT: Record<string, string> = {
   'task.create': '远程派活',
   'task.approve': '远程放行任务',
   'task.reject': '远程拒绝放行',
+  'screen.request': '远程屏幕查看请求',
 }
 
 async function deviceKey(device: RemoteDevice): Promise<CryptoKey> {
@@ -279,7 +300,7 @@ async function deviceKey(device: RemoteDevice): Promise<CryptoKey> {
   return key
 }
 
-async function processEnvelope(device: RemoteDevice, envelope: RemoteEnvelope): Promise<RemoteEnvelope> {
+async function processEnvelope(device: RemoteDevice, envelope: RemoteEnvelope, via: 'direct' | 'relay'): Promise<RemoteEnvelope> {
   const key = await deviceKey(device)
   let req: { id: string; action: string; payload?: Record<string, unknown> }
   try {
@@ -287,7 +308,7 @@ async function processEnvelope(device: RemoteDevice, envelope: RemoteEnvelope): 
   } catch {
     return encryptEnvelope(key, JSON.stringify({ id: '', ok: false, error: '消息解密失败' }))
   }
-  const resp = await executeRemoteRequest(req)
+  const resp = await executeRemoteRequest(req, via)
   if (ACTION_AUDIT[req.action]) audit(ACTION_AUDIT[req.action], `${device.name} · ${req.action}`)
   else if (!resp.ok && req.action !== 'host.ping') audit('远程越权拦截', `${device.name} · ${req.action}`)
   return encryptEnvelope(key, JSON.stringify(resp))
@@ -300,7 +321,7 @@ async function handleLanMsg(payload: { reqId: string; deviceId: string; envelope
   }
   if (!device) { await respond(null, JSON.stringify({ error: '设备未配对' })); return }
   try {
-    const respEnv = await processEnvelope(device, payload.envelope)
+    const respEnv = await processEnvelope(device, payload.envelope, 'direct')
     await respond(respEnv)
   } catch {
     await respond(null, JSON.stringify({ error: 'Mac 端处理失败' }))
@@ -313,10 +334,85 @@ async function handleRelayMsg(msg: Record<string, unknown>): Promise<void> {
   const tok = String(msg['tok' + 'en'] ?? '')
   if ((await sha256Hex(tok)) !== device.tokenHash) return // 令牌不对：不回应、不泄露设备存在性
   try {
-    const respEnv = await processEnvelope(device, msg.envelope as RemoteEnvelope)
+    const respEnv = await processEnvelope(device, msg.envelope as RemoteEnvelope, 'relay')
     await relaySend({ kind: 'msg-result', relayReqId: String(msg.relayReqId ?? ''), envelope: respEnv })
   } catch { /* 解密/处理失败静默丢弃，中转侧不留痕 */ }
 }
+
+// ---------- 屏幕远程（v0.1.546）：捕获启停、密钥下发、会话决策 ----------
+function normalizeScreenStatus(raw: Record<string, unknown>): ScreenCastStatus {
+  return {
+    state: String(raw.state ?? 'off'),
+    message: String(raw.message ?? ''),
+    width: Number(raw.width ?? 0),
+    height: Number(raw.height ?? 0),
+    screenRecording: (raw.screenRecording ?? raw.screen_recording ?? null) as boolean | null,
+    axTrusted: (raw.axTrusted ?? raw.ax_trusted ?? null) as boolean | null,
+    viewers: Number(raw.viewers ?? 0),
+  }
+}
+
+async function refreshScreenStatus(): Promise<void> {
+  try {
+    const raw = await invoke<Record<string, unknown>>('screen_cast_status')
+    screenStatus = normalizeScreenStatus(raw)
+    emitChange()
+  } catch { /* 非桌面端忽略 */ }
+}
+
+/** 把全部已配对设备的共享密钥下发 Rust 内存（帧通道封帧用）；设备撤销后重推即断其画面连接 */
+async function pushScreenKeys(): Promise<void> {
+  try {
+    const list: Array<{ deviceId: string; keyB64: string }> = []
+    for (const d of devices) {
+      try {
+        const raw = await unsealSharedKeyRaw(d.keyCipher)
+        const entry: Record<string, unknown> = { deviceId: d.id }
+        entry['key' + 'B64'] = b64Encode(raw)
+        list.push(entry as { deviceId: string; keyB64: string })
+      } catch { /* 单个设备密钥解不开就跳过它，不连累其他设备 */ }
+    }
+    await invoke('remote_screen_set_keys', { keys: list })
+  } catch { /* 服务未启动时忽略 */ }
+}
+
+async function pushScreenControl(): Promise<void> {
+  await invoke('remote_screen_set_control', { allowed: settings.screenControl }).catch(() => {})
+}
+
+/** 打开屏幕远程：拉起捕获助手 → 下发控制档位与设备密钥（开关即权威的开侧） */
+export async function startScreenCast(): Promise<void> {
+  await invoke('screen_cast_start').catch((e: unknown) => {
+    screenStatus = { ...screenStatus, state: 'error', message: e instanceof Error ? e.message : String(e) }
+    emitChange()
+  })
+  await pushScreenControl()
+  await pushScreenKeys()
+  await refreshScreenStatus()
+}
+
+/** 关闭屏幕远程：Rust 侧停助手、清密钥、断全部观看连接（关侧） */
+export async function stopScreenCast(): Promise<void> {
+  await invoke('screen_cast_stop').catch(() => {})
+  await refreshScreenStatus()
+}
+
+/** 屏幕开关对齐：远程总开关开着且屏幕开关开着才捕获，其余一律停 */
+async function syncScreenCast(): Promise<void> {
+  if (settings.enabled && settings.screenEnabled) await startScreenCast()
+  else await stopScreenCast()
+}
+
+// 屏幕会话决策（手机经 screen.request 问过来）：数据以 Rust 实时状态为准
+registerRemoteScreenHandler(async () => {
+  await refreshScreenStatus()
+  return screenRequestDecision({
+    remoteEnabled: settings.enabled,
+    screenEnabled: settings.screenEnabled,
+    controlAllowed: settings.screenControl,
+    cast: screenStatus,
+  })
+})
 
 // ---------- 启停 ----------
 async function attachListeners(): Promise<void> {
@@ -329,6 +425,18 @@ async function attachListeners(): Promise<void> {
     })
     await listen<{ reqId: string; deviceId: string; envelope: RemoteEnvelope }>('remote-msg', e => {
       void handleLanMsg(e.payload)
+    })
+    await listen<Record<string, unknown>>('screen-cast-status', e => {
+      screenStatus = normalizeScreenStatus(e.payload)
+      emitChange()
+    })
+    await listen<{ deviceId: string }>('remote-screen-connected', e => {
+      const dev = devices.find(d => d.id === e.payload.deviceId)
+      audit('远程屏幕连接', dev?.name ?? e.payload.deviceId)
+    })
+    await listen<{ deviceId: string }>('remote-screen-disconnected', e => {
+      const dev = devices.find(d => d.id === e.payload.deviceId)
+      audit('远程屏幕断开', dev?.name ?? e.payload.deviceId)
     })
   } catch { /* 非 Tauri 环境忽略 */ }
 }
@@ -344,12 +452,15 @@ export async function startRemoteHost(): Promise<void> {
   lanIp = await invoke<string>('remote_local_ip').catch(() => '')
   if (settings.relayEnabled) startRelayLoop()
   audit('远程访问开启', `端口 ${settings.port}`)
+  // 屏幕开关若开着，捕获随总开关一起拉起
+  await syncScreenCast()
   emitChange()
 }
 
 /** 关闭总开关：停中转轮询 + 停 Rust 监听（端口彻底不再监听） */
 export async function stopRemoteHost(): Promise<void> {
   stopRelayLoop()
+  await stopScreenCast()
   await invoke('remote_stop').catch(() => {})
   running = false
   pairSession = null
@@ -360,16 +471,29 @@ export async function stopRemoteHost(): Promise<void> {
 }
 
 export async function updateRemoteSettings(next: RemoteSettings): Promise<void> {
-  const wasEnabled = settings.enabled
+  const prev = settings
   settings = next
   if (!settings.relayBox) settings = { ...settings, relayBox: randomHex(16) }
   saveRemoteSettings(settings)
-  if (settings.enabled && !wasEnabled) await startRemoteHost()
-  else if (!settings.enabled && wasEnabled) await stopRemoteHost()
+  if (settings.enabled && !prev.enabled) await startRemoteHost()
+  else if (!settings.enabled && prev.enabled) await stopRemoteHost()
   else if (settings.enabled) {
-    // 端口/通道变更：重启监听使新配置生效
-    await stopRemoteHost()
-    await startRemoteHost()
+    // 只有屏幕相关开关变了：单独对齐捕获/控制档位，不重启整个远程服务
+    // （配对会话与任务通道都不受打扰）；其余配置变更才走重启监听的老路。
+    const screenOnly = prev.port === settings.port && prev.relayEnabled === settings.relayEnabled
+      && prev.relayBase === settings.relayBase && prev.tailscaleAddr === settings.tailscaleAddr
+    if (screenOnly) {
+      if (settings.screenEnabled !== prev.screenEnabled || settings.screenControl !== prev.screenControl) {
+        await syncScreenCast()
+        if (settings.screenEnabled) await pushScreenControl()
+        if (settings.screenControl !== prev.screenControl) {
+          audit(settings.screenControl ? '屏幕远程改为允许控制' : '屏幕远程改为仅观看')
+        }
+      }
+    } else {
+      await stopRemoteHost()
+      await startRemoteHost()
+    }
   }
   emitChange()
 }

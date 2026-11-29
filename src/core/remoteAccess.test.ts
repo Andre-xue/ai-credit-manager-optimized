@@ -4,8 +4,10 @@ import {
   executeRemoteRequest, registerRemoteTaskHandlers, remoteAuthorize,
   generateEcdhKeyPair, deriveSharedKeyBytes, importAesKey, encryptEnvelope, decryptEnvelope,
   loadRemoteDevices, saveRemoteDevices, loadDispatchQueue, enqueueDispatch,
+  screenRequestDecision, registerRemoteScreenHandler, SCREEN_RELAY_REJECT_MESSAGE,
   PAIR_MAX_ATTEMPTS,
 } from './remoteAccess'
+import { screenChannelGate } from './screenRemote'
 
 class MemStorage {
   private m = new Map<string, string>()
@@ -156,5 +158,88 @@ describe('手机离线派活队列', () => {
     enqueueDispatch('任务二')
     const q = loadDispatchQueue()
     expect(q.map(x => x.text)).toEqual(['任务一', '任务二'])
+  })
+})
+
+describe('屏幕远程会话决策（v0.1.546）', () => {
+  const base = { remoteEnabled: true, screenEnabled: true, controlAllowed: true, cast: { state: 'live', width: 1920, height: 1080 } }
+
+  it('screen.request 在白名单内（只问一句能不能看画面）', () => {
+    expect(remoteAuthorize('screen.request')).toBe(true)
+    expect(remoteAuthorize('screen.input')).toBe(false)
+    expect(remoteAuthorize('screen.settings')).toBe(false)
+  })
+
+  it('live 时放行并带回控制档位与画面尺寸', () => {
+    const r = screenRequestDecision(base)
+    expect(r.ok).toBe(true)
+    if (r.ok) {
+      expect(r.data.control).toBe(true)
+      expect(r.data.width).toBe(1920)
+      expect(r.data.height).toBe(1080)
+      expect(r.data.protocol).toBe(1)
+    }
+    const viewOnly = screenRequestDecision({ ...base, controlAllowed: false })
+    expect(viewOnly.ok).toBe(true)
+    if (viewOnly.ok) expect(viewOnly.data.control).toBe(false)
+  })
+
+  it('总开关关 / 屏幕没开：分别如实拒绝', () => {
+    const off = screenRequestDecision({ ...base, remoteEnabled: false })
+    expect(off.ok).toBe(false)
+    if (!off.ok) expect(off.error).toContain('总开关')
+    const noScreen = screenRequestDecision({ ...base, screenEnabled: false })
+    expect(noScreen.ok).toBe(false)
+    if (!noScreen.ok) expect(noScreen.error).toContain('屏幕远程')
+  })
+
+  it('捕获没跑 / 启动中 / 没权限 / 出错：按真实状态回人话', () => {
+    const off = screenRequestDecision({ ...base, cast: { state: 'off' } })
+    expect(off.ok).toBe(false)
+    if (!off.ok) expect(off.error).toContain('没有在运行')
+    const starting = screenRequestDecision({ ...base, cast: { state: 'starting' } })
+    expect(starting.ok).toBe(false)
+    if (!starting.ok) expect(starting.error).toContain('正在启动')
+    const perm = screenRequestDecision({ ...base, cast: { state: 'permission-missing' } })
+    expect(perm.ok).toBe(false)
+    if (!perm.ok) expect(perm.error).toContain('屏幕录制')
+    const err = screenRequestDecision({ ...base, cast: { state: 'error', message: '编码器炸了' } })
+    expect(err.ok).toBe(false)
+    if (!err.ok) expect(err.error).toContain('编码器炸了')
+    const none = screenRequestDecision({ ...base, cast: null })
+    expect(none.ok).toBe(false)
+  })
+
+  it('经中转问画面：先于处理器明确拒绝（带不动视频流），不触达 handler', async () => {
+    let touched = false
+    registerRemoteScreenHandler(async () => { touched = true; return { ok: true, data: {} } })
+    const r = await executeRemoteRequest({ id: 's1', action: 'screen.request' }, 'relay')
+    expect(r.ok).toBe(false)
+    expect(r.error).toBe(SCREEN_RELAY_REJECT_MESSAGE)
+    expect(r.error).toContain('带不动视频流')
+    expect(touched).toBe(false)
+    registerRemoteScreenHandler(null)
+  })
+
+  it('直连时把 handler 的决策原样带回；handler 未注册如实报错', async () => {
+    registerRemoteScreenHandler(async () => ({ ok: true, data: { control: false, width: 1, height: 2, protocol: 1 } }))
+    const r = await executeRemoteRequest({ id: 's2', action: 'screen.request' }, 'direct')
+    expect(r.ok).toBe(true)
+    expect((r.data as { control: boolean }).control).toBe(false)
+    registerRemoteScreenHandler(null)
+    const r2 = await executeRemoteRequest({ id: 's3', action: 'screen.request' }, 'direct')
+    expect(r2.ok).toBe(false)
+    expect(r2.error).toContain('未就绪')
+  })
+})
+
+describe('屏幕通道门（手机侧，中转不假装能看画面）', () => {
+  it('中转拒绝、无线拒绝、直连放行', () => {
+    const relay = screenChannelGate('relay')
+    expect(relay.ok).toBe(false)
+    if (!relay.ok) expect(relay.reason).toContain('带不动视频流')
+    expect(screenChannelGate(null).ok).toBe(false)
+    expect(screenChannelGate('lan')).toEqual({ ok: true, channel: 'lan' })
+    expect(screenChannelGate('tailscale')).toEqual({ ok: true, channel: 'tailscale' })
   })
 })

@@ -6990,11 +6990,15 @@ fn remote_start(app: tauri::AppHandle, port: u16) -> Result<String, String> {
 
 #[tauri::command]
 fn remote_stop() -> Result<(), String> {
-    let mut g = remote_inner().lock().map_err(|_| "远程服务状态锁定失败".to_string())?;
-    g.stop.store(true, std::sync::atomic::Ordering::SeqCst);
-    g.running = false;
-    g.devices.clear();
-    g.pairs.clear();
+    {
+        let mut g = remote_inner().lock().map_err(|_| "远程服务状态锁定失败".to_string())?;
+        g.stop.store(true, std::sync::atomic::Ordering::SeqCst);
+        g.running = false;
+        g.devices.clear();
+        g.pairs.clear();
+    }
+    // 远程总开关关 = 屏幕捕获与推流一起彻底停（开关即权威，不留孤儿助手）
+    screen_stop_internal();
     Ok(())
 }
 
@@ -7078,10 +7082,16 @@ fn remote_handle_conn(mut stream: std::net::TcpStream) {
     let method = parts.next().unwrap_or("").to_string();
     let path = parts.next().unwrap_or("").to_string();
     let mut content_length: usize = 0;
+    let mut screen_device_id = String::new();
+    let mut screen_device_token = String::new();
     for line in lines {
         if let Some((k, v)) = line.split_once(':') {
             if k.trim().eq_ignore_ascii_case("content-length") {
                 content_length = v.trim().parse().unwrap_or(0);
+            } else if k.trim().eq_ignore_ascii_case("x-device-id") {
+                screen_device_id = v.trim().to_string();
+            } else if k.trim().eq_ignore_ascii_case("x-device-token") {
+                screen_device_token = v.trim().to_string();
             }
         }
     }
@@ -7100,6 +7110,14 @@ fn remote_handle_conn(mut stream: std::net::TcpStream) {
     body.truncate(content_length);
     let json: serde_json::Value = serde_json::from_slice(&body).unwrap_or(serde_json::Value::Null);
     let field = |k: &str| json.get(k).and_then(|v| v.as_str()).unwrap_or("").to_string();
+
+    // 屏幕远程长连接（v0.1.546）：鉴权后连接转为帧通道（视频下行 + 输入上行），
+    // 不走请求/响应。只接受直连（局域网/Tailscale 共用本监听）；中转在消息层
+    // 的 screen.request 就已被明确拒绝，根本走不到这里。
+    if path == "/remote/screen" {
+        remote_screen_conn(stream, screen_device_id, screen_device_token);
+        return;
+    }
 
     if method == "GET" && path == "/remote/ping" {
         let body = serde_json::json!({ "ok": true, "service": "ai-cube-remote", "version": 1 }).to_string();
@@ -7188,6 +7206,603 @@ fn remote_handle_conn(mut stream: std::net::TcpStream) {
     }
 
     gateway_err_json(&mut stream, 404, "Not Found", "路径不存在");
+}
+
+// ================= 屏幕远程（v0.1.546，一期） =================
+// 在 543 任务级远程之上加一条「屏幕流」通道：手机看 Mac 实时画面并控制，
+// 与任务级远程并存分工。分工与口径：
+// - 捕获/编码/注入全在 Swift 小助手 acm-screencast（ScreenCaptureKit +
+//   VideoToolbox 硬编 H.264 + CGEvent 注入），经回环 TCP 帧协议连回 Rust；
+//   助手不在/权限没有都如实上报状态，绝不假装推流。
+// - Rust 只做：设备令牌哈希校验（与 /remote/msg 同口径）、帧通道封帧转发、
+//   输入解封后转交小助手。帧通道用 543 配对派生的同一把 AES-256 共享密钥
+//   逐帧 AES-GCM 密封；密钥由前端在内存中下发（remote_screen_set_keys），
+//   永不落盘、不进日志。543 消息通道「Rust 不接触密钥」的口径不变——那条
+//   通道的密钥仍只在前端；本通道是经 Ethan 定版的独立设计（视频帧不可能
+//   绕经 WebView 逐帧加解密）。
+// - 视频只走直连（局域网/Tailscale 共用 remote 监听）：中转在消息层的
+//   screen.request 就被明确拒绝（remoteAccess 的决策函数），到不了这里。
+// - 「仅观看」档在 Rust 强制：control_allowed=false 时输入帧一律丢弃，
+//   不转交小助手（前端隐藏控件只是第一层，这里是权威层）。
+
+struct ScreenInner {
+    state: String, // off / starting / live / permission-missing / error
+    message: String,
+    width: u32,
+    height: u32,
+    screen_recording: Option<bool>,
+    ax_trusted: Option<bool>,
+    control_allowed: bool,
+    keys: std::collections::HashMap<String, [u8; 32]>,
+    viewers: Vec<(String, u64, std::sync::mpsc::SyncSender<std::sync::Arc<Vec<u8>>>)>,
+    input_tx: Option<std::sync::mpsc::Sender<String>>,
+    stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    child_alive: bool,
+    stderr_tail: String,
+    seq: u64,
+    generation: u64,
+}
+
+fn screen_inner() -> &'static std::sync::Mutex<ScreenInner> {
+    static INNER: OnceLock<std::sync::Mutex<ScreenInner>> = OnceLock::new();
+    INNER.get_or_init(|| std::sync::Mutex::new(ScreenInner {
+        state: "off".to_string(),
+        message: String::new(),
+        width: 0,
+        height: 0,
+        screen_recording: None,
+        ax_trusted: None,
+        control_allowed: true,
+        keys: std::collections::HashMap::new(),
+        viewers: Vec::new(),
+        input_tx: None,
+        stop: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true)),
+        child_alive: false,
+        stderr_tail: String::new(),
+        seq: 0,
+        generation: 0,
+    }))
+}
+
+fn screen_child() -> &'static std::sync::Mutex<Option<std::sync::Arc<std::sync::Mutex<std::process::Child>>>> {
+    static CHILD: OnceLock<std::sync::Mutex<Option<std::sync::Arc<std::sync::Mutex<std::process::Child>>>>> = OnceLock::new();
+    CHILD.get_or_init(|| std::sync::Mutex::new(None))
+}
+
+#[derive(serde::Serialize)]
+struct ScreenCastStatus {
+    state: String,
+    message: String,
+    width: u32,
+    height: u32,
+    screen_recording: Option<bool>,
+    ax_trusted: Option<bool>,
+    viewers: usize,
+}
+
+fn screen_status_snapshot() -> ScreenCastStatus {
+    match screen_inner().lock() {
+        Ok(g) => ScreenCastStatus {
+            state: g.state.clone(),
+            message: g.message.clone(),
+            width: g.width,
+            height: g.height,
+            screen_recording: g.screen_recording,
+            ax_trusted: g.ax_trusted,
+            viewers: g.viewers.len(),
+        },
+        Err(_) => ScreenCastStatus {
+            state: "error".to_string(), message: "屏幕远程状态锁定失败".to_string(),
+            width: 0, height: 0, screen_recording: None, ax_trusted: None, viewers: 0,
+        },
+    }
+}
+
+fn screen_emit_status() {
+    let s = screen_status_snapshot();
+    remote_emit("screen-cast-status", serde_json::json!({
+        "state": s.state, "message": s.message, "width": s.width, "height": s.height,
+        "screenRecording": s.screen_recording, "axTrusted": s.ax_trusted, "viewers": s.viewers,
+    }));
+}
+
+/// 定位屏幕捕获小助手 acm-screencast（定位口径与 biometric_helper_path 一致）
+fn screencast_helper_path(app: &tauri::AppHandle) -> Option<std::path::PathBuf> {
+    use tauri::Manager;
+    if let Ok(dir) = app.path().resource_dir() {
+        let p = dir.join("binaries").join("acm-screencast-aarch64-apple-darwin");
+        if p.exists() { return Some(p) }
+        let p2 = dir.join("acm-screencast-aarch64-apple-darwin");
+        if p2.exists() { return Some(p2) }
+    }
+    #[cfg(debug_assertions)]
+    if let Ok(exe) = std::env::current_exe() {
+        let mut dir = exe.parent();
+        while let Some(d) = dir {
+            let p = d.join("binaries").join("acm-screencast-aarch64-apple-darwin");
+            if p.exists() { return Some(p) }
+            dir = d.parent();
+        }
+    }
+    None
+}
+
+fn screen_write_frame(stream: &mut std::net::TcpStream, kind: u8, payload: &[u8]) -> bool {
+    use std::io::Write;
+    let total = (payload.len() + 1) as u32;
+    let mut head = [0u8; 5];
+    head[..4].copy_from_slice(&total.to_be_bytes());
+    head[4] = kind;
+    stream.write_all(&head).is_ok() && stream.write_all(payload).is_ok() && stream.flush().is_ok()
+}
+
+fn screen_read_exact(stream: &mut std::net::TcpStream, buf: &mut [u8]) -> std::io::Result<()> {
+    use std::io::Read;
+    let mut got = 0;
+    while got < buf.len() {
+        match stream.read(&mut buf[got..]) {
+            Ok(0) => return Err(std::io::Error::new(std::io::ErrorKind::UnexpectedEof, "eof")),
+            Ok(n) => got += n,
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(())
+}
+
+/// 小助手连接处理：读帧（视频扇出给观看者 / JSON 状态更新），写线程转发输入。
+/// generation 用于隔离上一代助手的迟到连接，避免它覆盖新一代状态。
+fn screen_helper_conn(stream: std::net::TcpStream, generation: u64) {
+    let (tx, rx) = std::sync::mpsc::channel::<String>();
+    {
+        let mut g = match screen_inner().lock() { Ok(g) => g, Err(_) => return };
+        if g.generation != generation { return; }
+        g.input_tx = Some(tx);
+    }
+    if let Ok(mut wstream) = stream.try_clone() {
+        std::thread::spawn(move || {
+            for msg in rx {
+                if !screen_write_frame(&mut wstream, b'J', msg.as_bytes()) { break; }
+            }
+        });
+    }
+    let mut rstream = stream;
+    let mut head = [0u8; 4];
+    loop {
+        if screen_read_exact(&mut rstream, &mut head).is_err() { break; }
+        let total = u32::from_be_bytes(head) as usize;
+        if total == 0 || total > 33_554_432 { break; }
+        let mut body = vec![0u8; total];
+        if screen_read_exact(&mut rstream, &mut body).is_err() { break; }
+        let kind = body[0];
+        if kind == b'V' {
+            let frame = std::sync::Arc::new(body[1..].to_vec());
+            if let Ok(mut g) = screen_inner().lock() {
+                if g.generation == generation {
+                    g.viewers.retain(|(_, _, tx)| match tx.try_send(frame.clone()) {
+                        Ok(()) => true,
+                        // 慢消费者丢这一帧（不拆连接）：关键帧每 2 秒一只，
+                        // 解码端会在下个关键帧自愈，远好于幻灯片式积压。
+                        Err(std::sync::mpsc::TrySendError::Full(_)) => true,
+                        Err(std::sync::mpsc::TrySendError::Disconnected(_)) => false,
+                    });
+                }
+            }
+        } else if kind == b'J' {
+            if let Ok(v) = serde_json::from_slice::<serde_json::Value>(&body[1..]) {
+                if v.get("type").and_then(|t| t.as_str()) == Some("status") {
+                    let mut changed = false;
+                    if let Ok(mut g) = screen_inner().lock() {
+                        if g.generation == generation {
+                            if let Some(s) = v.get("state").and_then(|x| x.as_str()) { g.state = s.to_string(); }
+                            if let Some(m) = v.get("message").and_then(|x| x.as_str()) { g.message = m.to_string(); }
+                            if let Some(w) = v.get("width").and_then(|x| x.as_u64()) { g.width = w as u32; }
+                            if let Some(h) = v.get("height").and_then(|x| x.as_u64()) { g.height = h as u32; }
+                            if let Some(b) = v.get("screenRecording").and_then(|x| x.as_bool()) { g.screen_recording = Some(b); }
+                            if let Some(b) = v.get("axTrusted").and_then(|x| x.as_bool()) { g.ax_trusted = Some(b); }
+                            changed = true;
+                        }
+                    }
+                    if changed { screen_emit_status(); }
+                }
+            }
+        }
+    }
+    // 助手断开：若不是主动关停，置 error 并把 stderr 尾巴带出来给用户看
+    let stopped = {
+        let g = match screen_inner().lock() { Ok(g) => g, Err(_) => return };
+        g.stop.load(std::sync::atomic::Ordering::SeqCst) || g.generation != generation
+    };
+    if !stopped {
+        if let Ok(mut g) = screen_inner().lock() {
+            g.input_tx = None;
+            g.viewers.clear();
+            if g.state != "off" {
+                g.state = "error".to_string();
+                if g.message.is_empty() {
+                    g.message = if g.stderr_tail.is_empty() {
+                        "屏幕捕获助手已退出".to_string()
+                    } else {
+                        format!("屏幕捕获助手已退出：{}", g.stderr_tail)
+                    };
+                }
+            }
+        }
+        screen_emit_status();
+    }
+}
+
+#[tauri::command]
+fn screen_cast_start(app: tauri::AppHandle) -> Result<String, String> {
+    let _ = REMOTE_APP.set(app.clone());
+    {
+        let g = screen_inner().lock().map_err(|_| "屏幕远程状态锁定失败".to_string())?;
+        if g.child_alive { return Ok("屏幕捕获已在运行".to_string()); }
+    }
+    let path = screencast_helper_path(&app).ok_or_else(|| "未找到屏幕捕获组件（acm-screencast）".to_string())?;
+    let listener = std::net::TcpListener::bind(("127.0.0.1", 0))
+        .map_err(|e| format!("回环监听绑定失败：{}", e))?;
+    let port = listener.local_addr().map_err(|e| e.to_string())?.port();
+    listener.set_nonblocking(true).map_err(|e| e.to_string())?;
+    let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let generation;
+    {
+        let mut g = screen_inner().lock().map_err(|_| "屏幕远程状态锁定失败".to_string())?;
+        g.stop = stop.clone();
+        g.state = "starting".to_string();
+        g.message = String::new();
+        g.stderr_tail = String::new();
+        g.generation += 1;
+        generation = g.generation;
+    }
+    let mut cmd = std::process::Command::new(&path);
+    cmd.arg("--connect-port").arg(port.to_string())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::piped());
+    let mut child = cmd.spawn().map_err(|e| format!("屏幕捕获助手启动失败：{}", e))?;
+    let stderr = child.stderr.take();
+    let child_arc = std::sync::Arc::new(std::sync::Mutex::new(child));
+    {
+        let mut slot = screen_child().lock().map_err(|_| "屏幕远程状态锁定失败".to_string())?;
+        *slot = Some(child_arc.clone());
+    }
+    {
+        let mut g = screen_inner().lock().map_err(|_| "屏幕远程状态锁定失败".to_string())?;
+        g.child_alive = true;
+    }
+    if let Some(se) = stderr {
+        std::thread::spawn(move || {
+            use std::io::BufRead;
+            let reader = std::io::BufReader::new(se);
+            for line in reader.lines() {
+                match line {
+                    Ok(l) => {
+                        if let Ok(mut g) = screen_inner().lock() {
+                            g.stderr_tail = l.chars().take(300).collect();
+                        }
+                    }
+                    Err(_) => break,
+                }
+            }
+        });
+    }
+    let stop_accept = stop.clone();
+    std::thread::spawn(move || {
+        while !stop_accept.load(std::sync::atomic::Ordering::SeqCst) {
+            match listener.accept() {
+                Ok((stream, _)) => {
+                    let _ = stream.set_nodelay(true);
+                    screen_helper_conn(stream, generation);
+                    break;
+                }
+                Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                    std::thread::sleep(std::time::Duration::from_millis(120));
+                }
+                Err(_) => break,
+            }
+        }
+    });
+    let stop_wait = stop.clone();
+    std::thread::spawn(move || {
+        loop {
+            let exited = {
+                match child_arc.lock() {
+                    Ok(mut c) => match c.try_wait() {
+                        Ok(Some(status)) => Some(status),
+                        Ok(None) => None,
+                        Err(_) => None,
+                    },
+                    Err(_) => None,
+                }
+            };
+            if let Some(status) = exited {
+                if let Ok(mut g) = screen_inner().lock() {
+                    g.child_alive = false;
+                    if !stop_wait.load(std::sync::atomic::Ordering::SeqCst) && g.state != "off" && g.generation == generation {
+                        g.state = "error".to_string();
+                        if g.message.is_empty() {
+                            g.message = if g.stderr_tail.is_empty() {
+                                format!("屏幕捕获助手已退出（{}）", status)
+                            } else {
+                                format!("屏幕捕获助手已退出（{}）：{}", status, g.stderr_tail)
+                            };
+                        }
+                        g.viewers.clear();
+                        g.input_tx = None;
+                    }
+                }
+                screen_emit_status();
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(700));
+        }
+    });
+    screen_emit_status();
+    Ok(format!("屏幕捕获已启动（回环端口 {}）", port))
+}
+
+fn screen_stop_internal() {
+    {
+        if let Ok(g) = screen_inner().lock() {
+            g.stop.store(true, std::sync::atomic::Ordering::SeqCst);
+        }
+    }
+    if let Ok(mut slot) = screen_child().lock() {
+        if let Some(arc) = slot.take() {
+            if let Ok(mut c) = arc.lock() {
+                let _ = c.kill();
+                let _ = c.wait();
+            }
+        }
+    }
+    if let Ok(mut g) = screen_inner().lock() {
+        g.state = "off".to_string();
+        g.message = String::new();
+        g.viewers.clear();
+        g.input_tx = None;
+        g.keys.clear();
+        g.child_alive = false;
+    }
+    screen_emit_status();
+}
+
+#[tauri::command]
+fn screen_cast_stop() -> Result<(), String> {
+    screen_stop_internal();
+    Ok(())
+}
+
+#[tauri::command]
+fn screen_cast_status() -> ScreenCastStatus {
+    screen_status_snapshot()
+}
+
+#[derive(serde::Deserialize)]
+struct ScreenKeyIn {
+    #[serde(rename = "deviceId")]
+    device_id: String,
+    #[serde(rename = "keyB64")]
+    key_b64: String,
+}
+
+/// 前端把已配对设备的共享密钥（raw base64）下发到 Rust 内存，供帧通道封帧。
+/// 密钥只活在内存里：关屏幕远程即清（screen_stop_internal），永不落盘/进日志。
+#[tauri::command]
+fn remote_screen_set_keys(keys: Vec<ScreenKeyIn>) -> Result<usize, String> {
+    use base64::Engine;
+    let mut map: std::collections::HashMap<String, [u8; 32]> = std::collections::HashMap::new();
+    for k in keys {
+        if let Ok(raw) = base64::engine::general_purpose::STANDARD.decode(k.key_b64.trim()) {
+            if raw.len() == 32 {
+                let mut arr = [0u8; 32];
+                arr.copy_from_slice(&raw);
+                map.insert(k.device_id, arr);
+            }
+        }
+    }
+    let mut g = screen_inner().lock().map_err(|_| "屏幕远程状态锁定失败".to_string())?;
+    // 设备被撤销/密钥被撤下 → 它的观看连接立即断开
+    g.viewers.retain(|(device_id, _, _)| map.contains_key(device_id));
+    let n = map.len();
+    g.keys = map;
+    Ok(n)
+}
+
+/// 「允许控制 / 仅观看」权威开关：false 时手机发来的输入帧在 Rust 一律丢弃
+#[tauri::command]
+fn remote_screen_set_control(allowed: bool) -> Result<(), String> {
+    let mut g = screen_inner().lock().map_err(|_| "屏幕远程状态锁定失败".to_string())?;
+    g.control_allowed = allowed;
+    Ok(())
+}
+
+// ---------- 帧通道 AES-GCM 封帧 ----------
+// 记录格式：[u32 BE 总长][u8 kind][12B IV][密文]；IV = [方向字节][u64 BE 计数][3B 0]，
+// 方向 M=Mac→手机 / P=手机→Mac，两方向计数空间隔离，计数基数取会话随机起点。
+fn screen_seal(key: &[u8; 32], dir: u8, counter: &mut u64, kind: u8, plaintext: &[u8]) -> Option<Vec<u8>> {
+    use aes_gcm::aead::{Aead, Payload};
+    use aes_gcm::{Aes256Gcm, KeyInit, Nonce};
+    let cipher = Aes256Gcm::new_from_slice(key).ok()?;
+    let mut iv = [0u8; 12];
+    iv[0] = dir;
+    iv[1..9].copy_from_slice(&counter.to_be_bytes());
+    *counter = counter.wrapping_add(1);
+    let ct = cipher.encrypt(Nonce::from_slice(&iv), Payload { msg: plaintext, aad: &[] }).ok()?;
+    let mut rec = Vec::with_capacity(5 + 12 + ct.len());
+    rec.extend_from_slice(&((1 + 12 + ct.len()) as u32).to_be_bytes());
+    rec.push(kind);
+    rec.extend_from_slice(&iv);
+    rec.extend_from_slice(&ct);
+    Some(rec)
+}
+
+fn screen_unseal(key: &[u8; 32], payload: &[u8]) -> Option<Vec<u8>> {
+    use aes_gcm::aead::{Aead, Payload};
+    use aes_gcm::{Aes256Gcm, KeyInit, Nonce};
+    if payload.len() < 12 + 16 { return None; }
+    let (iv, ct) = payload.split_at(12);
+    let cipher = Aes256Gcm::new_from_slice(key).ok()?;
+    cipher.decrypt(Nonce::from_slice(iv), Payload { msg: ct, aad: &[] }).ok()
+}
+
+fn screen_counter_base() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_nanos() as u64).unwrap_or(0x9e3779b97f4a7c15)
+}
+
+/// 屏幕长连接：鉴权（令牌哈希）→ 状态/密钥检查 → 转帧通道。
+/// 下行：小助手的视频帧逐帧密封后写给手机；上行：手机的输入 JSON 解封后
+/// 转交小助手（仅观看档丢弃）。连接全程有真实状态回执（status 记录）。
+fn remote_screen_conn(mut stream: std::net::TcpStream, device_id: String, token: String) {
+    use std::io::Write;
+    let expected = {
+        let g = match remote_inner().lock() { Ok(g) => g, Err(_) => return };
+        g.devices.get(&device_id).cloned()
+    };
+    match expected {
+        Some(hash) if hash == remote_sha256_hex(&token) => {}
+        _ => {
+            gateway_err_json(&mut stream, 401, "Unauthorized", "设备令牌无效或已撤销");
+            return;
+        }
+    }
+    let (state, message, key) = {
+        let g = match screen_inner().lock() { Ok(g) => g, Err(_) => return };
+        (g.state.clone(), g.message.clone(), g.keys.get(&device_id).copied())
+    };
+    match state.as_str() {
+        "live" => {}
+        "starting" => {
+            gateway_err_json(&mut stream, 503, "Service Unavailable", "屏幕捕获正在启动，请稍等几秒再连");
+            return;
+        }
+        "permission-missing" => {
+            gateway_err_json(&mut stream, 403, "Forbidden", "Mac 还没有给 AI 魔方「屏幕录制」权限：请在 Mac 的系统设置 → 隐私与安全性 → 屏幕录制里开启，然后重试");
+            return;
+        }
+        "error" => {
+            gateway_err_json(&mut stream, 500, "Internal Server Error", &format!("Mac 的屏幕捕获出错：{}", message));
+            return;
+        }
+        _ => {
+            gateway_err_json(&mut stream, 403, "Forbidden", "Mac 上屏幕远程没有打开（在 Mac 的 Agent 工作台 → 设置 → 远程访问里打开）");
+            return;
+        }
+    }
+    let key = match key {
+        Some(k) => std::sync::Arc::new(k),
+        None => {
+            gateway_err_json(&mut stream, 403, "Forbidden", "屏幕会话密钥未就绪，请在 Mac 上把屏幕远程关掉再打开");
+            return;
+        }
+    };
+    let head = "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nCache-Control: no-store\r\nConnection: keep-alive\r\n\r\n";
+    if stream.write_all(head.as_bytes()).is_err() { return; }
+    let _ = stream.set_nodelay(true);
+    let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(10)));
+    let _ = stream.set_write_timeout(Some(std::time::Duration::from_secs(10)));
+
+    let (hub_tx, hub_rx) = std::sync::mpsc::sync_channel::<std::sync::Arc<Vec<u8>>>(10);
+    let conn_seq;
+    {
+        let mut g = match screen_inner().lock() { Ok(g) => g, Err(_) => return };
+        g.seq += 1;
+        conn_seq = g.seq;
+        g.viewers.push((device_id.clone(), conn_seq, hub_tx));
+    }
+    remote_emit("remote-screen-connected", serde_json::json!({ "deviceId": device_id }));
+    screen_emit_status();
+
+    // 写线程：把已密封的记录写进 socket
+    let (out_tx, out_rx) = std::sync::mpsc::sync_channel::<Vec<u8>>(16);
+    let write_half = match stream.try_clone() { Ok(s) => s, Err(_) => return };
+    let writer = std::thread::spawn(move || {
+        let mut w = write_half;
+        for rec in out_rx {
+            if w.write_all(&rec).is_err() || w.flush().is_err() { break; }
+        }
+    });
+    // 泵线程：观看队列 → 逐帧密封 → 写线程；队列关闭时发 ended 状态
+    let pump_key = key.clone();
+    let pump_out = out_tx.clone();
+    let pump = std::thread::spawn(move || {
+        let mut counter = screen_counter_base();
+        for frame in hub_rx {
+            match screen_seal(&pump_key, b'M', &mut counter, b'V', &frame) {
+                Some(rec) => { if pump_out.send(rec).is_err() { return; } }
+                None => return,
+            }
+        }
+        let ended = serde_json::json!({ "type": "status", "state": "ended", "message": "Mac 的屏幕捕获已停止" }).to_string();
+        if let Some(rec) = screen_seal(&pump_key, b'M', &mut counter, b'J', ended.as_bytes()) {
+            let _ = pump_out.send(rec);
+        }
+    });
+    // 读循环（本线程）：手机上行记录（输入 / ping）
+    let mut head4 = [0u8; 4];
+    loop {
+        match screen_read_exact(&mut stream, &mut head4) {
+            Ok(()) => {}
+            Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock || e.kind() == std::io::ErrorKind::TimedOut => {
+                // 空闲超时：连接还在册就继续等，不在册（被撤销/已关停）就收尾
+                let alive = {
+                    let g = match screen_inner().lock() { Ok(g) => g, Err(_) => break };
+                    g.viewers.iter().any(|(_, seq, _)| *seq == conn_seq)
+                };
+                if !alive { break; }
+                continue;
+            }
+            Err(_) => break,
+        }
+        let total = u32::from_be_bytes(head4) as usize;
+        if total == 0 || total > 4_194_304 { break; }
+        let mut body = vec![0u8; total];
+        if screen_read_exact(&mut stream, &mut body).is_err() { break; }
+        if body[0] != b'J' { continue; }
+        let plain = match screen_unseal(&key, &body[1..]) { Some(p) => p, None => continue };
+        let v: serde_json::Value = match serde_json::from_slice(&plain) { Ok(v) => v, Err(_) => continue };
+        match v.get("type").and_then(|t| t.as_str()) {
+            Some("ping") => {
+                let t = v.get("t").cloned().unwrap_or(serde_json::Value::Null);
+                let pong = serde_json::json!({ "type": "pong", "t": t }).to_string();
+                // pong 在读线程直封：用独立方向字节 'S' 与视频泵的 'M' 隔离
+                // nonce 计数空间（手机解封只认记录内自带的 IV，不校验方向字节）
+                let mut c = screen_counter_base();
+                if let Some(rec) = screen_seal(&key, b'S', &mut c, b'J', pong.as_bytes()) {
+                    if out_tx.send(rec).is_err() { break; }
+                }
+            }
+            Some("input") => {
+                let allowed = {
+                    let g = match screen_inner().lock() { Ok(g) => g, Err(_) => continue };
+                    g.control_allowed
+                };
+                if allowed {
+                    let tx = {
+                        let g = match screen_inner().lock() { Ok(g) => g, Err(_) => continue };
+                        g.input_tx.clone()
+                    };
+                    if let Some(tx) = tx {
+                        let _ = tx.send(String::from_utf8_lossy(&plain).to_string());
+                    }
+                }
+                // 仅观看：直接丢弃（权威拦截点；手机端界面也会同步禁用）
+            }
+            _ => {}
+        }
+    }
+    // 收尾：摘掉观看登记（泵线程随之结束并尝试发 ended）、关 socket、通知前端
+    {
+        if let Ok(mut g) = screen_inner().lock() {
+            g.viewers.retain(|(_, seq, _)| *seq != conn_seq);
+        }
+    }
+    drop(out_tx);
+    let _ = stream.shutdown(std::net::Shutdown::Both);
+    let _ = writer.join();
+    // 泵线程不 join：它随观看队列关闭自行结束（写端断开时 send 立即失败退出），
+    // 在这里等它只会在极端断连时把连接线程挂住。detach 即可。
+    drop(pump);
+    remote_emit("remote-screen-disconnected", serde_json::json!({ "deviceId": device_id }));
+    screen_emit_status();
 }
 
 fn find_subslice(haystack: &[u8], needle: &[u8]) -> Option<usize> {
@@ -7776,7 +8391,7 @@ pub fn run() {
         .plugin(tauri_plugin_autostart::init(tauri_plugin_autostart::MacosLauncher::LaunchAgent, Some(vec!["--autostart"])))
         .register_uri_scheme_protocol("acmplugin", |_app, request| plugin_frame_response(request))
         .setup(|app| setup_desktop_shell(app))
-        .invoke_handler(tauri::generate_handler![proxy_usage, call_provider_api, call_provider_transcribe, call_cloud_llm, send_notification, open_url, open_protocol_url, open_mic_settings, open_speech_settings, biometric_available, biometric_auth, choose_save_dir, write_file_to_dir, write_binary_to_dir, sync_file_read, sync_file_write, local_store_read, local_store_write, local_store_delete, icloud_drive_dir, video_thumb, media_thumb, gallery_scan, photos_library_dir, update_fast_install, update_fast_download, update_install_downloaded, update_close_arm, update_close_proceed, update_diag_note, update_diag_read, update_diag_dir, photos_db_assets, photos_access_probe, is_app_installed, open_local_app, detect_local_services, get_system_memory_gb, check_local_service, start_local_service, stop_local_service, is_service_app_managed, qwentts_status, qwentts_setup, qwentts_test, qwentts_synthesize, qwentts_cancel_synthesize, tts_test_direct, tts_clone_direct, tts_synthesize_direct, edge_tts_synthesize, voicestudio_test, voicestudio_list, voicestudio_clone, voicestudio_synthesize, fetch_local_models, choose_model_file, ollama_embed, stop_service_by_port, reconcile_local_service, comfyui_api, comfyui_checkpoints, show_main, mini_hide, quit_app, set_window_glass, autostart_is_enabled, autostart_set, silent_start_get, silent_start_set, shortcuts_apply, mini_hover, mini_interacted, icon_display_apply, gateway_set_routes, gateway_start, gateway_stop, gateway_status, remote_start, remote_stop, remote_status, remote_set_devices, remote_pair_resolve, remote_respond, remote_local_ip, plugin_http, plugin_http_b64, plugin_http_media, plugin_frame_put, plugin_frame_remove, plugin_process_start, plugin_process_stop, plugin_process_running, plugin_process_output, agent_detect, agent_launch_app, agent_account_probe, agent_account_create_dir, agent_account_delete_dir, agent_dsh_account_patch, agent_which, agent_agy_setup_entry, agent_agy_unlock_keychain, agent_agy_ensure_search_list, agent_list_sessions, agent_git_info, agent_worktree_add, agent_worktree_diff, agent_worktree_merge, agent_worktree_remove, agent_run_start, agent_run_poll, agent_run_stop, agent_vault_scan, agent_vault_baseline, agent_vault_poll, agent_vault_list, agent_vault_restore, agent_vault_delete_entries, agent_vault_prune, agent_vault_stats, agent_vault_delete_baseline, open_external_path, mcp_start, mcp_write, mcp_read, mcp_stop, mcp_running, mcp_logs, list_media_apps, open_media_external, open_epic_browser, dlna::dlna_discover, dlna::dlna_play, dlna::dlna_pause, dlna::dlna_resume, dlna::dlna_stop, mail_imap::mail_imap_connect, mail_imap::mail_imap_cancel_connect, mail_imap::mail_imap_disconnect, mail_imap::mail_imap_list_folders, mail_imap::mail_imap_fetch_headers, mail_imap::mail_imap_fetch_message, mail_imap::mail_imap_fetch_structure, mail_imap::mail_imap_fetch_sections, mail_imap::mail_imap_store_flags, mail_imap::mail_imap_delete_messages, mail_imap::mail_imap_folder_counts, mail_imap::mail_imap_idle_start, mail_imap::mail_imap_idle_stop, mail_imap::mail_imap_search_all, mail_imap::mail_oauth_listen_start, mail_imap::mail_oauth_listen_result, mail_imap::mail_oauth_listen_stop, translator::translator_permissions, translator::translator_diag_note, translator::translator_request_accessibility, translator::translator_request_screen, translator::translator_open_settings, translator::translator_shortcuts_apply, translator::translator_get_selection, translator::translator_clipboard_write, translator::translator_clipboard_read, translator::translator_paste_text, translator::translator_show_pop, translator::translator_update_pop, translator::translator_show_input, translator::translator_pop_payload, translator::translator_hide_pop, translator::translator_pop_set_on_top, translator::translator_pop_geom_save, translator::translator_start_capture, translator::translator_capture_finish, translator::translator_capture_cancel, translator::agent_ax_trusted, translator::agent_app_probe, translator::agent_activate_app, translator::agent_paste_deliver])
+        .invoke_handler(tauri::generate_handler![proxy_usage, call_provider_api, call_provider_transcribe, call_cloud_llm, send_notification, open_url, open_protocol_url, open_mic_settings, open_speech_settings, biometric_available, biometric_auth, choose_save_dir, write_file_to_dir, write_binary_to_dir, sync_file_read, sync_file_write, local_store_read, local_store_write, local_store_delete, icloud_drive_dir, video_thumb, media_thumb, gallery_scan, photos_library_dir, update_fast_install, update_fast_download, update_install_downloaded, update_close_arm, update_close_proceed, update_diag_note, update_diag_read, update_diag_dir, photos_db_assets, photos_access_probe, is_app_installed, open_local_app, detect_local_services, get_system_memory_gb, check_local_service, start_local_service, stop_local_service, is_service_app_managed, qwentts_status, qwentts_setup, qwentts_test, qwentts_synthesize, qwentts_cancel_synthesize, tts_test_direct, tts_clone_direct, tts_synthesize_direct, edge_tts_synthesize, voicestudio_test, voicestudio_list, voicestudio_clone, voicestudio_synthesize, fetch_local_models, choose_model_file, ollama_embed, stop_service_by_port, reconcile_local_service, comfyui_api, comfyui_checkpoints, show_main, mini_hide, quit_app, set_window_glass, autostart_is_enabled, autostart_set, silent_start_get, silent_start_set, shortcuts_apply, mini_hover, mini_interacted, icon_display_apply, gateway_set_routes, gateway_start, gateway_stop, gateway_status, remote_start, remote_stop, remote_status, remote_set_devices, remote_pair_resolve, remote_respond, remote_local_ip, screen_cast_start, screen_cast_stop, screen_cast_status, remote_screen_set_keys, remote_screen_set_control, plugin_http, plugin_http_b64, plugin_http_media, plugin_frame_put, plugin_frame_remove, plugin_process_start, plugin_process_stop, plugin_process_running, plugin_process_output, agent_detect, agent_launch_app, agent_account_probe, agent_account_create_dir, agent_account_delete_dir, agent_dsh_account_patch, agent_which, agent_agy_setup_entry, agent_agy_unlock_keychain, agent_agy_ensure_search_list, agent_list_sessions, agent_git_info, agent_worktree_add, agent_worktree_diff, agent_worktree_merge, agent_worktree_remove, agent_run_start, agent_run_poll, agent_run_stop, agent_vault_scan, agent_vault_baseline, agent_vault_poll, agent_vault_list, agent_vault_restore, agent_vault_delete_entries, agent_vault_prune, agent_vault_stats, agent_vault_delete_baseline, open_external_path, mcp_start, mcp_write, mcp_read, mcp_stop, mcp_running, mcp_logs, list_media_apps, open_media_external, open_epic_browser, dlna::dlna_discover, dlna::dlna_play, dlna::dlna_pause, dlna::dlna_resume, dlna::dlna_stop, mail_imap::mail_imap_connect, mail_imap::mail_imap_cancel_connect, mail_imap::mail_imap_disconnect, mail_imap::mail_imap_list_folders, mail_imap::mail_imap_fetch_headers, mail_imap::mail_imap_fetch_message, mail_imap::mail_imap_fetch_structure, mail_imap::mail_imap_fetch_sections, mail_imap::mail_imap_store_flags, mail_imap::mail_imap_delete_messages, mail_imap::mail_imap_folder_counts, mail_imap::mail_imap_idle_start, mail_imap::mail_imap_idle_stop, mail_imap::mail_imap_search_all, mail_imap::mail_oauth_listen_start, mail_imap::mail_oauth_listen_result, mail_imap::mail_oauth_listen_stop, translator::translator_permissions, translator::translator_diag_note, translator::translator_request_accessibility, translator::translator_request_screen, translator::translator_open_settings, translator::translator_shortcuts_apply, translator::translator_get_selection, translator::translator_clipboard_write, translator::translator_clipboard_read, translator::translator_paste_text, translator::translator_show_pop, translator::translator_update_pop, translator::translator_show_input, translator::translator_pop_payload, translator::translator_hide_pop, translator::translator_pop_set_on_top, translator::translator_pop_geom_save, translator::translator_start_capture, translator::translator_capture_finish, translator::translator_capture_cancel, translator::agent_ax_trusted, translator::agent_app_probe, translator::agent_activate_app, translator::agent_paste_deliver])
         .build(tauri::generate_context!())
         .expect("error while running tauri application");
     // macOS：主窗口隐藏到菜单栏常驻后，点击 Dock 图标只会发来 Reopen 事件；

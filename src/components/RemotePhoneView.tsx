@@ -13,6 +13,7 @@ import {
   RemoteSendError, type RemoteProbe,
 } from '../core/remoteClient'
 import { showNotification } from '../core/notifications'
+import { ScreenRemoteView } from './ScreenRemoteView'
 
 interface RemoteTaskView {
   id: string
@@ -243,6 +244,8 @@ export function RemotePhoneView() {
         {queueCount > 0 && <div className="aw-note" style={{ marginTop: 6 }}>离线队列里还有 {queueCount} 条派活，连上 Mac 后自动补发。</div>}
         {notice && <div className="aw-note" style={{ marginTop: 6 }}>{notice}</div>}
       </div>
+
+      <ScreenRemoteView probe={probe} />
 
       <div className="aw-card">
         <div style={{ display: 'flex', gap: 8 }}>

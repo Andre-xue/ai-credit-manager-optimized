@@ -1,0 +1,1 @@
+{"capacitor":{"android":{"src":"android"}},"description":"AI 魔方屏幕远程安卓原生播放/控制层（本地 Capacitor 插件：MediaCodec 硬解 H.264 + SurfaceView 渲染 + 触摸/键盘回传）","files":["android/"],"keywords":["capacitor","plugin","android"],"license":"MIT","name":"acm-screen-remote","version":"0.1.0"}

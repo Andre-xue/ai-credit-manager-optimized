@@ -30,6 +30,9 @@ tokio-rustls = "0.26"
 rustls = { version = "0.23", features = ["ring"] }
 webpki-roots = "1"
 base64 = "0.21"
+# v0.1.546：屏幕远程帧通道 AES-256-GCM 封帧（与 543 配对派生的共享密钥同源，
+# 密钥只在内存中由前端下发给 Rust、永不落盘；消息通道的 E2EE 口径不变）
+aes-gcm = "0.10"
 tokio-tungstenite = { version = "0.26", features = ["rustls-tls-webpki-roots"] }
 futures-util = "0.3"
 tauri-plugin-dialog = "2"

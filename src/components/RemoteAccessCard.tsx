@@ -8,6 +8,7 @@ import {
   remoteSelfCheck, revokeRemoteDevice, subscribeRemoteHost, updateRemoteSettings,
 } from '../core/remoteHost'
 import { REMOTE_DEFAULT_RELAY } from '../core/remoteAccess'
+import { openPermissionSettings } from '../core/translator'
 import { JellyToggle } from './agentUi'
 
 function fmtLeft(ms: number): string {
@@ -98,6 +99,49 @@ export function RemoteAccessCard({ onOpenAudit }: { onOpenAudit?: () => void }) 
           </div>
 
           <div className="aw-field">
+            <div className="aw-agent-row">
+              <div className="aw-agent-main">
+                <b>屏幕远程</b>
+                <div className="aw-note">允许已配对的手机看到并操作这台 Mac 的画面（能打开任何应用），与上面的派活通道分开开关。画面只走局域网/Tailscale 直连，中转带不动视频流。</div>
+              </div>
+              <JellyToggle checked={s.screenEnabled} onChange={v => void updateRemoteSettings({ ...s, screenEnabled: v })} />
+            </div>
+            {s.screenEnabled && (
+              <div style={{ marginTop: 6, display: 'flex', flexDirection: 'column', gap: 6 }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                  {dot(snap.screen.state === 'live' ? true : snap.screen.state === 'off' ? null : snap.screen.state === 'starting' ? null : false)}
+                  <span>
+                    {snap.screen.state === 'live' && `正在推流 · ${snap.screen.width}×${snap.screen.height}${snap.screen.viewers > 0 ? ` · ${snap.screen.viewers} 台设备正在看` : ''}`}
+                    {snap.screen.state === 'starting' && '正在启动屏幕捕获…'}
+                    {snap.screen.state === 'permission-missing' && '还没拿到屏幕录制权限，暂时没有画面'}
+                    {snap.screen.state === 'error' && `屏幕捕获出错：${snap.screen.message || '未知原因'}`}
+                    {snap.screen.state === 'off' && '屏幕捕获未启动'}
+                  </span>
+                </div>
+                {snap.screen.state === 'permission-missing' && (
+                  <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+                    <button className="btn sm" onClick={() => void openPermissionSettings('screen')}>去系统设置授权</button>
+                    <span className="aw-note">在「隐私与安全性 → 屏幕录制」里给 AI 魔方打勾；授权后若没自动开始，把屏幕远程关掉再打开一次。</span>
+                  </div>
+                )}
+                {snap.screen.axTrusted === false && snap.screen.state === 'live' && (
+                  <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+                    <span className="aw-note">辅助功能权限未就绪：画面能看，但手机的点按和打字传不进来。</span>
+                    <button className="btn sm" onClick={() => void openPermissionSettings('accessibility')}>去授权辅助功能</button>
+                  </div>
+                )}
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                  <span>允许远程控制</span>
+                  <span style={{ marginLeft: 'auto' }}>
+                    <JellyToggle checked={s.screenControl} onChange={v => void updateRemoteSettings({ ...s, screenControl: v })} />
+                  </span>
+                </div>
+                <div className="aw-note">关掉就是「仅观看」：手机能看画面，但点按、打字一律不会传回这台 Mac（在服务层拦截，不只是界面隐藏）。总开关或本开关关闭时，捕获与推流彻底停止。</div>
+              </div>
+            )}
+          </div>
+
+          <div className="aw-field">
             <span className="aw-note" style={{ fontWeight: 600, color: 'var(--text)' }}>配对新设备</span>
             {!snap.pairCode ? (
               <div style={{ marginTop: 6 }}>
@@ -132,8 +176,8 @@ export function RemoteAccessCard({ onOpenAudit }: { onOpenAudit?: () => void }) 
           <div className="aw-note" style={{ display: 'flex', gap: 6, alignItems: 'flex-start' }}>
             <ShieldCheck size={14} style={{ flex: 'none', marginTop: 1 }} />
             <span>
-              安全边界：远程只能派活、看任务与结果、放行/拒绝待放行项；不能改任何设置、不能看 Key 明文。
-              远程的一切操作都会记进审计日志。
+              安全边界：任务级远程只能派活、看任务与结果、放行/拒绝待放行项；屏幕远程只对已配对设备开放、单独开关、画面帧端到端加密；两者都不能改任何设置、不能看 Key 明文。
+              远程的一切操作（包括屏幕连接/断开）都会记进审计日志。
               {onOpenAudit && <button className="btn sm" style={{ marginLeft: 8 }} onClick={onOpenAudit}>查看审计日志</button>}
             </span>
           </div>

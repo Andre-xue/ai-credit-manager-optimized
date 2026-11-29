@@ -26,6 +26,9 @@ export const PAIR_MAX_ATTEMPTS = 5
 // ---------- 权限面（白名单） ----------
 export const REMOTE_ALLOWED_ACTIONS = new Set([
   'host.ping', 'task.list', 'task.result', 'task.create', 'task.approve', 'task.reject',
+  // 屏幕远程（v0.1.546）：只许「问一句能不能看画面」，画面流本身走直连帧
+  // 通道（令牌鉴权 + 同一把共享密钥封帧），不经消息通道、不经中转。
+  'screen.request',
 ])
 
 /** 远程动作授权：白名单之外一律拒绝（改设置/看 Key/解锁等永远进不来） */
@@ -42,6 +45,10 @@ export interface RemoteSettings {
   /** 本机中转盒子 id（能力凭据：随机 32 hex，知道才能往盒子里投递） */
   relayBox: string
   tailscaleAddr: string
+  /** 屏幕远程总开关（v0.1.546）：关 = 捕获与推流彻底停，与任务级远程分开开关 */
+  screenEnabled: boolean
+  /** 允许控制（true）/ 仅观看（false）：仅观看时输入在 Rust 层一律丢弃 */
+  screenControl: boolean
 }
 
 export interface RemoteDevice {
@@ -66,6 +73,7 @@ export function loadRemoteSettings(): RemoteSettings {
   const dflt: RemoteSettings = {
     enabled: false, port: REMOTE_DEFAULT_PORT, relayEnabled: true,
     relayBase: REMOTE_DEFAULT_RELAY, relayBox: '', tailscaleAddr: '',
+    screenEnabled: false, screenControl: true,
   }
   try {
     const raw = localStorage.getItem(MAC_KEY)
@@ -253,6 +261,15 @@ export async function unsealSharedKey(cipher: string): Promise<CryptoKey> {
   return importAesKey(b64Decode(rawB64))
 }
 
+/**
+ * 取共享密钥的 raw 字节（屏幕远程帧通道用）：Mac 侧下发给 Rust 内存封帧、
+ * 手机侧下发给原生解码插件——都只在本机进程内传递，永不落盘、不出设备。
+ */
+export async function unsealSharedKeyRaw(cipher: string): Promise<Uint8Array> {
+  const rawB64 = await decryptLocalSecret(cipher)
+  return b64Decode(rawB64)
+}
+
 // ---------- 协议消息 ----------
 export interface RemoteRequest { id: string; action: string; payload?: Record<string, unknown> }
 export interface RemoteResponse { id: string; ok: boolean; data?: unknown; error?: string }
@@ -270,15 +287,78 @@ let taskHandlers: RemoteTaskHandlers | null = null
 export function registerRemoteTaskHandlers(h: RemoteTaskHandlers | null): void { taskHandlers = h }
 export function getRemoteTaskHandlers(): RemoteTaskHandlers | null { return taskHandlers }
 
+// ---------- 屏幕远程（v0.1.546）：会话请求决策 ----------
+/** 中转拒绝视频的人话原因（手机端在中转通道下点开画面时也用同一句） */
+export const SCREEN_RELAY_REJECT_MESSAGE =
+  '自建中转带不动视频流：中转服务器的带宽只够转发任务数据，屏幕远程只能走局域网或 Tailscale 直连（派活、看任务板走中转没问题）'
+
+export interface ScreenCastStateLike {
+  state: string // off / starting / live / permission-missing / error
+  message?: string
+  width?: number
+  height?: number
+}
+
+export interface ScreenSessionInfo {
+  control: boolean
+  width: number
+  height: number
+  protocol: 1
+}
+
+/**
+ * 屏幕会话请求决策（纯函数）：手机经消息通道问「能不能看画面」，Mac 按
+ * 当前真实状态回——可以（带控制档位与画面尺寸）或明确不行及原因。
+ * 中转通道的拒绝在 executeRemoteRequest 里先于本函数（via==='relay'）。
+ */
+export function screenRequestDecision(input: {
+  remoteEnabled: boolean
+  screenEnabled: boolean
+  controlAllowed: boolean
+  cast: ScreenCastStateLike | null
+}): { ok: true; data: ScreenSessionInfo } | { ok: false; error: string } {
+  if (!input.remoteEnabled) return { ok: false, error: 'Mac 上的远程访问总开关是关的' }
+  if (!input.screenEnabled) {
+    return { ok: false, error: 'Mac 上没有打开「屏幕远程」：请在 Mac 的 Agent 工作台 → 设置 → 远程访问里打开屏幕远程开关' }
+  }
+  const cast = input.cast
+  if (!cast || cast.state === 'off') return { ok: false, error: 'Mac 的屏幕捕获没有在运行，请在 Mac 上把屏幕远程关掉再打开' }
+  if (cast.state === 'starting') return { ok: false, error: 'Mac 的屏幕捕获正在启动，请稍等几秒再连' }
+  if (cast.state === 'permission-missing') {
+    return { ok: false, error: 'Mac 还没给 AI 魔方「屏幕录制」权限：请在 Mac 的系统设置 → 隐私与安全性 → 屏幕录制里开启，然后重试' }
+  }
+  if (cast.state === 'error') return { ok: false, error: `Mac 的屏幕捕获出错：${cast.message || '未知原因'}` }
+  if (cast.state === 'live') {
+    return {
+      ok: true,
+      data: { control: input.controlAllowed, width: cast.width ?? 0, height: cast.height ?? 0, protocol: 1 },
+    }
+  }
+  return { ok: false, error: `Mac 的屏幕捕获状态异常（${cast.state}）` }
+}
+
+export type RemoteScreenHandler = (via: 'direct' | 'relay') => Promise<{ ok: boolean; data?: unknown; error?: string }>
+let screenHandler: RemoteScreenHandler | null = null
+/** remoteHost 注册屏幕会话处理器（决策数据只有 Mac 主机侧齐全） */
+export function registerRemoteScreenHandler(h: RemoteScreenHandler | null): void { screenHandler = h }
+export function getRemoteScreenHandler(): RemoteScreenHandler | null { return screenHandler }
+
 /**
  * 执行一个已解密的远程请求：先过权限白名单，再分发到任务处理器。
  * 授权失败与未知动作都回明确错误，绝不穿透到任何其他能力。
+ * via 区分消息来源通道：屏幕请求经中转一律明确拒绝（中转带不动视频流）。
  */
-export async function executeRemoteRequest(req: RemoteRequest): Promise<RemoteResponse> {
+export async function executeRemoteRequest(req: RemoteRequest, via: 'direct' | 'relay' = 'direct'): Promise<RemoteResponse> {
   if (!remoteAuthorize(req.action)) {
     return { id: req.id, ok: false, error: '该操作不在远程允许范围内' }
   }
   if (req.action === 'host.ping') return { id: req.id, ok: true, data: { pong: true } }
+  if (req.action === 'screen.request') {
+    if (via === 'relay') return { id: req.id, ok: false, error: SCREEN_RELAY_REJECT_MESSAGE }
+    if (!screenHandler) return { id: req.id, ok: false, error: 'Mac 上的屏幕远程未就绪' }
+    const r = await screenHandler(via)
+    return { id: req.id, ok: r.ok, data: r.data, error: r.error }
+  }
   const h = taskHandlers
   if (!h) return { id: req.id, ok: false, error: 'Mac 上的 Agent 工作台未打开，暂时无法处理' }
   try {

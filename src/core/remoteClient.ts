@@ -54,6 +54,11 @@ async function pingDirect(addr: string, port: number): Promise<number | null> {
   return null
 }
 
+/** 指定地址直连探测（屏幕远程指定通道时用）：通返回延迟 ms，不通返回 null */
+export async function pingRemoteAddr(addr: string, port: number): Promise<number | null> {
+  return pingDirect(addr, port)
+}
+
 /**
  * 智能通道探测：局域网直连优先（回家自动走它）、其次 Tailscale 直连、
  * 最后中转在场感知（出门自动走中转）。全不通时区分本机离线与 Mac 不可达
