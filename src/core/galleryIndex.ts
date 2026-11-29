@@ -72,16 +72,43 @@ export function isVisionModelId(id: string, probeVisionOk?: boolean): boolean {
   return /gpt-4o|gpt-5|claude|gemini|internvl|llava|minicpm-v|glm-4v|qwen[^ ]*vl|step-1v|moonshot[^ ]*vision/i.test(id)
 }
 
+/** 视觉能力的来源标注（v0.1.540）：菜单里如实标注每个候选模型的看图能力是
+ * 怎么判出来的——真读图实测 / 分类名录 / 模型名规则 / 手动改类。
+ * 不是看图模型返回 null。口径与 isVisionModelId 完全一致（同一判定链）。 */
+export type VisionSource = '实测' | '名录' | '规则' | '手动'
+export function visionSourceOf(id: string, probeVisionOk?: boolean): VisionSource | null {
+  if (!isVisionModelId(id, probeVisionOk)) return null
+  if (probeVisionOk === true) return '实测'
+  const v = classifyModelFunction(undefined, id)
+  if (v.fn === 'vision') return v.source === '实测' ? '实测' : v.source
+  // 分类没判视觉、靠历史名单/正则兜底命中的，一律记「规则」
+  return '规则'
+}
+
 const TAG_PROMPT = '请用中文描述这张图片（视频取的是首帧）：第一行写一句不超过30字的画面描述；第二行以「标签：」开头，写 5-8 个便于检索的关键词（空格分隔），覆盖人物、场景、物体、颜色、氛围。只输出这两行，不要解释。'
 
 /** 给一张图（data URL）打标，返回描述+标签文本 */
+/** 模型 id 归一化键（v0.1.540）：同一模型在不同来源写法不同——带/不带命名空间
+ * 前缀（Qwen/Qwen3-VL-… 与 Qwen3-VL-…）、免费聚合的 -free/:free 后缀、大小写。
+ * 去重与「是否已配置」判定都按归一化键比，避免同模型因写法差异重复出现。 */
+export function normModelKey(id: string): string {
+  let s = (id ?? '').trim().toLowerCase()
+  s = s.split('/').pop() ?? s
+  s = s.replace(/[:_-]free$/, '')
+  return s
+}
+
 /** 自有账户下「能看图」的模型逐个列成路线（v0.1.354）：账户本身配置的模型（acct.label）
  * 已由基础路线覆盖，这里只补同一账户还能调的其他看图模型。
  * v0.1.393：接口返回的模型 id 可能重复，且账户配置的模型就是 label 本身
- * （旧比较 m !== acct.label 永远为真、拦不住），这里按 id 去重并排除已配置的。 */
+ * （旧比较 m !== acct.label 永远为真、拦不住），这里按 id 去重并排除已配置的。
+ * v0.1.540：已配置判定加归一化键——label 里是短名、接口返回带命名空间全名时
+ * （如 label=Qwen3-VL-8B-Instruct 而目录返回 Qwen/Qwen3-VL-8B-Instruct），
+ * 旧 endsWith 比对拦不住、配置模型会被枚举再列一遍，与基础路线同屏重复。 */
 export function accountVisionRoutes(acct: Account, models: string[], probeVisionOf?: (modelId: string) => boolean | undefined): WorkshopRoute[] {
   const providerName = PROVIDER_MAP[acct.providerId]?.name ?? acct.providerId
-  const isConfigured = (m: string) => acct.label === m || acct.label.endsWith(`· ${m}`)
+  const labelSegs = new Set(acct.label.split('·').map(t => normModelKey(t)).filter(Boolean))
+  const isConfigured = (m: string) => acct.label === m || acct.label.endsWith(`· ${m}`) || labelSegs.has(normModelKey(m))
   const seen = new Set<string>()
   const out: WorkshopRoute[] = []
   for (const m of models) {
@@ -92,13 +119,30 @@ export function accountVisionRoutes(acct: Account, models: string[], probeVision
   return out
 }
 
-/** 路线去重（v0.1.393）：同一模型可能同时来自基础路线与逐账户枚举，
- * 或同一账户被加了两次，菜单里只留第一次出现的（按 label 判重）。 */
-export function dedupeVisionRoutes(routes: WorkshopRoute[]): WorkshopRoute[] {
+/** 路线身份（v0.1.540）：菜单去重按「模型身份」而不是 label 文案——
+ * 同一模型经基础路线与逐账户枚举两路到达时 label 格式不同（基础路线是账户
+ * 原始 label、枚举是「自有 · 平台 · 模型」），旧版按 label 判重拦不住；
+ * 同一平台被加成多个账户（共用一把 Key 的生图/视频/聊天三条目）时，每个账户
+ * 各贡献一份同名枚举路线，身份相同只留一行；免费模型经 Zen/Kilo 两条聚合
+ * 通道到达时 id 写法不同，按归一化键判同。 */
+export function visionRouteIdentity(route: WorkshopRoute, freeOptions: FreeAiOption[] = []): string {
+  if (route.kind === 'wbpool') return 'wbpool'
+  if (route.kind === 'free') return `free:${normModelKey(visionRouteModelId(route, freeOptions))}`
+  const mid = route.modelId ?? route.engine ?? (route.label.split('·').pop()?.trim() ?? route.label)
+  // 枚举路线 label 固定为「自有 · 平台名 · 模型」：取平台名作跨账户判同的依据；
+  // 其他形态的 label（基础路线）按账户自身判，避免误并不同账户的同名模型。
+  const parts = route.label.split('·').map(t => t.trim())
+  const scope = parts.length >= 3 && parts[0] === '自有' ? `prov:${parts[1]}` : `acct:${route.accountId}`
+  return `${scope}:${normModelKey(mid)}`
+}
+
+/** 路线去重（v0.1.393 按 label；v0.1.540 改按模型身份，见 visionRouteIdentity）。 */
+export function dedupeVisionRoutes(routes: WorkshopRoute[], freeOptions: FreeAiOption[] = []): WorkshopRoute[] {
   const seen = new Set<string>()
   return routes.filter(r => {
-    if (seen.has(r.label)) return false
-    seen.add(r.label)
+    const id = visionRouteIdentity(r, freeOptions)
+    if (seen.has(id)) return false
+    seen.add(id)
     return true
   })
 }
@@ -167,6 +211,35 @@ export async function visionTagImage(params: {
   const r = await callChat(acct, key, messages, route.modelId ?? route.engine)
   if (!r.ok) throw new Error(r.error || r.text || '调用失败')
   return r.text.trim()
+}
+
+/** 索引失败记录（v0.1.540）：单张失败的原因要常驻在图库页（失败汇总区），
+ * 不能只靠一闪而过的 toast。本机 localStorage 存最近 200 条，按 path 判重。 */
+export interface IndexFailRec { path: string; name: string; reason: string; at: number }
+const INDEX_FAILS_KEY = 'acm.gallery.indexFails.v1'
+export const INDEX_FAILS_LIMIT = 200
+
+export function loadIndexFails(): IndexFailRec[] {
+  try {
+    const v = JSON.parse(localStorage.getItem(INDEX_FAILS_KEY) ?? '[]') as unknown
+    if (!Array.isArray(v)) return []
+    return v.filter((r): r is IndexFailRec => !!r && typeof r === 'object'
+      && typeof (r as IndexFailRec).path === 'string' && typeof (r as IndexFailRec).reason === 'string')
+  } catch { return [] }
+}
+
+export function saveIndexFails(list: IndexFailRec[]): void {
+  try { localStorage.setItem(INDEX_FAILS_KEY, JSON.stringify(list.slice(0, INDEX_FAILS_LIMIT))) } catch { /* 忽略 */ }
+}
+
+/** 记一条失败（同 path 覆盖旧原因，最新置顶） */
+export function mergeIndexFail(list: IndexFailRec[], rec: IndexFailRec): IndexFailRec[] {
+  return [rec, ...list.filter(r => r.path !== rec.path)].slice(0, INDEX_FAILS_LIMIT)
+}
+
+/** 某张索引成功后清掉它的失败记录 */
+export function clearIndexFail(list: IndexFailRec[], path: string): IndexFailRec[] {
+  return list.filter(r => r.path !== path)
 }
 
 /** 搜索命中：查询按空格/逗号分词，每个词都要在「文件名 + AI 描述」里出现（不分大小写） */

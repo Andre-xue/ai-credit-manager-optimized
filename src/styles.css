@@ -2269,6 +2269,13 @@ video.fm-thumb { object-fit: cover; background: #000; pointer-events: none; }
 .gal-idx { display: flex; flex-direction: column; gap: 8px; padding: 2px 8px 0; }
 .gal-idx-status { font-size: 12.5px; color: var(--text-2); }
 .gal-idx-hint { font-size: 11.5px; color: var(--text-3); line-height: 1.55; }
+.gal-idx-fails { border: 1px solid var(--border); border-radius: 10px; padding: 8px 10px; display: flex; flex-direction: column; gap: 5px; background: var(--surface-2); }
+.gal-idx-fails-t { display: flex; align-items: center; gap: 8px; font-size: 12.5px; font-weight: 600; color: var(--danger, #d33); flex-wrap: wrap; }
+.gal-idx-fails-t span { flex: 1; min-width: 160px; }
+.gal-idx-fails-row { display: flex; gap: 8px; font-size: 11.5px; line-height: 1.5; min-width: 0; }
+.gal-idx-fails-name { flex-shrink: 0; max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-1); font-weight: 600; }
+.gal-idx-fails-reason { color: var(--text-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gal-idx-fails-more { font-size: 11.5px; color: var(--text-3); }
 .gal-idx .ws-route { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--text-2); }
 .gal-idx .ws-route .select { width: 100%; }
 .gal-prog { height: 5px; border-radius: 3px; background: var(--surface-2); overflow: hidden; }

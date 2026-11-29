@@ -67,6 +67,11 @@ export function resolveWorkshopModel(acct: Account, route?: WorkshopRoute): stri
 export interface WorkshopRouteData {
   routes: WorkshopRoute[]
   freeOptions: FreeAiOption[]
+  /** 未过「聊天可用」过滤的完整免费选项（v0.1.540）：VL 模型会被
+   * detectModelCapability 判成 image 类、被 capabilityChatCapable 剔出
+   * freeOptions，但它们正是图库索引要用的看图模型——图库从这份全集里
+   * 按视觉口径自挑。其他消费者仍用 freeOptions，不受影响。 */
+  freeOptionsAll?: FreeAiOption[]
 }
 
 /** 能用于工坊工具的自有账户：通用/对话分类、非本地、非语音配置、聊天能力达标（与文档问答同口径） */
@@ -83,7 +88,11 @@ export function workshopAccounts(accounts: Account[]): Account[] {
 /** 组装可选路线：免费模型在前（免配置先可用），自有账户在后 */
 export async function loadWorkshopRoutes(accounts: Account[]): Promise<WorkshopRouteData> {
   let freeOptions: FreeAiOption[] = []
-  try { freeOptions = filterChatCapableFreeOptions(await loadFreeAiOptions()) } catch { freeOptions = [] }
+  let freeOptionsAll: FreeAiOption[] = []
+  try {
+    freeOptionsAll = await loadFreeAiOptions()
+    freeOptions = filterChatCapableFreeOptions(freeOptionsAll)
+  } catch { freeOptions = []; freeOptionsAll = [] }
   const routes: WorkshopRoute[] = [
     ...freeOptions.map(o => ({ kind: 'free' as const, key: `free:${o.key}`, label: `免费 · ${o.label}` })),
     ...workshopAccounts(accounts).map(a => {
@@ -107,7 +116,7 @@ export async function loadWorkshopRoutes(accounts: Account[]): Promise<WorkshopR
     const { hasPoolAccounts } = await import('./wbPool')
     if (hasPoolAccounts()) routes.push({ kind: 'wbpool', key: 'wbpool', label: 'WorkBuddy 账号池' })
   } catch { /* 池不可用时不加路线 */ }
-  return { routes, freeOptions }
+  return { routes, freeOptions, freeOptionsAll }
 }
 
 export interface WorkshopChatParams {

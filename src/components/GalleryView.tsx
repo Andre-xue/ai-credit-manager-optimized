@@ -9,7 +9,7 @@ import { loadFilterCollapsed, saveFilterCollapsed } from '../core/galleryFilter'
 import { isDesktopApp, openExternal as openExternalUrl } from '../core/openExternal'
 import type { Account } from '../core/types'
 import { loadWorkshopRoutes, type WorkshopRoute, type WorkshopRouteData } from '../core/workshopChat'
-import { loadCaptions, saveCaption, visionTagImage, isVisionModelId, captionMatches, accountVisionRoutes, dedupeVisionRoutes, describeVisionModel, visionRouteModelId, type CaptionRec } from '../core/galleryIndex'
+import { loadCaptions, saveCaption, visionTagImage, isVisionModelId, captionMatches, accountVisionRoutes, dedupeVisionRoutes, describeVisionModel, visionRouteModelId, visionSourceOf, loadIndexFails, saveIndexFails, mergeIndexFail, clearIndexFail, type CaptionRec, type IndexFailRec } from '../core/galleryIndex'
 import { isVoiceConfigAccount } from '../core/modelCategories'
 import { loadProbeStore } from '../core/probeCenter'
 import { PROVIDER_MAP } from '../data/providers'
@@ -114,6 +114,9 @@ export function GalleryView({ accounts, sessionPwd, notify, onBack }: {
   const [routeData, setRouteData] = useState<WorkshopRouteData | null>(null)
   const [tagRouteKey, setTagRouteKey] = useState(() => { try { return localStorage.getItem(TAG_ROUTE_KEY) ?? '' } catch { return '' } })
   const [indexing, setIndexing] = useState<{ done: number; total: number } | null>(null)
+  // 索引失败常驻记录（v0.1.540）：逐张原因存本机，面板里常驻汇总、可重试
+  const [indexFails, setIndexFails] = useState<IndexFailRec[]>(() => loadIndexFails())
+  useEffect(() => { saveIndexFails(indexFails) }, [indexFails])
   // 全局忙碌登记（v0.1.474）：AI 索引进行中登记，供更新安装等待避让
   useEffect(() => {
     setAppBusy('gallery-index', indexing !== null)
@@ -247,20 +250,33 @@ export function GalleryView({ accounts, sessionPwd, notify, onBack }: {
 
   const visionRoutes = useMemo<WorkshopRoute[]>(() => {
     if (!routeData) return []
+    // v0.1.540：免费路线改从未过滤全集（freeOptionsAll）自挑——VL 模型会被
+    // 「聊天可用」过滤误判成绘图类剔出 freeOptions，图库菜单永远见不到；
+    // 这里按视觉口径（名录/规则命中即可，不要求先过真读图探测）重新组装。
+    const freeAll = routeData.freeOptionsAll ?? routeData.freeOptions
+    const freeVision: WorkshopRoute[] = freeAll
+      .filter(o => o.source !== 'cloud' && isVisionModelId(o.modelId))
+      .map(o => ({ kind: 'free' as const, key: `free:${o.key}`, label: `免费 · ${o.label}` }))
     const base = routeData.routes.filter(r => {
-      if (r.kind === 'free') {
-        const opt = routeData.freeOptions.find(o => `free:${o.key}` === r.key)
-        return !!opt && opt.source !== 'cloud' && isVisionModelId(opt.modelId)
-      }
       if (r.kind !== 'account') return false
       const acct = accounts.find(a => a.id === r.accountId)
       return !!acct && isVisionModelId(acct.label)
     })
-    // v0.1.393：基础路线与逐账户枚举可能列出同一模型（或同一账户被加两次），按 label 去重
-    return dedupeVisionRoutes([...base, ...acctVisionRoutes])
+    // v0.1.540：按模型身份去重（基础路线/逐账户枚举/同平台多账户/双聚合通道
+    // 都可能同模型多份，label 文案不同旧判重拦不住）
+    return dedupeVisionRoutes([...freeVision, ...base, ...acctVisionRoutes], freeAll)
   }, [routeData, accounts, acctVisionRoutes])
   const tagRoute: WorkshopRoute | null = visionRoutes.find(r => r.key === tagRouteKey) ?? visionRoutes[0] ?? null
-  const visionData: WorkshopRouteData | null = routeData ? { routes: visionRoutes, freeOptions: routeData.freeOptions } : null
+  const visionData: WorkshopRouteData | null = routeData ? { routes: visionRoutes, freeOptions: routeData.freeOptionsAll ?? routeData.freeOptions } : null
+  // 视觉能力来源标注（v0.1.540）：实测（真读图验证）/ 名录 / 规则，菜单里如实显示
+  const visionSourceText = useCallback((r: WorkshopRoute): string | null => {
+    if (!routeData) return null
+    const freeAll = routeData.freeOptionsAll ?? routeData.freeOptions
+    const mid = visionRouteModelId(r, freeAll)
+    const probeOk = r.kind === 'account' ? loadProbeStore().results[`own:${r.accountId}:${mid}`]?.visionOk : undefined
+    const src = visionSourceOf(mid, probeOk ?? undefined)
+    return src ? `视觉来源：${src}` : null
+  }, [routeData])
   // 菜单里去重后的自有看图模型数（v0.1.393：提示文案用去重后的数，别把重复的也算进去）
   const acctVisionShown = visionRoutes.filter(r => r.kind === 'account').length
 
@@ -321,24 +337,23 @@ export function GalleryView({ accounts, sessionPwd, notify, onBack }: {
     return url
   }, [thumbs])
 
-  /** 索引：all=false 只跑一批 60 个；all=true 自动分批跑完剩余全部（v0.1.350）：
-   * 连续失败先退避等待 20 秒再继续（多半是免费模型限流），退避 3 轮仍不行才停 */
-  const runIndex = async (all: boolean) => {
+  /** 索引一批给定的待索引项（v0.1.540 重做失败口径）：单张失败→把原因记进
+   * 常驻失败记录并跳过继续跑，整批必须跑完再给成功/失败计数；不再因连续
+   * 失败整批停摆（旧口径 5 连败即停、原因只剩 toast 里最后一句）。
+   * 限流退避保留为「暂停」而非「停止」：连续失败 5 次暂停 20 秒，最多 3 次，
+   * 之后不再暂停、照常逐张跑完。 */
+  const runIndexOn = async (pending: GItem[]) => {
     if (!tagRoute || !routeData) { notify('先选一个能看图的模型（带看图能力的免费模型或自有账户）'); return }
-    const pendingAll = items.filter(i => !i.cloud && captions.get(i.path)?.mtime !== i.mtime)
-    const pending = all ? pendingAll : pendingAll.slice(0, 60)
     if (pending.length === 0) { notify('都索引过了，没有新增或变化的'); return }
     cancelRef.current = false
     setIndexing({ done: 0, total: pending.length })
     let ok = 0
     let fail = 0
     let consec = 0
-    let backoffs = 0
-    let lastErr = ''
+    let pauses = 0
     // 3 路并行（v0.1.353）：单张要等一次模型往返，串行太慢；3 个 worker 抢同一队列。
     // 限流退避改为全局暂停点：任一 worker 触发，所有 worker 一起等，避免越限越狠。
     let cursor = 0
-    let stopAll = false
     let pauseUntil = 0
     const sleepCancellable = async (ms: number) => {
       for (let t = 0; t < ms && !cancelRef.current; t += 500) {
@@ -347,7 +362,7 @@ export function GalleryView({ accounts, sessionPwd, notify, onBack }: {
     }
     const worker = async () => {
       for (;;) {
-        if (cancelRef.current || stopAll) return
+        if (cancelRef.current) return
         const wait = pauseUntil - Date.now()
         if (wait > 0) { await sleepCancellable(wait); continue }
         const idx = cursor++
@@ -355,24 +370,23 @@ export function GalleryView({ accounts, sessionPwd, notify, onBack }: {
         const item = pending[idx]
         try {
           const url = await getThumbDataUrl(item.path)
-          const text = await visionTagImage({ route: tagRoute, freeOptions: routeData.freeOptions, accounts, sessionPwd, imageDataUrl: url })
+          const text = await visionTagImage({ route: tagRoute, freeOptions: visionData?.freeOptions ?? routeData.freeOptions, accounts, sessionPwd, imageDataUrl: url })
           const rec: CaptionRec = { path: item.path, mtime: item.mtime, text, model: tagRoute.label, at: Date.now() }
           await saveCaption(rec)
           setCaptions(prev => new Map(prev).set(item.path, rec))
           ok++
           consec = 0
+          setIndexFails(prev => clearIndexFail(prev, item.path))
         } catch (e) {
           fail++
           consec++
-          lastErr = (e as Error)?.message ?? String(e)
-          if (consec >= 5) {
-            if (!all || backoffs >= 3) stopAll = true
-            else {
-              backoffs++
-              consec = 0
-              pauseUntil = Date.now() + 20000
-              notify(`模型可能被限流，暂停 20 秒后继续（第 ${backoffs} 次退避）`)
-            }
+          const reason = ((e as Error)?.message ?? String(e)).slice(0, 300)
+          setIndexFails(prev => mergeIndexFail(prev, { path: item.path, name: item.name, reason, at: Date.now() }))
+          if (consec >= 5 && pauses < 3) {
+            pauses++
+            consec = 0
+            pauseUntil = Date.now() + 20000
+            notify(`模型可能被限流，暂停 20 秒后继续（第 ${pauses} 次退避）`)
           }
         }
         setIndexing({ done: ok + fail, total: pending.length })
@@ -380,9 +394,23 @@ export function GalleryView({ accounts, sessionPwd, notify, onBack }: {
     }
     await Promise.all([worker(), worker(), worker()])
     setIndexing(null)
-    if (cancelRef.current) notify(`已停止：这次索引了 ${ok} 个`)
-    else if (ok === 0 && fail > 0) notify(`索引失败：${lastErr.slice(0, 70)}`)
-    else notify(`AI 索引完成：新增 ${ok} 个${fail ? `，失败 ${fail} 个` : ''}`)
+    if (cancelRef.current) notify(`已停止：成功 ${ok} 个${fail ? `，失败 ${fail} 个（原因见 AI 索引面板）` : ''}`)
+    else if (fail > 0) notify(`AI 索引完成：成功 ${ok} 个，失败 ${fail} 个（原因见 AI 索引面板，可重试失败项）`)
+    else notify(`AI 索引完成：新增 ${ok} 个`)
+  }
+
+  /** 索引：all=false 只跑一批 60 个；all=true 跑完剩余全部（v0.1.350） */
+  const runIndex = (all: boolean) => {
+    const pendingAll = items.filter(i => !i.cloud && captions.get(i.path)?.mtime !== i.mtime)
+    void runIndexOn(all ? pendingAll : pendingAll.slice(0, 60))
+  }
+
+  /** 重试常驻失败记录里的失败项（v0.1.540） */
+  const retryIndexFails = () => {
+    const byPath = new Map(items.map(i => [i.path, i]))
+    const list = indexFails.map(f => byPath.get(f.path)).filter((i): i is GItem => !!i && !i.cloud)
+    if (!list.length) { setIndexFails([]); notify('失败记录对应的文件已不在图库里，已清除记录'); return }
+    void runIndexOn(list)
   }
 
   const toggleFav = (path: string) => setFavs(prev => {
@@ -528,6 +556,7 @@ export function GalleryView({ accounts, sessionPwd, notify, onBack }: {
                 <button className="gal-ai-pop-x" onClick={() => setAiPanelOpen(false)}><X size={14} /></button>
               </div>
               <GalModelSelect routes={visionRoutes} freeOptions={visionData?.freeOptions ?? []}
+                sourceOf={visionSourceText}
                 routeKey={tagRoute?.key ?? ''} setRouteKey={k => {
                   setTagRouteKey(k)
                   try { localStorage.setItem(TAG_ROUTE_KEY, k) } catch { /* 忽略 */ }
@@ -551,6 +580,22 @@ export function GalleryView({ accounts, sessionPwd, notify, onBack }: {
                 已索引 {indexedCount} / {items.length} 个
                 {pendingCount > 0 && indexing === null ? `，待索引 ${pendingCount} 个` : ''}
               </div>
+              {indexFails.length > 0 && (
+                <div className="gal-idx-fails">
+                  <div className="gal-idx-fails-t">
+                    <span>索引失败 {indexFails.length} 张（原因常驻在这里，不会随提示消失）</span>
+                    <button className="btn sm" disabled={!!indexing || !tagRoute} onClick={retryIndexFails}>重试失败项</button>
+                    <button className="btn sm ghost" disabled={!!indexing} onClick={() => setIndexFails([])}>清除记录</button>
+                  </div>
+                  {indexFails.slice(0, 20).map(f => (
+                    <div className="gal-idx-fails-row" key={f.path} title={f.reason}>
+                      <span className="gal-idx-fails-name">{f.name}</span>
+                      <span className="gal-idx-fails-reason">{f.reason}</span>
+                    </div>
+                  ))}
+                  {indexFails.length > 20 && <div className="gal-idx-fails-more">…还有 {indexFails.length - 20} 张（点「重试失败项」会全部处理）</div>}
+                </div>
+              )}
               {indexing
                 ? (
                   <>
@@ -645,11 +690,13 @@ export function GalleryView({ accounts, sessionPwd, notify, onBack }: {
 
 /** AI 索引模型选择（v0.1.393）：原生 <select> 的选项放不下简介，改自定义下拉，
  * 每行同时显示模型名与一句话简介；收起时也在下方显示已选模型的简介。 */
-function GalModelSelect({ routes, freeOptions, routeKey, setRouteKey }: {
+function GalModelSelect({ routes, freeOptions, routeKey, setRouteKey, sourceOf }: {
   routes: WorkshopRoute[]
   freeOptions: WorkshopRouteData['freeOptions']
   routeKey: string
   setRouteKey: (k: string) => void
+  /** 视觉能力来源标注（v0.1.540）：实测/名录/规则，如实显示在简介后 */
+  sourceOf?: (r: WorkshopRoute) => string | null
 }) {
   const [open, setOpen] = useState(false)
   const wrapRef = useRef<HTMLDivElement>(null)
@@ -670,7 +717,7 @@ function GalModelSelect({ routes, freeOptions, routeKey, setRouteKey }: {
         <span className="gal-modelsel-cur">{cur ? cur.label : routes.length === 0 ? '无可用模型（先在 AI 助手登录云账号或添加账户）' : '请选择模型'}</span>
         <ChevronDown size={14} className={open ? 'gal-modelsel-chev open' : 'gal-modelsel-chev'} />
       </button>
-      {cur && <div className="gal-model-intro">{describeVisionModel(visionRouteModelId(cur, freeOptions))}</div>}
+      {cur && <div className="gal-model-intro">{describeVisionModel(visionRouteModelId(cur, freeOptions))}{sourceOf?.(cur) ? ` · ${sourceOf(cur)}` : ''}</div>}
       {open && routes.length > 0 && (
         <div className="gal-modelsel-list" role="listbox" aria-label="看图模型">
           {routes.map(r => (
@@ -678,7 +725,7 @@ function GalModelSelect({ routes, freeOptions, routeKey, setRouteKey }: {
               className={`gal-modelsel-opt ${r.key === routeKey ? 'on' : ''}`}
               onClick={() => { setRouteKey(r.key); setOpen(false) }}>
               <span className="gal-modelsel-opt-l">{r.label}</span>
-              <span className="gal-modelsel-opt-d">{describeVisionModel(visionRouteModelId(r, freeOptions))}</span>
+              <span className="gal-modelsel-opt-d">{describeVisionModel(visionRouteModelId(r, freeOptions))}{sourceOf?.(r) ? ` · ${sourceOf(r)}` : ''}</span>
             </button>
           ))}
         </div>

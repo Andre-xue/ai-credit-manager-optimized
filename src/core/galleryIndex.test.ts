@@ -1,7 +1,8 @@
 import { describe, it, expect, vi } from 'vitest'
 import {
   isVisionModelId, accountVisionRoutes, dedupeVisionRoutes, describeVisionModel, visionRouteModelId,
-  visionTagImage,
+  visionTagImage, visionSourceOf, visionRouteIdentity, normModelKey,
+  loadIndexFails, saveIndexFails, mergeIndexFail, clearIndexFail,
 } from './galleryIndex'
 import { callChat } from './providerCall'
 import type { Account } from './types'
@@ -63,7 +64,7 @@ describe('accountVisionRoutes 去重与排除（v0.1.393）', () => {
   })
 })
 
-describe('dedupeVisionRoutes 按 label 去重（v0.1.393）', () => {
+describe('dedupeVisionRoutes 按模型身份去重（v0.1.393 按 label；v0.1.540 改身份）', () => {
   it('同一 label 只留第一次出现，顺序不变', () => {
     const routes: WorkshopRoute[] = [
       { kind: 'free', key: 'free:a', label: '免费 · 模型 A' },
@@ -112,6 +113,97 @@ describe('visionRouteModelId', () => {
       { kind: 'account', key: 'acct:1', label: '自有 · 硅基流动 · Qwen/Qwen3-VL-32B-Thinking', accountId: '1' },
       freeOptions,
     )).toBe('自有 · 硅基流动 · Qwen/Qwen3-VL-32B-Thinking')
+  })
+})
+
+describe('v0.1.540 图库三项：身份去重 / 来源标注 / 失败记录', () => {
+  it('normModelKey：去命名空间、去免费后缀、归一大小写', () => {
+    expect(normModelKey('Qwen/Qwen3-VL-8B-Instruct')).toBe('qwen3-vl-8b-instruct')
+    expect(normModelKey('qwen/qwen3-vl-8b-instruct:free')).toBe('qwen3-vl-8b-instruct')
+    expect(normModelKey('Qwen3-VL-8B-Instruct-Free')).toBe('qwen3-vl-8b-instruct')
+    expect(normModelKey('nvidia/nemotron-3-nano-omni')).toBe('nemotron-3-nano-omni')
+  })
+
+  it('同模型双来源（基础路线 label 形态 + 逐账户枚举）只剩一行', () => {
+    const routes: WorkshopRoute[] = [
+      { kind: 'account', key: 'acct:1', label: '自有 · SiliconFlow 硅基流动 · Qwen/Qwen3-VL-8B-Instruct', accountId: '1', engine: 'Qwen/Qwen3-VL-8B-Instruct' },
+      { kind: 'account', key: 'acct:1:Qwen/Qwen3-VL-8B-Instruct', label: '自有 · SiliconFlow 硅基流动 · Qwen/Qwen3-VL-8B-Instruct', accountId: '1', modelId: 'Qwen/Qwen3-VL-8B-Instruct' },
+    ]
+    expect(dedupeVisionRoutes(routes)).toHaveLength(1)
+  })
+
+  it('同平台共用 Key 的多账户（生图/视频/聊天三条目）枚举同一模型只剩一行', () => {
+    const mk = (acctId: string): WorkshopRoute => ({
+      kind: 'account', key: `acct:${acctId}:Qwen/Qwen3-VL-32B-Instruct`,
+      label: '自有 · SiliconFlow 硅基流动 · Qwen/Qwen3-VL-32B-Instruct',
+      accountId: acctId, modelId: 'Qwen/Qwen3-VL-32B-Instruct',
+    })
+    expect(dedupeVisionRoutes([mk('a1'), mk('a2'), mk('a3')])).toHaveLength(1)
+  })
+
+  it('免费同模型经 Zen/Kilo 两通道（id 写法不同）只剩一行；不同模型各留一行', () => {
+    const freeOptions = [
+      { key: 'up:zen:qwen3-vl-8b-instruct-free', label: 'Qwen3 VL · Zen', modelId: 'qwen3-vl-8b-instruct-free' },
+      { key: 'up:kilo:qwen/qwen3-vl-8b-instruct:free', label: 'Qwen3 VL · Kilo', modelId: 'qwen/qwen3-vl-8b-instruct:free' },
+      { key: 'up:kilo:google/gemini-2.5-flash:free', label: 'Gemini · Kilo', modelId: 'google/gemini-2.5-flash:free' },
+    ] as never[]
+    const routes: WorkshopRoute[] = [
+      { kind: 'free', key: 'free:up:zen:qwen3-vl-8b-instruct-free', label: '免费 · Qwen3 VL · Zen' },
+      { kind: 'free', key: 'free:up:kilo:qwen/qwen3-vl-8b-instruct:free', label: '免费 · Qwen3 VL · Kilo' },
+      { kind: 'free', key: 'free:up:kilo:google/gemini-2.5-flash:free', label: '免费 · Gemini · Kilo' },
+    ]
+    const out = dedupeVisionRoutes(routes, freeOptions)
+    expect(out.map(r => r.key)).toEqual(['free:up:zen:qwen3-vl-8b-instruct-free', 'free:up:kilo:google/gemini-2.5-flash:free'])
+  })
+
+  it('不同平台的同名模型不误并（身份含平台范围）', () => {
+    const routes: WorkshopRoute[] = [
+      { kind: 'account', key: 'acct:1:m', label: '自有 · SiliconFlow 硅基流动 · Qwen/Qwen3-VL-8B-Instruct', accountId: '1', modelId: 'Qwen/Qwen3-VL-8B-Instruct' },
+      { kind: 'account', key: 'acct:9:m', label: '自有 · 另一家 · Qwen/Qwen3-VL-8B-Instruct', accountId: '9', modelId: 'Qwen/Qwen3-VL-8B-Instruct' },
+    ]
+    expect(dedupeVisionRoutes(routes)).toHaveLength(2)
+    expect(visionRouteIdentity(routes[0])).not.toBe(visionRouteIdentity(routes[1]))
+  })
+
+  it('已配置模型用短名写在 label、目录返回带命名空间全名时不再重复列出', () => {
+    const routes = accountVisionRoutes(siliconAcct('Qwen3-VL-8B-Instruct'), [
+      'Qwen/Qwen3-VL-8B-Instruct', 'Qwen/Qwen3-VL-32B-Instruct',
+    ])
+    expect(routes.map(r => r.label)).toEqual(['自有 · SiliconFlow 硅基流动 · Qwen/Qwen3-VL-32B-Instruct'])
+  })
+
+  it('visionSourceOf：实测优先；非视觉模型为 null；VL 模型给出名录或规则', () => {
+    expect(visionSourceOf('Qwen/Qwen3-VL-8B-Instruct', true)).toBe('实测')
+    expect(visionSourceOf('Qwen/Qwen3-VL-8B-Instruct', false)).toBeNull()
+    expect(visionSourceOf('deepseek-chat')).toBeNull()
+    expect(['名录', '规则']).toContain(visionSourceOf('Qwen/Qwen3-VL-8B-Instruct'))
+    expect(visionSourceOf('SomeVendor/llava-next-13b')).toBe('规则')
+  })
+
+  it('免费 Qwen VL 的视觉判定：isVisionModelId 命中（菜单候选不要求先过真读图探测）', () => {
+    expect(isVisionModelId('qwen3-vl-8b-instruct-free')).toBe(true)
+    expect(isVisionModelId('qwen/qwen3-vl-8b-instruct:free')).toBe(true)
+    expect(isVisionModelId('qwen/qwen3-vl-embedding:free')).toBe(false)
+  })
+
+  it('索引失败记录：merge 覆盖同 path 并置顶、clear 按 path 清、load/save 往返', () => {
+    const store = new Map<string, string>()
+    vi.stubGlobal('localStorage', {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => { store.set(k, v) },
+      removeItem: (k: string) => { store.delete(k) },
+    })
+    try {
+      let list = mergeIndexFail([], { path: '/a.png', name: 'a.png', reason: '接口返回 500：[x] boom', at: 1 })
+      list = mergeIndexFail(list, { path: '/b.png', name: 'b.png', reason: '取不到缩略图', at: 2 })
+      list = mergeIndexFail(list, { path: '/a.png', name: 'a.png', reason: '接口返回 429：限流', at: 3 })
+      expect(list.map(r => r.path)).toEqual(['/a.png', '/b.png'])
+      expect(list[0].reason).toContain('429')
+      list = clearIndexFail(list, '/a.png')
+      expect(list.map(r => r.path)).toEqual(['/b.png'])
+      saveIndexFails(list)
+      expect(loadIndexFails().map(r => r.path)).toEqual(['/b.png'])
+    } finally { vi.unstubAllGlobals() }
   })
 })
 
