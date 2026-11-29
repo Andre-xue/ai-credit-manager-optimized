@@ -467,7 +467,7 @@ final class CastEngine: NSObject, SCStreamOutput, SCStreamDelegate {
                 guard let ev = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: down) else { continue }
                 chunk.withUnsafeBufferPointer { buf in
                     if let base = buf.baseAddress {
-                        CGEventKeyboardSetUnicodeString(ev, eventStringLength: chunk.count, eventString: base)
+                        CGEventKeyboardSetUnicodeString(ev, chunk.count, base)
                     }
                 }
                 ev.post(tap: .cghidEventTap)
