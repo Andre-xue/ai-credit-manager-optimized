@@ -22,15 +22,19 @@ function isTauri(): boolean {
   } catch { return false }
 }
 
-async function capacitorNotifications() {
+// 注意：不能把插件代理对象作为 async 函数的返回值/await 的结果——Promise assimilation
+// 会读代理的 .then 属性，Capacitor 代理对任意属性都返回方法包装器，于是抛出
+// "LocalNotifications.then() is not implemented"（v0.1.548 无头验收实测抓到）。
+// 正确姿势：await import() 拿到模块命名空间之后，再同步取 .LocalNotifications 使用。
+async function loadLocalNotifications() {
   const mod = await import('@capacitor/local-notifications')
-  return mod.LocalNotifications
+  return { LocalNotifications: mod.LocalNotifications }
 }
 
 export async function getNotificationPermission(): Promise<NotificationPermissionState> {
   try {
     if (isCapacitorNative()) {
-      const ln = await capacitorNotifications()
+      const { LocalNotifications: ln } = await loadLocalNotifications()
       const r = await ln.checkPermissions()
       return r.display === 'granted' ? 'granted' : r.display === 'denied' ? 'denied' : 'prompt'
     }
@@ -48,7 +52,7 @@ export async function getNotificationPermission(): Promise<NotificationPermissio
 export async function requestNotificationPermission(): Promise<NotificationPermissionState> {
   try {
     if (isCapacitorNative()) {
-      const ln = await capacitorNotifications()
+      const { LocalNotifications: ln } = await loadLocalNotifications()
       const r = await ln.requestPermissions()
       return r.display === 'granted' ? 'granted' : r.display === 'denied' ? 'denied' : 'prompt'
     }
@@ -69,7 +73,7 @@ export async function requestNotificationPermission(): Promise<NotificationPermi
 export async function showNotification(title: string, body: string, tag?: string): Promise<boolean> {
   try {
     if (isCapacitorNative()) {
-      const ln = await capacitorNotifications()
+      const { LocalNotifications: ln } = await loadLocalNotifications()
       await ln.schedule({
         notifications: [{
           id: Math.floor(Math.random() * 900000) + 100000,
@@ -96,7 +100,7 @@ export async function showNotification(title: string, body: string, tag?: string
 export async function scheduleDailyCheckin(hour: number, minute: number): Promise<void> {
   if (!isCapacitorNative()) return
   try {
-    const ln = await capacitorNotifications()
+    const { LocalNotifications: ln } = await loadLocalNotifications()
     await ln.cancel({ notifications: [{ id: CHECKIN_SCHEDULE_ID }] }).catch(() => undefined)
     await ln.schedule({
       notifications: [{
@@ -112,7 +116,7 @@ export async function scheduleDailyCheckin(hour: number, minute: number): Promis
 export async function cancelDailyCheckin(): Promise<void> {
   if (!isCapacitorNative()) return
   try {
-    const ln = await capacitorNotifications()
+    const { LocalNotifications: ln } = await loadLocalNotifications()
     await ln.cancel({ notifications: [{ id: CHECKIN_SCHEDULE_ID }] })
   } catch { /* ignore */ }
 }

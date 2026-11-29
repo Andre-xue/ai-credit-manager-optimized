@@ -5,11 +5,16 @@ export function isDesktopApp(): boolean {
   return typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window
 }
 
-/** 是否运行在 Capacitor 原生壳（安卓 App）内 */
+/** 是否运行在 Capacitor 原生壳（安卓 App）内。
+ * Capacitor 8 的全局对象只有 isNativePlatform()/getPlatform()，没有 isNative 属性——
+ * v0.1.547 曾误判 .isNative 导致真机恒 false、整个手机壳不生效（无头验收走 main.tsx 的
+ * preview 垫片、垫片恰好造了假 isNative 才没拦住）；此处只认真实 API 形状。 */
 export function isNativeApp(): boolean {
   if (typeof window === 'undefined') return false
-  const w = window as unknown as { Capacitor?: { isNative?: boolean; getPlatform?: () => string } }
-  return !!(w.Capacitor?.isNative && ['android', 'ios'].includes(w.Capacitor.getPlatform?.() ?? ''))
+  const w = window as unknown as { Capacitor?: { isNativePlatform?: () => boolean; getPlatform?: () => string } }
+  const cap = w.Capacitor
+  if (!cap || typeof cap.isNativePlatform !== 'function' || !cap.isNativePlatform()) return false
+  return ['android', 'ios'].includes(cap.getPlatform?.() ?? '')
 }
 
 /** 生物识别可用的平台：桌面（Touch ID）或原生 App（指纹/人脸） */

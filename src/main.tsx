@@ -10,9 +10,11 @@ import './liquid-global.css'
 
 // 预览钩子：URL 带 ?preview=phone 时模拟 Capacitor 原生环境，便于在浏览器里预览手机端液态玻璃界面。
 // 仅用于开发/验收，正常用户不会带此参数，对生产无影响。
+// 注意：垫片必须造 Capacitor 8 的真实形状（只有 isNativePlatform/getPlatform，没有 isNative 属性）——
+// v0.1.547 的垫片造了假 isNative，反而把 isNativeApp 误判 .isNative 的真机 bug 盖住了。
 if (typeof window !== 'undefined' && (new URLSearchParams(location.search).get('preview') === 'phone' || location.hash.includes('preview=phone'))) {
   const w = window as unknown as { Capacitor?: unknown }
-  w.Capacitor = { isNative: true, getPlatform: () => 'android' }
+  w.Capacitor = { isNativePlatform: () => true, getPlatform: () => 'android' }
 }
 
 // 手机端禁用双指/双击缩放，呈现原生 App 体验（viewport meta 之外的兜底）
