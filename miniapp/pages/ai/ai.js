@@ -3,10 +3,48 @@
 // 双通道：WorkBuddy 云端模型（utils/cloud）+ 成长计划免费额度（utils/cloudbase，andre 环境），
 // 按所选模型路由，任一通道失败都如实报错、不互相回落。
 const { getCloud, friendlyErr } = require('../../utils/cloud')
-const { andrePickerModels, streamAndreChat, andreFriendlyErr, QUOTA_INFO_LINES } = require('../../utils/cloudbase')
+const { andrePickerModels, streamAndreChat, andreFriendlyErr, andreErrorBrief, QUOTA_INFO_LINES } = require('../../utils/cloudbase')
 
 const HISTORY_KEY = 'acm_mp_ai_history_v1'
 const MODEL_KEY = 'acm_mp_ai_model'
+// 历史会话（多会话）：索引 + 当前会话 id + 每会话一份消息；
+// HISTORY_KEY 继续镜像「当前会话」的消息数组（老版本/外部检查都按这个键读，不许改语义）。
+const SESSIONS_KEY = 'acm_mp_ai_sessions_v1'
+const CURRENT_SESSION_KEY = 'acm_mp_ai_current_v1'
+const SESSION_MSGS_PREFIX = 'acm_mp_ai_msgs_'
+const WB_MODELS_CACHE_KEY = 'acm_mp_wb_models_v1'
+const MAX_SESSIONS = 30
+const MAX_MSGS_PER_SESSION = 60
+
+/** 回复下方的额度来源常驻小字：只写规则、不写状态（平台无实时转扣信号，不许编造本条烧了哪份） */
+function billingTagFor(model) {
+  if (!model || model.channel !== 'andre') return ''
+  if (model.billing === 'free-only') return '成长计划 · 只扣免费额度'
+  if (model.billing === 'free-then-plan') return '成长计划 · 优先免费，耗尽转扣套餐额度'
+  return ''
+}
+
+function newSessionId() {
+  return 's' + Date.now() + Math.random().toString(36).slice(2, 7)
+}
+
+function sessionTitleOf(messages) {
+  const first = (messages || []).find((m) => m && m.role === 'user' && m.content)
+  if (!first) return '新会话'
+  const t = String(first.content).replace(/\s+/g, ' ').trim()
+  return t.length > 18 ? t.slice(0, 18) + '…' : t
+}
+
+function timeTextOf(ts) {
+  if (!ts) return ''
+  const d = new Date(ts)
+  const now = new Date()
+  const hm = ('0' + d.getHours()).slice(-2) + ':' + ('0' + d.getMinutes()).slice(-2)
+  if (d.toDateString() === now.toDateString()) return '今天 ' + hm
+  const y = new Date(now.getTime() - 86400000)
+  if (d.toDateString() === y.toDateString()) return '昨天 ' + hm
+  return (d.getMonth() + 1) + '月' + d.getDate() + '日 ' + hm
+}
 // cloudbase 组模型「免费耗尽转扣套餐」的一次性确认标记：确认过一次就不再弹（常驻提示条仍在）
 const PLAN_WARNED_KEY = 'acm_mp_cb_plan_warned_v1'
 
@@ -59,6 +97,10 @@ Page({
     input: '',
     sendingMsg: false,
     scrollTo: '',
+    // 历史会话抽屉
+    showHistory: false,
+    sessionList: [],
+    currentSessionId: '',
     quick: [
       { icon: '📊', title: '如何管理 AI 订阅费用？' },
       { icon: '🔑', title: 'API Key 怎么安全保管？' },
@@ -85,15 +127,151 @@ Page({
     this.setData({ ready: true })
   },
 
+  // ---------- 历史会话（多会话，本机存储） ----------
+
+  readSessionsMeta() {
+    try {
+      const raw = wx.getStorageSync(SESSIONS_KEY)
+      if (Array.isArray(raw)) return raw.filter((s) => s && typeof s.id === 'string')
+    } catch (e) { /* 忽略 */ }
+    return []
+  },
+
+  writeSessionsMeta(list) {
+    try { wx.setStorageSync(SESSIONS_KEY, list.slice(0, MAX_SESSIONS)) } catch (e) { /* 忽略 */ }
+  },
+
+  readSessionMsgs(id) {
+    try {
+      const raw = wx.getStorageSync(SESSION_MSGS_PREFIX + id)
+      if (Array.isArray(raw)) return raw
+    } catch (e) { /* 忽略 */ }
+    return []
+  },
+
+  /**
+   * 保证会话索引存在：首次运行把老版单份历史（HISTORY_KEY）迁成一个会话；
+   * 没有任何历史时建一个空的当前会话。返回当前会话 id。
+   */
+  ensureSessions() {
+    let meta = this.readSessionsMeta()
+    let currentId = ''
+    try { currentId = wx.getStorageSync(CURRENT_SESSION_KEY) || '' } catch (e) { /* 忽略 */ }
+    if (!meta.length) {
+      const legacy = (() => { try { const r = wx.getStorageSync(HISTORY_KEY); return Array.isArray(r) ? r : [] } catch (e) { return [] } })()
+      const id = newSessionId()
+      meta = [{ id: id, title: sessionTitleOf(legacy), updatedAt: Date.now() }]
+      try { wx.setStorageSync(SESSION_MSGS_PREFIX + id, legacy.slice(-MAX_MSGS_PER_SESSION)) } catch (e) { /* 忽略 */ }
+      this.writeSessionsMeta(meta)
+      currentId = id
+      try { wx.setStorageSync(CURRENT_SESSION_KEY, currentId) } catch (e) { /* 忽略 */ }
+    } else if (!meta.some((s) => s.id === currentId)) {
+      currentId = meta[0].id
+      try { wx.setStorageSync(CURRENT_SESSION_KEY, currentId) } catch (e) { /* 忽略 */ }
+    }
+    return currentId
+  },
+
   restoreHistory() {
     try {
-      const raw = wx.getStorageSync(HISTORY_KEY)
-      if (Array.isArray(raw)) this.setData({ messages: raw.slice(-60), scrollTo: 'chat-bottom' })
+      const currentId = this.ensureSessions()
+      const msgs = this.readSessionMsgs(currentId)
+      this.setData({ currentSessionId: currentId, messages: msgs.slice(-MAX_MSGS_PER_SESSION), scrollTo: 'chat-bottom' })
     } catch (e) { /* 忽略 */ }
   },
 
   persistHistory() {
-    try { wx.setStorageSync(HISTORY_KEY, this.data.messages.slice(-60)) } catch (e) { /* 忽略 */ }
+    const msgs = this.data.messages.slice(-MAX_MSGS_PER_SESSION)
+    // 当前会话消息 + HISTORY_KEY 镜像（保持老键语义不变）
+    try { wx.setStorageSync(HISTORY_KEY, msgs) } catch (e) { /* 忽略 */ }
+    let currentId = this.data.currentSessionId
+    if (!currentId) {
+      currentId = this.ensureSessions()
+      this.setData({ currentSessionId: currentId })
+    }
+    try { wx.setStorageSync(SESSION_MSGS_PREFIX + currentId, msgs) } catch (e) { /* 忽略 */ }
+    const meta = this.readSessionsMeta()
+    const entry = meta.find((s) => s.id === currentId)
+    if (entry) {
+      entry.updatedAt = Date.now()
+      if (!entry.title || entry.title === '新会话') entry.title = sessionTitleOf(msgs)
+      this.writeSessionsMeta(meta)
+    }
+  },
+
+  buildSessionList() {
+    const meta = this.readSessionsMeta().slice().sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0))
+    return meta.map((s) => ({
+      id: s.id,
+      title: s.title || '新会话',
+      timeText: timeTextOf(s.updatedAt),
+      count: this.readSessionMsgs(s.id).length,
+    }))
+  },
+
+  openHistory() {
+    this.ensureSessions()
+    this.setData({ sessionList: this.buildSessionList(), showHistory: true })
+  },
+  closeHistory() { this.setData({ showHistory: false }) },
+
+  switchSession(e) {
+    const id = e.currentTarget.dataset.id
+    if (!id || id === this.data.currentSessionId) { this.closeHistory(); return }
+    if (this.data.sendingMsg) { wx.showToast({ title: '正在生成中，稍后再切换', icon: 'none' }); return }
+    this.persistHistory()
+    const msgs = this.readSessionMsgs(id)
+    try { wx.setStorageSync(CURRENT_SESSION_KEY, id) } catch (err) { /* 忽略 */ }
+    try { wx.setStorageSync(HISTORY_KEY, msgs.slice(-MAX_MSGS_PER_SESSION)) } catch (err) { /* 忽略 */ }
+    this.setData({ currentSessionId: id, messages: msgs.slice(-MAX_MSGS_PER_SESSION), showHistory: false, scrollTo: 'chat-bottom' })
+  },
+
+  newSession() {
+    if (this.data.sendingMsg) { wx.showToast({ title: '正在生成中，稍后再新建', icon: 'none' }); return }
+    this.persistHistory()
+    const id = newSessionId()
+    const meta = this.readSessionsMeta()
+    meta.unshift({ id: id, title: '新会话', updatedAt: Date.now() })
+    // 超出上限时删最旧的非当前会话（含其消息）
+    const kept = meta.slice(0, MAX_SESSIONS)
+    meta.slice(MAX_SESSIONS).forEach((s) => { try { wx.removeStorageSync(SESSION_MSGS_PREFIX + s.id) } catch (e) { /* 忽略 */ } })
+    this.writeSessionsMeta(kept)
+    try { wx.setStorageSync(SESSION_MSGS_PREFIX + id, []) } catch (e) { /* 忽略 */ }
+    try { wx.setStorageSync(CURRENT_SESSION_KEY, id) } catch (e) { /* 忽略 */ }
+    try { wx.setStorageSync(HISTORY_KEY, []) } catch (e) { /* 忽略 */ }
+    this.setData({ currentSessionId: id, messages: [], showHistory: false, sessionList: this.buildSessionList() })
+  },
+
+  deleteSession(e) {
+    const id = e.currentTarget.dataset.id
+    if (!id) return
+    const doDelete = () => {
+      let meta = this.readSessionsMeta().filter((s) => s.id !== id)
+      try { wx.removeStorageSync(SESSION_MSGS_PREFIX + id) } catch (err) { /* 忽略 */ }
+      if (!meta.length) {
+        const nid = newSessionId()
+        meta = [{ id: nid, title: '新会话', updatedAt: Date.now() }]
+        try { wx.setStorageSync(SESSION_MSGS_PREFIX + nid, []) } catch (err) { /* 忽略 */ }
+      }
+      this.writeSessionsMeta(meta)
+      if (id === this.data.currentSessionId) {
+        const nextId = meta[0].id
+        const msgs = this.readSessionMsgs(nextId)
+        try { wx.setStorageSync(CURRENT_SESSION_KEY, nextId) } catch (err) { /* 忽略 */ }
+        try { wx.setStorageSync(HISTORY_KEY, msgs.slice(-MAX_MSGS_PER_SESSION)) } catch (err) { /* 忽略 */ }
+        this.setData({ currentSessionId: nextId, messages: msgs.slice(-MAX_MSGS_PER_SESSION), scrollTo: 'chat-bottom' })
+      }
+      this.setData({ sessionList: this.buildSessionList() })
+    }
+    if (typeof wx.showModal === 'function') {
+      wx.showModal({
+        title: '删除这个会话？',
+        content: '删除后无法恢复。',
+        confirmText: '删除',
+        cancelText: '取消',
+        success: (res) => { if (res && res.confirm) doDelete() },
+      })
+    } else doDelete()
   },
 
   // ---------- 登录 ----------
@@ -191,7 +369,7 @@ Page({
 
   async logout() {
     try { await getCloud().auth.signOut() } catch (e) { /* 忽略 */ }
-    this.setData({ user: null, messages: [], models: [], modelId: '', modelName: '', quotaBar: '', showQuotaInfo: false })
+    this.setData({ user: null, messages: [], models: [], modelId: '', modelName: '', quotaBar: '', showQuotaInfo: false, showHistory: false, sessionList: [], currentSessionId: '' })
   },
 
   // ---------- 模型（引擎） ----------
@@ -200,20 +378,35 @@ Page({
     this.setData({ modelsLoading: true })
     // 双通道：WorkBuddy 云端模型 + 成长计划免费额度（andre 环境）。
     // 两组独立构建：WorkBuddy 列表拉取失败只影响它自己那组，andre 组照常可选。
+    const andreModels = andrePickerModels()
+    if (andreModels.length) andreModels[0].sectionTitle = '成长计划免费额度（andre 环境）'
+    const withSections = (wb) => {
+      const list = wb.slice()
+      if (list.length) list[0] = Object.assign({}, list[0], { sectionTitle: '云端模型（WorkBuddy）' })
+      return list.concat(andreModels)
+    }
+    // 缓存先行回显：上次成功拉到的 WorkBuddy 列表先上屏（仅作首帧，最终列表以本次拉取为准），
+    // andre 组是本地静态目录、即时可用。拉取失败时仍按老口径回落到只有 andre 组并如实 toast。
+    let cachedWb = []
+    try {
+      const c = wx.getStorageSync(WB_MODELS_CACHE_KEY)
+      if (Array.isArray(c)) cachedWb = c.filter((m) => m && typeof m.id === 'string')
+    } catch (e) { /* 忽略 */ }
+    if (cachedWb.length) this.setData({ models: withSections(cachedWb) })
     let wbModels = []
+    let wbOk = false
     try {
       const cloud = getCloud()
       const list = await cloud.llm.models.list()
       wbModels = (Array.isArray(list) ? list : [])
         .filter((m) => m && typeof m.id === 'string' && m.disabled !== true)
         .map((m) => ({ id: m.id, name: m.name || m.id, provider: m.provider || m.vendor || '', channel: 'wb' }))
+      wbOk = true
+      try { wx.setStorageSync(WB_MODELS_CACHE_KEY, wbModels) } catch (e) { /* 忽略 */ }
     } catch (e) {
       wx.showToast({ title: friendlyErr(e), icon: 'none', duration: 2600 })
     }
-    const andreModels = andrePickerModels()
-    if (wbModels.length) wbModels[0].sectionTitle = '云端模型（WorkBuddy）'
-    if (andreModels.length) andreModels[0].sectionTitle = '成长计划免费额度（andre 环境）'
-    const models = wbModels.concat(andreModels)
+    const models = withSections(wbOk ? wbModels : [])
     let modelId = ''
     try { modelId = wx.getStorageSync(MODEL_KEY) || '' } catch (e) { /* 忽略 */ }
     if (!models.some((m) => m.id === modelId)) modelId = models.length ? models[0].id : ''
@@ -273,7 +466,30 @@ Page({
   onSend() { this.sendText(this.data.input) },
   onClear() {
     this.setData({ messages: [] })
-    try { wx.removeStorageSync(HISTORY_KEY) } catch (e) { /* 忽略 */ }
+    this.persistHistory()
+  },
+
+  /** 失败卡片：展开/收起全文（含后端原文） */
+  toggleErrDetail(e) {
+    const idx = Number(e.currentTarget.dataset.idx)
+    const m = this.data.messages[idx]
+    if (!m) return
+    const patch = {}
+    patch['messages[' + idx + '].showDetail'] = !m.showDetail
+    this.setData(patch)
+  },
+
+  /** 失败后重试：删掉失败回复，用它前面的那条用户消息重新发送 */
+  retryMsg(e) {
+    if (this.data.sendingMsg) return
+    const idx = Number(e.currentTarget.dataset.idx)
+    let userIdx = idx - 1
+    while (userIdx >= 0 && this.data.messages[userIdx].role !== 'user') userIdx--
+    if (userIdx < 0) return
+    const text = this.data.messages[userIdx].content
+    this.setData({ messages: this.data.messages.slice(0, userIdx) })
+    this.persistHistory()
+    return this.sendText(text)
   },
 
   async sendText(raw) {
@@ -294,7 +510,10 @@ Page({
       }
     }
     const history = this.data.messages.concat([{ role: 'user', content: content }])
-    const withPlaceholder = history.concat([{ role: 'assistant', content: '' }])
+    const placeholder = { role: 'assistant', content: '' }
+    const tag = billingTagFor(currentModel)
+    if (tag) placeholder.billingTag = tag
+    const withPlaceholder = history.concat([placeholder])
     const idx = withPlaceholder.length - 1
     this.setData({ messages: withPlaceholder, input: '', sendingMsg: true, scrollTo: 'chat-bottom' })
     let full = ''
@@ -340,8 +559,13 @@ Page({
         this.setData({ user: null })
         wx.showToast({ title: msg, icon: 'none', duration: 2400 })
       }
+      // 失败态：content 存全文（人话原因 + 原文，与既有口径一致），卡片大字只放一句话摘要，
+      // 全文点「详情」展开；带「重试」入口，不让用户对着一句报错干瞪眼。
+      const brief = isAndre ? andreErrorBrief(e, currentModel && currentModel.group) : (msg.length <= 42 ? msg : '这次请求失败了')
       const patch = {}
       patch['messages[' + idx + '].content'] = full ? full + '\n\n[已中断：' + msg + ']' : '出错了：' + msg
+      patch['messages[' + idx + '].failed'] = true
+      patch['messages[' + idx + '].errorBrief'] = brief
       this.setData(patch)
       this.persistHistory()
     } finally {

@@ -104,12 +104,33 @@ function andreFriendlyErr(e, group) {
     return '成长计划免费额度不可用（可能已用完、未生效或当前来源不受支持）：' + msg
   }
   if (/not found|not exist|not enabled|invalid model|model.*invalid|不存在|未开通|未启用/i.test(msg)) {
-    return '该模型在 andre 环境不可用（未开通或不存在）：' + msg
+    return '该模型在 andre 环境不可用（未开通或不存在）：若是 AI+ 尚未开通，请到 CloudBase 控制台 → andre 环境 → AI+ 点「立即开通」后重试（原始错误：' + msg + '）'
   }
   if (/env|environment|环境/i.test(msg)) {
     return 'andre 云开发环境调用失败：' + msg
   }
+  if (/request:fail|timeout|timed out|network|net::|abort|连接|网络/i.test(msg)) {
+    return '网络连接失败，请检查网络后重试（原始错误：' + msg + '）'
+  }
   return msg
 }
 
-module.exports = { ANDRE_ENV_ID, ANDRE_GATEWAY, GROWTH_MODELS, QUOTA_INFO_LINES, andrePickerModels, streamAndreChat, andreFriendlyErr }
+/**
+ * 错误的一句话摘要（给聊天页失败卡片的大字提示用）：只说人话结论，不带原文；
+ * 全文（含原文）仍走 andreFriendlyErr 存进消息，点「详情」可看。分类口径与 andreFriendlyErr 对齐。
+ */
+function andreErrorBrief(e, group) {
+  const msg = (e && (e.message || e.errMsg)) || String(e || '未知错误')
+  if (/domain|url not in|合法域名/i.test(msg)) return '服务器域名还没配好，暂时连不上'
+  if (/quota|exceed_token|exhaust|insufficient|balance|arrearage|额度|欠费|资源包/i.test(msg)) {
+    if (group === 'hunyuan-v3') return '成长计划免费额度已用完（hy3 不会转扣套餐）'
+    if (group === 'cloudbase') return '免费额度与套餐额度都已不可用'
+    return '成长计划免费额度不可用'
+  }
+  if (/not found|not exist|not enabled|invalid model|model.*invalid|不存在|未开通|未启用/i.test(msg)) return '该模型未开通或不存在'
+  if (/request:fail|timeout|timed out|network|net::|abort|连接|网络/i.test(msg)) return '网络连接失败'
+  if (/env|environment|环境/i.test(msg)) return '云开发环境调用失败'
+  return '这次请求失败了'
+}
+
+module.exports = { ANDRE_ENV_ID, ANDRE_GATEWAY, GROWTH_MODELS, QUOTA_INFO_LINES, andrePickerModels, streamAndreChat, andreFriendlyErr, andreErrorBrief }

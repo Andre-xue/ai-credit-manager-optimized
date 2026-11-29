@@ -31,6 +31,7 @@ function friendlyErr(e) {
   if (/domain|url not in|合法域名/i.test(msg)) {
     return '小程序尚未配置服务器域名：请到微信公众平台 → 开发 → 开发管理 → 开发设置 → 服务器域名，把 https://wbapp-uxzyxkkqofad4mwe1lca5e.app.workbuddy.host 加入「request 合法域名」后重试（开发者工具里也可勾选「不校验合法域名」先行调试）'
   }
+  if (/request:fail|timeout|timed out|network|net::|abort/i.test(msg)) return '网络连接失败，请检查网络后重试'
   if (/401|login_required|unauthor|session.*(expired|invalid)/i.test(msg)) return '登录已过期，请重新登录'
   if (/password not set|no password/i.test(msg)) return '这个账号没有设置过密码，请用验证码登录'
   if (/invalid.*(password|credential)|wrong password/i.test(msg)) return '密码错误，请检查后重试'

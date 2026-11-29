@@ -1,6 +1,17 @@
 <view class="ai-page">
-  <!-- 会话检查中 -->
-  <view wx:if="{{!ready}}" class="state-tip">正在打开 AI 助手…</view>
+  <!-- 会话检查中：骨架屏先行，不再白屏干等 -->
+  <view wx:if="{{!ready}}" class="skel">
+    <view class="skel-head-row">
+      <view class="skel-pill"></view>
+      <view class="skel-link"></view>
+    </view>
+    <view class="skel-bubble left w55"></view>
+    <view class="skel-bubble left w75"></view>
+    <view class="skel-bubble right w45"></view>
+    <view class="skel-bubble left w65"></view>
+    <view class="skel-composer"></view>
+    <view class="skel-tip">正在打开 AI 助手…</view>
+  </view>
 
   <!-- 未登录：与桌面/安卓/Web 同一云账号 -->
   <block wx:elif="{{!user}}">
@@ -48,6 +59,7 @@
         <text class="model-caret">▾</text>
       </view>
       <view class="head-actions">
+        <text class="head-link" bindtap="openHistory">历史</text>
         <text class="head-link" bindtap="onClear">清空</text>
         <text class="head-link" bindtap="logout">退出登录</text>
       </view>
@@ -73,10 +85,22 @@
       </view>
 
       <view wx:for="{{messages}}" wx:key="index" class="msg-row {{item.role === 'user' ? 'me' : 'bot'}}">
-        <view class="bubble {{item.role === 'user' ? 'me' : 'bot'}}">
-          <text wx:if="{{item.content}}">{{item.content}}</text>
-          <text wx:else class="thinking">思考中…</text>
+        <!-- 失败态：红色卡片，一句话说清 + 重试 + 可展开全文（原文在详情里） -->
+        <view wx:if="{{item.failed}}" class="err-card">
+          <view class="err-brief">⚠ {{item.errorBrief || '这次请求失败了'}}</view>
+          <view wx:if="{{item.showDetail}}" class="err-detail">{{item.content}}</view>
+          <view class="err-actions">
+            <text class="err-btn" data-idx="{{index}}" bindtap="retryMsg">重试</text>
+            <text class="err-btn ghost" data-idx="{{index}}" bindtap="toggleErrDetail">{{item.showDetail ? '收起详情' : '详情'}}</text>
+          </view>
         </view>
+        <block wx:else>
+          <view class="bubble {{item.role === 'user' ? 'me' : 'bot'}}">
+            <text wx:if="{{item.content}}">{{item.content}}</text>
+            <view wx:else class="thinking"><view class="dot"></view><view class="dot"></view><view class="dot"></view><text class="thinking-text">思考中</text></view>
+          </view>
+          <view wx:if="{{item.billingTag}}" class="billing-tag">{{item.billingTag}}</view>
+        </block>
       </view>
       <view id="chat-bottom" class="chat-bottom-anchor"></view>
     </scroll-view>
@@ -91,6 +115,7 @@
   <!-- 模型（引擎）选择 -->
   <view wx:if="{{showModels}}" class="sheet-mask" bindtap="closeModels">
     <view class="sheet" catchtap="noop">
+      <view class="sheet-handle"></view>
       <view class="sheet-title">选择模型引擎</view>
       <scroll-view class="sheet-list" scroll-y>
         <block wx:for="{{models}}" wx:key="id">
@@ -98,20 +123,47 @@
           <view class="model-item {{item.id === modelId ? 'active' : ''}}"
             data-id="{{item.id}}" bindtap="pickModel">
             <view class="model-item-main">
-              <view class="model-item-name">{{item.name}}</view>
+              <view class="model-item-name-row">
+                <text class="model-item-name">{{item.name}}</text>
+                <text wx:if="{{item.billing === 'free-only'}}" class="bill-tag free">只扣免费</text>
+                <text wx:elif="{{item.billing === 'free-then-plan'}}" class="bill-tag plan">耗尽转套餐</text>
+              </view>
               <view wx:if="{{item.provider}}" class="model-item-sub">{{item.provider}}</view>
             </view>
             <text wx:if="{{item.id === modelId}}" class="model-check">✓</text>
           </view>
         </block>
       </scroll-view>
+      <view class="sheet-note">hy4-preview 将于 2026-12-07 下线，本版未接入。</view>
       <view class="sheet-foot" catchtap="openQuotaInfo">ⓘ 成长计划额度说明：哪份额度在扣钱</view>
+    </view>
+  </view>
+
+  <!-- 历史会话抽屉 -->
+  <view wx:if="{{showHistory}}" class="drawer-mask" bindtap="closeHistory">
+    <view class="drawer" catchtap="noop">
+      <view class="drawer-head">
+        <text class="drawer-title">历史会话</text>
+        <text class="drawer-new" bindtap="newSession">＋ 新会话</text>
+      </view>
+      <scroll-view class="drawer-list" scroll-y>
+        <view wx:for="{{sessionList}}" wx:key="id" class="sess-item {{item.id === currentSessionId ? 'active' : ''}}"
+          data-id="{{item.id}}" bindtap="switchSession">
+          <view class="sess-main">
+            <view class="sess-title">{{item.title}}</view>
+            <view class="sess-sub">{{item.timeText}} · {{item.count}} 条消息</view>
+          </view>
+          <text class="sess-del" data-id="{{item.id}}" catchtap="deleteSession">删除</text>
+        </view>
+        <view wx:if="{{sessionList.length === 0}}" class="sess-empty">暂无历史会话</view>
+      </scroll-view>
     </view>
   </view>
 
   <!-- 成长计划额度说明 -->
   <view wx:if="{{showQuotaInfo}}" class="sheet-mask info-mask" bindtap="closeQuotaInfo">
     <view class="sheet" catchtap="noop">
+      <view class="sheet-handle"></view>
       <view class="sheet-title">成长计划额度说明</view>
       <scroll-view class="sheet-list info-list" scroll-y>
         <view wx:for="{{quotaInfoLines}}" wx:key="index" class="quota-line">{{item}}</view>
