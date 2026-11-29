@@ -127,6 +127,18 @@ export interface UpdateInfo {
   fallback?: boolean
 }
 
+/**
+ * 非桌面端（安卓/Web/Docker）拿到 checkReleaseUpdate 结果后，更新弹窗应进入
+ * 的状态（v0.1.553）：已是最新必须回 'latest'——旧实现不判 hasUpdate 无条件
+ * 进 available/manual，安卓已是最新版仍弹「发现新版本 · 下载最新 APK」。
+ * UpdateModal 的非桌面分支只认这个函数的结论，单测以此钉住回归。
+ */
+export function releaseCheckPhase(info: UpdateInfo | null, platform: UpdatePlatform): 'latest' | 'available' | 'manual' | 'error' {
+  if (!info || info.error) return 'error'
+  if (!info.hasUpdate) return 'latest'
+  return platform === 'android' ? 'available' : 'manual'
+}
+
 interface GitHubRelease {
   tag_name: string
   body?: string

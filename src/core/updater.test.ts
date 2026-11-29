@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { checkReleaseUpdate } from './updater'
+import { checkReleaseUpdate, releaseCheckPhase, type UpdateInfo } from './updater'
 
 afterEach(() => vi.unstubAllGlobals())
 
@@ -181,5 +181,51 @@ describe('待安装更新与自动更新开关持久化（v0.1.474）', () => {
     markJustUpdated(APP_VERSION)
     expect(consumeJustUpdated()).toBe(APP_VERSION)
     expect(consumeJustUpdated()).toBeNull() // 只提示一次
+  })
+})
+
+describe('非桌面更新弹窗走向（v0.1.553 回归：已是最新不许误报新版）', () => {
+  const info = (over: Partial<UpdateInfo>): UpdateInfo => ({
+    current: APP_VERSION, latest: APP_VERSION, hasUpdate: false,
+    releaseUrl: 'https://x', notes: '', ...over,
+  })
+
+  it('info 桩：同版本在安卓/Web/Docker 一律走 latest，不进 available/manual', () => {
+    const same = info({ hasUpdate: false })
+    expect(releaseCheckPhase(same, 'android')).toBe('latest')
+    expect(releaseCheckPhase(same, 'web')).toBe('latest')
+    expect(releaseCheckPhase(same, 'docker')).toBe('latest')
+  })
+
+  it('info 桩：更高版本安卓走 available、Web/Docker 走 manual', () => {
+    const newer = info({ latest: '9.9.9', hasUpdate: true })
+    expect(releaseCheckPhase(newer, 'android')).toBe('available')
+    expect(releaseCheckPhase(newer, 'web')).toBe('manual')
+    expect(releaseCheckPhase(newer, 'docker')).toBe('manual')
+  })
+
+  it('info 桩：检查失败（null / 带 error）走 error', () => {
+    expect(releaseCheckPhase(null, 'android')).toBe('error')
+    expect(releaseCheckPhase(info({ error: '网络失败' }), 'android')).toBe('error')
+  })
+
+  it('真实检查链：latest.json 与当前同版本 → 安卓走向 latest', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => jsonRes({ version: APP_VERSION, notes: 'n' })))
+    const got = await checkReleaseUpdate()
+    expect(got?.hasUpdate).toBe(false)
+    expect(releaseCheckPhase(got, 'android')).toBe('latest')
+    expect(releaseCheckPhase(got, 'web')).toBe('latest')
+  })
+
+  it('真实检查链：latest.json 更高版本 → 安卓 available、Web manual', async () => {
+    const parts = APP_VERSION.split('.').map(x => parseInt(x, 10) || 0)
+    parts[parts.length - 1] += 1
+    const higher = parts.join('.')
+    vi.stubGlobal('fetch', vi.fn(async () => jsonRes({ version: higher, notes: 'n' })))
+    const got = await checkReleaseUpdate()
+    expect(got?.hasUpdate).toBe(true)
+    expect(releaseCheckPhase(got, 'android')).toBe('available')
+    expect(releaseCheckPhase(got, 'web')).toBe('manual')
+    expect(releaseCheckPhase(got, 'docker')).toBe('manual')
   })
 })

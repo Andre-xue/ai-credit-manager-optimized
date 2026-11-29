@@ -2,7 +2,7 @@
 import { useEffect, useState } from 'react'
 import { X, RefreshCw, Download, RotateCw, ExternalLink, Copy, Check, Info, Loader2, Smartphone } from 'lucide-react'
 import {
-  APP_VERSION, currentPlatform, checkDesktopUpdate, checkReleaseUpdate,
+  APP_VERSION, currentPlatform, checkDesktopUpdate, checkReleaseUpdate, releaseCheckPhase,
   installDesktopUpdate, relaunchApp, dockerUpdateCommands, latestApkUrl,
   checkMiniappUpdate, markJustUpdated, loadAutoUpdateEnabled, saveAutoUpdateEnabled,
   onSilentUpdatePrefChange, getLastInstallError, type UpdatePlatform, type DesktopCheckStage,
@@ -101,11 +101,15 @@ export function UpdateModal({ onClose, notify }: { onClose: () => void; notify: 
       setStage('comparing')
       const info = await checkReleaseUpdate()
       if (!alive) return
-      if (!info || info.error) { setErrMsg(info?.error ?? t('检查更新失败')); setPhase('error'); return }
-      setLatest(info.latest)
-      setNotes(info.notes)
-      setReleaseUrl(info.releaseUrl)
-      if (platform === 'android') {
+      // v0.1.553：走向由 releaseCheckPhase 统一裁定——已是最新必须走
+      // 'latest'（旧实现不判 hasUpdate，安最新版仍弹「发现新版本」误报）
+      const next = releaseCheckPhase(info, platform)
+      if (next === 'error') { setErrMsg(info?.error ?? t('检查更新失败')); setPhase('error'); return }
+      setLatest(info!.latest)
+      setNotes(info!.notes)
+      setReleaseUrl(info!.releaseUrl)
+      if (next === 'latest') { setPhase('latest'); return }
+      if (next === 'available') {
         setApkUrl(await latestApkUrl())
         setPhase('available')
       } else {
