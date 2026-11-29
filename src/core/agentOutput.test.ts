@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { parseCliOutput, parseCliIdentity, maskIdentity } from './agentOutput'
+import { parseCliOutput, parseCliIdentity, maskIdentity, cleanRawTailForDisplay } from './agentOutput'
 import { humanizeAgentError } from './agents'
 
 describe('parseCliOutput · dsh headless --json（v0.1.511 ④）', () => {
@@ -173,5 +173,32 @@ describe('v0.1.515：agy 真实事件形状（2026-11-28 实机截图原文口�
     ]
     const p = parseCliOutput('antigravity', lines)
     expect(p.progress).toEqual(['会话已建立', '第 1 步 · 正在搜索网页', '第 2 步 · 正在读取文件', '第 3 步 · 正在搜索网页'])
+  })
+})
+
+describe('v0.1.558（④）：cleanRawTailForDisplay 原始尾巴清洗（提取不到答案时的回落展示）', () => {
+  it('丢弃整行 JSON 事件与 SSE 行，只留给人看的文本', () => {
+    const raw = [
+      '{"type":"thinking","text":"内部推理"}',
+      'data: {"type":"delta"}',
+      '正在查询金价…',
+      '{"event":"result"}',
+      '今日金价 912 元/克',
+    ].join('\n')
+    expect(cleanRawTailForDisplay(raw)).toBe('正在查询金价…\n今日金价 912 元/克')
+  })
+  it('去掉 ANSI 控制序列与行尾空白、压掉空行', () => {
+    const raw = '第一行  \n\n\n\u001b[32m绿色结果\u001b[0m\n'
+    expect(cleanRawTailForDisplay(raw)).toBe('第一行\n绿色结果')
+  })
+  it('超长时保留尾部（答案通常在最后）', () => {
+    const raw = Array.from({ length: 100 }, (_, i) => `第${i}行`).join('\n')
+    const out = cleanRawTailForDisplay(raw, 20)
+    expect(out.length).toBeLessThanOrEqual(20)
+    expect(out.endsWith('第99行')).toBe(true)
+  })
+  it('空输入回空串；全是 JSON 时回空串（界面据此显示暂无输出）', () => {
+    expect(cleanRawTailForDisplay('')).toBe('')
+    expect(cleanRawTailForDisplay('{"a":1}\n{"b":2}')).toBe('')
   })
 })

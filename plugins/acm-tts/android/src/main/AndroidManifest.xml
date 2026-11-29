@@ -1,0 +1,3 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- 本机朗读只用系统 TextToSpeech 引擎，无需额外权限 -->
+</manifest>

@@ -6,6 +6,7 @@ import {
   loadRemoteDevices, saveRemoteDevices, loadDispatchQueue, enqueueDispatch,
   REMOTE_DEFAULT_RELAY, loadRemoteSettings,
   screenRequestDecision, registerRemoteScreenHandler, SCREEN_RELAY_REJECT_MESSAGE,
+  registerRemoteTtsHandler, REMOTE_TTS_MAX_CHARS,
   PAIR_MAX_ATTEMPTS,
 } from './remoteAccess'
 import { screenChannelGate } from './screenRemote'
@@ -78,9 +79,15 @@ describe('远程权限面（白名单之外一律拒）', () => {
     }
   })
 
-  it('改设置 / 看 Key 明文 / 解锁保险箱 / 删任务等一律拒绝', () => {
-    for (const a of ['settings.update', 'key.reveal', 'key.list', 'vault.unlock', 'task.delete', 'task.stop', 'shell.exec', '']) {
+  it('改设置 / 看 Key 明文 / 解锁保险箱等一律拒绝', () => {
+    for (const a of ['settings.update', 'key.reveal', 'key.list', 'vault.unlock', 'task.stop', 'shell.exec', '']) {
       expect(remoteAuthorize(a)).toBe(false)
+    }
+  })
+
+  it('v0.1.558 新动作在白名单内：task.delete / task.agents / tts.synthesize', () => {
+    for (const a of ['task.delete', 'task.agents', 'tts.synthesize']) {
+      expect(remoteAuthorize(a)).toBe(true)
     }
   })
 
@@ -92,6 +99,8 @@ describe('远程权限面（白名单之外一律拒）', () => {
       create: async () => { touched = true; return null },
       approve: async () => { touched = true; return null },
       reject: async () => { touched = true; return null },
+      delete: async () => { touched = true; return null },
+      agents: async () => { touched = true; return null },
     })
     const r = await executeRemoteRequest({ id: 'r1', action: 'key.reveal', payload: {} })
     expect(r.ok).toBe(false)
@@ -105,6 +114,62 @@ describe('远程权限面（白名单之外一律拒）', () => {
     const r = await executeRemoteRequest({ id: 'r2', action: 'task.list' })
     expect(r.ok).toBe(false)
     expect(r.error).toContain('未打开')
+  })
+
+  it('v0.1.558：task.delete / task.agents 路由到处理器；task.create 透传 entryId', async () => {
+    const seen: Array<{ fn: string; arg?: string }> = []
+    registerRemoteTaskHandlers({
+      list: async () => ({}),
+      result: async () => ({}),
+      create: async (_text: string, entryId?: string) => { seen.push({ fn: 'create', arg: entryId }); return { taskId: 't1' } },
+      approve: async () => ({}),
+      reject: async () => ({}),
+      delete: async (taskId: string) => { seen.push({ fn: 'delete', arg: taskId }); return { deleted: true } },
+      agents: async () => { seen.push({ fn: 'agents' }); return { agents: [{ entryId: 'e1' }] } },
+    })
+    const rd = await executeRemoteRequest({ id: 'd1', action: 'task.delete', payload: { taskId: 'task-9' } })
+    expect(rd.ok).toBe(true)
+    expect((rd.data as { deleted: boolean }).deleted).toBe(true)
+    const ra = await executeRemoteRequest({ id: 'd2', action: 'task.agents' })
+    expect(ra.ok).toBe(true)
+    expect((ra.data as { agents: Array<{ entryId: string }> }).agents[0].entryId).toBe('e1')
+    const rc = await executeRemoteRequest({ id: 'd3', action: 'task.create', payload: { text: '查金价', entryId: 'e1' } })
+    expect(rc.ok).toBe(true)
+    const rc2 = await executeRemoteRequest({ id: 'd4', action: 'task.create', payload: { text: '查金价' } })
+    expect(rc2.ok).toBe(true)
+    expect(seen).toEqual([
+      { fn: 'delete', arg: 'task-9' },
+      { fn: 'agents' },
+      { fn: 'create', arg: 'e1' },
+      { fn: 'create', arg: undefined },
+    ])
+    registerRemoteTaskHandlers(null)
+  })
+
+  it('v0.1.558：tts.synthesize 校验入参并走注册的合成处理器（不依赖任务处理器）', async () => {
+    registerRemoteTaskHandlers(null)
+    registerRemoteTtsHandler(null)
+    const noHandler = await executeRemoteRequest({ id: 't0', action: 'tts.synthesize', payload: { text: '你好', voice: 'v1' } })
+    expect(noHandler.ok).toBe(false)
+    expect(noHandler.error).toContain('未就绪')
+
+    let got: { text: string; voice: string } | null = null
+    registerRemoteTtsHandler(async (text, voice) => { got = { text, voice }; return { audioB64: 'QUJD' } })
+    const ok = await executeRemoteRequest({ id: 't1', action: 'tts.synthesize', payload: { text: '任务完成了', voice: 'zh-CN-XiaoxiaoNeural' } })
+    expect(ok.ok).toBe(true)
+    expect((ok.data as { audioB64: string }).audioB64).toBe('QUJD')
+    expect(got).toEqual({ text: '任务完成了', voice: 'zh-CN-XiaoxiaoNeural' })
+
+    const empty = await executeRemoteRequest({ id: 't2', action: 'tts.synthesize', payload: { text: '  ', voice: 'v1' } })
+    expect(empty.ok).toBe(false)
+    expect(empty.error).toContain('空的')
+    const tooLong = await executeRemoteRequest({ id: 't3', action: 'tts.synthesize', payload: { text: '长'.repeat(REMOTE_TTS_MAX_CHARS + 1), voice: 'v1' } })
+    expect(tooLong.ok).toBe(false)
+    expect(tooLong.error).toContain('太长')
+    const noVoice = await executeRemoteRequest({ id: 't4', action: 'tts.synthesize', payload: { text: '你好', voice: '' } })
+    expect(noVoice.ok).toBe(false)
+    expect(noVoice.error).toContain('音色')
+    registerRemoteTtsHandler(null)
   })
 })
 

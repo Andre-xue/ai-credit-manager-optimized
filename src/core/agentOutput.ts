@@ -306,3 +306,27 @@ export function parseCliOutput(agentId: string, lines: string[]): ParsedCliOutpu
     default: return parsePlain(lines)
   }
 }
+
+/**
+ * 原始输出尾巴的人读清洗（v0.1.558）：远程结果提取不到最终答案时回落展示
+ * 用——丢弃整行 JSON 事件、去掉 ANSI 控制序列与残缺转义、压掉连续空行，
+ * 只保留看起来是给人看的文本行（上限 4000 字、尾部优先）。这不是解析，
+ * 只是让兜底显示别再把事件流原文怼到用户脸上；正路仍是 parseCliOutput。
+ */
+export function cleanRawTailForDisplay(raw: string, maxChars = 4000): string {
+  if (!raw) return ''
+  const lines = raw
+    // eslint-disable-next-line no-control-regex
+    .replace(/\u001b\[[\d;?]*[A-Za-z]/g, '')
+    .split('\n')
+    .map(l => l.replace(/\s+$/g, ''))
+    .filter(l => {
+      const t = l.trim()
+      if (!t) return false
+      if (t.startsWith('{') || t.startsWith('[')) return false // 整行 JSON 事件
+      if (/^data:\s*\{/.test(t)) return false // SSE 事件行
+      return true
+    })
+  const joined = lines.join('\n').trim()
+  return joined.length > maxChars ? joined.slice(-maxChars) : joined
+}

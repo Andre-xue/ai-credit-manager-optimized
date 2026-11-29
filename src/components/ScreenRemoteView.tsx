@@ -34,7 +34,15 @@ export function ScreenRemoteView({ probe }: { probe: RemoteProbe | null }) {
     if (!el) return
     const r = el.getBoundingClientRect()
     if (r.width < 10 || r.height < 10) return
-    void ScreenRemoteNative.show({ x: r.left, y: r.top, width: r.width, height: r.height }).catch(() => {})
+    // v0.1.558：show 失败不许静默（原生层异常此前会闪退、JS 层又吞掉错误，
+    // 用户只看到回桌面）——插件 reject 时落人话错误页；布局期定位失败
+    // 原生层另经 screenState 事件回错误，双路都到错误页、绝不白屏假死。
+    void ScreenRemoteNative.show({ x: r.left, y: r.top, width: r.width, height: r.height }).catch((e: unknown) => {
+      if (phaseRef.current === 'live' || phaseRef.current === 'connecting') {
+        setPhase('error')
+        setMessage(`画面层打开失败：${e instanceof Error ? e.message : String(e)}`)
+      }
+    })
   }, [])
 
   // 原生层状态/统计监听（挂载一次）

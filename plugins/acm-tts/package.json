@@ -1,0 +1,1 @@
+{"capacitor":{"android":{"src":"android"}},"description":"AI 魔方安卓本机朗读插件：系统 TextToSpeech 离线朗读（远程结果朗读在 Mac 合成不可达时的明示兜底，不依赖网络与 WebView speechSynthesis）","files":["android/"],"keywords":["capacitor","plugin","android"],"license":"MIT","name":"acm-tts","version":"0.1.0"}

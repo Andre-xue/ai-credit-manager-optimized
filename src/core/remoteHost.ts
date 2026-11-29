@@ -6,7 +6,7 @@ import {
   b64Encode, createPairingSession, decryptEnvelope, deriveSharedKeyBytes, encryptEnvelope,
   executeRemoteRequest, generateDeviceToken, generateEcdhKeyPair, generatePairCode,
   loadRemoteDevices, loadRemoteSettings, pairingConfirm, pairingReject, pairingStateAt,
-  pairingTryCode, randomHex, registerRemoteScreenHandler, saveRemoteDevices,
+  pairingTryCode, randomHex, registerRemoteScreenHandler, registerRemoteTtsHandler, saveRemoteDevices,
   saveRemoteSettings, screenRequestDecision, sealSharedKey, sha256Hex, unsealSharedKey,
   unsealSharedKeyRaw,
   type PairingSession, type RemoteDevice, type RemoteEnvelope, type RemoteSettings,
@@ -290,6 +290,9 @@ const ACTION_AUDIT: Record<string, string> = {
   'task.approve': '远程放行任务',
   'task.reject': '远程拒绝放行',
   'screen.request': '远程屏幕查看请求',
+  'task.delete': '远程删除任务',
+  'task.agents': '远程查看可选 Agent',
+  'tts.synthesize': '远程朗读合成',
 }
 
 async function deviceKey(device: RemoteDevice): Promise<CryptoKey> {
@@ -412,6 +415,15 @@ registerRemoteScreenHandler(async () => {
     controlAllowed: settings.screenControl,
     cast: screenStatus,
   })
+})
+
+// 结果朗读合成（v0.1.558）：手机 WebView 直连微软 WSS 不可靠，改借 Mac
+// 已验通的 Rust 原生通道合成后回传 mp3 base64（手机本地播放）。
+registerRemoteTtsHandler(async (text, voice) => {
+  const dataUrl = await invoke<string>('edge_tts_synthesize', { text, voice })
+  const b64 = (dataUrl ?? '').split(',')[1] ?? ''
+  if (!b64) throw new Error('Mac 朗读合成没有返回音频')
+  return { audioB64: b64 }
 })
 
 // ---------- 启停 ----------

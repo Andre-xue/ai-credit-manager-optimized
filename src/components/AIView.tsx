@@ -454,6 +454,14 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
       onError: (m) => { notify(m); setListening(false) },
       onEnd: () => { speechRef.current = null; setListening(false) },
       onProcessing: () => notify(t('录音结束，正在转写成文字…')),
+    }, {
+      // 云端听写复用 542 转写链（v0.1.558）：硅基/GLM 账户或百炼任一可用
+      accounts,
+      resolveKey: async (acct) => {
+        const pwd = resolvePwd()
+        if (!pwd || !acct.encryptedKey) return null
+        try { return await decryptSecret(acct.encryptedKey, pwd) } catch { return null }
+      },
     })
     if (!session) { setListening(false); return }
     speechRef.current = session

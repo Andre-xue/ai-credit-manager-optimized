@@ -5,6 +5,7 @@ import {
   pickStartable, isHeavyTask, parseCliUsage, summarizeLedger, ledgerSpentSince,
   loadAgentSettings, saveAgentSettings, markAgentVerified, loginStateText,
   loadDispatchDraft, saveDispatchDraft, resolveDispatchDraft, defaultDispatchDraft,
+  nextCardWorkdirOnSettingsChange,
   type AgentDispatchDraft,
   multiAccountCapable, normalizeAccountEntries, entryEnvPairs, entryCredDecision, loginCommandFor, nativeEntryId,
   entryDisplayName, renameAccountEntry, setEntryIdentity,
@@ -460,5 +461,21 @@ describe('v0.1.519（①）：派活卡草稿持久化', () => {
     expect(after?.entryPick).toBe(draft.entryPick)
     expect(after?.heavyMode).toBe('heavy')
     expect(after?.outsideOk).toBe(true)
+  })
+})
+
+describe('v0.1.558（③）：工作目录双向同步的跟随判定', () => {
+  it('卡未分叉（值=上次对齐值）时，设置改动 → 卡跟随新值', () => {
+    expect(nextCardWorkdirOnSettingsChange('/old', '/old', '/new')).toBe('/new')
+  })
+  it('卡已分叉（用户在卡上改过）时，设置改动 → 卡保持不动', () => {
+    expect(nextCardWorkdirOnSettingsChange('/card-fork', '/old', '/new')).toBe('/card-fork')
+  })
+  it('设置值没变 → 原样返回（卡值与分叉状态都不动）', () => {
+    expect(nextCardWorkdirOnSettingsChange('/same', '/same', '/same')).toBe('/same')
+    expect(nextCardWorkdirOnSettingsChange('/fork', '/old', '/old')).toBe('/fork')
+  })
+  it('卡被清空且与对齐值一致（清空也是对齐态）→ 设置新值跟随填入', () => {
+    expect(nextCardWorkdirOnSettingsChange('', '', '/filled')).toBe('/filled')
   })
 })

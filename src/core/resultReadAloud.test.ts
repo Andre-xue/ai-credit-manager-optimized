@@ -140,3 +140,79 @@ describe('speakResultAloud 播放状态机', () => {
     expect(synth).not.toHaveBeenCalled()
   })
 })
+
+describe('v0.1.558（⑤）：朗读通道——经 Mac 合成优先、失败明示回落本机', () => {
+  beforeEach(() => {
+    FakeAudio.instances = []
+    synth.mockReset()
+    synth.mockResolvedValue(new ArrayBuffer(8))
+    vi.stubGlobal('Audio', FakeAudio)
+  })
+  afterEach(() => {
+    stopResultAloud()
+    vi.unstubAllGlobals()
+  })
+
+  it('注入 synthesize 成功：走它合成、onChannel 报 mac、不碰默认直连', async () => {
+    const remoteSynth = vi.fn(async () => new ArrayBuffer(8))
+    const channels: string[] = []
+    const states: string[] = []
+    const p = speakResultAloud('任务完成了。', s => states.push(s), {
+      synthesize: remoteSynth,
+      onChannel: ch => channels.push(ch),
+    })
+    await flush()
+    expect(remoteSynth).toHaveBeenCalledTimes(1)
+    expect(synth).not.toHaveBeenCalled() // 默认 synthesizeEdgeMp3 不该被调
+    FakeAudio.instances[0].emitEnded()
+    await p
+    expect(channels).toEqual(['mac'])
+    expect(states).toEqual(['start', 'end'])
+  })
+
+  it('Mac 合成失败 + 有本机兜底：onChannel 带原因报 local、本机逐片读完回调 end', async () => {
+    const remoteSynth = vi.fn(async () => { throw new Error('Mac 不可达') })
+    const localSpeak = vi.fn(async (_text: string) => {})
+    const channels: Array<[string, string?]> = []
+    const states: string[] = []
+    await speakResultAloud('任务完成了。', s => states.push(s), {
+      synthesize: remoteSynth,
+      localSpeak,
+      localStop: () => {},
+      onChannel: (ch, reason) => channels.push([ch, reason]),
+    })
+    expect(channels).toEqual([['local', 'Mac 不可达']])
+    expect(localSpeak).toHaveBeenCalledTimes(1)
+    expect(localSpeak.mock.calls[0][0]).toContain('任务完成了')
+    expect(states).toEqual(['start', 'end'])
+    expect(isResultAloudActive()).toBe(false)
+  })
+
+  it('Mac 合成失败 + 无本机兜底：如实 error，不假装切换', async () => {
+    const remoteSynth = vi.fn(async () => { throw new Error('Mac 合成炸了') })
+    const channels: string[] = []
+    const states: Array<[string, string?]> = []
+    await speakResultAloud('有内容。', (s, m) => states.push([s, m]), {
+      synthesize: remoteSynth,
+      onChannel: ch => channels.push(ch),
+    })
+    expect(channels).toEqual([])
+    expect(states).toEqual([['error', 'Mac 合成炸了']])
+  })
+
+  it('本机朗读进行中 stop：localStop 被连带调用', async () => {
+    const remoteSynth = vi.fn(async () => { throw new Error('连不上') })
+    let releaseLocal: (() => void) | null = null
+    const localSpeak = vi.fn(() => new Promise<void>(res => { releaseLocal = res }))
+    const localStop = vi.fn(() => { releaseLocal?.() })
+    const p = speakResultAloud('任务完成了。', () => {}, {
+      synthesize: remoteSynth, localSpeak, localStop,
+    })
+    await flush()
+    expect(localSpeak).toHaveBeenCalledTimes(1)
+    stopResultAloud()
+    expect(localStop).toHaveBeenCalledTimes(1)
+    await p
+    expect(isResultAloudActive()).toBe(false)
+  })
+})

@@ -576,6 +576,21 @@ export function resolveDispatchDraft(draft: AgentDispatchDraft | null, settingsW
   return draft ?? defaultDispatchDraft(settingsWorkdir)
 }
 
+/**
+ * 工作目录双向同步的跟随判定（v0.1.558）：事实源是设置里的保险箱默认工作
+ * 目录（vault.workdir，远程派活校验认它）；派活卡字段是它的镜像。
+ * syncedValue = 卡上次与设置对齐时的值。设置值变了时：卡值仍等于
+ * syncedValue（用户没在卡上分叉改过）→ 卡跟随新值；卡值已分叉 → 保持
+ * 卡值不动（下一次卡失焦回写时再对齐，避免打断用户正在输入的值）。
+ */
+export function nextCardWorkdirOnSettingsChange(
+  cardValue: string,
+  syncedValue: string,
+  newSettingsValue: string,
+): string {
+  return cardValue === syncedValue ? newSettingsValue : cardValue
+}
+
 // ---------------- 检测结果 ----------------
 
 export interface AgentDetectResult {

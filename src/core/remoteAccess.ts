@@ -29,6 +29,11 @@ export const REMOTE_ALLOWED_ACTIONS = new Set([
   // 屏幕远程（v0.1.546）：只许「问一句能不能看画面」，画面流本身走直连帧
   // 通道（令牌鉴权 + 同一把共享密钥封帧），不经消息通道、不经中转。
   'screen.request',
+  // v0.1.558：任务删除（仅已结束、Mac 侧校验+审计）、派活候选 Agent 列表
+  // （只读元信息：条目名/Agent 名/额度小字，无任何凭据）、结果朗读合成
+  // （手机把要读的文字发来、Mac 用 Edge 免费音色合成回传 mp3——手机
+  // WebView 直连微软 WSS 已实证不可靠，改走这条已验通的原生路径）。
+  'task.delete', 'task.agents', 'tts.synthesize',
 ])
 
 /** 远程动作授权：白名单之外一律拒绝（改设置/看 Key/解锁等永远进不来） */
@@ -277,9 +282,14 @@ export interface RemoteResponse { id: string; ok: boolean; data?: unknown; error
 export interface RemoteTaskHandlers {
   list: () => Promise<unknown>
   result: (taskId: string) => Promise<unknown>
-  create: (text: string) => Promise<unknown>
+  /** entryId（v0.1.558）：手机指定派给哪个条目；缺省 = Mac 侧自动选第一个可用 */
+  create: (text: string, entryId?: string) => Promise<unknown>
   approve: (taskId: string) => Promise<unknown>
   reject: (taskId: string) => Promise<unknown>
+  /** 删除任务（v0.1.558）：仅已结束状态可删，Mac 侧校验并给人话 */
+  delete: (taskId: string) => Promise<unknown>
+  /** 派活候选（v0.1.558）：已启用且可命令行派活的条目 + 额度小字（字符串） */
+  agents: () => Promise<unknown>
 }
 
 let taskHandlers: RemoteTaskHandlers | null = null
@@ -343,6 +353,16 @@ let screenHandler: RemoteScreenHandler | null = null
 export function registerRemoteScreenHandler(h: RemoteScreenHandler | null): void { screenHandler = h }
 export function getRemoteScreenHandler(): RemoteScreenHandler | null { return screenHandler }
 
+// ---------- 结果朗读合成（v0.1.558）：手机借 Mac 的原生 Edge 通道 ----------
+/** 单次合成文本上限：手机朗读按 ≤180 字分片调用，留足余量即可；超了截断不如拒绝清楚 */
+export const REMOTE_TTS_MAX_CHARS = 600
+
+export type RemoteTtsHandler = (text: string, voice: string) => Promise<{ audioB64: string }>
+let ttsHandler: RemoteTtsHandler | null = null
+/** remoteHost 注册朗读合成处理器（Mac 侧走 Rust edge_tts_synthesize） */
+export function registerRemoteTtsHandler(h: RemoteTtsHandler | null): void { ttsHandler = h }
+export function getRemoteTtsHandler(): RemoteTtsHandler | null { return ttsHandler }
+
 /**
  * 执行一个已解密的远程请求：先过权限白名单，再分发到任务处理器。
  * 授权失败与未知动作都回明确错误，绝不穿透到任何其他能力。
@@ -359,15 +379,35 @@ export async function executeRemoteRequest(req: RemoteRequest, via: 'direct' | '
     const r = await screenHandler(via)
     return { id: req.id, ok: r.ok, data: r.data, error: r.error }
   }
+  if (req.action === 'tts.synthesize') {
+    // 朗读合成不依赖工作台任务处理器（remoteHost 注册，与屏幕处理器同级）
+    if (!ttsHandler) return { id: req.id, ok: false, error: 'Mac 上的朗读合成未就绪' }
+    const text = String(req.payload?.text ?? '').trim()
+    const voice = String(req.payload?.voice ?? '').trim()
+    if (!text) return { id: req.id, ok: false, error: '要朗读的内容是空的' }
+    if (text.length > REMOTE_TTS_MAX_CHARS) return { id: req.id, ok: false, error: '单次朗读内容太长，请分段' }
+    if (!voice) return { id: req.id, ok: false, error: '没有指定朗读音色' }
+    try {
+      const r = await ttsHandler(text, voice)
+      return { id: req.id, ok: true, data: r }
+    } catch (e) {
+      return { id: req.id, ok: false, error: e instanceof Error ? e.message : String(e) }
+    }
+  }
   const h = taskHandlers
   if (!h) return { id: req.id, ok: false, error: 'Mac 上的 Agent 工作台未打开，暂时无法处理' }
   try {
     switch (req.action) {
       case 'task.list': return { id: req.id, ok: true, data: await h.list() }
       case 'task.result': return { id: req.id, ok: true, data: await h.result(String(req.payload?.taskId ?? '')) }
-      case 'task.create': return { id: req.id, ok: true, data: await h.create(String(req.payload?.text ?? '')) }
+      case 'task.create': {
+        const entryId = typeof req.payload?.entryId === 'string' && req.payload.entryId ? req.payload.entryId : undefined
+        return { id: req.id, ok: true, data: await h.create(String(req.payload?.text ?? ''), entryId) }
+      }
       case 'task.approve': return { id: req.id, ok: true, data: await h.approve(String(req.payload?.taskId ?? '')) }
       case 'task.reject': return { id: req.id, ok: true, data: await h.reject(String(req.payload?.taskId ?? '')) }
+      case 'task.delete': return { id: req.id, ok: true, data: await h.delete(String(req.payload?.taskId ?? '')) }
+      case 'task.agents': return { id: req.id, ok: true, data: await h.agents() }
       default: return { id: req.id, ok: false, error: '未知动作' }
     }
   } catch (e) {

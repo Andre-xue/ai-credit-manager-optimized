@@ -2,9 +2,11 @@
 // 看任务板与结果、点放行。状态三态照定版预览：已连接（显通道+延迟）/
 // Mac 已睡眠或不可达（灰字明示）/ 离线（派活本地排队、恢复自动补发）。
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Bot, Loader2, Mic, Power, RefreshCw, Send, Square, Unlink, Volume2, Wifi, WifiOff } from 'lucide-react'
-import { joinDictationText, startSpeechInput, type SpeechInputSession } from '../core/speechInput'
+import { Bot, Loader2, Mic, Power, RefreshCw, Send, Square, Trash2, Unlink, Volume2, Wifi, WifiOff } from 'lucide-react'
+import { joinDictationText, startSpeechInput, type SpeechCloudDeps, type SpeechInputSession } from '../core/speechInput'
 import { speakResultAloud, stopResultAloud } from '../core/resultReadAloud'
+import { nativeTtsAvailable, nativeTtsSpeak, nativeTtsStop } from '../core/nativeTts'
+import { MarkdownText } from './MarkdownText'
 import { wakeMac } from '../core/wol'
 import {
   enqueueDispatch, loadDispatchQueue, loadRemoteHost, saveRemoteHost,
@@ -33,16 +35,45 @@ const STATUS_LABEL: Record<string, string> = {
   stopped: '已停止', 'waiting-approval': '待放行', unresolved: '待处理', manual: '待人工',
 }
 
-export function RemotePhoneView() {
+/** 已结束状态（v0.1.558）：只有这些能删，与 Mac 侧 task.delete 校验同口径 */
+const FINISHED_STATUSES = ['done', 'failed', 'stopped', 'unresolved']
+
+interface RemoteAgentOption {
+  entryId: string
+  entryLabel: string
+  agentName: string
+  quotaText: string
+}
+
+interface RemoteDetail {
+  id: string
+  /** 最终答案（Mac 侧提取，手机正文只渲染它）；提取不到时为清洗后的尾巴 */
+  finalAnswer: string
+  /** 原始事件流尾巴（折叠查看） */
+  rawTail: string
+  /** true = 没提取到最终答案、finalAnswer 是清洗回落，界面要注明 */
+  answerFallback: boolean
+  approvalReason: string
+}
+
+export function RemotePhoneView({ speechDeps }: { speechDeps?: SpeechCloudDeps }) {
   const [host, setHost] = useState<RemoteHostRecord | null>(() => loadRemoteHost())
   const [probe, setProbe] = useState<RemoteProbe | null>(null)
   const [tasks, setTasks] = useState<RemoteTaskView[]>([])
-  const [detail, setDetail] = useState<{ id: string; output: string; approvalReason: string } | null>(null)
+  const [detail, setDetail] = useState<RemoteDetail | null>(null)
+  const [rawOpen, setRawOpen] = useState(false)
   const [text, setText] = useState('')
   const [queueCount, setQueueCount] = useState(() => loadDispatchQueue().length)
   const [busy, setBusy] = useState(false)
   const [notice, setNotice] = useState('')
   const [confirmFor, setConfirmFor] = useState<string | null>(null)
+  const [deleteConfirmFor, setDeleteConfirmFor] = useState<string | null>(null)
+  const [clearConfirm, setClearConfirm] = useState(false)
+  // 派活选 Agent（v0.1.558）：候选由 Mac 侧 task.agents 回传；'' = 自动
+  const [agents, setAgents] = useState<RemoteAgentOption[]>([])
+  const [selectedEntry, setSelectedEntry] = useState('')
+  // 朗读实际通道（v0.1.558）：'mac' 经 Mac 合成 / 'local' 本机朗读，界面明示
+  const [readChannel, setReadChannel] = useState<'mac' | 'local' | null>(null)
   const prevStatusRef = useRef<Map<string, string> | null>(null)
 
   // 语音派活（v0.1.555，手机端专属）：点麦克风说话 → 走 App 现成听写管线
@@ -86,28 +117,54 @@ export function RemotePhoneView() {
       onError: (m) => { setNotice(m); setMicState('idle') },
       onEnd: () => { speechRef.current = null; setMicState('idle') },
       onProcessing: () => setMicState('processing'),
-    })
+    }, speechDeps)
     if (!session) { setMicState('idle'); return }
     speechRef.current = session
   }
 
   const toggleReadAloud = async (t: RemoteTaskView) => {
-    if (speakingId === t.id) { stopResultAloud(); setSpeakingId(null); return }
-    if (detail?.id !== t.id || !detail.output) return
-    const out = detail.output
+    if (speakingId === t.id) { stopResultAloud(); setSpeakingId(null); setReadChannel(null); return }
+    if (detail?.id !== t.id || !detail.finalAnswer) return
+    // 只读最终答案（v0.1.558 ④）：原始事件流尾巴不进朗读
+    const out = detail.finalAnswer
     setSpeakingId(t.id)
+    setReadChannel(null)
+    // v0.1.558（⑤）朗读换路：优先经已配对 Mac 合成（Mac 侧 Rust 通道已
+    // 验通），手机本地播放；合成不可用时明示回落本机 TTS（原生插件）。
+    const channel = probe?.channel ?? undefined
+    const remoteSynth = async (chunkText: string, voice: string): Promise<ArrayBuffer> => {
+      const r = await sendRemote('tts.synthesize', { text: chunkText, voice }, channel)
+      if (!r.ok) throw new Error(r.error ?? 'Mac 朗读合成失败')
+      const b64 = (r.data as { audioB64?: string })?.audioB64 ?? ''
+      if (!b64) throw new Error('Mac 没有返回音频')
+      const bin = atob(b64)
+      const bytes = new Uint8Array(bin.length)
+      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i)
+      return bytes.buffer
+    }
+    const localOk = await nativeTtsAvailable()
     await speakResultAloud(out, (s, message) => {
-      if (s === 'end') setSpeakingId(cur => (cur === t.id ? null : cur))
+      if (s === 'end') { setSpeakingId(cur => (cur === t.id ? null : cur)); setReadChannel(null) }
       if (s === 'error') {
         setSpeakingId(cur => (cur === t.id ? null : cur))
+        setReadChannel(null)
         setNotice(`朗读失败：${message ?? '未知原因'}`)
       }
+    }, {
+      synthesize: remoteSynth,
+      localSpeak: localOk ? nativeTtsSpeak : undefined,
+      localStop: () => { void nativeTtsStop() },
+      onChannel: (ch, reason) => {
+        setReadChannel(ch)
+        if (ch === 'local') setNotice(`Mac 朗读合成用不了（${reason ?? '未知原因'}），已改用手机本机朗读`)
+      },
     })
   }
 
   const closeDetail = (t: RemoteTaskView) => {
-    if (speakingId === t.id) { stopResultAloud(); setSpeakingId(null) }
+    if (speakingId === t.id) { stopResultAloud(); setSpeakingId(null); setReadChannel(null) }
     setDetail(null)
+    setRawOpen(false)
   }
 
   // 配对表单
@@ -147,6 +204,16 @@ export function RemotePhoneView() {
         prevStatusRef.current = new Map(list.map(t => [t.id, t.status]))
         setTasks(list)
       }
+      // 派活候选（v0.1.558）：老版本 Mac 不认这个动作时静默降级为只有
+      // 「自动」（选择器不出现），不打扰用户
+      try {
+        const ra = await sendRemote('task.agents', undefined, p.channel ?? undefined)
+        if (ra.ok) {
+          const opts = (ra.data as { agents?: RemoteAgentOption[] })?.agents ?? []
+          setAgents(opts)
+          setSelectedEntry(cur => (cur && !opts.some(o => o.entryId === cur) ? '' : cur))
+        }
+      } catch { /* 候选拉取失败不影响任务板 */ }
       // 连上就自动补发离线排队的派活
       if (loadDispatchQueue().length > 0) {
         const sent = await flushDispatchQueue()
@@ -218,7 +285,7 @@ export function RemotePhoneView() {
     setBusy(true)
     try {
       if (probe?.state === 'online') {
-        const r = await sendRemote('task.create', { text: t }, probe.channel ?? undefined)
+        const r = await sendRemote('task.create', selectedEntry ? { text: t, entryId: selectedEntry } : { text: t }, probe.channel ?? undefined)
         if (r.ok) {
           setText('')
           setNotice(`已派给 ${(r.data as { agentName?: string })?.agentName ?? 'Mac 上的 Agent'}${(r.data as { status?: string })?.status === 'waiting-approval' ? '（待放行）' : ''}`)
@@ -230,14 +297,14 @@ export function RemotePhoneView() {
         enqueueDispatch(t)
         setQueueCount(loadDispatchQueue().length)
         setText('')
-        setNotice('现在连不上 Mac，这条已存进离线队列，连上后自动补发')
+        setNotice(`现在连不上 Mac，这条已存进离线队列，连上后自动补发${selectedEntry ? '（离线补发不带指定 Agent，会按自动选择派）' : ''}`)
       }
     } catch (e) {
       if (e instanceof RemoteSendError && e.kind === 'unreachable') {
         enqueueDispatch(t)
         setQueueCount(loadDispatchQueue().length)
         setText('')
-        setNotice('连不上 Mac，这条已存进离线队列，连上后自动补发')
+        setNotice(`连不上 Mac，这条已存进离线队列，连上后自动补发${selectedEntry ? '（离线补发不带指定 Agent，会按自动选择派）' : ''}`)
       } else {
         setNotice(e instanceof Error ? e.message : String(e))
       }
@@ -248,10 +315,48 @@ export function RemotePhoneView() {
     try {
       const r = await sendRemote('task.result', { taskId: t.id }, probe?.channel ?? undefined)
       if (r.ok) {
-        const d = r.data as { output?: string; approvalReason?: string }
-        setDetail({ id: t.id, output: d.output ?? '', approvalReason: d.approvalReason ?? '' })
+        // v0.1.558（④）：正文只用 finalAnswer；老版本 Mac 只回 output 时
+        // 按旧字段回落（answerFallback 置 true 注明是原始输出清洗回落）
+        const d = r.data as { output?: string; finalAnswer?: string; rawTail?: string; answerFallback?: boolean; approvalReason?: string }
+        const legacy = d.finalAnswer === undefined
+        setDetail({
+          id: t.id,
+          finalAnswer: d.finalAnswer ?? d.output ?? '',
+          rawTail: d.rawTail ?? d.output ?? '',
+          answerFallback: legacy ? !!d.output : !!d.answerFallback,
+          approvalReason: d.approvalReason ?? '',
+        })
+        setRawOpen(false)
       } else setNotice(r.error ?? '取结果失败')
     } catch (e) { setNotice(e instanceof Error ? e.message : String(e)) }
+  }
+
+  // 删除任务（v0.1.558 ⑥）：仅已结束可删（Mac 侧再校验一遍），二次确认
+  const doDelete = async (t: RemoteTaskView) => {
+    try {
+      const r = await sendRemote('task.delete', { taskId: t.id }, probe?.channel ?? undefined)
+      if (r.ok) {
+        setNotice('任务已删除')
+        setDeleteConfirmFor(null)
+        if (detail?.id === t.id) closeDetail(t)
+        setTasks(prev => prev.filter(x => x.id !== t.id))
+        if (host) void refresh(host)
+      } else setNotice(r.error ?? '删除失败')
+    } catch (e) { setNotice(e instanceof Error ? e.message : String(e)) }
+  }
+
+  const doClearFinished = async () => {
+    const finished = tasks.filter(t => FINISHED_STATUSES.includes(t.status))
+    let okCount = 0
+    for (const t of finished) {
+      try {
+        const r = await sendRemote('task.delete', { taskId: t.id }, probe?.channel ?? undefined)
+        if (r.ok) okCount++
+      } catch { /* 单个失败不中断其余，末尾如实报数 */ }
+    }
+    setClearConfirm(false)
+    setNotice(okCount === finished.length ? `已清空 ${okCount} 个已结束任务` : `清了 ${okCount}/${finished.length} 个，剩下的没删掉，刷新后再试`)
+    if (host) void refresh(host)
   }
 
   const actOnTask = async (t: RemoteTaskView, action: 'task.approve' | 'task.reject') => {
@@ -411,11 +516,39 @@ export function RemotePhoneView() {
         </div>
         {micState === 'listening' && <div className="aw-note" style={{ marginTop: 6 }}>正在录音，说完点「录音中·点停」结束；转成文字后会先填进输入框，你看过、改好再点派活。</div>}
         {micState === 'processing' && <div className="aw-note" style={{ marginTop: 6 }}>录音结束，正在转写成文字…</div>}
-        <div className="aw-note" style={{ marginTop: 6 }}>派给 Mac 上第一个已启用、可命令行派活的 Agent；绑付费账户的会先落「待放行」等你确认。</div>
+        {agents.length > 0 && (
+          <div className="aw-field" style={{ marginTop: 8 }}>
+            <label className="aw-bind"><span>派给哪个 Agent</span>
+              <select value={selectedEntry} onChange={e => setSelectedEntry(e.target.value)}>
+                <option value="">自动（Mac 上第一个可用的）</option>
+                {agents.map(a => (
+                  <option key={a.entryId} value={a.entryId}>
+                    {a.entryLabel}（{a.agentName}）{a.quotaText ? ` · ${a.quotaText}` : ''}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+        )}
+        <div className="aw-note" style={{ marginTop: 6 }}>{selectedEntry ? '派给上面选中的 Agent；' : '自动 = 派给 Mac 上第一个已启用、可命令行派活的 Agent；'}绑付费账户的会先落「待放行」等你确认。</div>
       </div>
 
       <div className="aw-card">
-        <b>任务板</b>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+          <b>任务板</b>
+          {tasks.some(t => FINISHED_STATUSES.includes(t.status)) && (
+            clearConfirm ? (
+              <span style={{ marginLeft: 'auto', display: 'flex', gap: 6 }}>
+                <button className="btn sm danger" onClick={() => void doClearFinished()}>确认清空已结束</button>
+                <button className="btn sm" onClick={() => setClearConfirm(false)}>再想想</button>
+              </span>
+            ) : (
+              <button className="btn sm" style={{ marginLeft: 'auto' }} onClick={() => setClearConfirm(true)}>
+                <Trash2 size={13} /> 清空已结束
+              </button>
+            )
+          )}
+        </div>
         {tasks.length === 0 && <div className="aw-note" style={{ marginTop: 6 }}>{online ? 'Mac 上还没有任务。' : '连不上 Mac，先显示不了任务板。'}</div>}
         {tasks.map(t => (
           <div key={t.id} className="aw-agent-row" style={{ marginTop: 8, alignItems: 'flex-start' }}>
@@ -423,7 +556,29 @@ export function RemotePhoneView() {
               <b>{t.title}</b>
               <div className="aw-note">{t.agentName} · {STATUS_LABEL[t.status] ?? t.status}{t.note ? ` · ${t.note}` : ''}</div>
               {detail?.id === t.id && (
-                <pre style={{ whiteSpace: 'pre-wrap', wordBreak: 'break-word', fontSize: 12, marginTop: 6, maxHeight: 300, overflow: 'auto' }}>{detail.output || '（暂无输出）'}</pre>
+                <div style={{ marginTop: 6 }}>
+                  {/* v0.1.558（④）：正文只渲染最终答案（Markdown，与桌面同款），
+                      原始事件流收进折叠区，不再直出怼脸 */}
+                  {detail.finalAnswer
+                    ? <MarkdownText text={detail.finalAnswer} className="aw-result-md" />
+                    : <div className="aw-note">（暂无输出）</div>}
+                  {detail.answerFallback && !!detail.finalAnswer && (
+                    <div className="aw-note" style={{ marginTop: 4 }}>没能提取出最终答案，下面是原始输出清洗后的尾巴。</div>
+                  )}
+                  {speakingId === t.id && readChannel && (
+                    <div className="aw-note" style={{ marginTop: 4 }}>
+                      {readChannel === 'mac' ? '朗读通道：经 Mac 合成（Edge 音色）' : '朗读通道：手机本机朗读（Mac 合成不可用，已切换并在上方说明）'}
+                    </div>
+                  )}
+                  {!!detail.rawTail && detail.rawTail !== detail.finalAnswer && (
+                    <div style={{ marginTop: 6 }}>
+                      <button className="btn sm" onClick={() => setRawOpen(v => !v)}>{rawOpen ? '收起原始输出' : '原始输出'}</button>
+                      {rawOpen && (
+                        <pre style={{ whiteSpace: 'pre-wrap', wordBreak: 'break-word', fontSize: 12, marginTop: 6, maxHeight: 300, overflow: 'auto' }}>{detail.rawTail}</pre>
+                      )}
+                    </div>
+                  )}
+                </div>
               )}
               {t.status === 'waiting-approval' && detail?.id === t.id && detail.approvalReason && (
                 <div className="aw-note" style={{ marginTop: 4 }}>{detail.approvalReason}</div>
@@ -431,10 +586,20 @@ export function RemotePhoneView() {
             </div>
             <span style={{ display: 'flex', gap: 6, flex: 'none' }}>
               <button className="btn sm" onClick={() => (detail?.id === t.id ? closeDetail(t) : void openDetail(t))}>{detail?.id === t.id ? '收起' : '看结果'}</button>
-              {detail?.id === t.id && !!detail.output && (
+              {detail?.id === t.id && !!detail.finalAnswer && (
                 <button className="btn sm" onClick={() => void toggleReadAloud(t)}>
                   {speakingId === t.id ? <><Square size={13} /> 停止朗读</> : <><Volume2 size={13} /> 朗读</>}
                 </button>
+              )}
+              {FINISHED_STATUSES.includes(t.status) && (
+                deleteConfirmFor === t.id ? (
+                  <>
+                    <button className="btn sm danger" onClick={() => void doDelete(t)}>确认删除</button>
+                    <button className="btn sm" onClick={() => setDeleteConfirmFor(null)}>再想想</button>
+                  </>
+                ) : (
+                  <button className="btn sm" onClick={() => setDeleteConfirmFor(t.id)}><Trash2 size={13} /> 删除</button>
+                )
               )}
               {t.status === 'waiting-approval' && (
                 confirmFor === t.id ? (

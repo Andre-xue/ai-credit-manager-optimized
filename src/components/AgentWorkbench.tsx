@@ -9,7 +9,7 @@ import {
   AGENT_REGISTRY, agentDef, agentAvailability, buildCliInvocation, humanizeAgentError, buildShellEnv,
   parseDelegation, pickStartable, isHeavyTask, quotaGate, capCheck, parseCliUsage,
   loadAgentSettings, saveAgentSettings, loadAgentTasks, saveAgentTasks,
-  loadDispatchDraft, saveDispatchDraft, resolveDispatchDraft, type AgentDispatchDraft,
+  loadDispatchDraft, saveDispatchDraft, resolveDispatchDraft, nextCardWorkdirOnSettingsChange, type AgentDispatchDraft,
   loadAgentLedger, saveAgentLedger, summarizeLedger, ledgerSpentSince,
   effectiveDispatch, multiAccountCapable, pickEntryLru,
   parseSessionId, tierLabel, nativeEntryId,
@@ -35,7 +35,7 @@ import {
 import { AgentSessionsPanel, type SessionImportPayload } from './AgentSessionsPanel'
 import { AgentRaceCompare } from './AgentRaceCompare'
 import { MarkdownInline, MarkdownText } from './MarkdownText'
-import { parseCliOutput, parseCliIdentity } from '../core/agentOutput'
+import { parseCliOutput, parseCliIdentity, cleanRawTailForDisplay } from '../core/agentOutput'
 import { runDelivery, deliveryPresentation, deliveryChipLabel, createBridgeDeliveryProvider } from '../core/agentDelivery'
 import { WORKSHOP_SKILLS, buildSkillTaskText, type WorkshopSkill } from '../core/workshopSkills'
 import { buildUsageView, buildModelChoices } from '../core/agentUsageView'
@@ -158,6 +158,8 @@ export function AgentWorkbench({ accounts, quotas, sessionPwd, notify, onUnlocke
   settingsRef.current = settings
   const accountsRef = useRef(accounts)
   accountsRef.current = accounts
+  const quotasRef = useRef(quotas)
+  quotasRef.current = quotas
   const sessionPwdRef = useRef(sessionPwd)
   sessionPwdRef.current = sessionPwd
   const detectMapRef = useRef(detectMap)
@@ -194,6 +196,28 @@ export function AgentWorkbench({ accounts, quotas, sessionPwd, notify, onUnlocke
   }, [input, targetAgent, entryPick, workdir, heavyMode, outsideOk])
   useEffect(() => () => { saveDispatchDraft(draftRef.current) }, [])
 
+  // v0.1.558（③）：工作目录双向同步——事实源是设置里的保险箱默认工作目录
+  // （vault.workdir，远程派活校验认它），派活卡字段是镜像。此前卡上改了
+  // 不回写、远程派活被 vault 校验拦住，用户在两处之间被坑（真机实证）。
+  // 口径：卡失焦/回车确认 → 回写 vault.workdir；设置侧改动 → 卡没分叉过
+  // （值仍等于上次对齐值）才跟随，分叉了不打断（下次失焦再对齐）。
+  const workdirRef = useRef(workdir)
+  workdirRef.current = workdir
+  const syncedWorkdirRef = useRef(loadAgentSettings().vault.workdir)
+  const commitCardWorkdir = useCallback(() => {
+    const v = workdirRef.current
+    if (v === settingsRef.current.vault.workdir) { syncedWorkdirRef.current = v; return }
+    syncedWorkdirRef.current = v
+    setSettings(prev => (prev.vault.workdir === v ? prev : { ...prev, vault: { ...prev.vault, workdir: v } }))
+  }, [])
+  useEffect(() => {
+    const sv = settings.vault.workdir
+    const next = nextCardWorkdirOnSettingsChange(workdirRef.current, syncedWorkdirRef.current, sv)
+    if (next !== workdirRef.current) setWorkdir(next)
+    if (workdirRef.current === syncedWorkdirRef.current) syncedWorkdirRef.current = sv
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [settings.vault.workdir])
+
   useEffect(() => { saveAgentSettings(settings) }, [settings])
   useEffect(() => { saveAgentTasks(tasks) }, [tasks])
   useEffect(() => { saveAgentLedger(ledger) }, [ledger])
@@ -210,6 +234,7 @@ export function AgentWorkbench({ accounts, quotas, sessionPwd, notify, onUnlocke
     const d = resolveDispatchDraft(loadDispatchDraft(), loadAgentSettings().vault.workdir)
     setInput(d.input); setTargetAgent(d.targetAgent); setEntryPick(d.entryPick)
     setWorkdir(d.workdir); setHeavyMode(d.heavyMode); setOutsideOk(d.outsideOk)
+    syncedWorkdirRef.current = loadAgentSettings().vault.workdir
   }), [])
 
   const updateTask = useCallback((id: string, patch: Partial<AgentTask>) => {
@@ -1367,25 +1392,43 @@ export function AgentWorkbench({ accounts, quotas, sessionPwd, notify, onUnlocke
       result: async (taskId) => {
         const t = tasksRef.current.find(x => x.id === taskId)
         if (!t) throw new Error('任务不存在或已被清理')
+        // v0.1.558（④）：与桌面任务卡同一套最终答案提取——手机只渲染
+        // finalAnswer，原始事件流尾巴单独回传供折叠查看。此前直接回尾巴
+        // 80 行原文，答案被 JSON/thinking 埋掉（真机实证）。
+        const rawTail = t.output.slice(-80).join('\n').slice(-6000)
+        const parsed = parseCliOutput(t.agentId, t.output)
+        const answerFallback = !parsed.finalText
         return {
           id: t.id, title: t.title || t.text.slice(0, 60), status: t.status, agentName: t.agentName,
-          output: t.output.slice(-80).join('\n').slice(-6000), note: t.note ?? '',
+          output: rawTail, note: t.note ?? '',
+          finalAnswer: parsed.finalText || cleanRawTailForDisplay(rawTail),
+          rawTail, answerFallback,
           approvalReason: t.approvalReason ?? '',
         }
       },
-      create: async (rawText) => {
+      create: async (rawText, entryId) => {
         const text = rawText.trim()
         if (!text) throw new Error('任务内容为空')
         const st = settingsRef.current
-        const entry = st.accounts.find(e => {
-          if (!e.enabled) return false
-          const d = agentDef(e.agentId)
-          return !!d && (d.dispatch === 'cli' || d.headlessCli)
-        })
+        // v0.1.558（⑦）：手机可指定派给哪个条目——逐项校验给人话，不合法不许
+        // 静默换人；不带 entryId 时维持现行「第一个已启用可派活条目」。
+        let entry = entryId ? st.accounts.find(e => e.id === entryId) : undefined
+        if (entryId) {
+          if (!entry) throw new Error('你选的 Agent 条目在 Mac 上找不到了，请刷新后重新选')
+          if (!entry.enabled) throw new Error(`「${entryDisplayName(entry)}」在 Mac 上没有启用，请先在 Mac 工作台启用，或换一个`)
+          const ed = agentDef(entry.agentId)
+          if (!ed || (ed.dispatch !== 'cli' && !ed.headlessCli)) throw new Error(`「${entryDisplayName(entry)}」不能命令行派活，请换一个`)
+        } else {
+          entry = st.accounts.find(e => {
+            if (!e.enabled) return false
+            const d = agentDef(e.agentId)
+            return !!d && (d.dispatch === 'cli' || d.headlessCli)
+          })
+        }
         if (!entry) throw new Error('Mac 上没有已启用、可命令行派活的 Agent；请先在 Mac 工作台启用一个')
         const def = agentDef(entry.agentId)!
         if (st.vault.enabled && !st.vault.workdir) {
-          throw new Error('Mac 上文件保险箱开着但还没设工作目录，远程派活已停住；请先在 Mac 上设置工作目录')
+          throw new Error('Mac 上还没设默认工作目录，远程派活已停住；请先在 Mac 上：工作台 → 设置 → 权限与保险箱 → 默认工作目录 里填好')
         }
         const base: AgentTask = {
           id: uid(), text, title: text.split('\n')[0].slice(0, 60),
@@ -1411,6 +1454,38 @@ export function AgentWorkbench({ accounts, quotas, sessionPwd, notify, onUnlocke
         rejectTask(t)
         return { taskId: t.id, status: 'stopped' }
       },
+      // v0.1.558（⑥）：远程删除——仅已结束状态可删，其余一律拒绝给人话
+      // （删除动作本身经 remoteHost 进审计日志）。
+      delete: async (taskId) => {
+        const t = tasksRef.current.find(x => x.id === taskId)
+        if (!t) throw new Error('任务不存在或已被清理')
+        const DELETABLE = ['done', 'failed', 'stopped', 'unresolved']
+        if (!DELETABLE.includes(t.status)) {
+          if (t.status === 'waiting-approval') throw new Error('这个任务还在等你放行，先拒绝它再删')
+          throw new Error('任务还没结束（排队/运行中），不能删除；先停掉它再删')
+        }
+        setTasks(prev => prev.filter(x => x.id !== taskId))
+        return { taskId, deleted: true }
+      },
+      // v0.1.558（⑦）：派活候选——已启用且可命令行派活的条目；额度小字
+      // 按 538 桌面同款口径（entryQuotaView + quotaHint）在 Mac 侧算成
+      // 字符串回传，手机只展示，不重复实现额度逻辑。
+      agents: async () => ({
+        agents: settingsRef.current.accounts
+          .filter(e => {
+            if (!e.enabled) return false
+            const d = agentDef(e.agentId)
+            return !!d && (d.dispatch === 'cli' || d.headlessCli)
+          })
+          .map(e => {
+            const def = agentDef(e.agentId)!
+            const hint = quotaHint(entryQuotaView(def, e, quotasRef.current, quotaCache, Date.now()))
+            return {
+              entryId: e.id, entryLabel: entryDisplayName(e), agentName: def.name,
+              quotaText: hint?.text ?? '',
+            }
+          }),
+      }),
     })
     void syncRemoteHostWithSettings()
     return () => { registerRemoteTaskHandlers(null); setRemoteAuditSink(null) }
@@ -1436,7 +1511,16 @@ export function AgentWorkbench({ accounts, quotas, sessionPwd, notify, onUnlocke
 
   if (!desktop) {
     // v0.1.543：安卓端走远程模式（连家里 Mac 派活/看结果/放行）；Web 端不做远程
-    if (isNativeApp()) return <RemotePhoneView />
+    if (isNativeApp()) return (
+      <RemotePhoneView speechDeps={{
+        accounts,
+        resolveKey: async (acct) => {
+          const pwd = sessionPwdRef.current
+          if (!pwd || !acct.encryptedKey) return null
+          try { return await decryptSecret(acct.encryptedKey, pwd) } catch { return null }
+        },
+      }} />
+    )
     return (
       <div className="aw-wrap">
         <div className="aw-card aw-empty">
@@ -1620,14 +1704,21 @@ export function AgentWorkbench({ accounts, quotas, sessionPwd, notify, onUnlocke
                 {readyAgents.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}
               </select>
               <input className="aw-workdir" type="text" placeholder="让 Agent 干活的项目文件夹，如 /Users/andre/项目"
-                value={workdir} onChange={e => setWorkdir(e.target.value)} />
+                value={workdir} onChange={e => setWorkdir(e.target.value)}
+                onBlur={commitCardWorkdir}
+                onKeyDown={e => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur() }} />
               {desktop && (
                 <button className="btn sm aw-workdir-pick" onClick={() => {
                   void (async () => {
                     try {
                       const { open } = await import('@tauri-apps/plugin-dialog')
                       const picked = await open({ directory: true, multiple: false, title: '选择让 Agent 干活的项目文件夹' })
-                      if (typeof picked === 'string' && picked) setWorkdir(picked)
+                      if (typeof picked === 'string' && picked) {
+                        setWorkdir(picked)
+                        // 选文件夹是明确确认动作：与失焦同口径立即回写默认工作目录
+                        syncedWorkdirRef.current = picked
+                        setSettings(prev => (prev.vault.workdir === picked ? prev : { ...prev, vault: { ...prev.vault, workdir: picked } }))
+                      }
                     } catch { notify('打开文件夹选择失败，可以直接把路径粘贴到输入框里', 'err') }
                   })()
                 }}><FolderOpen size={13} /> 选择</button>
