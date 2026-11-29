@@ -2,7 +2,9 @@
 // 看任务板与结果、点放行。状态三态照定版预览：已连接（显通道+延迟）/
 // Mac 已睡眠或不可达（灰字明示）/ 离线（派活本地排队、恢复自动补发）。
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Bot, Loader2, RefreshCw, Send, Unlink, Wifi, WifiOff } from 'lucide-react'
+import { Bot, Loader2, Mic, RefreshCw, Send, Square, Unlink, Volume2, Wifi, WifiOff } from 'lucide-react'
+import { joinDictationText, startSpeechInput, type SpeechInputSession } from '../core/speechInput'
+import { speakResultAloud, stopResultAloud } from '../core/resultReadAloud'
 import {
   enqueueDispatch, loadDispatchQueue, loadRemoteHost, saveRemoteHost,
   REMOTE_DEFAULT_RELAY,
@@ -41,6 +43,53 @@ export function RemotePhoneView() {
   const [notice, setNotice] = useState('')
   const [confirmFor, setConfirmFor] = useState<string | null>(null)
   const prevStatusRef = useRef<Map<string, string> | null>(null)
+
+  // 语音派活（v0.1.555，手机端专属）：点麦克风说话 → 走 App 现成听写管线
+  // （speechInput：安卓云端转写/本机识别）转成文字填进派活框，先给用户
+  // 看、可改，绝不自动发送；点「派活」才发。桌面端不加（平台隔离）。
+  const [micState, setMicState] = useState<'idle' | 'listening' | 'processing'>('idle')
+  const speechRef = useRef<SpeechInputSession | null>(null)
+  const dictBaseRef = useRef('')
+  // 结果朗读（v0.1.555）：点「朗读」才播（Edge 免费音色），再点停，播完自动复位
+  const [speakingId, setSpeakingId] = useState<string | null>(null)
+
+  useEffect(() => () => {
+    speechRef.current?.stop()
+    stopResultAloud()
+  }, [])
+
+  const toggleMic = async () => {
+    if (micState !== 'idle') { speechRef.current?.stop(); return }
+    dictBaseRef.current = text
+    setMicState('listening')
+    const session = await startSpeechInput({
+      onText: (t) => setText(joinDictationText(dictBaseRef.current, t)),
+      onError: (m) => { setNotice(m); setMicState('idle') },
+      onEnd: () => { speechRef.current = null; setMicState('idle') },
+      onProcessing: () => setMicState('processing'),
+    })
+    if (!session) { setMicState('idle'); return }
+    speechRef.current = session
+  }
+
+  const toggleReadAloud = async (t: RemoteTaskView) => {
+    if (speakingId === t.id) { stopResultAloud(); setSpeakingId(null); return }
+    if (detail?.id !== t.id || !detail.output) return
+    const out = detail.output
+    setSpeakingId(t.id)
+    await speakResultAloud(out, (s, message) => {
+      if (s === 'end') setSpeakingId(cur => (cur === t.id ? null : cur))
+      if (s === 'error') {
+        setSpeakingId(cur => (cur === t.id ? null : cur))
+        setNotice(`朗读失败：${message ?? '未知原因'}`)
+      }
+    })
+  }
+
+  const closeDetail = (t: RemoteTaskView) => {
+    if (speakingId === t.id) { stopResultAloud(); setSpeakingId(null) }
+    setDetail(null)
+  }
 
   // 配对表单
   const [channel, setChannel] = useState<'lan' | 'relay'>('lan')
@@ -277,7 +326,7 @@ export function RemotePhoneView() {
           {probe?.state === 'offline' && <span className="aw-note">手机离线（派活会先排队）</span>}
           <span style={{ marginLeft: 'auto', display: 'flex', gap: 6 }}>
             <button className="btn sm" onClick={() => host && void refresh(host)}><RefreshCw size={13} /> 刷新</button>
-            <button className="btn sm" onClick={() => { saveRemoteHost(null); setHost(null); setTasks([]) }}><Unlink size={13} /> 解除配对</button>
+            <button className="btn sm" onClick={() => { stopResultAloud(); setSpeakingId(null); speechRef.current?.stop(); saveRemoteHost(null); setHost(null); setTasks([]) }}><Unlink size={13} /> 解除配对</button>
           </span>
         </div>
         {queueCount > 0 && <div className="aw-note" style={{ marginTop: 6 }}>离线队列里还有 {queueCount} 条派活，连上 Mac 后自动补发。</div>}
@@ -293,10 +342,23 @@ export function RemotePhoneView() {
             onKeyDown={e => { if (e.key === 'Enter') void doDispatch() }}
             style={{ flex: 1, minWidth: 0 }}
           />
+          <button
+            className="btn" aria-label="语音输入" disabled={busy || micState === 'processing'}
+            onClick={() => void toggleMic()}
+            style={micState === 'listening' ? { color: '#d9534f', borderColor: '#d9534f' } : undefined}
+          >
+            {micState === 'processing'
+              ? <><Loader2 size={14} className="spin" /> 转写中</>
+              : micState === 'listening'
+                ? <><Square size={14} /> 录音中·点停</>
+                : <><Mic size={14} /> 语音</>}
+          </button>
           <button className="btn primary" disabled={busy || !text.trim()} onClick={() => void doDispatch()}>
             <Send size={14} /> {online ? '派活' : '排队派活'}
           </button>
         </div>
+        {micState === 'listening' && <div className="aw-note" style={{ marginTop: 6 }}>正在录音，说完点「录音中·点停」结束；转成文字后会先填进输入框，你看过、改好再点派活。</div>}
+        {micState === 'processing' && <div className="aw-note" style={{ marginTop: 6 }}>录音结束，正在转写成文字…</div>}
         <div className="aw-note" style={{ marginTop: 6 }}>派给 Mac 上第一个已启用、可命令行派活的 Agent；绑付费账户的会先落「待放行」等你确认。</div>
       </div>
 
@@ -316,7 +378,12 @@ export function RemotePhoneView() {
               )}
             </div>
             <span style={{ display: 'flex', gap: 6, flex: 'none' }}>
-              <button className="btn sm" onClick={() => (detail?.id === t.id ? setDetail(null) : void openDetail(t))}>{detail?.id === t.id ? '收起' : '看结果'}</button>
+              <button className="btn sm" onClick={() => (detail?.id === t.id ? closeDetail(t) : void openDetail(t))}>{detail?.id === t.id ? '收起' : '看结果'}</button>
+              {detail?.id === t.id && !!detail.output && (
+                <button className="btn sm" onClick={() => void toggleReadAloud(t)}>
+                  {speakingId === t.id ? <><Square size={13} /> 停止朗读</> : <><Volume2 size={13} /> 朗读</>}
+                </button>
+              )}
               {t.status === 'waiting-approval' && (
                 confirmFor === t.id ? (
                   <>

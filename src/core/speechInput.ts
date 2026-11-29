@@ -9,6 +9,15 @@ import { cloudAsrConfigured, transcribeWithDashScope } from './asr'
  * 桌面/Web 用浏览器 SpeechRecognition（系统语音识别服务，不需要额外模型）。
  */
 
+/** 听写文本并入已有输入：中文直接相连，英文单词间补空格，标点后不加空格（与 AIView 的 joinDictation 同口径） */
+export function joinDictationText(base: string, text: string): string {
+  if (!base) return text
+  if (!text) return base
+  if (/[\s。！？；，、,.!?;:]$/u.test(base)) return base + text
+  if (/[A-Za-z0-9]$/.test(base) && /^[A-Za-z0-9]/.test(text)) return `${base} ${text}`
+  return base + text
+}
+
 export interface SpeechInputHandlers {
   /** 识别过程中的全文（临时结果会不断更新，停说后定稿） */
   onText: (text: string) => void
