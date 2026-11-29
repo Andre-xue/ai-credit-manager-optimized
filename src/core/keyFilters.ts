@@ -32,6 +32,16 @@ export function keyPlatforms(accounts: Account[]): { id: string; count: number }
     .sort((x, y) => y.count - x.count || (x.id < y.id ? -1 : x.id > y.id ? 1 : 0))
 }
 
+/**
+ * 账户是否启用（v0.1.550 收口判断，全仓唯一口径）：只有显式 enabled === false
+ * 才算停用；undefined（老数据没有此字段）与 true 都是启用，零迁移兼容。
+ * 消费方（助手/翻译/图库引擎展开、探测、余额巡检、切换链）一律调这个函数，
+ * 不许各自直读 account.enabled 散落判断。
+ */
+export function isAccountEnabled(a: Pick<Account, 'enabled'>): boolean {
+  return a.enabled !== false
+}
+
 /** 三路筛选（与旧版 filtered 同口径，新增平台维度） */
 export function filterKeyAccounts(accounts: Account[], sel: KeyFilterSelection): Account[] {
   return accounts.filter(a =>

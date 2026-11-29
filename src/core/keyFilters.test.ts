@@ -5,6 +5,7 @@ import {
   KEY_FILTER_ALL, KEY_FILTER_NONE,
   keyCategories, keyGroups, keyPlatforms, filterKeyAccounts,
   currencyRemaining, keyQuotaStats, quotaSelectionDisplay,
+  isAccountEnabled,
 } from './keyFilters'
 import type { Account, QuotaSnapshot } from './types'
 
@@ -108,6 +109,14 @@ describe('额度统计（额度下拉数据）', () => {
     // 全部计数仍是 keyAccounts 数（6），剩余 = 分组剩余之和
     expect(stats.all.count).toBe(6)
     expect(stats.all.remain).toBeCloseTo(stats.byGroup.reduce((s, g) => s + g.remain, 0) + stats.none.remain)
+  })
+  it('isAccountEnabled：undefined/true 为启用、只有显式 false 停用（v0.1.550 三态）', () => {
+    const legacy = ACC('legacy', 'deepseek')
+    expect('enabled' in legacy).toBe(false) // 老数据没有此字段
+    expect(isAccountEnabled(legacy)).toBe(true)
+    expect(isAccountEnabled({ ...legacy, enabled: true })).toBe(true)
+    expect(isAccountEnabled({ ...legacy, enabled: false })).toBe(false)
+    expect(isAccountEnabled({})).toBe(true)
   })
   it('quotaSelectionDisplay：按钮文案随选中项更新（名称 + ¥1 位小数）', () => {
     const stats = keyQuotaStats(accounts, accounts, quotas, keyGroups(accounts))

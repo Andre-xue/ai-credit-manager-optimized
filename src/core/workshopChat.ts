@@ -17,6 +17,7 @@ import { anyApiGate, getAnyApiSmokeModel } from './anyapi'
 import { momaGate, getMomaSmokeModel } from './moma'
 import { tokenRouterGate, getTokenRouterSmokeModel, TOKENROUTER_SMOKE_MODEL } from './tokenrouter'
 import { runFreeChain, loadChainMode, orderChainCandidates, ChainAllFailedError, type ChainCandidate } from './freeChain'
+import { isAccountEnabled } from './keyFilters'
 
 export type WorkshopRoute =
   | { kind: 'free'; key: string; label: string }
@@ -74,9 +75,11 @@ export interface WorkshopRouteData {
   freeOptionsAll?: FreeAiOption[]
 }
 
-/** 能用于工坊工具的自有账户：通用/对话分类、非本地、非语音配置、聊天能力达标（与文档问答同口径） */
+/** 能用于工坊工具的自有账户：通用/对话分类、非本地、非语音配置、聊天能力达标（与文档问答同口径）。
+ *  v0.1.550：已停用账户一律排除——工坊/翻译/图库的路线展开都经此函数收口，一处过滤全覆盖。 */
 export function workshopAccounts(accounts: Account[]): Account[] {
   return accounts.filter(a => {
+    if (!isAccountEnabled(a)) return false
     if (a.providerId?.startsWith('local-') || isVoiceConfigAccount(a.providerId, a.note)) return false
     const cat = categoryFromNote(a.note)
     if (!isChatCategory(cat)) return false
@@ -165,6 +168,8 @@ async function runOneWorkshopRoute(route: WorkshopRoute, params: WorkshopChatPar
   }
   const acct = accounts.find(a => a.id === route.accountId)
   if (!acct) throw new Error('所选账户不存在')
+  // v0.1.550：路线生成后账户又被停用的兜底拦截（路线列表不实时重建的消费方也拦得住）
+  if (!isAccountEnabled(acct)) throw new Error('该账户已停用，请先在 Key 管理里启用')
   // Inferbase / One AI / AnyAPI / MoMA 门槛实时复查（路线列表生成后又完成冒烟的，以最新状态为准）
   if (acct.providerId === 'inferbase') {
     const gate = inferbaseGate(acct)

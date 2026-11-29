@@ -5,6 +5,7 @@
 import type { Account, CreditUnit } from './types'
 import { decryptSecret } from './crypto'
 import { getAdapterWithPlugins } from './pluginRuntime'
+import { isAccountEnabled } from './keyFilters'
 
 export interface FetchedBalance { used: number; total?: number; unit: CreditUnit }
 export interface BalanceRefreshResult { supported: number; updated: number; failed: number }
@@ -21,6 +22,8 @@ export async function refreshAllBalances(
 ): Promise<BalanceRefreshResult> {
   let supported = 0, updated = 0, failed = 0
   for (const a of accounts) {
+    // v0.1.550：已停用账户不巡检、不计入 supported（自动巡检与手动「刷新全部」共用此函数，一处收口）
+    if (!isAccountEnabled(a)) continue
     if (!a.encryptedKey) continue
     const adapter = getAdapterWithPlugins(a.providerId)
     if (!adapter.supported) continue

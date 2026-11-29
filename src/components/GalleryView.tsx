@@ -11,6 +11,7 @@ import type { Account } from '../core/types'
 import { loadWorkshopRoutes, type WorkshopRoute, type WorkshopRouteData } from '../core/workshopChat'
 import { loadCaptions, saveCaption, visionTagImage, isVisionModelId, captionMatches, accountVisionRoutes, dedupeVisionRoutes, describeVisionModel, visionRouteModelId, visionSourceOf, loadIndexFails, saveIndexFails, mergeIndexFail, clearIndexFail, type CaptionRec, type IndexFailRec } from '../core/galleryIndex'
 import { isVoiceConfigAccount } from '../core/modelCategories'
+import { isAccountEnabled } from '../core/keyFilters'
 import { loadProbeStore } from '../core/probeCenter'
 import { manualModelsOf } from '../core/accountModels'
 import { classifyModelFunction } from '../core/modelFunctions'
@@ -225,7 +226,9 @@ export function GalleryView({ accounts, sessionPwd, notify, onBack }: {
   const enumerateAcctModels = useCallback(async (retryFailed: boolean) => {
     if (!sessionPwd) return
     const candidates = accounts.filter(a =>
-      !!a.encryptedKey && !a.providerId?.startsWith('local-') && !isVoiceConfigAccount(a.providerId, a.note)
+      // v0.1.550：已停用账户不枚举、不拉目录（与助手/翻译同一 isAccountEnabled 收口）
+      isAccountEnabled(a)
+      && !!a.encryptedKey && !a.providerId?.startsWith('local-') && !isVoiceConfigAccount(a.providerId, a.note)
       && !acctFetchedRef.current.has(a.id) && (retryFailed || !acctFailedRef.current.has(a.id)))
     if (!candidates.length) return
     setAcctEnum(e => ({ ...e, loading: true }))
@@ -279,9 +282,16 @@ export function GalleryView({ accounts, sessionPwd, notify, onBack }: {
       const acct = accounts.find(a => a.id === r.accountId)
       return !!acct && isVisionModelId(acct.label)
     })
+    // v0.1.550：已停用账户的看图路线即时摘除（枚举结果是状态存量、路线数据按
+    // 账户数变化才重载，光靠源头过滤挡不住「先枚举后停用」，消费前再收一遍）
+    const merged = [...freeVision, ...base, ...acctVisionRoutes].filter(r => {
+      if (r.kind !== 'account') return true
+      const acct = accounts.find(a => a.id === r.accountId)
+      return !!acct && isAccountEnabled(acct)
+    })
     // v0.1.540：按模型身份去重（基础路线/逐账户枚举/同平台多账户/双聚合通道
     // 都可能同模型多份，label 文案不同旧判重拦不住）
-    return dedupeVisionRoutes([...freeVision, ...base, ...acctVisionRoutes], freeAll)
+    return dedupeVisionRoutes(merged, freeAll)
   }, [routeData, accounts, acctVisionRoutes])
   const tagRoute: WorkshopRoute | null = visionRoutes.find(r => r.key === tagRouteKey) ?? visionRoutes[0] ?? null
   const visionData: WorkshopRouteData | null = routeData ? { routes: visionRoutes, freeOptions: routeData.freeOptionsAll ?? routeData.freeOptions } : null

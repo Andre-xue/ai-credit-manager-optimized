@@ -125,7 +125,7 @@ const PhoneMoreView = lazy(() => import('./components/PhoneMoreView').then(m => 
 import { appendAudit, makeAuditEntry } from './core/auditLog'
 import { loadDevices, touchCurrentDevice, type DeviceRecord } from './core/accountDevices'
 import { checkKeyHealth, loadKeyHealth, saveKeyHealth, HEALTH_LABEL, type KeyHealthResult } from './core/healthCheck'
-import { KEY_FILTER_ALL, KEY_FILTER_NONE, keyCategories, keyGroups, keyPlatforms, filterKeyAccounts, keyQuotaStats, quotaSelectionDisplay, type KeyQuotaStats } from './core/keyFilters'
+import { KEY_FILTER_ALL, KEY_FILTER_NONE, keyCategories, keyGroups, keyPlatforms, filterKeyAccounts, keyQuotaStats, quotaSelectionDisplay, isAccountEnabled, type KeyQuotaStats } from './core/keyFilters'
 import { inferbaseLimitsText } from './core/inferbase'
 import { oneAiLimitsText } from './core/oneai'
 import { anyApiLimitsText } from './core/anyapi'
@@ -3170,6 +3170,13 @@ function KeysView({ state, notify, onOpenVault, onRemoveKeys, onRequestBackup, o
     }))
     if (list.length > 1) notify(t('健康检查完成：正常 {ok}{bad}{skip}', { ok: okN, bad: badN ? t(' · 异常 {n}', { n: badN }) : '', skip: skipN ? t(' · 跳过 {n}（未解锁或无地址）', { n: skipN }) : '' }))
   }
+  // v0.1.550：单账户手动刷新余额/查用量在停用态拦截并给提示（自动巡检与「刷新全部」
+  // 在 refreshAllBalances 内已统一跳过停用账户）；返回 true 才继续原刷新流程。
+  const guardRefreshEnabled = (a: AppState['accounts'][number]): boolean => {
+    if (isAccountEnabled(a)) return true
+    notify(t('该账户已停用，先启用再刷新余额'))
+    return false
+  }
   const PAGE_SIZE = 3
   const keyAccounts = state.accounts.filter(a => a.encryptedKey)
 
@@ -3258,7 +3265,7 @@ function KeysView({ state, notify, onOpenVault, onRemoveKeys, onRequestBackup, o
     const h = health[a.id]
     const busyH = checking.has(a.id)
     return (
-      <div className="key-card" key={a.id}>
+      <div className={`key-card${isAccountEnabled(a) ? '' : ' off'}`} key={a.id}>
         <div className="key-card-head">
           <input type="checkbox" checked={selectedKeys.has(a.id)} onChange={e => {
             const next = new Set(selectedKeys)
@@ -3267,7 +3274,7 @@ function KeysView({ state, notify, onOpenVault, onRemoveKeys, onRequestBackup, o
           }} />
           <ProviderLogo provider={provider} size={30} />
           <div className="key-card-title">
-            <div className="key-name" title={a.label}>{a.label} <span className="type-badge">{typeDisplayOf(a)}</span></div>
+            <div className="key-name" title={a.label}>{a.label} <span className="type-badge">{typeDisplayOf(a)}</span>{!isAccountEnabled(a) && <span className="off-badge">{t('已停用')}</span>}</div>
             <div className="key-sub">{provider?.shortName ?? a.providerId}</div>
           </div>
           <button className={`health-badge ${busyH ? 'checking' : h ? h.status : 'none'}`} disabled={busyH}
@@ -3275,6 +3282,11 @@ function KeysView({ state, notify, onOpenVault, onRemoveKeys, onRequestBackup, o
             onClick={() => void runHealthCheck([a])}>
             {busyH ? <Loader2 size={16} style={{ animation: 'acm-spin 1s linear infinite' }} /> : <HeartPulse size={16} />}
           </button>
+          {/* v0.1.550：启用/停用果冻开关（549 预览定版的右侧槽位）；外层给 ≥44px 热区，
+              与健康徽标并列不挤版面。切换即时生效、无确认（可逆操作） */}
+          <span className="key-card-toggle" title={t('启用或停用该账户')}>
+            <Toggle checked={isAccountEnabled(a)} onChange={v => onUpdateAccount(a.id, { enabled: v })} />
+          </span>
         </div>
         <div className="key-card-row">
           <span className="key-card-label">{t('余额')}</span>
@@ -3290,6 +3302,7 @@ function KeysView({ state, notify, onOpenVault, onRemoveKeys, onRequestBackup, o
             {adapter.supported && <button className="icon-btn" title={t('刷新官方余额')}
               disabled={refreshing.has(a.id)}
               onClick={async () => {
+                if (!guardRefreshEnabled(a)) return
                 if (!plain) { notify('请先解锁保险箱'); return }
                 setRefreshing(s => new Set(s).add(a.id))
                 try {
@@ -3337,6 +3350,7 @@ function KeysView({ state, notify, onOpenVault, onRemoveKeys, onRequestBackup, o
           }}><Copy size={15} /></button>
           <button className="key-action" title={t('备份密钥')} onClick={() => onRequestBackup([a.id], '备份密钥', '完成备份', () => notify('备份已完成'), true)}><Download size={15} /></button>
           {adapter.supported && <button className="key-action" title={t('查询官方用量')} onClick={async () => {
+            if (!guardRefreshEnabled(a)) return
             if (!plain) { notify('请先解锁保险箱'); return }
             try {
               const r = await adapter.fetchUsage!(plain)
@@ -3508,7 +3522,7 @@ function KeysView({ state, notify, onOpenVault, onRemoveKeys, onRequestBackup, o
               <th style={{ width: 118 }}>{t('健康状态')}</th>
               <th>{t('平台类型')}</th>
               <th style={{ width: 110 }}>{t('分组')}</th>
-              <th style={{ width: 210 }}>{t('操作')}</th>
+              <th style={{ width: 252 }}>{t('操作')}</th>
             </tr>
           </thead>
           <tbody>
@@ -3523,7 +3537,7 @@ function KeysView({ state, notify, onOpenVault, onRemoveKeys, onRequestBackup, o
               const balance = q ? `${(q.total - q.used).toLocaleString()} ${t(UNIT_LABEL[q.unit])}` : t('未录入')
               const adapter = getAdapterWithPlugins(a.providerId)
               return (
-                <tr key={a.id}>
+                <tr key={a.id} className={isAccountEnabled(a) ? undefined : 'key-row-off'}>
                   <td>
                     <input type="checkbox" checked={selectedKeys.has(a.id)} onChange={e => {
                       const next = new Set(selectedKeys)
@@ -3536,7 +3550,7 @@ function KeysView({ state, notify, onOpenVault, onRemoveKeys, onRequestBackup, o
                       <ProviderLogo provider={provider} size={26} />
                       <div style={{ minWidth: 0 }}>
                         <div className="key-name" title={a.label}>{a.label}</div>
-                        <div className="key-sub">{provider?.shortName ?? a.providerId}</div>
+                        <div className="key-sub">{provider?.shortName ?? a.providerId}{!isAccountEnabled(a) && <span className="off-badge">{t('已停用')}</span>}</div>
                       </div>
                     </div>
                   </td>
@@ -3556,6 +3570,7 @@ function KeysView({ state, notify, onOpenVault, onRemoveKeys, onRequestBackup, o
                       {adapter.supported && <button className="icon-btn" title={t('刷新官方余额')}
                         disabled={refreshing.has(a.id)}
                         onClick={async () => {
+                          if (!guardRefreshEnabled(a)) return
                           if (!plain) { notify('请先解锁保险箱'); return }
                           setRefreshing(s => new Set(s).add(a.id))
                           try {
@@ -3601,6 +3616,9 @@ function KeysView({ state, notify, onOpenVault, onRemoveKeys, onRequestBackup, o
                     : <span style={{ fontSize: 12, color: 'var(--text-3)' }}>{t('未分组')}</span>}</td>
                   <td>
                     <div className="key-actions">
+                      <span className="key-toggle-cell" title={t('启用或停用该账户')}>
+                        <Toggle checked={isAccountEnabled(a)} onChange={v => onUpdateAccount(a.id, { enabled: v })} />
+                      </span>
                       <button className="key-action" title={t('编辑')} onClick={() => setEditing(a.id)}><Pencil size={15} /></button>
                       <button className="key-action" title={t('复制 Key')} onClick={async () => {
                         if (!plain) { notify('请先解锁保险箱'); return }
@@ -3610,6 +3628,7 @@ function KeysView({ state, notify, onOpenVault, onRemoveKeys, onRequestBackup, o
                       }}><Copy size={15} /></button>
                       <button className="key-action" title={t('备份密钥')} onClick={() => onRequestBackup([a.id], '备份密钥', '完成备份', () => notify('备份已完成'), true)}><Download size={15} /></button>
                       {adapter.supported && <button className="key-action" title={t('查询官方用量')} onClick={async () => {
+                        if (!guardRefreshEnabled(a)) return
                         if (!plain) { notify('请先解锁保险箱'); return }
                         try {
                           const r = await adapter.fetchUsage!(plain)

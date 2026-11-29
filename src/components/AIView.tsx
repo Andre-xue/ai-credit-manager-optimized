@@ -86,6 +86,7 @@ import {
 } from '../core/modelPopGeom'
 import { popEchoSegments, popEchoPlatformName, popEchoReasoningLabel } from '../core/popEcho'
 import { loadModelSelection, saveModelSelection } from '../core/modelSelection'
+import { isAccountEnabled } from '../core/keyFilters'
 import {
   fileToAttachment, isTextAttachment, decodeAttachmentText, type PickedAttachment,
 } from '../core/attachments'
@@ -694,17 +695,22 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
     })
     // 本地账户：设置页对应服务开关关闭时隐藏（账户数据本身保留）
     .filter(a => isAccountServiceEnabled(settings, a.providerId))
+    // v0.1.550：已停用账户不进助手选项（引擎展开收口）；唯一例外是「当前已选」
+    // 本人——与探测中心「已选不可用也保留原位」同口径：保留原位并带「已停用」
+    // 标记，发送时给人话错误，绝不静默替用户换模型（499 定案）。用户一旦改选
+    // 别的模型，本项随 model 变化即从列表消失（本 memo 依赖 model 重算）。
+    .filter(a => isAccountEnabled(a) || model === `own:${a.id}`)
     .map(a => ({
       key: `own:${a.id}`,
       // Inferbase 启用门槛（v0.1.432）：冒烟未通过时在选项上明示待实测，不等发送失败才知道
-      label: `${a.label}${a.note ? ` · ${a.note.replace(/^\[[^\]]+\]\s*/, '')}` : ''}${a.providerId === 'inferbase' && !inferbaseGate(a).enabled ? ' · 待实测（未启用）' : ''}${a.providerId === 'oneai' && !oneAiGate(a).enabled ? ' · 待实测（未启用）' : ''}${a.providerId === 'anyapi' && !anyApiGate(a).enabled ? ' · 待实测（未启用）' : ''}${a.providerId === 'tokenrouter' && !tokenRouterGate(a).enabled ? ' · 待实测（未启用）' : ''}${a.providerId === 'moma' && !momaGate(a).enabled ? ' · 待实测（未启用）' : ''}`,
+      label: `${a.label}${a.note ? ` · ${a.note.replace(/^\[[^\]]+\]\s*/, '')}` : ''}${!isAccountEnabled(a) ? ' · 已停用' : ''}${a.providerId === 'inferbase' && !inferbaseGate(a).enabled ? ' · 待实测（未启用）' : ''}${a.providerId === 'oneai' && !oneAiGate(a).enabled ? ' · 待实测（未启用）' : ''}${a.providerId === 'anyapi' && !anyApiGate(a).enabled ? ' · 待实测（未启用）' : ''}${a.providerId === 'tokenrouter' && !tokenRouterGate(a).enabled ? ' · 待实测（未启用）' : ''}${a.providerId === 'moma' && !momaGate(a).enabled ? ' · 待实测（未启用）' : ''}`,
       account: a,
       category: categoryForModel(a.note) as ModelCategory,
       free: false,
       localModel: undefined as string | undefined,
       upstream: undefined as UpstreamSource | undefined,
       apisFree: undefined as boolean | undefined,
-    })), [accounts, settings])
+    })), [accounts, settings, model])
   // 本机 Ollama 模型作为「本地型」选项（无账户、无 Key，直接调本机服务）
   const localOptions = useMemo(() => localModels.map(m => ({
     key: `local:${m}`,
@@ -770,6 +776,10 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
     }
     for (const o of ownOptions) {
       const acct = o.account!
+      // v0.1.550：已停用账户不进探测目标（不播种、不主动探测、不进可用榜单）；
+      // ownOptions 里只可能因「当前已选保留原位」出现停用账户，这里明确跳过。
+      // 其历史探测结果不删，再启用后随目标恢复自然重新参与。
+      if (!isAccountEnabled(acct)) continue
       const gated = acct.providerId === 'inferbase' || acct.providerId === 'oneai' || acct.providerId === 'anyapi' || acct.providerId === 'moma' || acct.providerId === 'tokenrouter'
       // v0.1.531：探测目标与助手下拉同一份有效清单（已拉取目录缓存优先、预置兜底），
       // 不再只认预置——否则拉过目录的账户测的是另一批模型（531 前 Kimi 两张皮同源问题）
@@ -807,6 +817,7 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
     const health = loadKeyHealth()
     for (const o of ownOptions) {
       const acct = o.account!
+      if (!isAccountEnabled(acct)) continue // v0.1.550：停用账户不播种（同 probeTargets 口径）
       const eng = defaultChatEngine(acct.providerId) ?? enginesFor(acct.providerId)[0]?.id
       if (!eng) continue
       const id = `own:${acct.id}:${eng}`
@@ -1125,7 +1136,8 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
     if (!currentAccount) { setEngineSource('none'); return () => { alive = false } }
     const acct = currentAccount
     const pwd = resolvePwd()
-    if (!acct.encryptedKey || !pwd) {
+    // v0.1.550：已停用账户不实时拉目录（展示走缓存/预置即可，发送已被拦截）
+    if (!isAccountEnabled(acct) || !acct.encryptedKey || !pwd) {
       setEngineSource('builtin')
       return () => { alive = false }
     }
@@ -1257,19 +1269,21 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
     const buildAiChain = (selectedKey?: string, excludeId?: string): { cands: AiCand[]; byId: Map<string, AiCand> } => {
       const list: AiCand[] = []
       for (const o of allOptions.filter(x => x.free)) list.push({ id: o.key, label: o.label, kind: o.apisFree ? 'apisfree' : (o.upstream ?? 'cloud'), opt: o })
+      // v0.1.550：已停用账户永不被自动切入——四条门槛账户候选统一叠 isAccountEnabled
+      // 条件（ownOptions 已排除停用账户，这里防的是「已选保留原位」的停用账户漏进链）
       for (const o of allOptions.filter(x => x.account?.providerId === 'inferbase')) {
-        if (o.account && inferbaseGate(o.account).enabled) list.push({ id: `inferbase:${o.account.id}`, label: o.account.label, kind: 'inferbase', acct: o.account })
+        if (o.account && isAccountEnabled(o.account) && inferbaseGate(o.account).enabled) list.push({ id: `inferbase:${o.account.id}`, label: o.account.label, kind: 'inferbase', acct: o.account })
       }
       for (const o of allOptions.filter(x => x.account?.providerId === 'oneai')) {
-        if (o.account && oneAiGate(o.account).enabled) list.push({ id: `oneai:${o.account.id}`, label: o.account.label, kind: 'oneai', acct: o.account })
+        if (o.account && isAccountEnabled(o.account) && oneAiGate(o.account).enabled) list.push({ id: `oneai:${o.account.id}`, label: o.account.label, kind: 'oneai', acct: o.account })
       }
       for (const o of allOptions.filter(x => x.account?.providerId === 'anyapi')) {
-        if (o.account && anyApiGate(o.account).enabled) list.push({ id: `anyapi:${o.account.id}`, label: o.account.label, kind: 'anyapi', acct: o.account })
+        if (o.account && isAccountEnabled(o.account) && anyApiGate(o.account).enabled) list.push({ id: `anyapi:${o.account.id}`, label: o.account.label, kind: 'anyapi', acct: o.account })
       }
       // TokenRouter（v0.1.514）：已验证启用的才进候选，kind=tokenrouter 排全链末位；
       // 链上只发免费模型（aiChainAttemptInner 按 kind 选免费主力款），付费版不进链。
       for (const o of allOptions.filter(x => x.account?.providerId === 'tokenrouter')) {
-        if (o.account && tokenRouterGate(o.account).enabled) list.push({ id: `tokenrouter:${o.account.id}`, label: o.account.label, kind: 'tokenrouter', acct: o.account })
+        if (o.account && isAccountEnabled(o.account) && tokenRouterGate(o.account).enabled) list.push({ id: `tokenrouter:${o.account.id}`, label: o.account.label, kind: 'tokenrouter', acct: o.account })
       }
       try { if (hasPoolAccounts()) list.push({ id: 'wbpool', label: 'WorkBuddy 账号池', kind: 'wbpool', pool: true }) } catch { /* 池不可用 */ }
       const filtered = excludeId ? list.filter(c => c.id !== excludeId) : list
@@ -1349,6 +1363,14 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
     // 用户自己的账户：用其 Key 真正调用
     if (opt?.account) {
       const acct = opt.account
+      // v0.1.550：已停用账户（仅因「已选保留原位」还在选项里）发送时明确拦截，
+      // 给人话原因、不调用、更不静默替用户换到别的模型（499 定案）。打
+      // accountDisabled 标记：与门槛错误同口径——上层原样展示、不进故障转移。
+      if (!isAccountEnabled(acct)) {
+        const err = new Error(t('该账户已停用，请先在 Key 管理里启用')) as Error & { accountDisabled?: boolean }
+        err.accountDisabled = true
+        throw err
+      }
       // Inferbase 启用门槛（v0.1.432）：未冒烟通过不调用、不自动切换，打标让上层原样展示真实原因
       if (acct.providerId === 'inferbase') {
         const gate = inferbaseGate(acct)
@@ -1597,8 +1619,8 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
       } catch (firstErr) {
         // 自动故障转移：鉴权/额度/限流类失败且同平台有备用账户时，自动换备用 Key 重试（最多 2 个），
         // 全部失败才落到外层 catch（保留手动换 Key 重试条）
-        const fe = firstErr as { needPwd?: boolean; message?: string; inferbaseGate?: boolean; oneaiGate?: boolean; anyapiGate?: boolean; momaGate?: boolean; tokenrouterGate?: boolean }
-        const retryable = !fe?.needPwd && !fe?.inferbaseGate && !fe?.oneaiGate && !fe?.anyapiGate && !fe?.momaGate && !fe?.tokenrouterGate && /401|403|unauthor|invalid|api ?key|余额|额度|quota|insufficient|身份验证|过期|429|rate limit/i.test(fe?.message ?? '')
+        const fe = firstErr as { needPwd?: boolean; message?: string; inferbaseGate?: boolean; oneaiGate?: boolean; anyapiGate?: boolean; momaGate?: boolean; tokenrouterGate?: boolean; accountDisabled?: boolean }
+        const retryable = !fe?.needPwd && !fe?.inferbaseGate && !fe?.oneaiGate && !fe?.anyapiGate && !fe?.momaGate && !fe?.tokenrouterGate && !fe?.accountDisabled && /401|403|unauthor|invalid|api ?key|余额|额度|quota|insufficient|身份验证|过期|429|rate limit/i.test(fe?.message ?? '')
         const failed0 = !optKey ? allOptions.find(o => o.key === model)?.account : undefined
         const alts = retryable && failed0
           ? ownOptions.filter(o => o.account && o.account.providerId === failed0.providerId && o.account.id !== failed0.id).slice(0, 2)
@@ -1633,9 +1655,9 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
       }
     } catch (e) {
       const need = (e as { needPwd?: boolean })?.needPwd
-      // Inferbase / One AI / AnyAPI / MoMA / TokenRouter 门槛错误含真实状态与原因，原样展示（friendlyAiError 会把含「额度/401」的原文吞成泛化文案）
-      const gateErr = e as { inferbaseGate?: boolean; oneaiGate?: boolean; anyapiGate?: boolean; momaGate?: boolean; tokenrouterGate?: boolean }
-      const msg = gateErr?.inferbaseGate || gateErr?.oneaiGate || gateErr?.anyapiGate || gateErr?.momaGate || gateErr?.tokenrouterGate ? ((e as Error)?.message ?? '') : friendlyAiError(e)
+      // Inferbase / One AI / AnyAPI / MoMA / TokenRouter 门槛错误含真实状态与原因，原样展示（friendlyAiError 会把含「额度/401」的原文吞成泛化文案）；v0.1.550 账户停用错误同口径
+      const gateErr = e as { inferbaseGate?: boolean; oneaiGate?: boolean; anyapiGate?: boolean; momaGate?: boolean; tokenrouterGate?: boolean; accountDisabled?: boolean }
+      const msg = gateErr?.inferbaseGate || gateErr?.oneaiGate || gateErr?.anyapiGate || gateErr?.momaGate || gateErr?.tokenrouterGate || gateErr?.accountDisabled ? ((e as Error)?.message ?? '') : friendlyAiError(e)
       // needPwd 的情况：不重复 toast（顶部已有常驻解锁条），但仍需在对话里给出可见提示
       if (!need && msg !== '已停止生成' && !String(msg).includes('NEED_AI_PWD')) notify(msg)
       // 鉴权/额度类失败且同平台有备用账户 → 提供一键换 Key 重试（密码未验证/用户中止不触发）
@@ -1825,6 +1847,8 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
   const [probeResults, setProbeResults] = useState<Record<string, { ok: boolean; ms: number; error?: string; skipped?: boolean }>>({})
   const [probing, setProbing] = useState(false)
   const probeEngines = async () => {
+    // v0.1.550：已停用账户不主动探测（探测中心的自动轮次经 probeTargets 已排除，这里管手动「探测引擎」）
+    if (currentAccount && !isAccountEnabled(currentAccount)) { notify(t('该账户已停用，请先在 Key 管理里启用')); return }
     if (!currentAccount?.encryptedKey) { notify(t('当前账户未配置 Key，无法探测')); return }
     const pwd = resolvePwd()
     if (!pwd) { notify(t('请先解锁保险箱，再探测引擎可用性')); return }
@@ -1914,7 +1938,8 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
   }
   // 面板打开 + 引擎列表就绪 → 先上缓存、再后台刷新（同账户同列表只自动跑一次；手动「重新测试」不限）
   useEffect(() => {
-    if (!enginePanelOpen || !isMomaAccount || !currentAccount || loadingEngines || !engines.length) return
+    // v0.1.550：已停用账户不后台轮测（MoMA 轮测是真实调用，同探测口径）
+    if (!enginePanelOpen || !isMomaAccount || !currentAccount || !isAccountEnabled(currentAccount) || loadingEngines || !engines.length) return
     const key = `${currentAccount.id}:${currentAccount.keyFingerprint ?? ''}:${engines.length}`
     if (momaSweepKeyRef.current === key) return
     momaSweepKeyRef.current = key
@@ -2156,6 +2181,8 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
             if (first?.account) { setModel(first.key); saveModel(first.key) }
           }}>
           <span>{g.platformName}</span>
+          {/* v0.1.550：平台组与自有账户一一对应；已停用账户仅在「当前已选保留原位」时出现，行上明示标记 */}
+          {g.options[0]?.account && !isAccountEnabled(g.options[0].account) && <span className="off-badge">{t('已停用')}</span>}
         </button>
       ))}
     </>
@@ -2557,6 +2584,8 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
               if (first?.account) { setModel(first.key); saveModel(first.key) }
             }}>
             <span className="ai-plat-name">{g.platformName}</span>
+            {/* v0.1.550：已停用账户（已选保留原位时）行上明示标记，与桌面悬浮窗同口径 */}
+            {g.options[0]?.account && !isAccountEnabled(g.options[0].account) && <span className="off-badge">{t('已停用')}</span>}
             <span className="ai-plat-meta">{t('{n} 个模型', { n: g.options.length })}{ms !== null ? ` · ${ms >= 1000 ? `${(ms / 1000).toFixed(1)}s` : `${ms}ms`}` : ''}</span>
           </button>
         )

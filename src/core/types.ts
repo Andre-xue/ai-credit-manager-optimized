@@ -76,6 +76,11 @@ export interface Account {
   modelCapability?: ModelCapability
   /** 语音配置(APP)账户所选的语音服务商 id（aliyun/volcengine/tencent/minimax/elevenlabs） */
   voiceProvider?: string
+  /** 是否启用（v0.1.550）：缺省/undefined = 启用（老数据零迁移兼容）；显式 false = 已停用——
+   * 不进 AI 助手/翻译/图库的引擎展开、不被探测中心与余额巡检调用，免费切换链也不会切入；
+   * Key 管理里仍可见、可编辑、可再启用。随账户本体走 AppState 云同步（与类型/分组同等待遇）。
+   * 判断一律走 core/keyFilters 的 isAccountEnabled 收口，不许散落直读此字段。 */
+  enabled?: boolean
   createdAt: string
   updatedAt: string
 }
