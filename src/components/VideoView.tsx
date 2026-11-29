@@ -311,7 +311,7 @@ export function VideoView({ accounts, sessionPwd, onUnlock, notify, onOpenLocal 
               <div className="gen-empty">
                 <Film size={40} />
                 <p>{t('还没有生成视频')}</p>
-                <span>{t('在左侧输入画面描述，点击「生成视频」即可开始')}</span>
+                <span>{t('输入画面描述，点击「生成视频」即可开始')}</span>
               </div>
             )}
           </div>

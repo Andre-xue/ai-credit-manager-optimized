@@ -6,7 +6,7 @@ import {
   Send, Square, Plus, ChevronDown, ChevronUp, ChevronRight, ChevronLeft, Copy, Volume2, VolumeX,
   Phone, Layers, ExternalLink, Info, Loader2, FileText, Image as ImageIcon, Video, X, RotateCcw, Mic,
   Search, Download, Database, BookMarked, Columns2, Trash2, MessagesSquare, ArrowLeft, Check, Globe, Shuffle, Lock, Power, Gauge,
-  Pin, PinOff, GripHorizontal,
+  Pin, PinOff, GripHorizontal, History,
 } from 'lucide-react'
 import {
   listModels, loadHistory, rotateConversationId,
@@ -42,7 +42,7 @@ import { dedupeSameKeyAccounts } from '../core/adapters'
 import { loadState } from '../core/store'
 import { t, locale } from '../core/i18n'
 import { buildDataDigest } from '../core/dataDigest'
-import { SESSIONS_EVENT, OPEN_SESSION_EVENT, NEW_SESSION_EVENT, requestToggleHistory, consumePendingSessionActions } from '../core/chatSessions'
+import { SESSIONS_EVENT, OPEN_SESSION_EVENT, NEW_SESSION_EVENT, requestToggleHistory, consumePendingSessionActions, loadSessionList, requestOpenSession, requestNewSession, deleteStoredSession } from '../core/chatSessions'
 import { callByCategory, fetchProviderModels, callLocalChat, fetchLocalAssistantModels, callChat, callChatWithImage } from '../core/providerCall'
 import { fetchUpstreamFreeModels, chatUpstream, UPSTREAM_LABEL, upstreamRetryDelayMs, type UpstreamModel, type UpstreamSource } from '../core/upstreamFree'
 import { testFreeAiOption, type FreeAiOption } from '../core/freeAi'
@@ -186,7 +186,7 @@ function saveSessionStore(store: { sessions: ChatSession[]; activeId: string }):
   } catch { /* 忽略 */ }
 }
 
-export function AIView({ notify, accounts, settings, serviceController, prompts, onPromptsChange, onOpenSearch }: {
+export function AIView({ notify, accounts, settings, serviceController, prompts, onPromptsChange, onOpenSearch, phoneShell, phoneSync, onRequestLogin, onQuickAction }: {
   notify: (m: string, kind?: 'ok' | 'err') => void
   accounts: Account[]
   settings?: import('../core/types').AppSettings
@@ -195,6 +195,14 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
   onPromptsChange?: (p: PromptTemplate[]) => void
   /** v0.1.481：顶栏胶囊内的全局搜索按钮（打开 App 的命令面板，与 ⌘K 同一个） */
   onOpenSearch?: () => void
+  /** v0.1.547：手机壳形态（底部上拉模型面板/顶栏同步片/历史抽屉/欢迎快捷区）；桌面不传 */
+  phoneShell?: boolean
+  /** v0.1.547：手机顶栏同步状态片（文案/状态点由 App 按云同步状态算好传入） */
+  phoneSync?: { text: string; dot: 'ok' | 'off' | 'busy' | 'err'; onClick: () => void }
+  /** v0.1.547：手机端「去登录」直达（打开 App 的云同步登录弹窗） */
+  onRequestLogin?: () => void
+  /** v0.1.547：欢迎区快捷卡跳转（用量/签到/翻译），由 App 落到对应页面/工坊工具 */
+  onQuickAction?: (a: 'usage' | 'checkin' | 'translate') => void
 }) {
   const [sessionStore, setSessionStore] = useState<{ sessions: ChatSession[]; activeId: string }>(loadSessionStore)
   const [messages, setMessages] = useState<ChatMessage[]>(() => sessionStore.sessions.find(s => s.id === sessionStore.activeId)?.messages ?? [])
@@ -208,6 +216,17 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
   const [savedSel] = useState(() => loadModelSelection())
   const [model, setModel] = useState<string>(() => savedSel?.modelKey ?? '')
   const [modelOpen, setModelOpen] = useState(false)
+  // v0.1.547：手机端历史会话底部抽屉（手机无侧边栏，历史入口收进顶栏按钮 + 此抽屉；
+  // 数据/打开/新建/删除全走 chatSessions 与边栏同一通道，不是只读简版）
+  const [historySheetOpen, setHistorySheetOpen] = useState(false)
+  const [historyList, setHistoryList] = useState(loadSessionList)
+  useEffect(() => {
+    if (!historySheetOpen) return
+    setHistoryList(loadSessionList())
+    const refresh = () => setHistoryList(loadSessionList())
+    window.addEventListener(SESSIONS_EVENT, refresh)
+    return () => window.removeEventListener(SESSIONS_EVENT, refresh)
+  }, [historySheetOpen])
   // 悬浮弹窗几何/置顶/两列折叠（v0.1.541，仅本机记忆）
   const [popGeom, setPopGeom] = useState<ModelPopGeom | null>(() => loadModelPopGeom())
   const [popPin, setPopPin] = useState<boolean>(() => loadModelPopPrefs().pin)
@@ -362,9 +381,11 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
       // 把窗关掉（541 录屏实证：每次点折叠/展开窗都消失、状态却已切换）。
       // composedPath 是分发开始时捕获的路径快照，节点脱离后仍完整。
       const path = typeof e.composedPath === 'function' ? e.composedPath() : []
-      if (path.some(n => n instanceof HTMLElement && (n.classList.contains('ai-model-pop') || n.classList.contains('ai-model-open-btn')))) return
+      // v0.1.547：手机端上拉面板（.ai-model-sheet）与桌面悬浮窗同等豁免——
+      // 否则点面板内任何控件都会被判「点外」把面板关掉（无头验收实证）。
+      if (path.some(n => n instanceof HTMLElement && (n.classList.contains('ai-model-pop') || n.classList.contains('ai-model-sheet') || n.classList.contains('ai-model-open-btn')))) return
       const t = e.target as HTMLElement | null
-      if (t && t.closest('.ai-model-pop, .ai-model-open-btn')) return
+      if (t && t.closest('.ai-model-pop, .ai-model-sheet, .ai-model-open-btn')) return
       setModelOpen(false)
     }
     const closeOnEsc = (e: KeyboardEvent) => { if (e.key === 'Escape') setModelOpen(false) }
@@ -2102,11 +2123,20 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
       .map(x => x.g)
   }, [platformGroups, probeTargets, probeStore])
 
+  // 模型列表空状态（平台列/模型列共用）：未登录云同步时免费分类的提示分壳——
+  // 桌面保留原指引（侧边栏底部同步条真实存在）；手机端没有侧边栏，v0.1.547 改为
+  // 一句说明 + 「去登录」按钮直达登录弹窗，不留文字死路。
+  const modelEmptyState = category === '免费模型' && needLogin
+    ? (phoneShell
+      ? <div className="ai-model-empty">{t('免费模型需先登录云同步')}<button className="btn sm primary ai-login-btn" onClick={() => onRequestLogin?.()}>{t('去登录')}</button></div>
+      : <div className="ai-model-empty">{t('免费模型需先登录云同步：点左侧边栏底部的同步状态条即可登录')}</div>)
+    : <div className="ai-model-empty">{t('该分类暂无模型，请到 API Key 管理页添加')}</div>
+
   // 第二段「平台」列表（v0.1.541：悬浮弹窗左列；点选只切平台上下文、不关窗，
   // 自有账户平台顺带选中该账户，与旧下拉口径一致）
   const platformList = (
     <>
-      {platformGroups.length === 0 && <div className="ai-model-empty">{category === '免费模型' && needLogin ? t('免费模型需先登录云同步：点左侧边栏底部的同步状态条即可登录') : t('该分类暂无模型，请到 API Key 管理页添加')}</div>}
+      {platformGroups.length === 0 && modelEmptyState}
       {sortedPlatformGroups.map(g => (
         <button key={g.platformKey} className={`ai-model-option ${g.platformKey === platformKey ? 'active' : ''}`}
           onClick={() => {
@@ -2179,7 +2209,9 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
   // 类型与存档回显名，目录到达后自动切回清单名。
   const echoSegs = popEchoSegments({
     // 平台段用简称（仅按钮，09:46 定）；推理段只留状态词（关闭/Low/High/Max）
-    platformName: popEchoPlatformName(currentPlatform?.platformName ?? t(category), currentPlatform?.options[0]?.account?.providerId),
+    // v0.1.547：未选平台时不再拿分类名兜底平台段（曾拼出「免费模型 · 免费模型 · · 关闭」），
+    // 传空串让 popEcho 用「未选平台」占位（组装层另有同名防冒充兜底）
+    platformName: popEchoPlatformName(currentPlatform?.platformName ?? '', currentPlatform?.options[0]?.account?.providerId),
     category: selectedOption?.category ?? null,
     savedType: savedSel?.typeName ?? null,
     model: {
@@ -2356,7 +2388,7 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
       {/* v0.1.454：APIsFreeLLM 兜底通道控制块（开关/测活/剩余量/详情）也已摘除——通道控制全 App 只留工坊 RouteSelect 一处；通道开启且测通时 free-ai 仍作为普通模型条目出现在这里（apisFreeOptions） */}
       {/* v0.1.504：菜单顶部「一键检测」卡已删除——检测移入功能图标栏的探测中心（全局一份结果），菜单回归纯选择列表 */}
       {category === '免费模型' && upstreamFreeOn && upstreamErr && <div className="ai-model-empty">{t('Zen / Kilo 免费通道清单没拉到（网络或上游问题），自动重试后仍失败。')}<button className="btn sm" style={{ marginLeft: 8 }} onClick={() => retryUpstream()}>{t('重试')}</button></div>}
-      {!currentPlatform && <div className="ai-model-empty">{category === '免费模型' && needLogin ? t('免费模型需先登录云同步：点左侧边栏底部的同步状态条即可登录') : t('该分类暂无模型，请到 API Key 管理页添加')}</div>}
+      {!currentPlatform && modelEmptyState}
       {currentPlatform && platformIsAccount && <>
         {loadingEngines && <div className="ai-model-empty">{t('正在获取实时引擎…')}</div>}
         {!loadingEngines && engines.length === 0 && <div className="ai-model-empty">{t('该平台暂无内置引擎目录')}</div>}
@@ -2406,6 +2438,18 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
     </>
   )
 
+  // 推理分段控件（桌面悬浮窗与手机上拉面板共用同一 reasoning 状态与存储）
+  const reasoningSeg = (
+    <div className="ai-pop-reasoning" role="group">
+      {REASONING_LEVELS.map(l => (
+        <button key={l} className={`ai-pop-reasoning-btn ${reasoning === l ? 'active' : ''}`} title={t(REASONING_DESC[l])}
+          onClick={() => { setReasoning(l); notify(t('{level}：{desc}', { level: l, desc: t(REASONING_DESC[l]) })) }}>
+          {l === 'Off' ? t('关闭') : l}
+        </button>
+      ))}
+    </div>
+  )
+
   // 悬浮弹窗本体（v0.1.541）：标题栏拖动（边缘吸附）/双击复位、置顶开关、
   // 右下角缩放、位置与尺寸仅本机记忆；窗内承接四个选择器——类型标签条（顶部）、
   // 平台列（左、可折叠成窄条）、模型列（右、可折叠）、推理档位（搜索行右侧
@@ -2436,14 +2480,7 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
         {currentPlatform
           ? <div className="ai-model-search"><Search size={13} /><input value={modelQuery} onChange={e => setModelQuery(e.target.value)} placeholder={t('搜索模型…')} autoFocus /></div>
           : <div className="ai-model-search-spacer" />}
-        <div className="ai-pop-reasoning" role="group">
-          {REASONING_LEVELS.map(l => (
-            <button key={l} className={`ai-pop-reasoning-btn ${reasoning === l ? 'active' : ''}`} title={t(REASONING_DESC[l])}
-              onClick={() => { setReasoning(l); notify(t('{level}：{desc}', { level: l, desc: t(REASONING_DESC[l]) })) }}>
-              {l === 'Off' ? t('关闭') : l}
-            </button>
-          ))}
-        </div>
+        {reasoningSeg}
       </div>
       <div className="ai-model-pop-body">
         {popPlatCollapsed ? (
@@ -2472,6 +2509,103 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
         )}
       </div>
       <div className="ai-model-pop-resize" onPointerDown={onPopResizePointerDown} />
+    </div>
+  ) : null
+
+  // ---- v0.1.547：手机端模型选择改底部上拉面板（替代悬浮窗形态） ----
+  // 无置顶/复位/拖动/缩放等窗口控件；类型标签换行全显；平台竖列整行大热区，
+  // 每行带模型数与最快延迟（探测口径与桌面平台排序同源，无数据则不显示延迟，
+  // 不编造）；推理分段与桌面共用同一状态。点选行为与悬浮窗完全一致（同一套
+  // setPlatformKey/setModel/saveModel/closePop），选完回写输入框上方四段回显条。
+  const platformBestMs = (g: (typeof platformGroups)[number]): number | null => {
+    let best = Number.POSITIVE_INFINITY
+    for (const o of g.options) {
+      if (o.account) {
+        for (const tt of probeTargets) {
+          if (tt.accountId !== o.account.id) continue
+          const r = probeStore.results[tt.id]
+          if (r?.ok) best = Math.min(best, medianSamples(r.latencySamples) ?? Number.POSITIVE_INFINITY)
+        }
+      } else {
+        const r = probeStore.results[o.key]
+        if (r?.ok) best = Math.min(best, medianSamples(r.latencySamples) ?? Number.POSITIVE_INFINITY)
+      }
+    }
+    return Number.isFinite(best) ? best : null
+  }
+  const platformListSheet = (
+    <>
+      {platformGroups.length === 0 && modelEmptyState}
+      {sortedPlatformGroups.map(g => {
+        const ms = platformBestMs(g)
+        return (
+          <button key={g.platformKey} className={`ai-model-option sheet-row ${g.platformKey === platformKey ? 'active' : ''}`}
+            onClick={() => {
+              setPlatformKey(g.platformKey)
+              const first = g.options[0]
+              if (first?.account) { setModel(first.key); saveModel(first.key) }
+            }}>
+            <span className="ai-plat-name">{g.platformName}</span>
+            <span className="ai-plat-meta">{t('{n} 个模型', { n: g.options.length })}{ms !== null ? ` · ${ms >= 1000 ? `${(ms / 1000).toFixed(1)}s` : `${ms}ms`}` : ''}</span>
+          </button>
+        )
+      })}
+    </>
+  )
+  const modelSheet = modelOpen ? (
+    <div className="ai-model-sheet" role="dialog" aria-label={t('选择模型')}>
+      <div className="ai-model-sheet-head">
+        <span className="ai-model-sheet-title">{t('选择模型')}</span>
+        <span className="ai-model-sheet-sub">{t('类型 / 平台 / 模型 / 推理都在这里选')}</span>
+        <button className="ai-pop-icon-btn" title={t('关闭')} onClick={() => setModelOpen(false)}><X size={16} /></button>
+      </div>
+      <div className="ai-model-pop-cats">{categoryChips}</div>
+      <div className="ai-model-pop-searchrow">
+        {currentPlatform
+          ? <div className="ai-model-search"><Search size={13} /><input value={modelQuery} onChange={e => setModelQuery(e.target.value)} placeholder={t('搜索模型…')} /></div>
+          : <div className="ai-model-search-spacer" />}
+        {reasoningSeg}
+      </div>
+      <div className="ai-model-sheet-body">
+        <div className="ai-model-sheet-sec">{t('平台')}</div>
+        <div className="ai-model-sheet-plats">{platformListSheet}</div>
+        <div className="ai-model-sheet-sec">{t('模型')}</div>
+        <div className="ai-model-sheet-models">{modelListBody}</div>
+      </div>
+    </div>
+  ) : null
+
+  // ---- v0.1.547：手机端历史会话底部抽屉（与边栏历史同一存储/同一打开通道） ----
+  const fmtSheetTime = (ts: number) => {
+    const d = new Date(ts)
+    const p = (n: number) => String(n).padStart(2, '0')
+    return `${d.getMonth() + 1}/${d.getDate()} ${p(d.getHours())}:${p(d.getMinutes())}`
+  }
+  const visibleSheetSessions = historyList.sessions.filter(s => !(historyList.sessions.length === 1 && s.count === 0))
+  const historySheet = historySheetOpen ? (
+    <div className="ai-history-sheet-wrap">
+      <div className="ai-sheet-backdrop" onClick={() => setHistorySheetOpen(false)} />
+      <div className="ai-history-sheet" role="dialog" aria-label={t('历史会话')}>
+        <div className="ai-model-sheet-head">
+          <span className="ai-model-sheet-title">{t('历史会话')}</span>
+          <button className="ai-pop-icon-btn" title={t('关闭')} onClick={() => setHistorySheetOpen(false)}><X size={16} /></button>
+        </div>
+        <button className="btn primary ai-history-new" onClick={() => { setHistorySheetOpen(false); requestNewSession() }}>
+          <Plus size={14} /> {t('新建会话')}
+        </button>
+        <div className="ai-history-list">
+          {visibleSheetSessions.length === 0 && <div className="ai-model-empty">{t('暂无历史会话')}</div>}
+          {visibleSheetSessions.map(s => (
+            <div key={s.id} className={`ai-history-item ${s.id === historyList.activeId ? 'active' : ''}`}>
+              <button className="ai-history-main" title={s.title} onClick={() => { setHistorySheetOpen(false); requestOpenSession(s.id) }}>
+                <b>{s.title}</b>
+                <span>{t('{count} 条 · {time}', { count: s.count, time: fmtSheetTime(s.updatedAt) })}</span>
+              </button>
+              <button className="icon-btn" title={t('删除会话')} onClick={() => deleteStoredSession(s.id)}><Trash2 size={14} /></button>
+            </div>
+          ))}
+        </div>
+      </div>
     </div>
   ) : null
 
@@ -2625,7 +2759,8 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
       id: 'sessions', group: 2, order: toolOrder('sessions'), label: t('会话列表'),
       tip: t('会话列表'),
       icon: <MessagesSquare size={20} />,
-      action: () => requestToggleHistory(),
+      // 手机端无侧边栏：工具栏「会话列表」改开历史抽屉；桌面仍走边栏历史区
+      action: () => { if (phoneShell) setHistorySheetOpen(true); else requestToggleHistory() },
     }] : []),
     ...(tbShow('prompts') ? [{
       id: 'prompts', group: 2, order: toolOrder('prompts'), label: t('提示词'),
@@ -2656,16 +2791,32 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
       {modelOpen && (
         <div className="ai-menu-backdrop" onClick={() => setModelOpen(false)} />
       )}
-      {modelPop}
+      {/* v0.1.547：手机端走底部上拉面板，桌面仍走悬浮窗，两形态共用同一选择状态 */}
+      {phoneShell ? modelSheet : modelPop}
+      {phoneShell && historySheet}
       <div className="ai-shell">
         {/* 顶部栏：朗读开关 / 电话 / 刷新，靠右间距适中 */}
         <div className="ai-topbar">
+          {/* v0.1.547：手机顶栏左侧同步状态片（未登录点=登录、失败点=重试、已同步点=刷新），
+              手机无侧边栏后同步状态与登录入口在此常驻可见 */}
+          {phoneShell && phoneSync && (
+            <button className="ai-sync-chip" onClick={phoneSync.onClick}>
+              <span className={`status-dot ${phoneSync.dot}`} />
+              <span className="ai-sync-chip-text">{phoneSync.text}</span>
+            </button>
+          )}
           <div className="ai-top-actions" ref={toolsRef}>
             {/* 全局搜索：桌面端已统一到窗口标题栏右端（v0.1.485），胶囊里只剩宫格；
                 手机壳无桌面标题栏，保留 481 形态——仅手机端传入 onOpenSearch 时才渲染这颗放大镜（宫格左侧） */}
             {onOpenSearch && (
               <button className="ai-icon-btn" onClick={() => onOpenSearch()} data-tip={`${t('搜索页面 / 账户 / 工具')} (⌘K)`} aria-label={t('搜索页面 / 账户 / 工具')}>
                 <Search size={17} />
+              </button>
+            )}
+            {/* v0.1.547：手机顶栏历史会话入口（打开底部抽屉；桌面历史在侧边栏，不渲染此钮） */}
+            {phoneShell && (
+              <button className="ai-icon-btn" onClick={() => setHistorySheetOpen(true)} data-tip={t('历史会话')} aria-label={t('历史会话')}>
+                <History size={17} />
               </button>
             )}
             <button className={`ai-icon-btn ${toolsOpen || anyToolOn ? 'active' : ''}`} onClick={() => setToolsOpen(v => !v)} data-tip={t('全部功能')} aria-label={t('全部功能')}>
@@ -2810,6 +2961,18 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
             <div className="ai-welcome">
               <div className="ai-welcome-mark" onClick={() => { setClonedVoices(listClonedVoices()); setIdentityOpen('bot') }} title={t('点击更换 AI 头像、名字与音色')}><img src={`${import.meta.env.BASE_URL}pwa-512.png`} alt={t('AI 魔方')} className="app-mark-img" /></div>
               <h2>{welcomeText(userProfile.nickname)}</h2>
+              {/* v0.1.547：手机欢迎区按定版预览补齐——免费路线状态行（真实状态：
+                  有免费选项且自动切换开着才显示）+ 三张快捷卡（真跳转，非摆设） */}
+              {phoneShell && allOptions.some(o => o.category === '免费模型') && chainMode === 'auto' && (
+                <div className="ai-welcome-status">{t('免费路线可用 · 失败会自动切换并说明原因')}</div>
+              )}
+              {phoneShell && (
+                <div className="ai-quick-row">
+                  <button className="ai-quick-card" onClick={() => onQuickAction?.('usage')}>{t('今日用量小结')}</button>
+                  <button className="ai-quick-card" onClick={() => onQuickAction?.('checkin')}>{t('查签到状态')}</button>
+                  <button className="ai-quick-card" onClick={() => onQuickAction?.('translate')}>{t('翻译一段话')}</button>
+                </div>
+              )}
             </div>
           ) : (
             <div className="ai-thread">

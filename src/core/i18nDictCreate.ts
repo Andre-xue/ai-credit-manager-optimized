@@ -137,7 +137,7 @@ export const PART_CREATE: Record<string, Partial<Record<Lang, string>>> = {
   '生成图片 {n}': { 'zh-TW': '生成圖片 {n}', en: 'Generated image {n}', ja: '生成画像 {n}', ko: '생성된 이미지 {n}' },
   '在新窗口打开': { 'zh-TW': '在新視窗開啟', en: 'Open in a new window', ja: '新しいウィンドウで開く', ko: '새 창에서 열기' },
   '还没有生成图片': { 'zh-TW': '還沒有生成圖片', en: 'No images generated yet', ja: 'まだ画像が生成されていません', ko: '아직 생성된 이미지가 없습니다' },
-  '在左侧输入画面描述，点击「生成图片」即可开始': { 'zh-TW': '在左側輸入畫面描述，點擊「生成圖片」即可開始', en: 'Enter a prompt on the left and click "Generate image" to start', ja: '左側に画面の説明を入力し、「画像を生成」をクリックすると開始します', ko: '왼쪽에 장면 설명을 입력하고 "이미지 생성"을 클릭하면 시작합니다' },
+  '输入画面描述，点击「生成图片」即可开始': { 'zh-TW': '輸入畫面描述，點擊「生成圖片」即可開始', en: 'Enter a scene description and click "Generate image" to start', ja: '画面の説明を入力し、「画像を生成」をクリックすると開始します', ko: '장면 설명을 입력하고 "이미지 생성"을 클릭하면 시작됩니다' },
   // ---- AI 视频 ----
   '找到 {n} 个视频模型（已从 {total} 个模型中筛选）': { 'zh-TW': '找到 {n} 個影片模型（已從 {total} 個模型中篩選）', en: 'Found {n} video models (filtered from {total} models)', ja: '動画モデルが {n} 件見つかりました（{total} 件のモデルから絞り込み）', ko: '동영상 모델 {n}개를 찾았습니다(전체 {total}개 모델 중에서 필터링)' },
   '该 Key 的 {total} 个模型里未识别出视频模型': { 'zh-TW': '該 Key 的 {total} 個模型裡未辨識出影片模型', en: 'No video model recognized among the {total} models of this key', ja: 'この Key の {total} 件のモデルから動画モデルを認識できませんでした', ko: '이 Key의 {total}개 모델 중에서 동영상 모델을 인식하지 못했습니다' },
@@ -181,5 +181,5 @@ export const PART_CREATE: Record<string, Partial<Record<Lang, string>>> = {
   '本地生成请点右上角「本地生成」进入专业页面。': { 'zh-TW': '本地生成請點右上角「本地生成」進入專業頁面。', en: 'For local generation, click "Local generation" at the top right to open the dedicated page.', ja: 'ローカル生成は右上の「ローカル生成」から専用ページに入ってください。', ko: '로컬 생성은 오른쪽 위의 "로컬 생성"을 클릭해 전용 페이지로 들어가세요.' },
   '生成后的视频会显示在这里': { 'zh-TW': '生成後的影片會顯示在這裡', en: 'Generated videos will appear here', ja: '生成された動画はここに表示されます', ko: '생성된 동영상이 여기에 표시됩니다' },
   '还没有生成视频': { 'zh-TW': '還沒有生成影片', en: 'No videos generated yet', ja: 'まだ動画が生成されていません', ko: '아직 생성된 동영상이 없습니다' },
-  '在左侧输入画面描述，点击「生成视频」即可开始': { 'zh-TW': '在左側輸入畫面描述，點擊「生成影片」即可開始', en: 'Enter a prompt on the left and click "Generate video" to start', ja: '左側に画面の説明を入力し、「動画を生成」をクリックすると開始します', ko: '왼쪽에 장면 설명을 입력하고 "동영상 생성"을 클릭하면 시작합니다' },
+  '输入画面描述，点击「生成视频」即可开始': { 'zh-TW': '輸入畫面描述，點擊「生成影片」即可開始', en: 'Enter a scene description and click "Generate video" to start', ja: '画面の説明を入力し、「動画を生成」をクリックすると開始します', ko: '장면 설명을 입력하고 "동영상 생성"을 클릭하면 시작됩니다' },
 }

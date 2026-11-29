@@ -367,7 +367,7 @@ export function LocalImageView({ notify, serviceController }: { notify: (m: stri
                 ))}
               </div>
             ) : (
-              <div className="sd-empty"><ImageIcon size={44} /><p>{t('还没有生成图片')}</p><span>{t('在左侧填写提示词，点击「生成图片」开始')}</span></div>
+              <div className="sd-empty"><ImageIcon size={44} /><p>{t('还没有生成图片')}</p><span>{t('填写提示词，点击「生成图片」开始')}</span></div>
             )}
           </div>
         </section>

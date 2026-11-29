@@ -135,3 +135,43 @@ describe('composePopEcho（四段齐全，最终形态：简称 · 类型 · 模
     expect(echo).toBe('免费模型 · 通用 · 未选模型 · 关闭')
   })
 })
+
+describe('popEchoSegments 空段根治（v0.1.547：录屏坏例「免费模型 · 免费模型 · · 关闭」）', () => {
+  it('选了免费分类未选模型：平台段不许被分类名冒充、模型段不许空', () => {
+    const echo = composePopEcho({
+      // 旧调用方在 currentPlatform 为空时拿 t(category) 兜底平台段
+      platformName: '免费模型', category: null, savedType: '免费模型',
+      model: { isAccount: false, optionModelName: null },
+      reasoningLabel: popEchoReasoningLabel('Off'),
+    })
+    expect(echo).toBe('未选平台 · 免费模型 · 未选模型 · 关闭')
+    expect(echo.split(' · ').every(s => s.trim().length > 0)).toBe(true)
+  })
+
+  it('平台段为空串：换「未选平台」占位', () => {
+    const echo = composePopEcho({
+      platformName: '', category: '通用型',
+      model: { isAccount: false, optionModelName: 'some-model' },
+      reasoningLabel: popEchoReasoningLabel('Low'),
+    })
+    expect(echo).toBe('未选平台 · 通用 · some-model · Low')
+  })
+
+  it('平台段与当前分类同名（已选分类未选平台）：换占位，不与类型段重复', () => {
+    const echo = composePopEcho({
+      platformName: '文本（文字）型', category: '文本（文字）型',
+      model: { isAccount: true, selectedEngineName: null, engineId: '', engineEcho: null },
+      reasoningLabel: popEchoReasoningLabel('Off'),
+    })
+    expect(echo).toBe('未选平台 · 文本（文字） · 未选模型 · 关闭')
+  })
+
+  it('已选真实平台与模型时不受影响（平台名与分类不同名照常显示）', () => {
+    const echo = composePopEcho({
+      platformName: 'Inferbase', category: '免费模型',
+      model: { isAccount: false, optionModelName: 'deepseek-v4.1-flash' },
+      reasoningLabel: popEchoReasoningLabel('Off'),
+    })
+    expect(echo).toBe('Inferbase · 免费模型 · deepseek-v4.1-flash · 关闭')
+  })
+})

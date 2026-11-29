@@ -339,6 +339,13 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--primary); }
 
 /* Phone shell keeps drawer behaviour, just inherits new tokens */
 .phone-shell .sidebar { display: flex !important; background: #fff !important; backdrop-filter: none !important; }
+/* v0.1.547：手机壳底部导航常驻——不依赖 max-width 媒体查询（横屏/平板宽度也显示），
+   形态与窄屏媒体查询里的 .bottom-nav 一致（浮动胶囊） */
+.phone-shell .bottom-nav { display: flex; position: fixed; left: 10px; right: 10px; bottom: calc(10px + env(safe-area-inset-bottom, 0px)); z-index: 50; background: rgba(255,255,255,.92); backdrop-filter: blur(16px); border: 1px solid var(--border); border-radius: 20px; box-shadow: var(--shadow-lg); padding: 6px; justify-content: space-around; }
+.phone-shell .bottom-nav-item { flex: 1; border: none; background: transparent; display: flex; flex-direction: column; align-items: center; gap: 3px; padding: 7px 2px; border-radius: 14px; font-size: 10.5px; font-weight: 600; color: var(--text-3); cursor: pointer; }
+.phone-shell .bottom-nav-item.active { color: var(--primary); background: var(--primary-soft); }
+:root[data-theme="dark"] .phone-shell .bottom-nav { background: rgba(24, 22, 34, .92); }
+:root[data-theme="warm"] .phone-shell .bottom-nav { background: rgba(255, 253, 248, .94); }
 .phone-shell { background: var(--bg) !important; }
 .phone-shell::before { display: none !important; }
 
@@ -942,9 +949,11 @@ span .heat-cell{display:inline-block;width:10px;height:10px;vertical-align:-1px}
    ① 顶部固定胶囊原为三键设计、现只剩宫格一键 → 收窄为只包住按钮，消除空白标题栏；
    ② AI 页高度锁定：主区不滚、空对话页面不再滑动、消息不被胶囊遮挡；
    ③ AI 页底部留白仅在开启底部菜单栏时保留 */
+/* v0.1.547：顶栏不再是右上角 44px 小胶囊——改为整行 App Bar：左侧同步状态片
+   （AIView 仅手机壳渲染）、右侧搜索/历史/功能键，左右分布、全宽常驻 */
 .phone-shell .ai-page.ai-layout-welcome .ai-topbar,
 .phone-shell .ai-page.ai-layout-focus .ai-topbar,
-.phone-shell .ai-page.ai-layout-chat .ai-topbar { left: auto; width: 44px; justify-content: center; }
+.phone-shell .ai-page.ai-layout-chat .ai-topbar { left: 12px; right: 12px; width: auto; justify-content: space-between; }
 .phone-shell .ai-page .ai-top-actions { background: transparent !important; border: none !important; box-shadow: none !important; padding: 0 !important; }
 .phone-shell .main:has(> .content-ai) { overflow: hidden; }
 .phone-shell .content-ai { height: 100%; display: flex; flex-direction: column; }

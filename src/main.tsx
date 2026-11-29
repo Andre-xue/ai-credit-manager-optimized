@@ -28,6 +28,23 @@ if (typeof window !== 'undefined') {
   }, { passive: false })
 }
 
+/** v0.1.547：启动打点（冷启动慢排查）——记录最近 5 次启动的分段耗时
+ * （index.html 内联脚本时刻 → 原生数据恢复完成 → 首帧渲染完成），存本机
+ * localStorage acm.startup.v1，真机上可据此定位慢在大头（包解析/数据恢复/首帧）。 */
+function recordStartupMark(stage: 'restore' | 'render') {
+  try {
+    const w = window as unknown as { __bootT0?: number; __acmStartupMarks?: Record<string, number> }
+    const marks = (w.__acmStartupMarks ??= {})
+    marks[stage] = Math.round(performance.now())
+    if (stage !== 'render') return
+    const rec = { at: new Date().toISOString(), boot: Math.round(w.__bootT0 ?? 0), restore: marks.restore ?? -1, render: marks.render }
+    const raw = localStorage.getItem('acm.startup.v1')
+    const arr: unknown[] = raw ? JSON.parse(raw) as unknown[] : []
+    arr.push(rec)
+    localStorage.setItem('acm.startup.v1', JSON.stringify(arr.slice(-5)))
+  } catch { /* 打点失败不影响启动 */ }
+}
+
 /** 手机端：先从原生存储恢复数据，再渲染 App（确保更新/重装后数据不丢），最后定时镜像备份。 */
 async function bootstrap() {
   // 桌面端菜单栏迷你窗是独立窗口（#/mini）：只读本机状态，不走主应用启动流程
@@ -75,12 +92,14 @@ async function bootstrap() {
   }
   const { restoreFromNative, backupToNative } = await import('./core/persistence')
   await restoreFromNative()
+  recordStartupMark('restore')
 
   ReactDOM.createRoot(document.getElementById('root')!).render(
     <React.StrictMode>
       <App />
     </React.StrictMode>,
   )
+  requestAnimationFrame(() => recordStartupMark('render'))
 
   // 启动后做一次备份，之后定期备份（页面隐藏时也备份，覆盖绝大多数更新场景）
   void backupToNative()

@@ -83,7 +83,7 @@ export const PART_LOCAL: Record<string, Partial<Record<Lang, string>>> = {
   '结果 {n}': { 'zh-TW': '結果 {n}', en: 'Result {n}', ja: '結果 {n}', ko: '결과 {n}' },
   '放大': { 'zh-TW': '放大', en: 'Enlarge', ja: '拡大', ko: '확대' },
   '还没有生成图片': { 'zh-TW': '還沒有生成圖片', en: 'No images generated yet', ja: 'まだ画像が生成されていません', ko: '아직 생성된 이미지가 없습니다' },
-  '在左侧填写提示词，点击「生成图片」开始': { 'zh-TW': '在左側填寫提示詞，點擊「生成圖片」開始', en: 'Enter a prompt on the left and click "Generate image" to start', ja: '左側にプロンプトを入力し、「画像を生成」をクリックして開始', ko: '왼쪽에 프롬프트를 입력하고 "이미지 생성"을 클릭해 시작하세요' },
+  '填写提示词，点击「生成图片」开始': { 'zh-TW': '填寫提示詞，點擊「生成圖片」開始', en: 'Enter a prompt and click "Generate image" to start', ja: 'プロンプトを入力し、「画像を生成」をクリックして開始', ko: '프롬프트를 입력하고 "이미지 생성"을 클릭해 시작하세요' },
   '大图预览': { 'zh-TW': '大圖預覽', en: 'Full-size preview', ja: '拡大プレビュー', ko: '큰 이미지 미리보기' },
 
   // ---- 本地视频 ----
@@ -120,7 +120,7 @@ export const PART_LOCAL: Record<string, Partial<Record<Lang, string>>> = {
   '视频多为异步任务，提交后自动轮询进度。参数是否生效取决于本地服务接口实现；请确认已启动支持视频生成的本地服务。': { 'zh-TW': '影片多為非同步任務，提交後自動輪詢進度。參數是否生效取決於本機服務介面實作；請確認已啟動支援影片生成的本機服務。', en: 'Videos are usually async tasks; progress is polled automatically after submission. Whether parameters take effect depends on the local service API. Make sure a local service with video generation support is running.', ja: '動画は通常非同期タスクで、送信後に進捗を自動でポーリングします。パラメータが反映されるかはローカルサービスの API 実装に依存します。動画生成に対応したローカルサービスが起動していることを確認してください', ko: '동영상은 보통 비동기 작업이며 제출 후 진행 상황을 자동으로 폴링합니다. 매개변수 적용 여부는 로컬 서비스 API 구현에 따라 다릅니다. 동영상 생성을 지원하는 로컬 서비스가 실행 중인지 확인하세요' },
   '视频 #{n}': { 'zh-TW': '影片 #{n}', en: 'Video #{n}', ja: '動画 #{n}', ko: '동영상 #{n}' },
   '还没有生成视频': { 'zh-TW': '還沒有生成影片', en: 'No videos generated yet', ja: 'まだ動画が生成されていません', ko: '아직 생성된 동영상이 없습니다' },
-  '在左侧填写提示词，点击「生成视频」开始': { 'zh-TW': '在左側填寫提示詞，點擊「生成影片」開始', en: 'Enter a prompt on the left and click "Generate video" to start', ja: '左側にプロンプトを入力し、「動画を生成」をクリックして開始', ko: '왼쪽에 프롬프트를 입력하고 "동영상 생성"을 클릭해 시작하세요' },
+  '填写提示词，点击「生成视频」开始': { 'zh-TW': '填寫提示詞，點擊「生成影片」開始', en: 'Enter a prompt and click "Generate video" to start', ja: 'プロンプトを入力し、「動画を生成」をクリックして開始', ko: '프롬프트를 입력하고 "동영상 생성"을 클릭해 시작하세요' },
   // ---- 本地服务开关回滚（v0.1.400：设置页切换与 useServiceController 对齐） ----
   '{name} 启动后未能正常监听端口，已自动关闭开关。请确认本机 {key} 可正常运行后重试': { 'zh-TW': '{name} 啟動後未能正常監聽連接埠，已自動關閉開關。請確認本機 {key} 可正常運行後重試', en: '{name} started but never listened on its port, so the switch was turned back off. Please confirm {key} runs correctly on this machine and try again', ja: '{name} は起動しましたがポートをリッスンしなかったため、スイッチを自動でオフに戻しました。このマシンで {key} が正常に動作することを確認してから再試行してください', ko: '{name}이(가) 시작되었지만 포트를 수신하지 못해 스위치를 자동으로 껐습니다. 이 기기에서 {key}이(가) 정상 동작하는지 확인한 뒤 다시 시도하세요' },
 }

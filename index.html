@@ -12,17 +12,31 @@
     <meta name="theme-color" content="#9333ea" />
     <title>AI 魔方</title>
     <style>
-      /* 启动占位（JS 加载完成前先渲染，避免手机端长时间白屏；React 挂载后自动替换） */
+      /* 启动骨架屏（v0.1.547：JS 加载完成前先渲染整壳骨架，避免手机端长时间纯白；
+         React 挂载后自动替换。纯内联 CSS、不依赖任何外部资源，第一帧即可见） */
       html, body { margin: 0; background: #f4f4f8; }
       @media (prefers-color-scheme: dark) { html, body { background: #17141f; } }
-      .boot { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; height: 100vh; height: 100dvh; font-family: system-ui, -apple-system, sans-serif; }
-      .boot-mark { width: 56px; height: 56px; border-radius: 16px; background: linear-gradient(135deg, #6d28d9, #9333ea); display: flex; align-items: center; justify-content: center; color: #fff; font-size: 28px; animation: bootpulse 1.2s ease-in-out infinite; }
-      .boot-text { font-size: 13px; color: #8a8496; letter-spacing: .12em; }
+      .boot-skel { height: 100vh; height: 100dvh; display: flex; flex-direction: column; padding: 18px 16px; box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }
+      .boot-row { display: flex; align-items: center; gap: 10px; }
+      .boot-mark { width: 38px; height: 38px; border-radius: 11px; flex: none; background: linear-gradient(135deg, #6d28d9, #9333ea); display: flex; align-items: center; justify-content: center; color: #fff; font-size: 19px; animation: bootpulse 1.2s ease-in-out infinite; }
+      .boot-lines { display: flex; flex-direction: column; gap: 12px; margin-top: 26px; }
+      .boot-bar { height: 14px; border-radius: 7px; background: linear-gradient(90deg, #e6e4ee 25%, #f2f0f7 50%, #e6e4ee 75%); background-size: 200% 100%; animation: bootshimmer 1.2s linear infinite; }
+      .boot-bar.w35 { width: 35%; } .boot-bar.w55 { width: 55%; } .boot-bar.w70 { width: 70%; } .boot-bar.w90 { width: 90%; }
+      .boot-card { height: 74px; border-radius: 16px; margin-top: 18px; background: linear-gradient(90deg, #e6e4ee 25%, #f2f0f7 50%, #e6e4ee 75%); background-size: 200% 100%; animation: bootshimmer 1.2s linear infinite; }
+      .boot-spacer { flex: 1; }
+      .boot-nav { display: flex; gap: 6px; padding: 8px 6px calc(8px + env(safe-area-inset-bottom, 0px)); }
+      .boot-nav i { flex: 1; height: 40px; border-radius: 12px; background: linear-gradient(90deg, #e6e4ee 25%, #f2f0f7 50%, #e6e4ee 75%); background-size: 200% 100%; animation: bootshimmer 1.2s linear infinite; }
+      .boot-text { text-align: center; font-size: 12px; color: #8a8496; letter-spacing: .12em; padding-bottom: 10px; }
+      @media (prefers-color-scheme: dark) {
+        .boot-bar, .boot-card, .boot-nav i { background: linear-gradient(90deg, #262233 25%, #322c44 50%, #262233 75%); background-size: 200% 100%; }
+      }
       @keyframes bootpulse { 0%, 100% { transform: scale(1); opacity: 1; } 50% { transform: scale(.92); opacity: .72; } }
+      @keyframes bootshimmer { from { background-position: 200% 0; } to { background-position: -200% 0; } }
     </style>
+    <script>window.__bootT0 = performance.now()</script>
   </head>
   <body>
-    <div id="root"><div class="boot"><div class="boot-mark">✦</div><div class="boot-text">AI 魔方</div></div></div>
+    <div id="root"><div class="boot-skel" aria-label="正在加载"><div class="boot-row"><div class="boot-mark">✦</div><div class="boot-bar w35"></div></div><div class="boot-lines"><div class="boot-bar w90"></div><div class="boot-bar w70"></div><div class="boot-bar w55"></div></div><div class="boot-card"></div><div class="boot-card"></div><div class="boot-spacer"></div><div class="boot-text">AI 魔方</div><div class="boot-nav"><i></i><i></i><i></i><i></i><i></i></div></div></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

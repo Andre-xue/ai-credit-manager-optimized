@@ -14,6 +14,7 @@ import { PROVIDER_MAP } from '../data/providers'
 //     呈现时去掉尾字「型」（文本（文字）型 → 文本（文字）、生图型 → 生图）。
 // 平台名与模型名同名时照常两段都显示（不做同名去重）。
 export const POP_ECHO_NO_MODEL = '未选模型'
+export const POP_ECHO_NO_PLATFORM = '未选平台'
 export const POP_ECHO_FALLBACK_TYPE = '通用'
 
 /**
@@ -85,11 +86,20 @@ export function popEchoSegments(input: {
   model: PopEchoModelInput
   reasoningLabel: string
 }): PopEchoSegments {
+  // v0.1.547 空段根治（Ethan 手机录屏实证坏例「免费模型 · 免费模型 · · 关闭」）：
+  // 选了分类但未选具体模型/平台时，调用方曾拿分类名兜底平台段、模型段又落空，
+  // 四段里两段重复一段空。这里在组装层兜死：每段先 trim，空段一律换占位；
+  // 平台段与分类名相同（未选平台时被分类名冒充）一律换「未选平台」占位。
+  const catRaw = (input.category ?? '').trim() || (input.savedType ?? '').trim()
+  let platform = (input.platformName ?? '').trim()
+  if (!platform || (catRaw && platform === catRaw)) platform = POP_ECHO_NO_PLATFORM
+  const model = popEchoModelName(input.model).trim() || POP_ECHO_NO_MODEL
+  const reasoning = (input.reasoningLabel ?? '').trim() || '关闭'
   return {
-    platform: input.platformName,
+    platform,
     type: popEchoTypeLabel(input.category, input.savedType),
-    model: popEchoModelName(input.model),
-    reasoning: input.reasoningLabel,
+    model,
+    reasoning,
   }
 }
 

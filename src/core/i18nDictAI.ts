@@ -208,6 +208,15 @@ export const PART_AI: Record<string, Partial<Record<Lang, string>>> = {
   '切换模型': { 'zh-TW': '切換模型', en: 'Switch model', ja: 'モデルを切り替え', ko: '모델 전환' },
   '免费模型需先登录云同步：点左侧边栏底部的同步状态条即可登录': { 'zh-TW': '免費模型需先登入雲端同步：點左側邊欄底部的同步狀態列即可登入', en: 'Free models require cloud sync sign-in: tap the sync status bar at the bottom of the left sidebar to sign in', ja: '無料モデルにはクラウド同期へのログインが必要です：左サイドバー下部の同期ステータスバーをタップしてログインしてください', ko: '무료 모델은 클라우드 동기화 로그인이 필요합니다: 왼쪽 사이드바 하단의 동기화 상태 표시줄을 눌러 로그인하세요' },
   '该分类暂无模型，请到 API Key 管理页添加': { 'zh-TW': '該分類暫無模型，請到 API Key 管理頁新增', en: 'No models in this category yet. Add one on the API Keys page', ja: 'このカテゴリにはまだモデルがありません。APIキー管理ページで追加してください', ko: '이 분류에 아직 모델이 없습니다. API 키 관리 페이지에서 추가하세요' },
+  // v0.1.547 手机端：登录提示去桌面话 + 上拉面板/欢迎区新文案
+  '免费模型需先登录云同步': { 'zh-TW': '免費模型需先登入雲端同步', en: 'Free models require cloud sync sign-in', ja: '無料モデルにはクラウド同期へのログインが必要です', ko: '무료 모델은 클라우드 동기화 로그인이 필요합니다' },
+  '去登录': { 'zh-TW': '去登入', en: 'Sign in', ja: 'ログインする', ko: '로그인하기' },
+  '类型 / 平台 / 模型 / 推理都在这里选': { 'zh-TW': '類型 / 平台 / 模型 / 推理都在這裡選', en: 'Type / platform / model / reasoning — all picked here', ja: 'タイプ / プラットフォーム / モデル / 推論はすべてここで選択', ko: '유형 / 플랫폼 / 모델 / 추론을 모두 여기서 선택' },
+  '{n} 个模型': { 'zh-TW': '{n} 個模型', en: '{n} models', ja: '{n} モデル', ko: '모델 {n}개' },
+  '免费路线可用 · 失败会自动切换并说明原因': { 'zh-TW': '免費路線可用 · 失敗會自動切換並說明原因', en: 'Free route available · failures switch automatically with an explanation', ja: '無料ルート利用可能 · 失敗時は自動で切り替え、理由を表示します', ko: '무료 경로 사용 가능 · 실패 시 자동으로 전환하고 이유를 알려줍니다' },
+  '今日用量小结': { 'zh-TW': '今日用量小結', en: "Today's usage", ja: '今日の使用量', ko: '오늘 사용량 요약' },
+  '查签到状态': { 'zh-TW': '查簽到狀態', en: 'Check check-in status', ja: 'チェックイン状況を見る', ko: '출석 상태 확인' },
+  '翻译一段话': { 'zh-TW': '翻譯一段話', en: 'Translate a passage', ja: '文章を翻訳', ko: '문장 번역하기' },
 
   // ---- 引擎面板 ----
   '模型引擎': { 'zh-TW': '模型引擎', en: 'Model engines', ja: 'モデルエンジン', ko: '모델 엔진' },

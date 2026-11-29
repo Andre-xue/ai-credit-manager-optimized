@@ -266,7 +266,7 @@ export function ImageView({ accounts, sessionPwd, onUnlock, notify, onOpenLocal 
               <div className="gen-empty">
                 <ImageIcon size={40} />
                 <p>{t('还没有生成图片')}</p>
-                <span>{t('在左侧输入画面描述，点击「生成图片」即可开始')}</span>
+                <span>{t('输入画面描述，点击「生成图片」即可开始')}</span>
               </div>
             )}
           </div>

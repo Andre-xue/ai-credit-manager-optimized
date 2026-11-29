@@ -57,7 +57,7 @@ export const CHECKIN_PLATFORMS: CheckinPlatformMeta[] = [
     guide: [
       '每天签到 +200 体验额度。需要豆包的登录 Cookie，获取方法：',
       '1. 电脑浏览器打开 doubao.com 并登录（要用个人账号，飞书/工作版账号没有签到任务）；',
-      '2. 按 F12 打开开发者工具，切到「应用（Application）」→ 左侧「Cookie」→ doubao.com，把整行 Cookie 复制下来（也可以在「网络」页随便点一个请求，复制请求头里的 Cookie）；',
+      '2. 按 F12 打开开发者工具，切到「应用（Application）」→「存储（Storage）」→「Cookie」→ doubao.com，把整行 Cookie 复制下来（也可以在「网络」页随便点一个请求，复制请求头里的 Cookie）；',
       '3. 回到这里，点「添加账号」，把 Cookie 粘进去保存。',
       COOKIE_GUIDE_TAIL,
     ],

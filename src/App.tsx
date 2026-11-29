@@ -17,10 +17,10 @@ import {
   Wallet, Clock, TrendingUp, Lock, Unlock, Download, X, Copy, CircleHelp,
   Code2, Sparkles, Search, Image, Mic, PenTool, Settings, Eye, EyeOff, Pencil, Fingerprint,
   Film, Layers, Monitor, Network, PanelLeftClose, PanelLeftOpen,
-  Cloud, Database, Volume2, HardDrive, Palette, RotateCcw, Menu, Globe, HeartPulse, Loader2,
+  Cloud, Database, Volume2, HardDrive, Palette, RotateCcw, Globe, HeartPulse, Loader2,
   Bell, CloudOff, Activity, ClipboardList, Upload, ClipboardPaste, Wrench, History, ChevronDown, ChevronRight, ChevronUp,
   Archive, ArchiveRestore, Puzzle, Folder,
-  ArrowLeft, Bot,
+  ArrowLeft, Bot, MoreHorizontal,
 } from 'lucide-react'
 import type { AppState, AccountView, ProviderDefinition, CreditUnit, AccountMode, QuotaSnapshot, AppSettings } from './core/types'
 import { isLocalProvider, mergeToolbarOrder } from './core/types'
@@ -120,6 +120,7 @@ const VoiceSettings = lazy(() => import('./components/VoiceSettings').then(m => 
 const CalendarView = lazy(() => import('./components/CalendarView').then(m => ({ default: m.CalendarView })))
 const ReportView = lazy(() => import('./components/ReportView').then(m => ({ default: m.ReportView })))
 const PluginsView = lazy(() => import('./components/PluginsView').then(m => ({ default: m.PluginsView })))
+const PhoneMoreView = lazy(() => import('./components/PhoneMoreView').then(m => ({ default: m.PhoneMoreView })))
 import { appendAudit, makeAuditEntry } from './core/auditLog'
 import { loadDevices, touchCurrentDevice, type DeviceRecord } from './core/accountDevices'
 import { checkKeyHealth, loadKeyHealth, saveKeyHealth, HEALTH_LABEL, type KeyHealthResult } from './core/healthCheck'
@@ -140,7 +141,7 @@ type CsvImportPreview =
   | { kind: 'quotas'; quotas: ReturnType<typeof parseQuotasCsv> }
   | { kind: 'usage'; events: UsageEventInput[] }
 
-type Tab = 'ai' | 'dashboard' | 'checkin' | 'chat-translate' | 'local-image' | 'local-video' | 'keys' | 'usage' | 'calendar' | 'report' | 'voice' | 'settings' | 'plugins' | 'workshop' | 'agents'
+type Tab = 'ai' | 'dashboard' | 'checkin' | 'chat-translate' | 'local-image' | 'local-video' | 'keys' | 'usage' | 'calendar' | 'report' | 'voice' | 'settings' | 'plugins' | 'workshop' | 'agents' | 'more'
 
 const UNIT_LABEL: Record<CreditUnit, string> = {
   credit: '积分', token: 'Tokens', request: '次', currency: '元', day: '天',
@@ -334,7 +335,7 @@ function App() {
   const [tab, setTab] = useState<Tab>(() => {
     const t = new URLSearchParams(location.search).get('tab')
     // 手机客户端已移除文档问答与本地生成：即使外部带参指向这些页也回落到默认页
-    if (t && ['ai', 'dashboard', 'checkin', 'chat-translate', 'local-image', 'local-video', 'keys', 'usage', 'calendar', 'report', 'voice', 'settings', 'workshop', 'agents'].includes(t)
+    if (t && ['ai', 'dashboard', 'checkin', 'chat-translate', 'local-image', 'local-video', 'keys', 'usage', 'calendar', 'report', 'voice', 'settings', 'workshop', 'agents', 'more'].includes(t)
       && !(isPhone && (t === 'docs' || t === 'local-image' || t === 'local-video'))) return t as Tab
     return 'ai'
   })
@@ -1407,7 +1408,7 @@ function App() {
   const bottomTabs: Tab[] = ['dashboard', 'workshop', 'ai', 'keys', 'settings']
   const shortLabel: Record<Tab, string> = {
     ai: 'AI', dashboard: '看板', checkin: '工具', 'chat-translate': '对话翻译',     'local-image': '本地图像', 'local-video': '本地视频',
-    keys: '密钥', usage: '用量', calendar: '日历', report: '报告', voice: '语音', settings: '设置', plugins: '插件', workshop: '工坊', agents: 'Agent',
+    keys: '密钥', usage: '用量', calendar: '日历', report: '报告', voice: '语音', settings: '设置', plugins: '插件', workshop: '工坊', agents: 'Agent', more: '更多',
   }
 
   // ---- 全局搜索（Cmd/Ctrl+K） ----
@@ -1462,7 +1463,8 @@ function App() {
     liquidUi ? 'liquid-ui' : '',
     motionOn ? 'motion-ui' : 'no-motion',
     sidebarVisible ? '' : 'sidebar-collapsed',
-    state.settings.showBottomNav ? 'has-bottom-nav' : '',
+    // v0.1.547：手机端底部导航常驻，has-bottom-nav（内容底部留白）不再依赖开关
+    state.settings.showBottomNav || isPhone ? 'has-bottom-nav' : '',
     sidebarVisible && closedNavGroups.length > 0 ? 'nav-any-closed' : '',
   ].filter(Boolean).join(' ')
 
@@ -1470,8 +1472,9 @@ function App() {
     <div className={shellClass}>
       {/* v0.1.493：自绘标题栏条已整条删除（见上方 isPhone 处注释），页面整体上移；
           桌面全局搜索按钮在侧边栏顶部标题行右端（下方 brand 行内），手机壳保持 481 形态。 */}
-      {/* 手机端抽屉遮罩：点击关闭侧栏 */}
-      {isPhone && sidebarVisible && <button className="phone-scrim" aria-label={t('关闭菜单')} onClick={() => setSidebarVisible(false)} />}
+      {/* v0.1.547：手机端不再渲染侧边栏/抽屉——导航全部由底部五格承接，
+          「侧栏藏起来找不回」的死状态结构性消除；aside 只剩桌面形态 */}
+      {!isPhone && (
       <aside className="sidebar">
         <div className="brand">
           {isPhone ? (
@@ -1695,14 +1698,38 @@ function App() {
           </div>
         )}
       </aside>
+      )}
 
       <main className="main">
-        {/* 手机端：悬浮玻璃菜单按钮，点击打开侧栏抽屉 */}
-        {isPhone && !sidebarVisible && <button className="phone-menu-fab" aria-label={t('打开菜单')} onClick={() => setSidebarVisible(true)}><Menu size={22} /></button>}
-
         <div className={`content ${tab === 'ai' ? 'content-ai' : ''}`}>
-          <Suspense fallback={<div style={{ padding: 32, color: 'var(--text-3)', fontSize: 13 }}>{t('加载中…')}</div>}>
-          {tab === 'ai' && <AIView notify={notify} accounts={state.accounts} settings={state.settings} serviceController={isPhone ? undefined : serviceController} prompts={state.prompts ?? []} onPromptsChange={(prompts) => setState(s => ({ ...s, prompts }))} onOpenSearch={isPhone ? () => setPaletteOpen(true) : undefined} />}
+          <Suspense fallback={<div className="view-skeleton" aria-label={t('加载中…')}><div className="skel-bar w40" /><div className="skel-bar w80" /><div className="skel-bar w65" /><div className="skel-bar w80" /></div>}>
+          {tab === 'ai' && <AIView notify={notify} accounts={state.accounts} settings={state.settings} serviceController={isPhone ? undefined : serviceController} prompts={state.prompts ?? []} onPromptsChange={(prompts) => setState(s => ({ ...s, prompts }))} onOpenSearch={isPhone ? () => setPaletteOpen(true) : undefined}
+            phoneShell={isPhone}
+            phoneSync={isPhone ? {
+              text: !cloudUser ? t('未登录云同步 · 点此登录') : syncing ? t('同步中…') : syncError ? t('同步失败') : t('已云同步'),
+              dot: !cloudUser ? 'off' : syncing ? 'busy' : syncError ? 'err' : 'ok',
+              onClick: () => { if (!cloudUser) { setLoginOpen(true); return } if (!syncing) void pullCloud() },
+            } : undefined}
+            onRequestLogin={isPhone ? () => setLoginOpen(true) : undefined}
+            onQuickAction={isPhone ? (a) => { if (a === 'usage') openTab('usage'); else if (a === 'checkin') openTab('checkin'); else openWorkshopTool('translate') } : undefined}
+          />}
+          {tab === 'more' && isPhone && <PhoneMoreView
+            onOpenTab={(id) => openTab(id)}
+            onOpenSettings={() => openTab('settings')}
+            pendingCheckins={pendingCheckins.length}
+            cloud={{
+              dot: !cloudUser ? 'off' : syncing ? 'busy' : syncError ? 'err' : 'ok',
+              title: !cloudUser ? t('本地模式') : syncing ? t('同步中…') : syncError ? t('同步失败') : t('已云同步'),
+              sub: !cloudUser
+                ? t('未登录云同步 · 点此登录')
+                : syncing
+                  ? (cloudUser.name ?? cloudUser.email ?? t('正在与云端同步'))
+                  : syncError
+                    ? t('同步失败：{err}，点击重试', { err: syncError })
+                    : t('最近 {time} · 点此刷新', { time: syncTimeText(lastSyncAt) }),
+              onClick: () => { if (!cloudUser) { setLoginOpen(true); return } if (!syncing) void pullCloud() },
+            }}
+          />}
           {tab === 'dashboard' && <>
           {state.accounts.length === 0 && !onboardingOff && <div className="onboarding-card">
             <button className="onboarding-close" onClick={() => { try { localStorage.setItem('acm.onboarding.dismissed', '1') } catch { /* 忽略 */ } setOnboardingOff(true) }} title={t('不再显示')}><X size={15} /></button>
@@ -2039,21 +2066,46 @@ function App() {
         )
       })()}
 
-      {/* 移动端底部导航：仅当设置「底部菜单栏（手机端）」开启时显示（缺省关闭，页面切换用左上角抽屉） */}
-      {state.settings.showBottomNav && <nav className="bottom-nav">
-        {bottomTabs.map(id => {
-          const tabDef = tabs.find(x => x.id === id)!
-          const Icon = tabDef.icon
-          return (
-            <button key={tabDef.id} className={`bottom-nav-item ${tab === tabDef.id ? 'active' : ''} ${tabDef.id === 'ai' ? 'center' : ''}`} onClick={() => openTab(tabDef.id)}>
-              <Icon size={20} />
-              <span>{t(shortLabel[tabDef.id])}</span>
-            </button>
-          )
-        })}
-      </nav>}
+      {/* 底部导航：
+          - v0.1.547 手机端：五格常驻（助手 / 工坊 / 看板 / 工作台 / 更多），任何页面可达，
+            不再依赖设置开关与侧边栏抽屉；从「更多」进的子页（Key/用量/日历/签到等）
+            保持「更多」高亮，从工坊进的对话翻译保持「工坊」高亮。
+          - 非手机壳：沿用旧行为（仅设置「底部菜单栏」开启时显示旧五入口）。 */}
+      {(isPhone || state.settings.showBottomNav) && (isPhone ? (
+        <nav className="bottom-nav phone-bottom-nav" aria-label={t('主导航')}>
+          {([
+            { id: 'ai' as Tab, label: t('助手'), icon: Sparkles, active: tab === 'ai' },
+            { id: 'workshop' as Tab, label: t('工坊'), icon: Wrench, active: tab === 'workshop' || tab === 'chat-translate' },
+            { id: 'dashboard' as Tab, label: t('看板'), icon: LayoutDashboard, active: tab === 'dashboard' },
+            { id: 'agents' as Tab, label: t('工作台'), icon: Bot, active: tab === 'agents' },
+            { id: 'more' as Tab, label: t('更多'), icon: MoreHorizontal, active: tab === 'more' || tab === 'keys' || tab === 'usage' || tab === 'calendar' || tab === 'checkin' || tab === 'report' || tab === 'voice' || tab === 'plugins', badge: pendingCheckins.length > 0 && tab !== 'checkin' ? pendingCheckins.length : undefined },
+          ]).map(item => {
+            const Icon = item.icon
+            return (
+              <button key={item.id} className={`bottom-nav-item ${item.active ? 'active' : ''}`} onClick={() => openTab(item.id)}>
+                <span className="bottom-nav-icon-wrap"><Icon size={20} />{item.badge ? <span className="bottom-nav-badge">{item.badge}</span> : null}</span>
+                <span>{item.label}</span>
+              </button>
+            )
+          })}
+        </nav>
+      ) : (
+        <nav className="bottom-nav">
+          {bottomTabs.map(id => {
+            const tabDef = tabs.find(x => x.id === id)!
+            const Icon = tabDef.icon
+            return (
+              <button key={tabDef.id} className={`bottom-nav-item ${tab === tabDef.id ? 'active' : ''} ${tabDef.id === 'ai' ? 'center' : ''}`} onClick={() => openTab(tabDef.id)}>
+                <Icon size={20} />
+                <span>{t(shortLabel[tabDef.id])}</span>
+              </button>
+            )
+          })}
+        </nav>
+      ))}
 
       {addOpen && <PlatformPickerModal
+        excludeLocal={isPhone}
         onClose={() => setAddOpen(false)}
         onPick={(pid) => {
           // 本地服务账户：开关关闭时弹窗不探测服务，需先打开弹窗内/设置页的服务开关（开关即权威）
@@ -4698,13 +4750,16 @@ function LocalAccountFormModal({ provider, sessionPwd, onClose, onSave, notify, 
   )
 }
 
-function PlatformPickerModal({ onClose, onPick }: {
+function PlatformPickerModal({ onClose, onPick, excludeLocal }: {
   onClose: () => void; onPick: (providerId: string) => void
+  /** v0.1.547：手机端不提供本地模型账户（本地服务是桌面专属），选择器里不列本地平台 */
+  excludeLocal?: boolean
 }) {
   const [query, setQuery] = useState('')
   const [category, setCategory] = useState<ProviderDefinition['category'] | 'all'>('all')
   const q = query.trim().toLowerCase()
   const matched = PROVIDERS.filter(p =>
+    (!excludeLocal || !isLocalProvider(p.id)) &&
     (category === 'all' || p.category === category) &&
     (!q || p.name.toLowerCase().includes(q) || p.shortName.toLowerCase().includes(q) || p.id.includes(q)),
   )
@@ -4716,7 +4771,7 @@ function PlatformPickerModal({ onClose, onPick }: {
       <div className="modal picker-modal" style={{ maxWidth: 640 }}>
         <div className="modal-head"><h3>{t('选择平台')}</h3><button className="icon-btn" onClick={onClose}><X size={18} /></button></div>
         <div className="modal-body">
-          <div style={{ fontSize: 12.5, color: 'var(--text-3)', marginBottom: 12 }}>{t('按模型功能分类 · 共 {n} 个平台', { n: PROVIDERS.length })}</div>
+          <div style={{ fontSize: 12.5, color: 'var(--text-3)', marginBottom: 12 }}>{t('按模型功能分类 · 共 {n} 个平台', { n: PROVIDERS.filter(p => !excludeLocal || !isLocalProvider(p.id)).length })}</div>
           <div className="row" style={{ gap: 8, marginBottom: 12 }}>
             <div className="search-wrap" style={{ flex: 1 }}>
               <Search size={14} />
@@ -4725,7 +4780,7 @@ function PlatformPickerModal({ onClose, onPick }: {
           </div>
           <div className="category-chips">
             <button className={`chip ${category === 'all' ? 'active' : ''}`} onClick={() => setCategory('all')}>{t('全部')}</button>
-            {CATEGORY_ORDER.map(cat => (
+            {CATEGORY_ORDER.filter(cat => !excludeLocal || cat !== 'local').map(cat => (
               <button key={cat} className={`chip ${category === cat ? 'active' : ''}`} onClick={() => setCategory(cat)}>{t(CATEGORY_LABEL[cat])}</button>
             ))}
           </div>
@@ -6235,8 +6290,8 @@ function SettingsView({ state, onChange, notify, onOpenVault, onClear, onChangeP
             <SettingsRow title="动态效果" desc="抽屉滑入、卡片渐入、光斑浮动等动效">
               <Toggle checked={s.uiMotion !== false} onChange={v => onChange({ uiMotion: v })} />
             </SettingsRow>
-            {isPhone && <SettingsRow title="底部菜单栏" desc="开启后底部固定显示菜单栏；关闭则用左上角按钮打开侧边栏切换页面，聊天等页面全屏无遮挡">
-              <Toggle checked={!!s.showBottomNav} onChange={v => onChange({ showBottomNav: v })} />
+            {isPhone && <SettingsRow title="底部导航" desc="固定显示在屏幕底部（助手 / 工坊 / 看板 / 工作台 / 更多），任何页面都能切换，不再使用侧边栏抽屉">
+              <span className="settings-static-pill">常驻</span>
             </SettingsRow>}
           </SettingsSection>)}
 
