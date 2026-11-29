@@ -178,6 +178,8 @@ Object.assign(D, {
   '全部分组': { 'zh-TW': '全部分組', en: 'All groups', ja: 'すべてのグループ', ko: '모든 그룹' },
   '排序方式': { 'zh-TW': '排序方式', en: 'Sort by', ja: '並び替え', ko: '정렬 방식' },
   '默认排序': { 'zh-TW': '預設排序', en: 'Default order', ja: 'デフォルト順', ko: '기본 정렬' },
+  '额度状态': { 'zh-TW': '額度狀態', en: 'Quota status', ja: '残量ステータス', ko: '한도 상태' },
+  '排序': { 'zh-TW': '排序', en: 'Sort', ja: '並び替え', ko: '정렬' },
   '剩余：高 → 低': { 'zh-TW': '剩餘：高 → 低', en: 'Remaining: high → low', ja: '残量：多い順', ko: '남은 양: 높은 순' },
   '剩余：低 → 高': { 'zh-TW': '剩餘：低 → 高', en: 'Remaining: low → high', ja: '残量：少ない順', ko: '남은 양: 낮은 순' },
   '已用占比：高 → 低': { 'zh-TW': '已用佔比：高 → 低', en: 'Used %: high → low', ja: '使用率：高い順', ko: '사용 비율: 높은 순' },

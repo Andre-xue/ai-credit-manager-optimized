@@ -1691,7 +1691,7 @@ function App() {
             </div>
           )}
 
-          <DashboardView views={views} onRefresh={() => void doGlobalRefresh()} refreshing={globalRefreshing} onAdd={() => setAddOpen(true)} onRemove={(id) => {
+          <DashboardView views={views} isPhone={isPhone} onRefresh={() => void doGlobalRefresh()} refreshing={globalRefreshing} onAdd={() => setAddOpen(true)} onRemove={(id) => {
             const acc = state.accounts.find(a => a.id === id)
             const doRemove = () => {
               scheduleUndo(stateRef.current, t('账户已移除'))
@@ -2367,9 +2367,9 @@ function AgentPager({ page, pages, onChange }: { page: number; pages: number; on
   )
 }
 
-function DashboardView({ views, onAdd, onRemove, onRemoveMany, onEditQuota, notify, onRefresh, refreshing }: {
+function DashboardView({ views, onAdd, onRemove, onRemoveMany, onEditQuota, notify, onRefresh, refreshing, isPhone }: {
   views: AccountView[]; onAdd: () => void; onRemove: (id: string) => void; onRemoveMany: (ids: string[]) => void; onEditQuota: (id: string) => void;
-  notify: (m: string) => void; onRefresh: () => void; refreshing: boolean
+  notify: (m: string) => void; onRefresh: () => void; refreshing: boolean; isPhone?: boolean
 }) {
   const [page, setPage] = useState(1)
   const [selected, setSelected] = useState<Set<string>>(new Set())
@@ -2381,6 +2381,12 @@ function DashboardView({ views, onAdd, onRemove, onRemoveMany, onEditQuota, noti
   const [sortBy, setSortBy] = useState<'default' | 'remainDesc' | 'remainAsc' | 'percentDesc' | 'name'>('default')
   const dashGroups = Array.from(new Set(views.map(v => v.account.group).filter((g): g is string => !!g))).sort()
   const filtering = query.trim() !== '' || statusF !== 'all' || groupF !== 'all'
+  // v0.1.566：手机端筛选收进底部上拉面板（形态对齐 549 Key 页筛选面板）；
+  // 三项状态与桌面下拉共用同一套（statusF/groupF/sortBy），只是换容器与入口。
+  const [filterSheetOpen, setFilterSheetOpen] = useState(false)
+  useOverlayRegistration('dash-filter-sheet', !!isPhone && filterSheetOpen, () => setFilterSheetOpen(false))
+  const activeFilterCount = (statusF !== 'all' ? 1 : 0) + (groupF !== 'all' ? 1 : 0) + (sortBy !== 'default' ? 1 : 0)
+  const resetDashFilters = () => { setQuery(''); setStatusF('all'); setGroupF('all'); setSortBy('default') }
   const filtered = (() => {
     const q = query.trim().toLowerCase()
     const list = views.filter(v => {
@@ -2424,6 +2430,25 @@ function DashboardView({ views, onAdd, onRemove, onRemoveMany, onEditQuota, noti
           <button className="btn sm" onClick={onAdd}><Plus size={14} /> {t('添加')}</button>
         </div>
       </div>
+      {isPhone ? (
+        /* v0.1.566 手机形态：筛选区只剩一行——搜索框 + 「筛选」按钮（带生效计数徽标）；
+           状态/分组/排序三项收进底部上拉面板。根因记录：原三排原生 select 在手机上
+           每排占满整行（区高 160px），且 .select 的 10px 上下内边距叠加固定 34px 高
+           在 border-box 下把文字内容盒压到 10px（小于 13.5px 字号行高），安卓 WebView
+           按内容盒渲染 select 文字 → 字形被上下挤压变形；桌面 Chromium 忽略该内边距
+           故桌面无此象。本版手机端不再渲染这三个 select，根因随之消失。 */
+        <div className="dash-filters dash-filters-phone">
+          <label className="dash-search dash-search-phone">
+            <Search size={14} />
+            <input value={query} onChange={e => setQuery(e.target.value)} placeholder={t('搜索账户名 / 平台…')} />
+            {query && <button className="dash-search-clear" onClick={() => setQuery('')} title={t('清除搜索')}><X size={13} /></button>}
+          </label>
+          <button className="btn dash-filter-btn" onClick={() => setFilterSheetOpen(true)}>
+            <SlidersHorizontal size={14} /> {t('筛选')}
+            {activeFilterCount > 0 && <span className="keys-filter-badge">{activeFilterCount}</span>}
+          </button>
+        </div>
+      ) : (
       <div className="dash-filters">
         <label className="dash-search">
           <Search size={14} />
@@ -2450,6 +2475,51 @@ function DashboardView({ views, onAdd, onRemove, onRemoveMany, onEditQuota, noti
         </select>
         {filtering && <button className="btn sm ghost" onClick={() => { setQuery(''); setStatusF('all'); setGroupF('all') }}>{t('清除筛选')}</button>}
       </div>
+      )}
+      {isPhone && filterSheetOpen && (
+        <div className="keys-sheet-mask" onClick={() => setFilterSheetOpen(false)}>
+          <div className="keys-sheet" role="dialog" aria-label={t('筛选')} onClick={e => e.stopPropagation()}>
+            <div className="keys-sheet-grab" />
+            <div className="keys-sheet-head">
+              <span>{t('筛选')} <span className="keys-sheet-count">{t('{f} / {n} 个账户', { f: filtered.length, n: views.length })}</span></span>
+              <button className="icon-btn" onClick={() => setFilterSheetOpen(false)} aria-label={t('关闭')}><X size={16} /></button>
+            </div>
+            <div className="keys-sheet-group">
+              <div className="keys-sheet-label">{t('额度状态')}</div>
+              <div className="keys-chip-wrap">
+                <button className={`keys-chip${statusF === 'all' ? ' on' : ''}`} onClick={() => setStatusF('all')}>{t('全部状态')}</button>
+                <button className={`keys-chip${statusF === 'has' ? ' on' : ''}`} onClick={() => setStatusF('has')}>{t('已录入额度')}</button>
+                <button className={`keys-chip${statusF === 'none' ? ' on' : ''}`} onClick={() => setStatusF('none')}>{t('未录入额度')}</button>
+                <button className={`keys-chip${statusF === 'low' ? ' on' : ''}`} onClick={() => setStatusF('low')}>{t('额度告急（已用 ≥70%）')}</button>
+              </div>
+            </div>
+            <div className="keys-sheet-group">
+              <div className="keys-sheet-label">{t('分组')}</div>
+              <div className="keys-chip-wrap">
+                <button className={`keys-chip${groupF === 'all' ? ' on' : ''}`} onClick={() => setGroupF('all')}>{t('全部分组')}</button>
+                {dashGroups.map(g => (
+                  <button key={g} className={`keys-chip${groupF === g ? ' on' : ''}`} onClick={() => setGroupF(g)}>{g}</button>
+                ))}
+                <button className={`keys-chip${groupF === '__none' ? ' on' : ''}`} onClick={() => setGroupF('__none')}>{t('未分组')}</button>
+              </div>
+            </div>
+            <div className="keys-sheet-group">
+              <div className="keys-sheet-label">{t('排序')}</div>
+              <div className="keys-chip-wrap">
+                <button className={`keys-chip${sortBy === 'default' ? ' on' : ''}`} onClick={() => setSortBy('default')}>{t('默认排序')}</button>
+                <button className={`keys-chip${sortBy === 'remainDesc' ? ' on' : ''}`} onClick={() => setSortBy('remainDesc')}>{t('剩余：高 → 低')}</button>
+                <button className={`keys-chip${sortBy === 'remainAsc' ? ' on' : ''}`} onClick={() => setSortBy('remainAsc')}>{t('剩余：低 → 高')}</button>
+                <button className={`keys-chip${sortBy === 'percentDesc' ? ' on' : ''}`} onClick={() => setSortBy('percentDesc')}>{t('已用占比：高 → 低')}</button>
+                <button className={`keys-chip${sortBy === 'name' ? ' on' : ''}`} onClick={() => setSortBy('name')}>{t('名称 A–Z')}</button>
+              </div>
+            </div>
+            <div className="keys-sheet-foot">
+              <button className="btn" onClick={resetDashFilters}>{t('重置')}</button>
+              <button className="btn primary" onClick={() => setFilterSheetOpen(false)}>{t('完成')}</button>
+            </div>
+          </div>
+        </div>
+      )}
       {filtered.length === 0 && (
         <div className="empty" style={{ padding: '28px 0' }}>
           <p>{t('当前筛选下没有账户')}</p>
