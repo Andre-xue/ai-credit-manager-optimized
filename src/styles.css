@@ -3718,6 +3718,30 @@ html.trs-pop-dark, html.trs-pop-dark body, html.trs-pop-dark #root { background:
 .aw-md hr { border: none; border-top: 1px solid var(--border); margin: 10px 0; }
 .aw-md table { border-collapse: collapse; margin: 8px 0; font-size: 12.5px; }
 .aw-md th, .aw-md td { border: 1px solid var(--border); padding: 4px 8px; text-align: left; }
+/* v0.1.565：手机工作台任务结果独立页。结论卡紫色先行、正文全宽、表格超宽
+   时自身横滚、底部操作条 sticky 悬在手机底栏（固定浮 pill，高约 76px）上方。 */
+.aw-result-topbar { display: flex; align-items: center; gap: 10px; }
+.aw-result-title { font-size: 15px; font-weight: 600; line-height: 1.4; word-break: break-word; }
+.aw-result-hero {
+  background: var(--primary-soft); border: 1px solid var(--primary);
+  border-radius: 16px; padding: 14px 16px;
+}
+.aw-result-hero-label {
+  display: inline-flex; align-items: center; font-size: 11px; font-weight: 700;
+  color: #fff; background: var(--primary); border-radius: 999px; padding: 2px 9px; margin-bottom: 8px;
+}
+.aw-result-md { font-size: 14px; line-height: 1.7; color: var(--text); overflow-wrap: break-word; }
+.aw-result-md th, .aw-result-md td { word-break: break-word; }
+.aw-result-tablewrap { overflow-x: auto; max-width: 100%; margin: 8px 0; -webkit-overflow-scrolling: touch; }
+.aw-result-tablewrap > table { margin: 0; }
+.aw-result-source { font-size: 12px; color: var(--text-3); text-align: right; }
+.aw-result-actions {
+  position: sticky; bottom: calc(84px + env(safe-area-inset-bottom, 0px)); z-index: 5;
+  display: flex; gap: 8px; flex-wrap: wrap;
+  background: var(--panel); border: 1px solid var(--border); border-radius: 16px;
+  box-shadow: var(--shadow-lg); padding: 10px;
+}
+.aw-result-actions .btn { flex: 1 1 auto; justify-content: center; white-space: nowrap; }
 .aw-wave {
   height: 10px; margin-top: 10px;
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='10' viewBox='0 0 24 10'%3E%3Cpath d='M0 5 Q6 0 12 5 T24 5' fill='none' stroke='%23b6bdc9' stroke-width='1.6' stroke-linecap='round'/%3E%3C/svg%3E");

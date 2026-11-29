@@ -2,7 +2,7 @@
 // 看任务板与结果、点放行。状态三态照定版预览：已连接（显通道+延迟）/
 // Mac 已睡眠或不可达（灰字明示）/ 离线（派活本地排队、恢复自动补发）。
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Bot, Loader2, Mic, Power, RefreshCw, Send, Square, Trash2, Unlink, Volume2, Wifi, WifiOff } from 'lucide-react'
+import { ArrowLeft, Bot, Check, Copy, Loader2, MessageCircle, Mic, Power, RefreshCw, Send, Square, Trash2, Unlink, Volume2, Wifi, WifiOff } from 'lucide-react'
 import { joinDictationText, startSpeechInput, type SpeechCloudDeps, type SpeechInputSession } from '../core/speechInput'
 import { speakResultAloud, stopResultAloud } from '../core/resultReadAloud'
 import { nativeTtsAvailable, nativeTtsSpeak, nativeTtsStop } from '../core/nativeTts'
@@ -38,6 +38,34 @@ const STATUS_LABEL: Record<string, string> = {
 /** 已结束状态（v0.1.558）：只有这些能删，与 Mac 侧 task.delete 校验同口径 */
 const FINISHED_STATUSES = ['done', 'failed', 'stopped', 'unresolved']
 
+/** 完成时间展示（v0.1.565 结果页末尾来源行）：取任务记录既有字段 */
+function fmtDoneTime(ts: number): string {
+  try { return new Date(ts).toLocaleString('zh-CN', { hour12: false }) } catch { return '' }
+}
+
+/** v0.1.565：结果正文 Markdown（复用桌面 .aw-md 排版 + 结果页专属覆盖类）。
+ * 表格在渲染后逐个包一层 .aw-result-tablewrap：表格全宽呈现，内容实在
+ * 放不下时由表格自己横向滚动，不把整页撑出横向滚动。 */
+function ResultMarkdown({ text }: { text: string }) {
+  const ref = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    const root = ref.current
+    if (!root) return
+    root.querySelectorAll('table').forEach(tb => {
+      if (tb.parentElement?.classList.contains('aw-result-tablewrap')) return
+      const wrap = document.createElement('div')
+      wrap.className = 'aw-result-tablewrap'
+      tb.parentElement?.insertBefore(wrap, tb)
+      wrap.appendChild(tb)
+    })
+  }, [text])
+  return (
+    <div ref={ref}>
+      <MarkdownText text={text} className="aw-md aw-result-md" />
+    </div>
+  )
+}
+
 interface RemoteAgentOption {
   entryId: string
   entryLabel: string
@@ -62,6 +90,11 @@ export function RemotePhoneView({ speechDeps }: { speechDeps?: SpeechCloudDeps }
   const [tasks, setTasks] = useState<RemoteTaskView[]>([])
   const [detail, setDetail] = useState<RemoteDetail | null>(null)
   const [rawOpen, setRawOpen] = useState(false)
+  // v0.1.565：结果独立页（任务板点「看结果」整页进入，不再在任务行内展开——
+  // 行内展开时正文与操作按钮同排，手机上被挤到约 1/3 宽，根因见 565 回报）
+  const [resultTaskId, setResultTaskId] = useState<string | null>(null)
+  const [copyState, setCopyState] = useState<'idle' | 'ok' | 'fail'>('idle')
+  const dispatchInputRef = useRef<HTMLInputElement | null>(null)
   const [text, setText] = useState('')
   const [queueCount, setQueueCount] = useState(() => loadDispatchQueue().length)
   const [busy, setBusy] = useState(false)
@@ -161,10 +194,14 @@ export function RemotePhoneView({ speechDeps }: { speechDeps?: SpeechCloudDeps }
     })
   }
 
-  const closeDetail = (t: RemoteTaskView) => {
-    if (speakingId === t.id) { stopResultAloud(); setSpeakingId(null); setReadChannel(null) }
+  // v0.1.565：关结果页回任务板（停朗读、清结果与两处确认态）
+  const closeResultPage = (taskId?: string) => {
+    if (taskId && speakingId === taskId) { stopResultAloud(); setSpeakingId(null); setReadChannel(null) }
+    setResultTaskId(null)
     setDetail(null)
     setRawOpen(false)
+    setDeleteConfirmFor(null)
+    setConfirmFor(null)
   }
 
   // 配对表单
@@ -331,6 +368,43 @@ export function RemotePhoneView({ speechDeps }: { speechDeps?: SpeechCloudDeps }
     } catch (e) { setNotice(e instanceof Error ? e.message : String(e)) }
   }
 
+  // v0.1.565：进结果独立页（先占位页、结果异步填入；取结果失败走 notice 人话，
+  // 结果页加载态会把 notice 显示出来，不让用户对着「正在取结果」干等）
+  const openResultPage = (t: RemoteTaskView) => {
+    setNotice('')
+    setResultTaskId(t.id)
+    setRawOpen(false)
+    void openDetail(t)
+  }
+
+  // 结果页「复制」：复制最终答案原文，反馈就地变字（1.6 秒后复位）
+  const copyResult = async () => {
+    const s = detail?.finalAnswer ?? ''
+    if (!s) return
+    let ok = false
+    try { await navigator.clipboard.writeText(s); ok = true } catch {
+      const ta = document.createElement('textarea')
+      ta.value = s
+      ta.style.position = 'fixed'
+      ta.style.opacity = '0'
+      document.body.appendChild(ta)
+      ta.select()
+      try { ok = document.execCommand('copy') } catch { ok = false }
+      ta.remove()
+    }
+    if (ok) { setCopyState('ok'); window.setTimeout(() => setCopyState('idle'), 1600) }
+    else { setCopyState('fail'); window.setTimeout(() => setCopyState('idle'), 2200) }
+  }
+
+  // 结果页「追问」：回任务板、派活框预填引用该任务的追问句并聚焦——只落框、
+  // 不自动发送（与 555 语音派活同一口径，用户看过改好再派）
+  const followUp = (t: RemoteTaskView) => {
+    const prefix = `就「${t.title}」的结果追问：`
+    setText(prev => (prev.trim() ? `${prefix}\n${prev}` : prefix))
+    closeResultPage(t.id)
+    window.setTimeout(() => { dispatchInputRef.current?.focus(); window.scrollTo(0, 0) }, 60)
+  }
+
   // 删除任务（v0.1.558 ⑥）：仅已结束可删（Mac 侧再校验一遍），二次确认
   const doDelete = async (t: RemoteTaskView) => {
     try {
@@ -338,7 +412,7 @@ export function RemotePhoneView({ speechDeps }: { speechDeps?: SpeechCloudDeps }
       if (r.ok) {
         setNotice('任务已删除')
         setDeleteConfirmFor(null)
-        if (detail?.id === t.id) closeDetail(t)
+        if (resultTaskId === t.id) closeResultPage(t.id)
         setTasks(prev => prev.filter(x => x.id !== t.id))
         if (host) void refresh(host)
       } else setNotice(r.error ?? '删除失败')
@@ -436,6 +510,113 @@ export function RemotePhoneView({ speechDeps }: { speechDeps?: SpeechCloudDeps }
   }
 
   const online = probe?.state === 'online'
+
+  // v0.1.565：任务结果独立页——任务板点「看结果」整页打开。原先结果在任务行
+  // 内展开：正文所在的 .aw-agent-main 与行内操作按钮（收起/朗读/删除，约
+  // 190px）同排 flex，390px 屏上正文只剩约 122px（约 1/3）——整页化后正文
+  // 回到全宽。任务被删/清空后 tasks 里找不到它，自动落回任务板。
+  const resultTask = resultTaskId ? tasks.find(t => t.id === resultTaskId) ?? null : null
+  if (resultTask) {
+    const t = resultTask
+    const d = detail?.id === t.id ? detail : null
+    const finished = FINISHED_STATUSES.includes(t.status)
+    return (
+      <div className="aw-wrap">
+        <div className="aw-result-topbar">
+          <button className="btn sm" onClick={() => closeResultPage(t.id)}><ArrowLeft size={14} /> 返回</button>
+          <div style={{ minWidth: 0 }}>
+            <div className="aw-result-title">{t.title}</div>
+            <div className="aw-note">{t.agentName} · {STATUS_LABEL[t.status] ?? t.status}</div>
+          </div>
+        </div>
+
+        {t.status === 'waiting-approval' && (
+          <div className="aw-approval">
+            <div>这个任务在等你放行。{d?.approvalReason ? `原因：${d.approvalReason}` : ''}</div>
+            <div className="aw-approval-btns">
+              {confirmFor === t.id ? (
+                <>
+                  <button className="btn sm primary" onClick={() => { void actOnTask(t, 'task.approve'); closeResultPage(t.id) }}>确认放行</button>
+                  <button className="btn sm" onClick={() => setConfirmFor(null)}>再想想</button>
+                </>
+              ) : (
+                <>
+                  <button className="btn sm primary" onClick={() => setConfirmFor(t.id)}>放行</button>
+                  <button className="btn sm danger" onClick={() => { void actOnTask(t, 'task.reject'); closeResultPage(t.id) }}>拒绝</button>
+                </>
+              )}
+            </div>
+          </div>
+        )}
+
+        {!d ? (
+          <div className="aw-card">
+            {notice
+              ? <div className="aw-note" style={{ color: '#d9534f' }}>{notice}</div>
+              : <div className="aw-note">正在从 Mac 取结果…</div>}
+          </div>
+        ) : (
+          <>
+            {/* 紫色结论卡先行：最终答案全文渲染在卡内，数字与表格全宽呈现 */}
+            <div className="aw-result-hero">
+              <span className="aw-result-hero-label">结论</span>
+              {d.finalAnswer
+                ? <ResultMarkdown text={d.finalAnswer} />
+                : <div className="aw-note">（暂无输出）</div>}
+              {d.answerFallback && !!d.finalAnswer && (
+                <div className="aw-note" style={{ marginTop: 6 }}>没能提取出最终答案，下面是原始输出清洗后的尾巴。</div>
+              )}
+              {speakingId === t.id && readChannel && (
+                <div className="aw-note" style={{ marginTop: 6 }}>
+                  {readChannel === 'mac' ? '朗读通道：经 Mac 合成（Edge 音色）' : '朗读通道：手机本机朗读（Mac 合成不可用，已自动切换）'}
+                </div>
+              )}
+            </div>
+
+            {/* 执行过程/原始输出：默认折叠，与 558 的 rawTail 口径同一套 */}
+            {!!d.rawTail && d.rawTail !== d.finalAnswer && (
+              <div className="aw-card">
+                <button className="btn sm" onClick={() => setRawOpen(v => !v)}>{rawOpen ? '收起原始输出' : '原始输出（执行过程）'}</button>
+                {rawOpen && (
+                  <pre style={{ whiteSpace: 'pre-wrap', wordBreak: 'break-word', fontSize: 12, marginTop: 8, maxHeight: 300, overflow: 'auto' }}>{d.rawTail}</pre>
+                )}
+              </div>
+            )}
+
+            <div className="aw-result-source">
+              {t.agentName} 执行{t.endedAt ? ` · 完成于 ${fmtDoneTime(t.endedAt)}` : ''}
+            </div>
+          </>
+        )}
+
+        {/* 底部固定拇指区：朗读/复制/追问/删除（全是既有能力，只调入口位置） */}
+        <div className="aw-result-actions">
+          {!!d?.finalAnswer && (
+            <button className="btn" onClick={() => void toggleReadAloud(t)}>
+              {speakingId === t.id ? <><Square size={14} /> 停止朗读</> : <><Volume2 size={14} /> 朗读</>}
+            </button>
+          )}
+          {!!d?.finalAnswer && (
+            <button className="btn" onClick={() => void copyResult()}>
+              {copyState === 'ok' ? <><Check size={14} /> 已复制</> : copyState === 'fail' ? '没复制成·请长按文字手动复制' : <><Copy size={14} /> 复制</>}
+            </button>
+          )}
+          <button className="btn" onClick={() => followUp(t)}><MessageCircle size={14} /> 追问</button>
+          {finished && (
+            deleteConfirmFor === t.id ? (
+              <>
+                <button className="btn danger" onClick={() => void doDelete(t)}>确认删除</button>
+                <button className="btn" onClick={() => setDeleteConfirmFor(null)}>再想想</button>
+              </>
+            ) : (
+              <button className="btn" onClick={() => setDeleteConfirmFor(t.id)}><Trash2 size={14} /> 删除</button>
+            )
+          )}
+        </div>
+      </div>
+    )
+  }
+
   return (
     <div className="aw-wrap">
       <div className="aw-card">
@@ -495,6 +676,7 @@ export function RemotePhoneView({ speechDeps }: { speechDeps?: SpeechCloudDeps }
       <div className="aw-card">
         <div style={{ display: 'flex', gap: 8 }}>
           <input
+            ref={dispatchInputRef}
             value={text} onChange={e => setText(e.target.value)} placeholder="给 Mac 上的 Agent 派个活…"
             onKeyDown={e => { if (e.key === 'Enter') void doDispatch() }}
             style={{ flex: 1, minWidth: 0 }}
@@ -555,42 +737,11 @@ export function RemotePhoneView({ speechDeps }: { speechDeps?: SpeechCloudDeps }
             <div className="aw-agent-main">
               <b>{t.title}</b>
               <div className="aw-note">{t.agentName} · {STATUS_LABEL[t.status] ?? t.status}{t.note ? ` · ${t.note}` : ''}</div>
-              {detail?.id === t.id && (
-                <div style={{ marginTop: 6 }}>
-                  {/* v0.1.558（④）：正文只渲染最终答案（Markdown，与桌面同款），
-                      原始事件流收进折叠区，不再直出怼脸 */}
-                  {detail.finalAnswer
-                    ? <MarkdownText text={detail.finalAnswer} className="aw-result-md" />
-                    : <div className="aw-note">（暂无输出）</div>}
-                  {detail.answerFallback && !!detail.finalAnswer && (
-                    <div className="aw-note" style={{ marginTop: 4 }}>没能提取出最终答案，下面是原始输出清洗后的尾巴。</div>
-                  )}
-                  {speakingId === t.id && readChannel && (
-                    <div className="aw-note" style={{ marginTop: 4 }}>
-                      {readChannel === 'mac' ? '朗读通道：经 Mac 合成（Edge 音色）' : '朗读通道：手机本机朗读（Mac 合成不可用，已切换并在上方说明）'}
-                    </div>
-                  )}
-                  {!!detail.rawTail && detail.rawTail !== detail.finalAnswer && (
-                    <div style={{ marginTop: 6 }}>
-                      <button className="btn sm" onClick={() => setRawOpen(v => !v)}>{rawOpen ? '收起原始输出' : '原始输出'}</button>
-                      {rawOpen && (
-                        <pre style={{ whiteSpace: 'pre-wrap', wordBreak: 'break-word', fontSize: 12, marginTop: 6, maxHeight: 300, overflow: 'auto' }}>{detail.rawTail}</pre>
-                      )}
-                    </div>
-                  )}
-                </div>
-              )}
-              {t.status === 'waiting-approval' && detail?.id === t.id && detail.approvalReason && (
-                <div className="aw-note" style={{ marginTop: 4 }}>{detail.approvalReason}</div>
-              )}
+              {/* v0.1.565：结果不再行内展开（行内与按钮同排把正文挤成窄列），
+                  统一进独立结果页；放行也先进结果页看原因再决定 */}
             </div>
             <span style={{ display: 'flex', gap: 6, flex: 'none' }}>
-              <button className="btn sm" onClick={() => (detail?.id === t.id ? closeDetail(t) : void openDetail(t))}>{detail?.id === t.id ? '收起' : '看结果'}</button>
-              {detail?.id === t.id && !!detail.finalAnswer && (
-                <button className="btn sm" onClick={() => void toggleReadAloud(t)}>
-                  {speakingId === t.id ? <><Square size={13} /> 停止朗读</> : <><Volume2 size={13} /> 朗读</>}
-                </button>
-              )}
+              <button className="btn sm" onClick={() => openResultPage(t)}>看结果</button>
               {FINISHED_STATUSES.includes(t.status) && (
                 deleteConfirmFor === t.id ? (
                   <>
@@ -602,17 +753,10 @@ export function RemotePhoneView({ speechDeps }: { speechDeps?: SpeechCloudDeps }
                 )
               )}
               {t.status === 'waiting-approval' && (
-                confirmFor === t.id ? (
-                  <>
-                    <button className="btn sm primary" onClick={() => void actOnTask(t, 'task.approve')}>确认放行</button>
-                    <button className="btn sm" onClick={() => setConfirmFor(null)}>再想想</button>
-                  </>
-                ) : (
-                  <>
-                    <button className="btn sm primary" onClick={() => { setConfirmFor(t.id); void openDetail(t) }}>放行…</button>
-                    <button className="btn sm danger" onClick={() => void actOnTask(t, 'task.reject')}>拒绝</button>
-                  </>
-                )
+                <>
+                  <button className="btn sm primary" onClick={() => openResultPage(t)}>放行…</button>
+                  <button className="btn sm danger" onClick={() => void actOnTask(t, 'task.reject')}>拒绝</button>
+                </>
               )}
             </span>
           </div>
