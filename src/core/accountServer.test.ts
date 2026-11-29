@@ -41,6 +41,7 @@ import {
   type AccountProviders,
 } from './accountServer'
 import { isLocalCipher } from './deviceKey'
+import { DirectFallbackError } from './directFallback'
 
 const fullProviders: AccountProviders = { email: true, telegram: true, oauth: ['github'], passkey: true, qr: true, phoneSms: true }
 const bareProviders: AccountProviders = { email: true, telegram: false, oauth: [], passkey: true, qr: true, phoneSms: false }
@@ -232,6 +233,16 @@ describe('accountServer 网络错误人话化（560：超时/连不上/业务错
     expect(e).toBe(biz)
     expect(e.status).toBe(401)
     expect(e.message).toBe('邮箱或密码不正确')
+  })
+
+  it('561：域名+直连两条都失败 → 人话注明已试直连，两条原文进 detail', () => {
+    const both = new DirectFallbackError('cube.xandr.asia', new Error('connection closed'), new Error('tls handshake failed'))
+    const e = accountNetworkError(both, 'cube.xandr.asia')
+    expect(e.message).toContain('连不上账号服务器')
+    expect(e.message).toContain('已自动尝试 IP 直连')
+    expect(e.message).toContain('代理/VPN')
+    expect(e.detail).toContain('connection closed')
+    expect(e.detail).toContain('tls handshake failed')
   })
 })
 

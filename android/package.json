@@ -21,7 +21,8 @@
     "@capacitor/splash-screen": "^8.0.2",
     "acm-screen-remote": "file:../plugins/acm-screen-remote",
     "acm-wol": "file:../plugins/acm-wol",
-    "acm-tts": "file:../plugins/acm-tts"
+    "acm-tts": "file:../plugins/acm-tts",
+    "acm-direct-http": "file:../plugins/acm-direct-http"
   },
   "devDependencies": {
     "@capacitor/cli": "^8.6.3"

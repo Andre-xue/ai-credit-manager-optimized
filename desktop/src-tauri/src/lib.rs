@@ -367,24 +367,71 @@ mod req {
 
 // ---------------- 插件系统（v0.1.264）：网络代理 + 桌面进程插件 ----------------
 
+/// IP 直连专用的钉址客户端（v0.1.561）：与 shared_provider_client 同口径
+/// （UA/120 秒/禁重定向），仅多一条 resolve 把指定域名钉到指定 IP——连接走
+/// IP，TLS 的 SNI 与证书校验仍按 URL 域名（reqwest resolve 的既定语义）。
+/// 按 (域名, IP, 端口) 缓存，避免直连模式下每次请求重建客户端丢连接池。
+fn pinned_direct_client(host: &str, ip: std::net::IpAddr, port: u16) -> Result<reqwest::Client, String> {
+    static CACHE: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<String, reqwest::Client>>> = std::sync::OnceLock::new();
+    let cache = CACHE.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()));
+    let key = format!("{}|{}|{}", host, ip, port);
+    if let Ok(g) = cache.lock() {
+        if let Some(c) = g.get(&key) { return Ok(c.clone()); }
+    }
+    let client = reqwest::Client::builder()
+        .user_agent("ai-credit-manager/0.1")
+        .timeout(std::time::Duration::from_secs(120))
+        .redirect(reqwest::redirect::Policy::none())
+        .resolve(host, std::net::SocketAddr::new(ip, port))
+        .build()
+        .map_err(|e| format!("直连客户端初始化失败：{}", e))?;
+    if let Ok(mut g) = cache.lock() { g.insert(key, client.clone()); }
+    Ok(client)
+}
+
 /// 插件网络代理：URL 先过 SSRF 校验（validate_proxy_url）；具体域名白名单在 TS 宿主侧
 /// 按插件清单校验。与 call_provider_api 不同：不强制 Bearer 头、不要求成功状态码，
 /// 状态码与响应体原样回传给插件自行判断。
 #[tauri::command]
-async fn plugin_http(url: String, method: String, headers_json: Option<String>, body: Option<String>, allow_remote_http: Option<bool>, timeout_ms: Option<u64>) -> Result<String, String> {
+async fn plugin_http(url: String, method: String, headers_json: Option<String>, body: Option<String>, allow_remote_http: Option<bool>, timeout_ms: Option<u64>, resolve_ip: Option<String>) -> Result<String, String> {
     // allow_remote_http 仅 WebDAV 同步在用户显式开启「允许 http（自建服务器）」时传 true：
     // 放行远程 http 且跳过其 DNS 解析校验（自建服务器可能就在局域网内，用户自担明文风险）；
     // 不传/传 false 时与原行为完全一致，https 的解析校验不受影响。
     let allow_http = allow_remote_http.unwrap_or(false);
     let parsed = validate_proxy_url_opts(&url, allow_http)?;
-    if !(allow_http && parsed.scheme() == "http") {
+    // IP 直连兜底（v0.1.561）：前端兜底编排（directFallback）经 DoH 解析出真实
+    // IP 后传 resolve_ip，把域名钉到该 IP 直连（代理软件按域名甩节点的场景）。
+    // 钉住的 IP 必须是真公网地址：is_public_ip 之外再叠 is_internal_ip 与
+    // 198.18/15（fake-IP 段，直连它没有意义）双重拒绝，防被污染的解析结果
+    // 把流量钉到局域网/保留目标。带 resolve_ip 时跳过域名解析校验——要校验
+    // 的正是系统 DNS，而它就是被代理污染的那一环；IP 本身已单独验过公网性。
+    let resolve_target: Option<(String, std::net::IpAddr)> = match resolve_ip.as_deref().map(str::trim) {
+        Some(s) if !s.is_empty() => {
+            let ip: std::net::IpAddr = s.parse().map_err(|_| "直连 IP 格式不对".to_string())?;
+            let benchmark = match ip { std::net::IpAddr::V4(v) => { let o = v.octets(); o[0] == 198 && (o[1] == 18 || o[1] == 19) }, std::net::IpAddr::V6(_) => false };
+            if !is_public_ip(&ip) || is_internal_ip(&ip) || benchmark {
+                return Err("直连 IP 不是公网地址，已拒绝".to_string());
+            }
+            let host = parsed.host_str().ok_or("URL 缺少主机名")?.to_string();
+            Some((host, ip))
+        }
+        _ => None,
+    };
+    if resolve_target.is_none() && !(allow_http && parsed.scheme() == "http") {
         validate_resolved_public(&parsed).await?;
     }
     let url = parsed.to_string();
     let m = method.to_uppercase();
     let parsed_method = reqwest::Method::from_bytes(m.as_bytes())
         .map_err(|_| format!("不支持的请求方法：{}", m))?;
-    let client = shared_provider_client(); // 已禁用重定向，避免 302 跳内网绕过 SSRF 校验
+    // 已禁用重定向，避免 302 跳内网绕过 SSRF 校验（钉址客户端同口径）
+    let client = match &resolve_target {
+        Some((host, ip)) => {
+            let port = parsed.port_or_known_default().ok_or("URL 缺少端口")?;
+            pinned_direct_client(host, *ip, port)?
+        }
+        None => shared_provider_client().clone(),
+    };
     let mut req = client.request(parsed_method, &url);
     if let Some(hj) = headers_json.as_deref() {
         if let Ok(serde_json::Value::Object(map)) = serde_json::from_str::<serde_json::Value>(hj) {

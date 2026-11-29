@@ -1,0 +1,3 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- 网络访问权限由主 App 清单已声明，本插件不另加权限 -->
+</manifest>

@@ -1,0 +1,1 @@
+{"capacitor":{"android":{"src":"android"}},"description":"AI 魔方安卓 IP 直连插件：自建服务通道在域名路径被代理规则甩走时的兜底传输——OkHttp 自定义 Dns 把域名钉到指定公网 IP，URL 保持域名使 TLS SNI/证书校验仍按域名（v0.1.561）","files":["android/"],"keywords":["capacitor","plugin","android"],"license":"MIT","name":"acm-direct-http","version":"0.1.0"}

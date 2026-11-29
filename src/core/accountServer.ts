@@ -18,6 +18,8 @@ import { parsePayload, type ChannelIO } from './altSync'
 import type { SyncPayload } from './sync'
 import { encryptLocalSecret, decryptLocalSecret, isLocalCipher } from './deviceKey'
 import { isDesktopApp, isNativeApp } from './openExternal'
+import { withDirectFallback, DirectFallbackError } from './directFallback'
+import { directHttpRequest } from './directHttpNative'
 
 // ---------------- 基础配置 ----------------
 
@@ -132,6 +134,13 @@ export function classifyAccountNetworkError(e: unknown): 'timeout' | 'connect' {
  */
 export function accountNetworkError(e: unknown, host: string): AccountApiError {
   if (e instanceof AccountApiError) return e
+  // 561：域名路径与 IP 直连两条都失败——文案按主路径失败分类（超时/连不上），
+  // 明说已试过直连，两条原文都进 detail，不让用户以为没做过兜底尝试。
+  if (e instanceof DirectFallbackError) {
+    const base = accountNetworkError(e.primaryError, host)
+    const directRaw = e.directError instanceof Error ? e.directError.message : String(e.directError ?? '')
+    return new AccountApiError(0, `${base.message}（已自动尝试 IP 直连，仍连不上）`, `${base.detail} | IP 直连失败：${directRaw}`)
+  }
   const raw = e instanceof Error ? e.message : String(e ?? '')
   if (e instanceof SyntaxError) return new AccountApiError(0, '账号服务器响应无法解析，请稍后重试', raw)
   const hint = `若这台设备开着代理/VPN 软件，请确认 ${host || 'cube.xandr.asia'} 走直连，或先关掉代理再试`
@@ -211,38 +220,53 @@ function isLoopbackUrl(url: string): boolean {
  * 三端超时统一 ACCOUNT_HTTP_TIMEOUT_MS（15 秒）：桌面经 plugin_http 的
  * timeoutMs 参数让 reqwest 掐断（共享客户端全局 120 秒对登录太长）、安卓走
  * CapacitorHttp 的 connect/read timeout、网页 fetch 走 AbortController。
+ * 561 起经 directFallback 编排：域名路径网络失败自动改走 IP 直连（桌面经
+ * plugin_http 的 resolveIp 钉址、安卓经 AcmDirectHttp 原生插件），拿到任何
+ * HTTP 响应都不兜底；两条都失败时 accountNetworkError 注明已试直连。
  */
 async function rawHttp(method: string, url: string, headers: Record<string, string>, bodyText?: string): Promise<HttpResult> {
   let host = ''
   try { host = new URL(url).hostname } catch { /* 地址异常时提示文案用默认域名兜底 */ }
   try {
-    return await rawHttpInner(method, url, headers, bodyText)
+    return await withDirectFallback({
+      url,
+      primaryTimeoutMs: ACCOUNT_HTTP_TIMEOUT_MS,
+      runPrimary: timeoutMs => rawHttpInner(method, url, headers, bodyText, { timeoutMs }),
+      runDirect: (ip, timeoutMs) => rawHttpInner(method, url, headers, bodyText, { timeoutMs, directIp: ip }),
+    })
   } catch (e) {
     throw accountNetworkError(e, host)
   }
 }
 
-async function rawHttpInner(method: string, url: string, headers: Record<string, string>, bodyText?: string): Promise<HttpResult> {
+async function rawHttpInner(
+  method: string, url: string, headers: Record<string, string>, bodyText?: string,
+  opts: { timeoutMs?: number; directIp?: string } = {},
+): Promise<HttpResult> {
+  const timeoutMs = opts.timeoutMs ?? ACCOUNT_HTTP_TIMEOUT_MS
   const w = window as unknown as { __TAURI_INTERNALS__?: { invoke?: (c: string, a?: Record<string, unknown>) => Promise<string> } }
   if (typeof window !== 'undefined' && w.__TAURI_INTERNALS__?.invoke) {
     const raw = await w.__TAURI_INTERNALS__.invoke('plugin_http', {
       url, method, headersJson: JSON.stringify(headers), body: bodyText ?? null,
       allowRemoteHttp: isLoopbackUrl(url),
-      timeoutMs: ACCOUNT_HTTP_TIMEOUT_MS,
+      timeoutMs,
+      resolveIp: opts.directIp ?? null,
     })
     const parsed = JSON.parse(raw) as { status: number; body: string }
     return { status: parsed.status, text: parsed.body }
   }
   if (isNativeApp()) {
+    // 安卓直连：CapacitorHttp 改不了 DNS，走原生插件钉 IP（TLS 仍验域名）
+    if (opts.directIp) return directHttpRequest({ url, method, headers, bodyText, ip: opts.directIp, timeoutMs })
     const { CapacitorHttp } = await import('@capacitor/core')
     const res = await CapacitorHttp.request({
       url, method, headers, data: bodyText,
-      connectTimeout: ACCOUNT_HTTP_TIMEOUT_MS, readTimeout: ACCOUNT_HTTP_TIMEOUT_MS, responseType: 'text',
+      connectTimeout: timeoutMs, readTimeout: timeoutMs, responseType: 'text',
     })
     return { status: res.status, text: typeof res.data === 'string' ? res.data : JSON.stringify(res.data ?? '') }
   }
   const ctrl = new AbortController()
-  const timer = setTimeout(() => ctrl.abort(), ACCOUNT_HTTP_TIMEOUT_MS)
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs)
   try {
     const res = await fetch(url, { method, headers, body: bodyText, signal: ctrl.signal })
     return { status: res.status, text: await res.text() }

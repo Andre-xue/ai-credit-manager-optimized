@@ -9,11 +9,36 @@ import {
 } from './remoteAccess'
 import { isNativeApp } from './remoteAccess'
 import { normalizeMacAddress } from './wol'
+import { withDirectFallback, directFallbackEligible } from './directFallback'
+import { directHttpRequest } from './directHttpNative'
 
 // ---------- HTTP（原生端走 CapacitorHttp 原生层，绕开 WebView 明文/跨域限制） ----------
 interface HttpResult { status: number; text: string }
 
+/**
+ * 远程通道传输唯一出口。561 起经 directFallback 编排：中转地址是 https 域名
+ * （cube.xandr.asia），手机上的规则型代理（FlClash 等）会按域名把中转流量
+ * 甩去国外节点导致连不上——域名路径网络失败时自动改走 IP 直连（原生插件
+ * 钉 IP、TLS 仍验域名）。局域网/Tailscale 地址是 IP 字面量、http，本来就
+ * 直连，不在兜底范围；拿到任何 HTTP 响应也不兜底。
+ */
 async function httpRequest(url: string, method: 'GET' | 'POST', body?: unknown, timeoutMs = 8000): Promise<HttpResult> {
+  const eligible = isNativeApp() && directFallbackEligible(url, { desktop: false, native: true })
+  return withDirectFallback({
+    url,
+    eligible,
+    primaryTimeoutMs: timeoutMs,
+    runPrimary: t => httpRequestInner(url, method, body, t),
+    runDirect: (ip, t) => directHttpRequest({
+      url, method,
+      headers: body ? { 'Content-Type': 'application/json' } : undefined,
+      bodyText: body ? JSON.stringify(body) : undefined,
+      ip, timeoutMs: t,
+    }),
+  })
+}
+
+async function httpRequestInner(url: string, method: 'GET' | 'POST', body?: unknown, timeoutMs = 8000): Promise<HttpResult> {
   if (isNativeApp()) {
     const { CapacitorHttp } = await import('@capacitor/core')
     const res = await CapacitorHttp.request({

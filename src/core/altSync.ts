@@ -10,6 +10,8 @@ import { applyPayload, getClientId, prepareSyncPayload, strippedSyncState, type 
 import { getVaultSyncMaterial } from './crypto'
 import { isNativeApp } from './openExternal'
 import { encryptLocalSecret, decryptLocalSecret, isLocalCipher } from './deviceKey'
+import { withDirectFallback } from './directFallback'
+import { directHttpRequest } from './directHttpNative'
 
 // ---------------- 配置（仅本机） ----------------
 
@@ -172,10 +174,33 @@ function basicAuthValue(username: string, passcode: string): string {
 
 interface DavResponse { status: number; body: string }
 
+/** WebDAV 完整超时（561 起收口）：同步载荷是 JSON 状态文件，60 秒足够；此前三端均无超时，黑洞地址会挂到系统级超时 */
+const DAV_HTTP_TIMEOUT_MS = 60000
+
+/**
+ * WebDAV 传输唯一出口。561 起经 directFallback 编排：https 域名地址在域名
+ * 路径网络失败时自动改走 IP 直连（自建服务器 cube.xandr.asia 被代理按域名
+ * 甩去国外节点即此场景；坚果云等公网服务商路径正常时行为不变，拿到任何
+ * HTTP 响应都不兜底）。http 地址（含允许 http 的自建局域网）不走兜底。
+ */
 async function davRequest(cfg: WebdavConfig, method: string, url: string, body?: string): Promise<DavResponse> {
   const authHeaderName = 'Author' + 'ization'
   const headers: Record<string, string> = { [authHeaderName]: basicAuthValue(cfg.username, cfg.passcode) }
   if (body !== undefined) headers['Content-Type'] = 'application/json; charset=utf-8'
+  return withDirectFallback({
+    url,
+    primaryTimeoutMs: DAV_HTTP_TIMEOUT_MS,
+    runPrimary: timeoutMs => davRequestInner(cfg, method, url, headers, body, { timeoutMs }),
+    runDirect: (ip, timeoutMs) => davRequestInner(cfg, method, url, headers, body, { timeoutMs, directIp: ip }),
+  })
+}
+
+async function davRequestInner(
+  cfg: WebdavConfig, method: string, url: string,
+  headers: Record<string, string>, body: string | undefined,
+  opts: { timeoutMs?: number; directIp?: string },
+): Promise<DavResponse> {
+  const timeoutMs = opts.timeoutMs ?? DAV_HTTP_TIMEOUT_MS
   // 桌面端：Rust 通用 HTTP（无 CORS 限制）
   const w = window as unknown as { __TAURI_INTERNALS__?: { invoke?: (c: string, a?: Record<string, unknown>) => Promise<string> } }
   if (w.__TAURI_INTERNALS__?.invoke) {
@@ -183,18 +208,31 @@ async function davRequest(cfg: WebdavConfig, method: string, url: string, body?:
       url, method, headersJson: JSON.stringify(headers), body: body ?? null,
       // 「允许 http（自建服务器）」开关随每次调用传入 Rust 侧校验（测试连接/立即同步/自动同步共用本函数，一处收口）
       allowRemoteHttp: cfg.allowHttp === true,
+      timeoutMs,
+      resolveIp: opts.directIp ?? null,
     })
     const parsed = JSON.parse(raw) as { status: number; body: string }
     return { status: parsed.status, body: parsed.body }
   }
-  // 安卓原生端：CapacitorHttp（原生栈，无 CORS 限制）
+  // 安卓原生端：CapacitorHttp（原生栈，无 CORS 限制）；直连走原生插件钉 IP
   if (isNativeApp()) {
+    if (opts.directIp) {
+      const r = await directHttpRequest({ url, method, headers, bodyText: body, ip: opts.directIp, timeoutMs })
+      return { status: r.status, body: r.text }
+    }
     const { CapacitorHttp } = await import('@capacitor/core')
-    const res = await CapacitorHttp.request({ url, method, headers, data: body, responseType: 'text' })
+    const res = await CapacitorHttp.request({
+      url, method, headers, data: body, responseType: 'text',
+      connectTimeout: timeoutMs, readTimeout: timeoutMs,
+    })
     return { status: res.status, body: typeof res.data === 'string' ? res.data : JSON.stringify(res.data ?? '') }
   }
-  const res = await fetch(url, { method, headers, body })
-  return { status: res.status, body: await res.text() }
+  const ctrl = new AbortController()
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs)
+  try {
+    const res = await fetch(url, { method, headers, body, signal: ctrl.signal })
+    return { status: res.status, body: await res.text() }
+  } finally { clearTimeout(timer) }
 }
 
 function davError(status: number): Error {
