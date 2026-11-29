@@ -83,6 +83,8 @@ import {
   clampModelPopGeom, defaultModelPopGeom, loadModelPopGeom, saveModelPopGeom, clearModelPopGeom,
   loadModelPopPrefs, saveModelPopPrefs, POP_MIN_W, type ModelPopGeom,
 } from '../core/modelPopGeom'
+import { popEchoSegments, popEchoPlatformName, popEchoReasoningLabel } from '../core/popEcho'
+import { loadModelSelection, saveModelSelection } from '../core/modelSelection'
 import {
   fileToAttachment, isTextAttachment, decodeAttachmentText, type PickedAttachment,
 } from '../core/attachments'
@@ -201,7 +203,10 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
   const [models, setModels] = useState<AiModel[]>([])
   const [upstreamModels, setUpstreamModels] = useState<UpstreamModel[]>([])
   const [needLogin, setNeedLogin] = useState(false)
-  const [model, setModel] = useState<string>('')
+  // v0.1.543：完整选择存档（分类/平台/模型/引擎/推理）在挂载时一次性读入，
+  // 各状态以它初始化——切模块重挂载与整 App 重启都先按存档恢复，回显不等目录。
+  const [savedSel] = useState(() => loadModelSelection())
+  const [model, setModel] = useState<string>(() => savedSel?.modelKey ?? '')
   const [modelOpen, setModelOpen] = useState(false)
   // 悬浮弹窗几何/置顶/两列折叠（v0.1.541，仅本机记忆）
   const [popGeom, setPopGeom] = useState<ModelPopGeom | null>(() => loadModelPopGeom())
@@ -263,10 +268,12 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
   }
   // v0.1.513：第三段模型菜单搜索词（纯过滤，不落盘、不是模式开关）；换分类/平台时清空，避免把上一个列表的过滤带过来
   const [modelQuery, setModelQuery] = useState('')
-  const [category, setCategory] = useState<ModelCategory>('免费模型')
+  const [category, setCategory] = useState<ModelCategory>(() =>
+    (savedSel?.category && (AI_CATEGORIES as string[]).includes(savedSel.category)
+      ? (savedSel.category as ModelCategory) : '免费模型'))
   // 平台上下文（分组键，见 modelCascade）；v0.1.541 起三段选择器收进悬浮弹窗，
   // 展开态统一由 modelOpen 表示（弹窗开/关），不再有各段独立的 open 状态
-  const [platformKey, setPlatformKey] = useState('')
+  const [platformKey, setPlatformKey] = useState(() => savedSel?.platformKey ?? '')
   useEffect(() => { setModelQuery('') }, [category, platformKey])
   const [streamingText, setStreamingText] = useState('')
   // 联网搜索进行中（驱动流式气泡里的旋转地球动画，v0.1.323 Ethan 要求）
@@ -307,17 +314,23 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
     }
   }
   const [enginePanelOpen, setEnginePanelOpen] = useState(false)
-  const [engineId, setEngineId] = useState<string>('')
+  // v0.1.543：engineId/归属/回显名以选择存档初始化（此前是会话内状态、重启
+  // 即丢，正是「平台还在、模型段空了」的根源）。目录没拉到之前回显先用存档名。
+  const [engineId, setEngineId] = useState<string>(() => savedSel?.engineId ?? '')
   // v0.1.541：已选引擎的归属账户 id 与回显名。539 查清的误清根因：旧对账
   // effect 在目录过渡期（远程目录置空→回落缓存/预置→拉取完成）只要已选 id
   // 不在当下清单就清掉。现在按归属判定：账户没换就保留选择与回显，id 在新
   // 目录重新出现时回显自动恢复；账户真换了才清（见下方归属对账 effect）。
-  const engineOwnerRef = useRef<string>('')
-  const [engineEcho, setEngineEcho] = useState<{ id: string; name: string } | null>(null)
+  const engineOwnerRef = useRef<string>(savedSel?.engineOwnerId ?? '')
+  const [engineEcho, setEngineEcho] = useState<{ id: string; name: string } | null>(() =>
+    (savedSel?.engineId && savedSel?.engineName ? { id: savedSel.engineId, name: savedSel.engineName } : null))
   const [remoteEngines, setRemoteEngines] = useState<string[] | null>(null)
   const [engineSource, setEngineSource] = useState<'remote' | 'builtin' | 'none'>('none')
   const [loadingEngines, setLoadingEngines] = useState(false)
-  const [reasoning, setReasoning] = useState<ReasoningLevel>(() => defaultReasoningLevel(settings?.thinkingMode))
+  const [reasoning, setReasoning] = useState<ReasoningLevel>(() =>
+    (savedSel?.reasoning && (REASONING_LEVELS as string[]).includes(savedSel.reasoning)
+      ? (savedSel.reasoning as ReasoningLevel)
+      : defaultReasoningLevel(settings?.thinkingMode)))
   // 设置页「AI 思考模式」开关变化时，同步默认推理等级；不覆盖用户此后手动的选择
   const lastThinkingMode = useRef(settings?.thinkingMode)
   useEffect(() => {
@@ -1108,12 +1121,51 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
   // 走平台默认引擎（callByCategory 的既有兜底），生效逻辑不变。
   useEffect(() => {
     const acctId = currentAccount?.id ?? ''
+    // v0.1.543 补护栏：无账户上下文（免费路线，或挂载过渡期 selectedOption
+    // 还没落位）不清——否则存档恢复的 engineId 会在首帧被误清（正是「重启后
+    // 模型段变空」的一条路径）；换到另一个真实账户时才清，口径不变。
+    if (!acctId) return
     if (engineId && engineOwnerRef.current !== acctId) {
       engineOwnerRef.current = acctId
       setEngineId('')
       setEngineEcho(null)
     }
   }, [currentAccount, engineId])
+
+  // v0.1.543：完整选择落盘（Ethan 09:39「记住上次选中的模型」）——分类/平台/
+  // 模型/引擎/归属/回显名/类型/推理任一变化都同步存档；选项清单还没就绪时
+  // 不落盘，免得挂载过渡态把存档冲掉。顺手保持旧 saveModel 口径同源。
+  const selSaveReadyRef = useRef(false)
+  useEffect(() => {
+    if (allOptions.length > 0) selSaveReadyRef.current = true
+    if (!selSaveReadyRef.current) return
+    saveModelSelection({
+      category, platformKey, modelKey: model,
+      engineId, engineOwnerId: engineOwnerRef.current,
+      engineName: selectedEngine?.name ?? (engineEcho && engineEcho.id === engineId ? engineEcho.name : ''),
+      reasoning,
+      typeName: selectedOption?.category ?? category,
+    })
+    if (model) saveModel(model)
+  }, [category, platformKey, model, engineId, engineEcho, reasoning, selectedOption, selectedEngine, allOptions.length])
+
+  // v0.1.543：目录权威到达后的对账——远程目录拉取成功（engineSource=remote）
+  // 且已选引擎确实不在目录里，才回落默认并提示；拉取失败/无凭据走缓存或
+  // 预置时不算数（541 口径：过渡期不清、不误清）。手动添加的模型已合入
+  // engines，不会被误判为不存在。
+  const engineVanishRef = useRef('')
+  useEffect(() => {
+    if (engineSource !== 'remote' || loadingEngines || !engineId || !currentAccount) return
+    if (engineOwnerRef.current !== currentAccount.id) return
+    if (engines.length === 0 || engines.some(e => e.id === engineId)) return
+    const vanishKey = `${currentAccount.id}:${engineId}`
+    if (engineVanishRef.current === vanishKey) return
+    engineVanishRef.current = vanishKey
+    const goneName = engineEcho && engineEcho.id === engineId ? engineEcho.name : engineId
+    setEngineId('')
+    setEngineEcho(null)
+    notify(t('上次选的模型「{name}」已不在该账户的模型目录里，已回落到默认模型', { name: goneName }))
+  }, [engineSource, loadingEngines, engines, engineId, currentAccount, engineEcho, notify])
 
   /** 统一取回复：用户自己的账户走其 API，否则走平台免费模型 */
   const getReply = async (content: string, history: ChatMessage[], signal?: AbortSignal, images?: string[], voiceMode = false, optKey?: string, onDelta?: (d: string) => void, convId?: string): Promise<string> => {
@@ -2121,15 +2173,26 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
       ? <><span className="probe-dot ok" />{med !== null && <small>{med >= 1000 ? `${(med / 1000).toFixed(1)}s` : `${med}ms`}</small>}</>
       : <span className="probe-dot bad" />}</span>
   }
-  // 开窗按钮回显（v0.1.541）：「平台 · 模型 · 推理档位」，永不空白。模型名优先
-  // 当前清单里的已选引擎；目录过渡期清单里暂时没有时，用点选时记下的回显名
-  // 兜底（归属账户一致才用），id 在新目录重新出现后自动切回清单名。
-  const echoModelName = !currentPlatform
-    ? ''
-    : platformIsAccount
-      ? (selectedEngine?.name ?? (engineId && engineEcho?.id === engineId ? engineEcho.name : ''))
-      : (selectedOption && platformKeyOf(selectedOption) === currentPlatform.platformKey ? modelNameOf(selectedOption) : '')
-  const popEcho = [currentPlatform?.platformName ?? t(category), echoModelName, t('推理 {level}', { level: reasoning })].filter(Boolean).join(' · ')
+  // 开窗按钮回显（v0.1.541 三段 → v0.1.543 四段）：「平台 · 类型 · 模型 ·
+  // 推理档位」，每段永不缺失（回落链见 core/popEcho）。类型 = 已选模型所属
+  // 分类（与悬浮窗顶部类型标签条同一数据源）；目录/选项未恢复前先用存档
+  // 类型与存档回显名，目录到达后自动切回清单名。
+  const echoSegs = popEchoSegments({
+    // 平台段用简称（仅按钮，09:46 定）；推理段只留状态词（关闭/Low/High/Max）
+    platformName: popEchoPlatformName(currentPlatform?.platformName ?? t(category), currentPlatform?.options[0]?.account?.providerId),
+    category: selectedOption?.category ?? null,
+    savedType: savedSel?.typeName ?? null,
+    model: {
+      isAccount: platformIsAccount,
+      selectedEngineName: selectedEngine?.name ?? null,
+      engineId,
+      engineEcho,
+      optionModelName: !platformIsAccount && currentPlatform && selectedOption && platformKeyOf(selectedOption) === currentPlatform.platformKey
+        ? modelNameOf(selectedOption) : null,
+    },
+    reasoningLabel: popEchoReasoningLabel(reasoning),
+  })
+  const popEcho = [echoSegs.platform, echoSegs.type, echoSegs.model, echoSegs.reasoning].join(' · ')
   // v0.1.513：第三段列表的搜索过滤 + 免费置顶，排序合成规则——
   // ① 探测口径先定大序（504：可用优先、可用内按速度/有效价格排名；不可用沉底或进底部折叠组）；
   // ② 免费置顶只在「可用」组内做稳定分区（-free/:free 结尾的排前、组内保留探测名次），不跨可用性分组；
@@ -2823,9 +2886,9 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
               工具条只留一个开窗按钮（回显「平台 · 模型 · 推理档位」，永不空白），
               右侧仍是添加附件「+」（499 的同行同高口径不变） */}
           <div className="ai-toolbar" onClick={() => setComposeActive(true)}>
-            <button className="ai-model-open-btn" title={t('选择模型')}
+            <button className="ai-model-open-btn" title={popEcho}
               onClick={() => { if (!modelOpen) { setModelQuery(''); setMenuFnTab(null) } setModelOpen(v => !v) }}>
-              <Layers size={13} /> <span className="ai-model-open-echo">{popEcho}</span> <ChevronDown size={13} />
+              <Layers size={13} /> <span className="ai-model-open-echo">{echoSegs.platform} · <span className="ai-echo-type">{echoSegs.type}</span> · <span className="ai-echo-model">{echoSegs.model}</span> · {echoSegs.reasoning}</span> <ChevronDown size={13} />
             </button>
             <div className="ai-toolbar-right">
               <button className="ai-icon-btn" onClick={() => setAttachPickerOpen(true)} title={t('添加附件（点击选择或拖拽）')}><Plus size={18} /></button>

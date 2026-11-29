@@ -98,7 +98,7 @@ export const PROVIDERS: ProviderDefinition[] = [
     note: '腾讯云 TokenHub（混元 Hy 系列），OpenAI 兼容接口；控制台查看用量。',
   },
   {
-    id: 'siliconflow', name: 'SiliconFlow 硅基流动', shortName: '硅基流动', category: 'llm',
+    id: 'siliconflow', name: 'SiliconFlow 硅基流动', shortName: '硅基流动', echoName: '硅基', category: 'llm',
     officialUrl: 'https://www.siliconflow.cn/', usageUrl: 'https://cloud.siliconflow.cn',
     color: '#7c3aed', initials: 'SF', modes: ['manual'],
     apiBaseUrl: 'https://api.siliconflow.cn/v1',
@@ -170,7 +170,7 @@ export const PROVIDERS: ProviderDefinition[] = [
     note: '多模型推理平台。',
   },
   {
-    id: 'openrouter', name: 'OpenRouter', shortName: 'OpenRouter', category: 'llm',
+    id: 'openrouter', name: 'OpenRouter', shortName: 'OpenRouter', echoName: 'OR', category: 'llm',
     officialUrl: 'https://openrouter.ai/', usageUrl: 'https://openrouter.ai/activity',
     color: '#6366f1', initials: 'OR', modes: ['api', 'manual'],
     apiBaseUrl: 'https://openrouter.ai/api/v1',
@@ -186,7 +186,7 @@ export const PROVIDERS: ProviderDefinition[] = [
     note: '智能路由网关：model 用 auto 自动选模型。免费档每月 5,000 次请求；每天 100 次托管请求 + $0.50 托管模型额度，免绑卡。托管模型输出价上限 $2/1M tokens、单次输入 8192 / 输出 1024 tokens、60 rpm/Key、托管 10 rpm/组织。余额与用量可自动同步；新 Key 需先在 Key 管理页点健康检查做真实冒烟，通过后才启用对话路线。',
   },
   {
-    id: 'oneai', name: 'One AI API Key', shortName: 'One AI', category: 'llm',
+    id: 'oneai', name: 'One AI API Key', shortName: 'One AI', echoName: 'OneAI', category: 'llm',
     officialUrl: 'https://oneaiapikey.com/', usageUrl: 'https://oneaiapikey.com/',
     color: '#0891b2', initials: 'OK', modes: ['api', 'manual'],
     apiBaseUrl: 'https://api.oneaiapikey.com/v1',
@@ -194,7 +194,7 @@ export const PROVIDERS: ProviderDefinition[] = [
     note: '一个 Key 通吃多家模型：OpenAI 兼容（另有 Anthropic 兼容入口 https://api.oneaiapikey.com，根域名）。注册送 $10 不过期、免绑卡；免费模型（id 以 :free 结尾）每天 100 次请求 + 500 万 tokens（00:00 UTC 重置，全账户共享）。无公开余额接口，余额与用量请在官网控制台查看后手动录入；App 内只有本机调用估算。新 Key 需先在 Key 管理页点健康检查做真实冒烟（查 /v1/models + 用免费模型发一条测试消息），通过后才启用对话路线。',
   },
   {
-    id: 'anyapi', name: 'AnyAPI.ai', shortName: 'AnyAPI', category: 'llm',
+    id: 'anyapi', name: 'AnyAPI.ai', shortName: 'AnyAPI', echoName: 'AnyAPI', category: 'llm',
     officialUrl: 'https://anyapi.ai/', usageUrl: 'https://anyapi.ai/',
     color: '#4f46e5', initials: 'AA', modes: ['api', 'manual'],
     apiBaseUrl: 'https://api.anyapi.ai/v1',
@@ -202,7 +202,7 @@ export const PROVIDERS: ProviderDefinition[] = [
     note: '多模型聚合网关：OpenAI 兼容。免费档每天 100,000 AnyTokens、免绑卡，仅免费（基础）模型可用；API 调用受限，官网未公布具体限额。模型以 GET /v1/models 按你的 Key 动态拉取为准（官网无可核实的免费模型清单，不预置）。无公开余额接口，余额与用量请在官网控制台查看后手动录入；App 内只有本机调用估算。新 Key 需先在 Key 管理页点健康检查做真实冒烟（查 /v1/models + 发一条测试消息），实测通过后才启用对话路线并进入自动切换链。',
   },
   {
-    id: 'moma', name: '移动云 MoMA', shortName: 'MoMA', category: 'llm',
+    id: 'moma', name: '移动云 MoMA', shortName: 'MoMA', echoName: 'MoMA', category: 'llm',
     officialUrl: 'https://ecloud.10086.cn/', usageUrl: 'https://ecloud.10086.cn/api/page/maas/moma/apiKeyManage',
     color: '#0b7ac0', initials: 'MM', modes: ['api', 'manual'],
     apiBaseUrl: 'https://zhenze-huhehaote.cmecloud.cn/v1',
@@ -210,7 +210,7 @@ export const PROVIDERS: ProviderDefinition[] = [
     note: '中国移动大模型聚合平台（模型广场按量网关）：OpenAI 兼容，一个 Key 通吃 300+ 模型，模型以 GET /v1/models 按你的 Key 动态拉取为准（不预置）。默认按量付费；另有独立的 2500 万免费试用（控制台模型广场领取，30 天有效，仅部分自营模型）。无公开余额接口，余额与用量请在 MoMA 控制台查看后手动录入；App 内只有本机调用估算。新 Key 需先在 Key 管理页点健康检查做真实冒烟（查 /v1/models + 优先挑九天自营模型发一条测试消息），通过后才启用对话路线；MoMA 是付费平台，不进入免费路线自动切换链。',
   },
   {
-    id: 'tokenrouter', name: 'TokenRouter', shortName: 'TokenRouter', category: 'llm',
+    id: 'tokenrouter', name: 'TokenRouter', shortName: 'TokenRouter', echoName: 'TR', category: 'llm',
     officialUrl: 'https://tokenrouter.com/', usageUrl: 'https://tokenrouter.com/',
     color: '#7c3aed', initials: 'TR', modes: ['api', 'manual'],
     apiBaseUrl: 'https://api.tokenrouter.com/v1',

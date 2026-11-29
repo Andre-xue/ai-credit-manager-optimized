@@ -20,6 +20,9 @@ export interface ProviderDefinition {
   id: string
   name: string
   shortName: string
+  /** 开窗按钮回显专用的平台简称（v0.1.543，仅按钮平台段用；缺省回落 shortName）。
+   * 其他界面（悬浮窗平台列、Key 管理等）一律保持 shortName/全名，不受影响。 */
+  echoName?: string
   category:
     | 'llm'        // 文本大模型（对话/推理）
     | 'code'       // 编程助手

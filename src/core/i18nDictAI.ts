@@ -122,6 +122,7 @@ export const PART_AI: Record<string, Partial<Record<Lang, string>>> = {
   '极限推理：最长时间思考，质量优先，消耗最高，适合高难度任务': { 'zh-TW': '極限推理：最長時間思考，品質優先，消耗最高，適合高難度任務', en: 'Max reasoning: thinks the longest, quality first at the highest cost, good for hard tasks', ja: '最大推論：最も長く思考。品質優先でコスト最大、高難度タスク向け', ko: '최대 추론: 가장 오래 생각, 품질 우선·소모 최대, 고난도 작업에 적합' },
   '{level}：{desc}': { 'zh-TW': '{level}：{desc}', en: '{level}: {desc}', ja: '{level}：{desc}', ko: '{level}: {desc}' },
   '推理 {level}': { 'zh-TW': '推理 {level}', en: 'Reasoning {level}', ja: '推論 {level}', ko: '추론 {level}' },
+  '上次选的模型「{name}」已不在该账户的模型目录里，已回落到默认模型': { 'zh-TW': '上次選的模型「{name}」已不在該帳戶的模型目錄裡，已回到預設模型', en: 'The previously selected model "{name}" is no longer in this account\'s model catalog; switched back to the default model', ja: '前回選んだモデル「{name}」はこのアカウントのモデル一覧に無くなったため、デフォルトモデルに戻しました', ko: '이전에 선택한 모델 "{name}"이(가) 이 계정의 모델 목록에 없어 기본 모델로 돌아갔습니다' },
 
   // ---- 引擎标签（动态键，来自 data/engines.ts 的 tag） ----
   '夜间折扣': { 'zh-TW': '夜間折扣', en: 'Night discount', ja: '夜間割引', ko: '야간 할인' },

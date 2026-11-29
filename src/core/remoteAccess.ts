@@ -1,0 +1,358 @@
+// 远程访问核心（v0.1.543）：手机（安卓端）远程连家里 Mac 的 Agent 工作台——
+// 派活、看任务板与结果、点放行确认。定调：比 CodexHost 更好用、更安全。
+//
+// 安全口径（硬性，逐条对应实现）：
+// ① 端到端加密：配对时 ECDH 交换公钥派生 AES-GCM 密钥，业务消息全程密文；
+//    自建中转（Nodaroo relay）只转发密文信封、看不到内容；密钥只存两端本机
+//    （deviceKey 加密落盘），不进云同步/备份。
+// ② 配对码 5 分钟有效、输错 5 次锁定，且码对了还必须 Mac 端人工点确认才
+//    完成配对（pairing 状态机，纯函数可测）。
+// ③ 已配对设备可即时撤销：撤销即删设备记录 + 通知 Rust 侧刷新设备表，
+//    旧令牌立即失效。
+// ④ 远程权限面是白名单：只有 task.list / task.result / task.create /
+//    task.approve / task.reject / host.ping 六个动作，其余（改设置、看 Key
+//    明文、解锁保险箱…）一律拒绝——remoteAuthorize 是唯一判定点。
+// ⑤ 总开关关 = Rust 监听根本不启动（开关即权威），见 remoteHost 的启停。
+// 本模块只放纯逻辑与存储；传输（局域网 Rust 服务 / relay 轮询）在
+// remoteHost（Mac 侧）与 remoteClient（手机侧）。
+import { decryptLocalSecret, encryptLocalSecret } from './deviceKey'
+
+// ---------- 常量 ----------
+export const REMOTE_DEFAULT_PORT = 18923
+export const REMOTE_DEFAULT_RELAY = 'http://se2.nodaroo.fun:26170'
+export const PAIR_CODE_TTL_MS = 5 * 60_000
+export const PAIR_MAX_ATTEMPTS = 5
+
+// ---------- 权限面（白名单） ----------
+export const REMOTE_ALLOWED_ACTIONS = new Set([
+  'host.ping', 'task.list', 'task.result', 'task.create', 'task.approve', 'task.reject',
+])
+
+/** 远程动作授权：白名单之外一律拒绝（改设置/看 Key/解锁等永远进不来） */
+export function remoteAuthorize(action: string): boolean {
+  return REMOTE_ALLOWED_ACTIONS.has(action)
+}
+
+// ---------- Mac 侧设置与设备 ----------
+export interface RemoteSettings {
+  enabled: boolean
+  port: number
+  relayEnabled: boolean
+  relayBase: string
+  /** 本机中转盒子 id（能力凭据：随机 32 hex，知道才能往盒子里投递） */
+  relayBox: string
+  tailscaleAddr: string
+}
+
+export interface RemoteDevice {
+  id: string
+  name: string
+  pairedAt: number
+  /** 设备令牌的 sha256 hex（Mac 只存哈希，令牌本体只在手机上） */
+  tokenHash: string
+  /** E2E 共享密钥（base64 raw AES key）经 deviceKey 加密后的密文 */
+  keyCipher: string
+}
+
+const MAC_KEY = 'acm.remote.mac.v1'
+
+export function randomHex(bytes: number): string {
+  const arr = new Uint8Array(bytes)
+  crypto.getRandomValues(arr)
+  return [...arr].map(b => b.toString(16).padStart(2, '0')).join('')
+}
+
+export function loadRemoteSettings(): RemoteSettings {
+  const dflt: RemoteSettings = {
+    enabled: false, port: REMOTE_DEFAULT_PORT, relayEnabled: true,
+    relayBase: REMOTE_DEFAULT_RELAY, relayBox: '', tailscaleAddr: '',
+  }
+  try {
+    const raw = localStorage.getItem(MAC_KEY)
+    if (!raw) return dflt
+    const p = JSON.parse(raw) as { settings?: Partial<RemoteSettings> }
+    return { ...dflt, ...(p.settings ?? {}) }
+  } catch { return dflt }
+}
+
+export function saveRemoteSettings(s: RemoteSettings): void {
+  try {
+    const raw = localStorage.getItem(MAC_KEY)
+    const p = raw ? (JSON.parse(raw) as { devices?: RemoteDevice[] }) : {}
+    localStorage.setItem(MAC_KEY, JSON.stringify({ settings: s, devices: p.devices ?? [] }))
+  } catch { /* 忽略 */ }
+}
+
+export function loadRemoteDevices(): RemoteDevice[] {
+  try {
+    const raw = localStorage.getItem(MAC_KEY)
+    if (!raw) return []
+    const p = JSON.parse(raw) as { devices?: RemoteDevice[] }
+    return Array.isArray(p.devices) ? p.devices : []
+  } catch { return [] }
+}
+
+export function saveRemoteDevices(devices: RemoteDevice[]): void {
+  try {
+    const raw = localStorage.getItem(MAC_KEY)
+    const p = raw ? (JSON.parse(raw) as { settings?: RemoteSettings }) : {}
+    localStorage.setItem(MAC_KEY, JSON.stringify({ settings: p.settings ?? loadRemoteSettings(), devices }))
+  } catch { /* 忽略 */ }
+}
+
+// ---------- 配对状态机（纯函数） ----------
+export type PairingState = 'waiting' | 'code-ok' | 'confirmed' | 'rejected' | 'expired' | 'locked'
+
+export interface PairingSession {
+  /** sha256 hex（配对码）——Mac 侧不存明文码 */
+  codeHash: string
+  createdAt: number
+  expiresAt: number
+  attempts: number
+  state: PairingState
+  deviceName: string
+  devicePubKey: string
+}
+
+export function createPairingSession(codeHash: string, now: number): PairingSession {
+  return {
+    codeHash, createdAt: now, expiresAt: now + PAIR_CODE_TTL_MS,
+    attempts: 0, state: 'waiting', deviceName: '', devicePubKey: '',
+  }
+}
+
+/** 当前有效状态（把已过期的 waiting/code-ok 派生为 expired） */
+export function pairingStateAt(s: PairingSession, now: number): PairingState {
+  if ((s.state === 'waiting' || s.state === 'code-ok') && now > s.expiresAt) return 'expired'
+  return s.state
+}
+
+/**
+ * 手机提交配对码：码错计数 +1、满 5 次锁定；码对进入 code-ok（还差 Mac 点
+ * 确认这一步，绝不直接配对成功）。会话已终结/过期时不接受新尝试。
+ */
+export function pairingTryCode(
+  s: PairingSession,
+  attemptCodeHash: string,
+  deviceName: string,
+  devicePubKey: string,
+  now: number,
+): { session: PairingSession; result: 'code-ok' | 'bad-code' | 'locked' | 'expired' | 'closed' } {
+  const cur = pairingStateAt(s, now)
+  if (cur === 'expired') return { session: { ...s, state: 'expired' }, result: 'expired' }
+  if (cur !== 'waiting') return { session: s, result: 'closed' }
+  if (attemptCodeHash === s.codeHash) {
+    return { session: { ...s, state: 'code-ok', deviceName, devicePubKey }, result: 'code-ok' }
+  }
+  const attempts = s.attempts + 1
+  if (attempts >= PAIR_MAX_ATTEMPTS) {
+    return { session: { ...s, attempts, state: 'locked' }, result: 'locked' }
+  }
+  return { session: { ...s, attempts }, result: 'bad-code' }
+}
+
+/** Mac 端人工确认：只有 code-ok 态能确认（码对 + 人点，缺一不可） */
+export function pairingConfirm(s: PairingSession, now: number): PairingSession {
+  if (pairingStateAt(s, now) !== 'code-ok') return s
+  return { ...s, state: 'confirmed' }
+}
+
+export function pairingReject(s: PairingSession): PairingSession {
+  if (s.state !== 'code-ok' && s.state !== 'waiting') return s
+  return { ...s, state: 'rejected' }
+}
+
+/** 生成 6 位配对码（字符串，允许前导 0） */
+export function generatePairCode(): string {
+  const n = crypto.getRandomValues(new Uint32Array(1))[0] % 1_000_000
+  return String(n).padStart(6, '0')
+}
+
+// ---------- 哈希 / 令牌 ----------
+export async function sha256Hex(text: string): Promise<string> {
+  const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text))
+  return [...new Uint8Array(buf)].map(b => b.toString(16).padStart(2, '0')).join('')
+}
+
+/** 生成设备令牌（32 字节随机，base64url）——只在配对确认时下发一次 */
+export function generateDeviceToken(): string {
+  return b64urlEncode(crypto.getRandomValues(new Uint8Array(32)))
+}
+
+// ---------- base64 工具 ----------
+export function b64Encode(bytes: Uint8Array): string {
+  let s = ''
+  for (const b of bytes) s += String.fromCharCode(b)
+  return btoa(s)
+}
+
+export function b64Decode(b64: string): Uint8Array {
+  const s = atob(b64)
+  const out = new Uint8Array(s.length)
+  for (let i = 0; i < s.length; i++) out[i] = s.charCodeAt(i)
+  return out
+}
+
+export function b64urlEncode(bytes: Uint8Array): string {
+  return b64Encode(bytes).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
+}
+
+export function b64urlDecode(s: string): Uint8Array {
+  return b64Decode(s.replace(/-/g, '+').replace(/_/g, '/'))
+}
+
+// ---------- E2EE：ECDH 配对 + AES-GCM 信封 ----------
+export interface RemoteKeyPair {
+  privateKey: CryptoKey
+  /** SPKI base64（发给对方派生共享密钥） */
+  publicKeyB64: string
+}
+
+export async function generateEcdhKeyPair(): Promise<RemoteKeyPair> {
+  const kp = await crypto.subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, true, ['deriveBits'])
+  const spki = await crypto.subtle.exportKey('spki', kp.publicKey)
+  return { privateKey: kp.privateKey, publicKeyB64: b64Encode(new Uint8Array(spki)) }
+}
+
+/** 由对方公钥 + 本方私钥派生共享 AES-GCM 密钥（原始 32 字节） */
+export async function deriveSharedKeyBytes(privateKey: CryptoKey, peerPublicKeyB64: string): Promise<Uint8Array> {
+  const peer = await crypto.subtle.importKey(
+    'spki', b64Decode(peerPublicKeyB64) as BufferSource,
+    { name: 'ECDH', namedCurve: 'P-256' }, false, [],
+  )
+  const bits = await crypto.subtle.deriveBits({ name: 'ECDH', public: peer }, privateKey, 256)
+  return new Uint8Array(bits)
+}
+
+export async function importAesKey(raw: Uint8Array): Promise<CryptoKey> {
+  return crypto.subtle.importKey('raw', raw as BufferSource, { name: 'AES-GCM', length: 256 }, true, ['encrypt', 'decrypt'])
+}
+
+export interface RemoteEnvelope { v: 1; iv: string; data: string }
+
+export async function encryptEnvelope(key: CryptoKey, plaintext: string): Promise<RemoteEnvelope> {
+  const iv = crypto.getRandomValues(new Uint8Array(12))
+  const ct = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, new TextEncoder().encode(plaintext))
+  return { v: 1, iv: b64Encode(iv), data: b64Encode(new Uint8Array(ct)) }
+}
+
+export async function decryptEnvelope(key: CryptoKey, env: RemoteEnvelope): Promise<string> {
+  const pt = await crypto.subtle.decrypt(
+    { name: 'AES-GCM', iv: b64Decode(env.iv) as BufferSource }, key, b64Decode(env.data) as BufferSource,
+  )
+  return new TextDecoder().decode(pt)
+}
+
+/** 共享密钥落盘口径：raw base64 经 deviceKey 加密（仅本机可解） */
+export async function sealSharedKey(raw: Uint8Array): Promise<string> {
+  return encryptLocalSecret(b64Encode(raw))
+}
+
+export async function unsealSharedKey(cipher: string): Promise<CryptoKey> {
+  const rawB64 = await decryptLocalSecret(cipher)
+  return importAesKey(b64Decode(rawB64))
+}
+
+// ---------- 协议消息 ----------
+export interface RemoteRequest { id: string; action: string; payload?: Record<string, unknown> }
+export interface RemoteResponse { id: string; ok: boolean; data?: unknown; error?: string }
+
+export interface RemoteTaskHandlers {
+  list: () => Promise<unknown>
+  result: (taskId: string) => Promise<unknown>
+  create: (text: string) => Promise<unknown>
+  approve: (taskId: string) => Promise<unknown>
+  reject: (taskId: string) => Promise<unknown>
+}
+
+let taskHandlers: RemoteTaskHandlers | null = null
+/** AgentWorkbench 挂载时注册任务处理器（远程派活/看板/放行的执行面） */
+export function registerRemoteTaskHandlers(h: RemoteTaskHandlers | null): void { taskHandlers = h }
+export function getRemoteTaskHandlers(): RemoteTaskHandlers | null { return taskHandlers }
+
+/**
+ * 执行一个已解密的远程请求：先过权限白名单，再分发到任务处理器。
+ * 授权失败与未知动作都回明确错误，绝不穿透到任何其他能力。
+ */
+export async function executeRemoteRequest(req: RemoteRequest): Promise<RemoteResponse> {
+  if (!remoteAuthorize(req.action)) {
+    return { id: req.id, ok: false, error: '该操作不在远程允许范围内' }
+  }
+  if (req.action === 'host.ping') return { id: req.id, ok: true, data: { pong: true } }
+  const h = taskHandlers
+  if (!h) return { id: req.id, ok: false, error: 'Mac 上的 Agent 工作台未打开，暂时无法处理' }
+  try {
+    switch (req.action) {
+      case 'task.list': return { id: req.id, ok: true, data: await h.list() }
+      case 'task.result': return { id: req.id, ok: true, data: await h.result(String(req.payload?.taskId ?? '')) }
+      case 'task.create': return { id: req.id, ok: true, data: await h.create(String(req.payload?.text ?? '')) }
+      case 'task.approve': return { id: req.id, ok: true, data: await h.approve(String(req.payload?.taskId ?? '')) }
+      case 'task.reject': return { id: req.id, ok: true, data: await h.reject(String(req.payload?.taskId ?? '')) }
+      default: return { id: req.id, ok: false, error: '未知动作' }
+    }
+  } catch (e) {
+    return { id: req.id, ok: false, error: e instanceof Error ? e.message : String(e) }
+  }
+}
+
+// ---------- 手机侧：配对记录与离线队列 ----------
+export interface RemoteHostRecord {
+  deviceId: string
+  macName: string
+  /** 设备令牌（只存手机本机；Mac 侧只存其哈希） */
+  token: string
+  keyCipher: string
+  lanAddr: string
+  tailscaleAddr: string
+  relayBase: string
+  relayBox: string
+  port: number
+  pairedAt: number
+}
+
+const PHONE_KEY = 'acm.remote.phone.v1'
+const QUEUE_KEY = 'acm.remote.queue.v1'
+
+export function loadRemoteHost(): RemoteHostRecord | null {
+  try {
+    const raw = localStorage.getItem(PHONE_KEY)
+    if (!raw) return null
+    const p = JSON.parse(raw) as RemoteHostRecord
+    return p && p.deviceId ? p : null
+  } catch { return null }
+}
+
+export function saveRemoteHost(rec: RemoteHostRecord | null): void {
+  try {
+    if (rec) localStorage.setItem(PHONE_KEY, JSON.stringify(rec))
+    else localStorage.removeItem(PHONE_KEY)
+  } catch { /* 忽略 */ }
+}
+
+export interface QueuedDispatch { id: string; text: string; queuedAt: number }
+
+export function loadDispatchQueue(): QueuedDispatch[] {
+  try {
+    const raw = localStorage.getItem(QUEUE_KEY)
+    const arr = raw ? JSON.parse(raw) as QueuedDispatch[] : []
+    return Array.isArray(arr) ? arr : []
+  } catch { return [] }
+}
+
+export function saveDispatchQueue(q: QueuedDispatch[]): void {
+  try { localStorage.setItem(QUEUE_KEY, JSON.stringify(q.slice(-50))) } catch { /* 忽略 */ }
+}
+
+export function enqueueDispatch(text: string): QueuedDispatch[] {
+  const q = [...loadDispatchQueue(), { id: `q-${Date.now().toString(36)}-${randomHex(3)}`, text, queuedAt: Date.now() }]
+  saveDispatchQueue(q)
+  return q
+}
+
+/** 是否为安卓原生端（Capacitor）：Web 端不做远程、桌面端是被连方 */
+export function isNativeApp(): boolean {
+  try {
+    const cap = (window as unknown as { Capacitor?: { isNativePlatform?: () => boolean } }).Capacitor
+    return !!cap?.isNativePlatform?.()
+  } catch { return false }
+}

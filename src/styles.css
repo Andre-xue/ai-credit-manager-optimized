@@ -665,12 +665,22 @@ tbody tr:hover { background: var(--panel-2); }
 }
 /* ===== 模型选择悬浮弹窗（v0.1.541，预览定版）：工具条只留一个开窗按钮 ===== */
 .ai-model-open-btn {
-  display: inline-flex; align-items: center; gap: 6px; padding: 7px 12px; max-width: 100%;
+  display: inline-flex; align-items: center; gap: 6px; padding: 7px 12px;
+  /* v0.1.543 防长：按钮限宽（560px 与所在行可用宽度取小），超长只截模型段 */
+  max-width: min(560px, 100%); min-width: 0;
   border: 1px solid var(--border); border-radius: 8px; background: var(--panel);
   color: var(--text-2); font-size: 12.5px; cursor: pointer;
 }
 .ai-model-open-btn:hover { border-color: var(--primary); color: var(--primary); }
-.ai-model-open-echo { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 430px; }
+.ai-model-open-echo { display: inline-flex; align-items: center; min-width: 0; white-space: nowrap; }
+/* 类型段：小字标签样式，不与模型名抢眼 */
+.ai-echo-type {
+  flex: none; padding: 0 5px; border-radius: 4px; line-height: 16px;
+  background: var(--panel-2, rgba(120, 130, 160, .12)); color: var(--text-3, var(--text-2));
+  font-size: 10.5px; font-weight: 600;
+}
+/* 只有模型段可截断（省略号）；平台/类型/推理三段 flex:none 永不截 */
+.ai-echo-model { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .ai-model-pop {
   position: fixed; z-index: 120; display: flex; flex-direction: column; box-sizing: border-box;
   background: var(--panel); border: 1px solid var(--border); border-radius: 12px;

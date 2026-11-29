@@ -6881,6 +6881,315 @@ fn gateway_status() -> GatewayStatus {
     }
 }
 
+// ================= 远程访问服务（v0.1.543） =================
+// 手机（安卓端）远程连 Mac 的 Agent 工作台。安全口径：
+// - 只有前端打开总开关后调 remote_start 才绑定端口监听；remote_stop 后
+//   监听线程退出、不再接受任何连接（开关即权威，关 = 彻底不监听）。
+// - Rust 侧只做三件事：配对请求挂起与决议转发、设备令牌哈希校验、密文
+//   信封转发给前端。业务明文与 E2E 共享密钥只在前端（WebCrypto）出现，
+//   Rust 不接触明文、不接触密钥、不读系统钥匙串、不弹任何系统密码窗。
+// - 远程权限面（派活/看任务/看结果/放行/拒绝）在前端 remoteAuthorize
+//   白名单判定，Rust 不放行任何其他路径（未知路径一律 404）。
+
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+struct RemoteDeviceIn {
+    id: String,
+    #[serde(rename = "tokenHash")]
+    token_hash: String,
+}
+
+#[derive(Clone)]
+struct RemotePairSlot {
+    status: String,
+    result: String,
+}
+
+struct RemoteInner {
+    running: bool,
+    port: u16,
+    stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    devices: std::collections::HashMap<String, String>,
+    pairs: std::collections::HashMap<String, RemotePairSlot>,
+    responders: std::collections::HashMap<String, std::sync::mpsc::Sender<String>>,
+    seq: u64,
+}
+
+fn remote_inner() -> &'static std::sync::Mutex<RemoteInner> {
+    static INNER: OnceLock<std::sync::Mutex<RemoteInner>> = OnceLock::new();
+    INNER.get_or_init(|| std::sync::Mutex::new(RemoteInner {
+        running: false,
+        port: 0,
+        stop: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
+        devices: std::collections::HashMap::new(),
+        pairs: std::collections::HashMap::new(),
+        responders: std::collections::HashMap::new(),
+        seq: 0,
+    }))
+}
+
+static REMOTE_APP: OnceLock<tauri::AppHandle> = OnceLock::new();
+
+fn remote_emit(event: &str, payload: serde_json::Value) {
+    if let Some(app) = REMOTE_APP.get() {
+        let _ = app.emit(event, payload);
+    }
+}
+
+fn remote_sha256_hex(text: &str) -> String {
+    use sha2::Digest;
+    let digest = sha2::Sha256::digest(text.as_bytes());
+    digest.iter().map(|b| format!("{:02x}", b)).collect()
+}
+
+#[derive(serde::Serialize)]
+struct RemoteStatus {
+    running: bool,
+    port: u16,
+    device_count: usize,
+}
+
+#[tauri::command]
+fn remote_start(app: tauri::AppHandle, port: u16) -> Result<String, String> {
+    let _ = REMOTE_APP.set(app);
+    let stop;
+    {
+        let mut g = remote_inner().lock().map_err(|_| "远程服务状态锁定失败".to_string())?;
+        if g.running && g.port == port {
+            return Ok(format!("远程访问已在运行：端口 {}", port));
+        }
+        if g.running {
+            g.stop.store(true, std::sync::atomic::Ordering::SeqCst);
+            g.running = false;
+        }
+        stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        g.stop = stop.clone();
+        g.port = port;
+    }
+    let listener = std::net::TcpListener::bind(("0.0.0.0", port))
+        .map_err(|e| format!("端口 {} 绑定失败：{}", port, e))?;
+    listener.set_nonblocking(true).map_err(|e| e.to_string())?;
+    {
+        let mut g = remote_inner().lock().map_err(|_| "远程服务状态锁定失败".to_string())?;
+        g.running = true;
+    }
+    std::thread::spawn(move || {
+        while !stop.load(std::sync::atomic::Ordering::SeqCst) {
+            match listener.accept() {
+                Ok((stream, _)) => {
+                    std::thread::spawn(move || remote_handle_conn(stream));
+                }
+                Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                    std::thread::sleep(std::time::Duration::from_millis(120));
+                }
+                Err(_) => break,
+            }
+        }
+    });
+    Ok(format!("远程访问已开启：端口 {}", port))
+}
+
+#[tauri::command]
+fn remote_stop() -> Result<(), String> {
+    let mut g = remote_inner().lock().map_err(|_| "远程服务状态锁定失败".to_string())?;
+    g.stop.store(true, std::sync::atomic::Ordering::SeqCst);
+    g.running = false;
+    g.devices.clear();
+    g.pairs.clear();
+    Ok(())
+}
+
+#[tauri::command]
+fn remote_status() -> RemoteStatus {
+    match remote_inner().lock() {
+        Ok(g) => RemoteStatus { running: g.running, port: g.port, device_count: g.devices.len() },
+        Err(_) => RemoteStatus { running: false, port: 0, device_count: 0 },
+    }
+}
+
+/** 前端把已配对设备表（id → 令牌 sha256）推给 Rust 做连接层校验；撤销设备后重推即失效 */
+#[tauri::command]
+fn remote_set_devices(devices: Vec<RemoteDeviceIn>) -> Result<usize, String> {
+    let mut g = remote_inner().lock().map_err(|_| "远程服务状态锁定失败".to_string())?;
+    g.devices = devices.into_iter().map(|d| (d.id, d.token_hash)).collect();
+    Ok(g.devices.len())
+}
+
+/** 前端对配对请求的决议（awaiting-confirm / paired+result / rejected / locked / bad-code / expired） */
+#[tauri::command]
+fn remote_pair_resolve(pairing_id: String, status: String, result: String) -> Result<bool, String> {
+    let mut g = remote_inner().lock().map_err(|_| "远程服务状态锁定失败".to_string())?;
+    match g.pairs.get_mut(&pairing_id) {
+        Some(slot) => { slot.status = status; slot.result = result; Ok(true) }
+        None => Ok(false),
+    }
+}
+
+/** 前端处理完一条远程密文消息后回填响应（信封 JSON 原样回给手机） */
+#[tauri::command]
+fn remote_respond(req_id: String, envelope: String) -> Result<bool, String> {
+    let sender = {
+        let mut g = remote_inner().lock().map_err(|_| "远程服务状态锁定失败".to_string())?;
+        g.responders.remove(&req_id)
+    };
+    match sender {
+        Some(tx) => { let _ = tx.send(envelope); Ok(true) }
+        None => Ok(false),
+    }
+}
+
+/** 本机局域网 IP（供设置卡展示给用户填到手机上）；取不到返回空串 */
+#[tauri::command]
+fn remote_local_ip() -> String {
+    let socket = match std::net::UdpSocket::bind("0.0.0.0:0") {
+        Ok(s) => s,
+        Err(_) => return String::new(),
+    };
+    if socket.connect("8.8.8.8:80").is_err() { return String::new(); }
+    match socket.local_addr() {
+        Ok(addr) => addr.ip().to_string(),
+        Err(_) => String::new(),
+    }
+}
+
+fn remote_handle_conn(mut stream: std::net::TcpStream) {
+    use std::io::Read;
+    let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(150)));
+    let mut buf: Vec<u8> = Vec::with_capacity(8192);
+    let mut chunk = [0u8; 8192];
+    let head_end;
+    loop {
+        match stream.read(&mut chunk) {
+            Ok(0) => return,
+            Ok(n) => {
+                buf.extend_from_slice(&chunk[..n]);
+                if let Some(pos) = find_subslice(&buf, b"\r\n\r\n") {
+                    head_end = pos + 4;
+                    break;
+                }
+                if buf.len() > 65536 { return; }
+            }
+            Err(_) => return,
+        }
+    }
+    let head_text = String::from_utf8_lossy(&buf[..head_end]).to_string();
+    let mut lines = head_text.lines();
+    let request_line = lines.next().unwrap_or("");
+    let mut parts = request_line.split_whitespace();
+    let method = parts.next().unwrap_or("").to_string();
+    let path = parts.next().unwrap_or("").to_string();
+    let mut content_length: usize = 0;
+    for line in lines {
+        if let Some((k, v)) = line.split_once(':') {
+            if k.trim().eq_ignore_ascii_case("content-length") {
+                content_length = v.trim().parse().unwrap_or(0);
+            }
+        }
+    }
+    if content_length > 4_194_304 {
+        gateway_err_json(&mut stream, 413, "Payload Too Large", "请求体过大");
+        return;
+    }
+    let mut body: Vec<u8> = buf.split_off(head_end);
+    while body.len() < content_length {
+        match stream.read(&mut chunk) {
+            Ok(0) => break,
+            Ok(n) => body.extend_from_slice(&chunk[..n]),
+            Err(_) => break,
+        }
+    }
+    body.truncate(content_length);
+    let json: serde_json::Value = serde_json::from_slice(&body).unwrap_or(serde_json::Value::Null);
+    let field = |k: &str| json.get(k).and_then(|v| v.as_str()).unwrap_or("").to_string();
+
+    if method == "GET" && path == "/remote/ping" {
+        let body = serde_json::json!({ "ok": true, "service": "ai-cube-remote", "version": 1 }).to_string();
+        gateway_write(&mut stream, 200, "OK", "application/json", body.as_bytes());
+        return;
+    }
+
+    if method == "POST" && path == "/remote/pair/request" {
+        let pairing_id = field("pairingId");
+        if pairing_id.is_empty() {
+            gateway_err_json(&mut stream, 400, "Bad Request", "缺少 pairingId");
+            return;
+        }
+        {
+            let mut g = match remote_inner().lock() { Ok(g) => g, Err(_) => return };
+            g.pairs.insert(pairing_id.clone(), RemotePairSlot { status: "pending".to_string(), result: String::new() });
+            // 挂起表防膨胀：最多保留最近 32 条
+            if g.pairs.len() > 32 {
+                let keys: Vec<String> = g.pairs.keys().cloned().collect();
+                for k in keys.iter().take(keys.len() - 32) { g.pairs.remove(k); }
+            }
+        }
+        remote_emit("remote-pair-request", serde_json::json!({
+            "pairingId": pairing_id,
+            "deviceName": field("deviceName"),
+            "code": field("code"),
+            "pubKey": field("pubKey"),
+            "via": "lan",
+        }));
+        let body = serde_json::json!({ "ok": true, "status": "pending" }).to_string();
+        gateway_write(&mut stream, 200, "OK", "application/json", body.as_bytes());
+        return;
+    }
+
+    if method == "POST" && path == "/remote/pair/status" {
+        let pairing_id = field("pairingId");
+        let slot = {
+            let g = match remote_inner().lock() { Ok(g) => g, Err(_) => return };
+            g.pairs.get(&pairing_id).cloned()
+        };
+        let body = match slot {
+            Some(s) => serde_json::json!({ "status": s.status, "result": s.result }).to_string(),
+            None => serde_json::json!({ "status": "unknown" }).to_string(),
+        };
+        gateway_write(&mut stream, 200, "OK", "application/json", body.as_bytes());
+        return;
+    }
+
+    if method == "POST" && path == "/remote/msg" {
+        let device_id = field("deviceId");
+        let token = field("token");
+        let envelope = json.get("envelope").cloned().unwrap_or(serde_json::Value::Null);
+        let expected = {
+            let g = match remote_inner().lock() { Ok(g) => g, Err(_) => return };
+            g.devices.get(&device_id).cloned()
+        };
+        match expected {
+            Some(hash) if hash == remote_sha256_hex(&token) => {}
+            _ => {
+                gateway_err_json(&mut stream, 401, "Unauthorized", "设备令牌无效或已撤销");
+                return;
+            }
+        }
+        let (tx, rx) = std::sync::mpsc::channel::<String>();
+        let req_id = {
+            let mut g = match remote_inner().lock() { Ok(g) => g, Err(_) => return };
+            g.seq += 1;
+            let id = format!("rq-{}-{}", g.seq, SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0));
+            g.responders.insert(id.clone(), tx);
+            id
+        };
+        remote_emit("remote-msg", serde_json::json!({
+            "reqId": req_id, "deviceId": device_id, "envelope": envelope,
+        }));
+        match rx.recv_timeout(std::time::Duration::from_secs(120)) {
+            Ok(resp) => {
+                gateway_write(&mut stream, 200, "OK", "application/json", resp.as_bytes());
+            }
+            Err(_) => {
+                let mut g = match remote_inner().lock() { Ok(g) => g, Err(_) => return };
+                g.responders.remove(&req_id);
+                gateway_err_json(&mut stream, 504, "Gateway Timeout", "Mac 端处理超时");
+            }
+        }
+        return;
+    }
+
+    gateway_err_json(&mut stream, 404, "Not Found", "路径不存在");
+}
+
 fn find_subslice(haystack: &[u8], needle: &[u8]) -> Option<usize> {
     if needle.is_empty() || haystack.len() < needle.len() { return None; }
     haystack.windows(needle.len()).position(|w| w == needle)
@@ -7467,7 +7776,7 @@ pub fn run() {
         .plugin(tauri_plugin_autostart::init(tauri_plugin_autostart::MacosLauncher::LaunchAgent, Some(vec!["--autostart"])))
         .register_uri_scheme_protocol("acmplugin", |_app, request| plugin_frame_response(request))
         .setup(|app| setup_desktop_shell(app))
-        .invoke_handler(tauri::generate_handler![proxy_usage, call_provider_api, call_provider_transcribe, call_cloud_llm, send_notification, open_url, open_protocol_url, open_mic_settings, open_speech_settings, biometric_available, biometric_auth, choose_save_dir, write_file_to_dir, write_binary_to_dir, sync_file_read, sync_file_write, local_store_read, local_store_write, local_store_delete, icloud_drive_dir, video_thumb, media_thumb, gallery_scan, photos_library_dir, update_fast_install, update_fast_download, update_install_downloaded, update_close_arm, update_close_proceed, update_diag_note, update_diag_read, update_diag_dir, photos_db_assets, photos_access_probe, is_app_installed, open_local_app, detect_local_services, get_system_memory_gb, check_local_service, start_local_service, stop_local_service, is_service_app_managed, qwentts_status, qwentts_setup, qwentts_test, qwentts_synthesize, qwentts_cancel_synthesize, tts_test_direct, tts_clone_direct, tts_synthesize_direct, edge_tts_synthesize, voicestudio_test, voicestudio_list, voicestudio_clone, voicestudio_synthesize, fetch_local_models, choose_model_file, ollama_embed, stop_service_by_port, reconcile_local_service, comfyui_api, comfyui_checkpoints, show_main, mini_hide, quit_app, set_window_glass, autostart_is_enabled, autostart_set, silent_start_get, silent_start_set, shortcuts_apply, mini_hover, mini_interacted, icon_display_apply, gateway_set_routes, gateway_start, gateway_stop, gateway_status, plugin_http, plugin_http_b64, plugin_http_media, plugin_frame_put, plugin_frame_remove, plugin_process_start, plugin_process_stop, plugin_process_running, plugin_process_output, agent_detect, agent_launch_app, agent_account_probe, agent_account_create_dir, agent_account_delete_dir, agent_dsh_account_patch, agent_which, agent_agy_setup_entry, agent_agy_unlock_keychain, agent_agy_ensure_search_list, agent_list_sessions, agent_git_info, agent_worktree_add, agent_worktree_diff, agent_worktree_merge, agent_worktree_remove, agent_run_start, agent_run_poll, agent_run_stop, agent_vault_scan, agent_vault_baseline, agent_vault_poll, agent_vault_list, agent_vault_restore, agent_vault_delete_entries, agent_vault_prune, agent_vault_stats, agent_vault_delete_baseline, open_external_path, mcp_start, mcp_write, mcp_read, mcp_stop, mcp_running, mcp_logs, list_media_apps, open_media_external, open_epic_browser, dlna::dlna_discover, dlna::dlna_play, dlna::dlna_pause, dlna::dlna_resume, dlna::dlna_stop, mail_imap::mail_imap_connect, mail_imap::mail_imap_cancel_connect, mail_imap::mail_imap_disconnect, mail_imap::mail_imap_list_folders, mail_imap::mail_imap_fetch_headers, mail_imap::mail_imap_fetch_message, mail_imap::mail_imap_fetch_structure, mail_imap::mail_imap_fetch_sections, mail_imap::mail_imap_store_flags, mail_imap::mail_imap_delete_messages, mail_imap::mail_imap_folder_counts, mail_imap::mail_imap_idle_start, mail_imap::mail_imap_idle_stop, mail_imap::mail_imap_search_all, mail_imap::mail_oauth_listen_start, mail_imap::mail_oauth_listen_result, mail_imap::mail_oauth_listen_stop, translator::translator_permissions, translator::translator_diag_note, translator::translator_request_accessibility, translator::translator_request_screen, translator::translator_open_settings, translator::translator_shortcuts_apply, translator::translator_get_selection, translator::translator_clipboard_write, translator::translator_clipboard_read, translator::translator_paste_text, translator::translator_show_pop, translator::translator_update_pop, translator::translator_show_input, translator::translator_pop_payload, translator::translator_hide_pop, translator::translator_pop_set_on_top, translator::translator_pop_geom_save, translator::translator_start_capture, translator::translator_capture_finish, translator::translator_capture_cancel, translator::agent_ax_trusted, translator::agent_app_probe, translator::agent_activate_app, translator::agent_paste_deliver])
+        .invoke_handler(tauri::generate_handler![proxy_usage, call_provider_api, call_provider_transcribe, call_cloud_llm, send_notification, open_url, open_protocol_url, open_mic_settings, open_speech_settings, biometric_available, biometric_auth, choose_save_dir, write_file_to_dir, write_binary_to_dir, sync_file_read, sync_file_write, local_store_read, local_store_write, local_store_delete, icloud_drive_dir, video_thumb, media_thumb, gallery_scan, photos_library_dir, update_fast_install, update_fast_download, update_install_downloaded, update_close_arm, update_close_proceed, update_diag_note, update_diag_read, update_diag_dir, photos_db_assets, photos_access_probe, is_app_installed, open_local_app, detect_local_services, get_system_memory_gb, check_local_service, start_local_service, stop_local_service, is_service_app_managed, qwentts_status, qwentts_setup, qwentts_test, qwentts_synthesize, qwentts_cancel_synthesize, tts_test_direct, tts_clone_direct, tts_synthesize_direct, edge_tts_synthesize, voicestudio_test, voicestudio_list, voicestudio_clone, voicestudio_synthesize, fetch_local_models, choose_model_file, ollama_embed, stop_service_by_port, reconcile_local_service, comfyui_api, comfyui_checkpoints, show_main, mini_hide, quit_app, set_window_glass, autostart_is_enabled, autostart_set, silent_start_get, silent_start_set, shortcuts_apply, mini_hover, mini_interacted, icon_display_apply, gateway_set_routes, gateway_start, gateway_stop, gateway_status, remote_start, remote_stop, remote_status, remote_set_devices, remote_pair_resolve, remote_respond, remote_local_ip, plugin_http, plugin_http_b64, plugin_http_media, plugin_frame_put, plugin_frame_remove, plugin_process_start, plugin_process_stop, plugin_process_running, plugin_process_output, agent_detect, agent_launch_app, agent_account_probe, agent_account_create_dir, agent_account_delete_dir, agent_dsh_account_patch, agent_which, agent_agy_setup_entry, agent_agy_unlock_keychain, agent_agy_ensure_search_list, agent_list_sessions, agent_git_info, agent_worktree_add, agent_worktree_diff, agent_worktree_merge, agent_worktree_remove, agent_run_start, agent_run_poll, agent_run_stop, agent_vault_scan, agent_vault_baseline, agent_vault_poll, agent_vault_list, agent_vault_restore, agent_vault_delete_entries, agent_vault_prune, agent_vault_stats, agent_vault_delete_baseline, open_external_path, mcp_start, mcp_write, mcp_read, mcp_stop, mcp_running, mcp_logs, list_media_apps, open_media_external, open_epic_browser, dlna::dlna_discover, dlna::dlna_play, dlna::dlna_pause, dlna::dlna_resume, dlna::dlna_stop, mail_imap::mail_imap_connect, mail_imap::mail_imap_cancel_connect, mail_imap::mail_imap_disconnect, mail_imap::mail_imap_list_folders, mail_imap::mail_imap_fetch_headers, mail_imap::mail_imap_fetch_message, mail_imap::mail_imap_fetch_structure, mail_imap::mail_imap_fetch_sections, mail_imap::mail_imap_store_flags, mail_imap::mail_imap_delete_messages, mail_imap::mail_imap_folder_counts, mail_imap::mail_imap_idle_start, mail_imap::mail_imap_idle_stop, mail_imap::mail_imap_search_all, mail_imap::mail_oauth_listen_start, mail_imap::mail_oauth_listen_result, mail_imap::mail_oauth_listen_stop, translator::translator_permissions, translator::translator_diag_note, translator::translator_request_accessibility, translator::translator_request_screen, translator::translator_open_settings, translator::translator_shortcuts_apply, translator::translator_get_selection, translator::translator_clipboard_write, translator::translator_clipboard_read, translator::translator_paste_text, translator::translator_show_pop, translator::translator_update_pop, translator::translator_show_input, translator::translator_pop_payload, translator::translator_hide_pop, translator::translator_pop_set_on_top, translator::translator_pop_geom_save, translator::translator_start_capture, translator::translator_capture_finish, translator::translator_capture_cancel, translator::agent_ax_trusted, translator::agent_app_probe, translator::agent_activate_app, translator::agent_paste_deliver])
         .build(tauri::generate_context!())
         .expect("error while running tauri application");
     // macOS：主窗口隐藏到菜单栏常驻后，点击 Dock 图标只会发来 Reopen 事件；

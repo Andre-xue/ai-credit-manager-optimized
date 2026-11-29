@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import {
   Bot, Play, Square, Copy, Trash2, ShieldAlert, FolderLock, Settings2, LayoutList,
   CheckCircle2, XCircle, Clock3, Hourglass, Hand, ExternalLink, Repeat, ClipboardCheck,
@@ -48,6 +48,12 @@ import {
   type VaultEntry, type VaultPruneLog,
 } from '../core/agentVault'
 import { isDesktopApp } from '../core/openExternal'
+import { isNativeApp, registerRemoteTaskHandlers } from '../core/remoteAccess'
+import {
+  confirmRemotePairing, getRemoteSnapshot, rejectRemotePairing,
+  setRemoteAuditSink, subscribeRemoteHost, syncRemoteHostWithSettings,
+} from '../core/remoteHost'
+import { RemotePhoneView } from './RemotePhoneView'
 import { decryptSecret, verifyVault } from '../core/crypto'
 import { resolveVaultPassword, tryKeychainAutoUnlock, VAULT_KEY_CANCELLED_ERROR } from '../core/persistentUnlock'
 import { enginesFor } from '../data/engines'
@@ -84,12 +90,16 @@ interface ReviewRun {
 let uidSeq = 0
 const uid = () => `task-${Date.now()}-${++uidSeq}`
 
-export function AgentWorkbench({ accounts, quotas, sessionPwd, notify, onUnlocked, onAutoUnlocked }: {
+export function AgentWorkbench({ accounts, quotas, sessionPwd, notify, onUnlocked, onAutoUnlocked, onAudit, onOpenAudit }: {
   accounts: Account[]
   /** v0.1.538：AppState 额度快照（账户卡/派活选择器的剩余额度与 Key 管理同源） */
   quotas: QuotaSnapshot[]
   sessionPwd: string
   notify: (m: string, kind?: 'ok' | 'err') => void
+  /** v0.1.543：远程访问的一切操作经此进审计日志（App 的 audit 回调） */
+  onAudit?: (action: string, detail?: string) => void
+  /** v0.1.543：远程访问卡的审计入口（跳设置 · 审计日志） */
+  onOpenAudit?: () => void
   /** v0.1.518：原地解锁框验密成功后把密码按 manual 态接管进 App 会话（App 既有
    *  effect 会按「保持解锁」开关把主密码写进系统钥匙串，供以后启动自动恢复） */
   onUnlocked?: (pwd: string) => void
@@ -1337,6 +1347,79 @@ export function AgentWorkbench({ accounts, quotas, sessionPwd, notify, onUnlocke
   const approveTask = (task: AgentTask) => updateTask(task.id, { status: 'queued', approvalReason: undefined, note: '已放行（付费账户）' })
   const rejectTask = (task: AgentTask) => updateTask(task.id, { status: 'stopped', endedAt: Date.now(), note: '未放行，已取消' })
 
+  // v0.1.543 远程访问（Mac 侧）：注册远程任务处理器（权限面由 remoteAccess
+  // 白名单收口，本处只提供派活/看板/结果/放行四件事）、接审计、按存档开关
+  // 恢复监听。远程派活走精简口径：第一个已启用且可命令行派活的 Agent、
+  // 工作目录用保险箱设置；过额度护栏（付费绑定落待放行，与本机派活同规）。
+  const onAuditRef = useRef(onAudit)
+  onAuditRef.current = onAudit
+  useEffect(() => {
+    if (!desktop) return
+    setRemoteAuditSink((action, detail) => onAuditRef.current?.(action, detail))
+    registerRemoteTaskHandlers({
+      list: async () => ({
+        tasks: tasksRef.current.slice(0, 50).map(t => ({
+          id: t.id, title: t.title || t.text.slice(0, 60), status: t.status,
+          agentName: t.agentName, createdAt: t.createdAt, endedAt: t.endedAt ?? null,
+          note: t.note ?? '',
+        })),
+      }),
+      result: async (taskId) => {
+        const t = tasksRef.current.find(x => x.id === taskId)
+        if (!t) throw new Error('任务不存在或已被清理')
+        return {
+          id: t.id, title: t.title || t.text.slice(0, 60), status: t.status, agentName: t.agentName,
+          output: t.output.slice(-80).join('\n').slice(-6000), note: t.note ?? '',
+          approvalReason: t.approvalReason ?? '',
+        }
+      },
+      create: async (rawText) => {
+        const text = rawText.trim()
+        if (!text) throw new Error('任务内容为空')
+        const st = settingsRef.current
+        const entry = st.accounts.find(e => {
+          if (!e.enabled) return false
+          const d = agentDef(e.agentId)
+          return !!d && (d.dispatch === 'cli' || d.headlessCli)
+        })
+        if (!entry) throw new Error('Mac 上没有已启用、可命令行派活的 Agent；请先在 Mac 工作台启用一个')
+        const def = agentDef(entry.agentId)!
+        if (st.vault.enabled && !st.vault.workdir) {
+          throw new Error('Mac 上文件保险箱开着但还没设工作目录，远程派活已停住；请先在 Mac 上设置工作目录')
+        }
+        const base: AgentTask = {
+          id: uid(), text, title: text.split('\n')[0].slice(0, 60),
+          agentId: def.id, agentName: entryDisplayName(entry), kind: def.kind,
+          workdir: st.vault.workdir || '', heavy: false, outsideOk: !st.vault.enabled,
+          status: 'queued', output: [], createdAt: Date.now(), accountEntryId: entry.id,
+        }
+        const gated = prepareDerivedTask(base)
+        setTasks(prev => [gated, ...prev].slice(0, 100))
+        return { taskId: gated.id, status: gated.status, agentName: gated.agentName }
+      },
+      approve: async (taskId) => {
+        const t = tasksRef.current.find(x => x.id === taskId)
+        if (!t) throw new Error('任务不存在或已被清理')
+        if (t.status !== 'waiting-approval') throw new Error('该任务不在待放行状态')
+        approveTask(t)
+        return { taskId: t.id, status: 'queued' }
+      },
+      reject: async (taskId) => {
+        const t = tasksRef.current.find(x => x.id === taskId)
+        if (!t) throw new Error('任务不存在或已被清理')
+        if (t.status !== 'waiting-approval') throw new Error('该任务不在待放行状态')
+        rejectTask(t)
+        return { taskId: t.id, status: 'stopped' }
+      },
+    })
+    void syncRemoteHostWithSettings()
+    return () => { registerRemoteTaskHandlers(null); setRemoteAuditSink(null) }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [desktop])
+
+  // 配对确认（Mac 人工确认是配对完成的必要一环）：订阅主机快照
+  const remoteSnap = useSyncExternalStore(subscribeRemoteHost, getRemoteSnapshot)
+
   const completeManualTask = (task: AgentTask) => {
     const now = Date.now()
     addLedger({
@@ -1352,12 +1435,14 @@ export function AgentWorkbench({ accounts, quotas, sessionPwd, notify, onUnlocke
   const runningCount = tasks.filter(t => t.status === 'running').length
 
   if (!desktop) {
+    // v0.1.543：安卓端走远程模式（连家里 Mac 派活/看结果/放行）；Web 端不做远程
+    if (isNativeApp()) return <RemotePhoneView />
     return (
       <div className="aw-wrap">
         <div className="aw-card aw-empty">
           <Bot size={28} />
           <h3>Agent 工作台需要桌面端</h3>
-          <p>派活要拉起你电脑上的 Agent 应用与命令行工具，手机端 / 网页版做不到。请在 Mac 桌面端打开本页。</p>
+          <p>派活要拉起你电脑上的 Agent 应用与命令行工具，网页版做不到。手机上可用安卓版魔方远程连回家里 Mac 派活；网页版请在 Mac 桌面端打开本页。</p>
         </div>
       </div>
     )
@@ -1365,6 +1450,21 @@ export function AgentWorkbench({ accounts, quotas, sessionPwd, notify, onUnlocke
 
   return (
     <div className="aw-wrap">
+      {remoteSnap.pairConfirm && (
+        <div className="aw-modal-backdrop">
+          <div className="aw-modal" role="dialog" aria-label="远程配对确认">
+            <h4>有设备要配对这台 Mac</h4>
+            <p className="aw-modal-text">
+              设备「{remoteSnap.pairConfirm.deviceName || '未命名设备'}」已输对配对码（经{remoteSnap.pairConfirm.via === 'relay' ? '中转' : '局域网'}）。
+              只有你在这里点「允许配对」，它才能远程派活、看任务与放行；不认识就点拒绝。
+            </p>
+            <div className="aw-modal-actions">
+              <button className="btn" onClick={() => void rejectRemotePairing()}>拒绝</button>
+              <button className="btn primary" onClick={() => void confirmRemotePairing()}>允许配对</button>
+            </div>
+          </div>
+        </div>
+      )}
       <div className="aw-topbar">
         <div className="aw-tabs">
           <button className={view === 'board' ? 'on' : ''} onClick={() => setView('board')}><LayoutList size={14} /> 任务板</button>
@@ -1406,6 +1506,7 @@ export function AgentWorkbench({ accounts, quotas, sessionPwd, notify, onUnlocke
           onRedetect={() => void runDetect()} vaultEntries={vaultEntries}
           onPruneNow={() => { void runPrune('手动清理') }}
           notify={notify}
+          onOpenAudit={onOpenAudit}
         />
       )}
 

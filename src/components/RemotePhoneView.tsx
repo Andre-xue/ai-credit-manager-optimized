@@ -1,0 +1,297 @@
+// 远程模式（v0.1.543，安卓端 Agent 工作台）：配对家里 Mac 后远程派活、
+// 看任务板与结果、点放行。状态三态照定版预览：已连接（显通道+延迟）/
+// Mac 已睡眠或不可达（灰字明示）/ 离线（派活本地排队、恢复自动补发）。
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { Bot, RefreshCw, Send, Unlink, Wifi, WifiOff } from 'lucide-react'
+import {
+  enqueueDispatch, loadDispatchQueue, loadRemoteHost, saveRemoteHost,
+  REMOTE_DEFAULT_PORT, REMOTE_DEFAULT_RELAY,
+  type RemoteHostRecord,
+} from '../core/remoteAccess'
+import {
+  flushDispatchQueue, pairViaDirect, pairViaRelay, probeRemoteHost, sendRemote,
+  RemoteSendError, type RemoteProbe,
+} from '../core/remoteClient'
+import { showNotification } from '../core/notifications'
+
+interface RemoteTaskView {
+  id: string
+  title: string
+  status: string
+  agentName: string
+  createdAt: number
+  endedAt: number | null
+  note: string
+}
+
+const STATUS_LABEL: Record<string, string> = {
+  queued: '排队中', running: '运行中', done: '已完成', failed: '失败',
+  stopped: '已停止', 'waiting-approval': '待放行', unresolved: '待处理', manual: '待人工',
+}
+
+export function RemotePhoneView() {
+  const [host, setHost] = useState<RemoteHostRecord | null>(() => loadRemoteHost())
+  const [probe, setProbe] = useState<RemoteProbe | null>(null)
+  const [tasks, setTasks] = useState<RemoteTaskView[]>([])
+  const [detail, setDetail] = useState<{ id: string; output: string; approvalReason: string } | null>(null)
+  const [text, setText] = useState('')
+  const [queueCount, setQueueCount] = useState(() => loadDispatchQueue().length)
+  const [busy, setBusy] = useState(false)
+  const [notice, setNotice] = useState('')
+  const [confirmFor, setConfirmFor] = useState<string | null>(null)
+  const prevStatusRef = useRef<Map<string, string> | null>(null)
+
+  // 配对表单
+  const [channel, setChannel] = useState<'lan' | 'relay'>('lan')
+  const [lanAddr, setLanAddr] = useState('')
+  const [relayBox, setRelayBox] = useState('')
+  const [code, setCode] = useState('')
+  const [deviceName, setDeviceName] = useState('我的安卓手机')
+  const [pairStatus, setPairStatus] = useState('')
+  const [pairBusy, setPairBusy] = useState(false)
+
+  const refresh = useCallback(async (h: RemoteHostRecord) => {
+    const p = await probeRemoteHost(h)
+    setProbe(p)
+    if (p.state !== 'online') return
+    try {
+      const r = await sendRemote('task.list', undefined, p.channel ?? undefined)
+      if (r.ok) {
+        const list = (r.data as { tasks?: RemoteTaskView[] })?.tasks ?? []
+        // 完成/待放行变化 → 本地通知（首轮只建基线不打扰）
+        const prev = prevStatusRef.current
+        if (prev) {
+          for (const t of list) {
+            const before = prev.get(t.id)
+            if (before && before !== t.status) {
+              if (t.status === 'done') void showNotification('任务完成了', `${t.agentName}：${t.title}`)
+              if (t.status === 'waiting-approval') void showNotification('有任务等你放行', `${t.agentName}：${t.title}`)
+            }
+          }
+        }
+        prevStatusRef.current = new Map(list.map(t => [t.id, t.status]))
+        setTasks(list)
+      }
+      // 连上就自动补发离线排队的派活
+      if (loadDispatchQueue().length > 0) {
+        const sent = await flushDispatchQueue()
+        if (sent > 0) {
+          setQueueCount(loadDispatchQueue().length)
+          setNotice(`已自动补发 ${sent} 条离线排队的派活`)
+          const r2 = await sendRemote('task.list', undefined, p.channel ?? undefined)
+          if (r2.ok) setTasks((r2.data as { tasks?: RemoteTaskView[] })?.tasks ?? [])
+        }
+      }
+    } catch (e) {
+      if (e instanceof RemoteSendError && e.kind === 'revoked') {
+        setNotice('Mac 已撤销这台设备的配对，请重新配对')
+        saveRemoteHost(null)
+        setHost(null)
+      }
+    }
+  }, [])
+
+  useEffect(() => {
+    if (!host) return
+    void refresh(host)
+    const t = window.setInterval(() => { void refresh(host) }, 10_000)
+    return () => window.clearInterval(t)
+  }, [host, refresh])
+
+  const doPair = async () => {
+    setPairBusy(true)
+    setPairStatus('正在向 Mac 发起配对…')
+    try {
+      const ui = {
+        onStatus: (st: 'sent' | 'awaiting-confirm' | 'bad-code') => {
+          if (st === 'sent') setPairStatus('已发给 Mac，等它核对配对码…')
+          if (st === 'awaiting-confirm') setPairStatus('码对了！请在 Mac 上点「允许配对」完成配对')
+        },
+      }
+      const rec = channel === 'lan'
+        ? await pairViaDirect(lanAddr.trim(), REMOTE_DEFAULT_PORT, code.trim(), deviceName.trim() || '安卓手机', ui)
+        : await pairViaRelay(REMOTE_DEFAULT_RELAY, relayBox.trim(), code.trim(), deviceName.trim() || '安卓手机', ui)
+      setHost(rec)
+      setPairStatus('')
+      setNotice('配对成功，已连上 Mac')
+    } catch (e) {
+      setPairStatus(e instanceof Error ? e.message : String(e))
+    } finally { setPairBusy(false) }
+  }
+
+  const doDispatch = async () => {
+    const t = text.trim()
+    if (!t || !host) return
+    setBusy(true)
+    try {
+      if (probe?.state === 'online') {
+        const r = await sendRemote('task.create', { text: t }, probe.channel ?? undefined)
+        if (r.ok) {
+          setText('')
+          setNotice(`已派给 ${(r.data as { agentName?: string })?.agentName ?? 'Mac 上的 Agent'}${(r.data as { status?: string })?.status === 'waiting-approval' ? '（待放行）' : ''}`)
+          void refresh(host)
+        } else {
+          setNotice(r.error ?? '派活失败')
+        }
+      } else {
+        enqueueDispatch(t)
+        setQueueCount(loadDispatchQueue().length)
+        setText('')
+        setNotice('现在连不上 Mac，这条已存进离线队列，连上后自动补发')
+      }
+    } catch (e) {
+      if (e instanceof RemoteSendError && e.kind === 'unreachable') {
+        enqueueDispatch(t)
+        setQueueCount(loadDispatchQueue().length)
+        setText('')
+        setNotice('连不上 Mac，这条已存进离线队列，连上后自动补发')
+      } else {
+        setNotice(e instanceof Error ? e.message : String(e))
+      }
+    } finally { setBusy(false) }
+  }
+
+  const openDetail = async (t: RemoteTaskView) => {
+    try {
+      const r = await sendRemote('task.result', { taskId: t.id }, probe?.channel ?? undefined)
+      if (r.ok) {
+        const d = r.data as { output?: string; approvalReason?: string }
+        setDetail({ id: t.id, output: d.output ?? '', approvalReason: d.approvalReason ?? '' })
+      } else setNotice(r.error ?? '取结果失败')
+    } catch (e) { setNotice(e instanceof Error ? e.message : String(e)) }
+  }
+
+  const actOnTask = async (t: RemoteTaskView, action: 'task.approve' | 'task.reject') => {
+    try {
+      const r = await sendRemote(action, { taskId: t.id }, probe?.channel ?? undefined)
+      if (r.ok) {
+        setNotice(action === 'task.approve' ? '已放行，任务开始跑' : '已拒绝，任务取消')
+        setConfirmFor(null)
+        if (host) void refresh(host)
+      } else setNotice(r.error ?? '操作失败')
+    } catch (e) { setNotice(e instanceof Error ? e.message : String(e)) }
+  }
+
+  if (!host) {
+    return (
+      <div className="aw-wrap">
+        <div className="aw-card">
+          <h3 style={{ display: 'flex', gap: 8, alignItems: 'center' }}><Bot size={20} /> 远程连家里 Mac</h3>
+          <p className="aw-note">先在 Mac 上打开 Agent 工作台 → 设置 → 远程访问：打开总开关、点「生成配对码」，再回到这里填。</p>
+          <div className="aw-field">
+            <label className="aw-bind"><span>连接方式</span>
+              <select value={channel} onChange={e => setChannel(e.target.value as 'lan' | 'relay')}>
+                <option value="lan">局域网直连（在家，和 Mac 同一个 Wi-Fi）</option>
+                <option value="relay">自建中转（在外面，经 Nodaroo 加密转发）</option>
+              </select>
+            </label>
+          </div>
+          {channel === 'lan' ? (
+            <div className="aw-field">
+              <label className="aw-bind"><span>Mac 的局域网地址（在 Mac 远程设置里看）</span>
+                <input value={lanAddr} onChange={e => setLanAddr(e.target.value)} placeholder="如 192.168.1.20" inputMode="decimal" />
+              </label>
+            </div>
+          ) : (
+            <div className="aw-field">
+              <label className="aw-bind"><span>中转盒子 ID（在 Mac 远程设置里看）</span>
+                <input value={relayBox} onChange={e => setRelayBox(e.target.value)} placeholder="32 位十六进制" />
+              </label>
+            </div>
+          )}
+          <div className="aw-field">
+            <label className="aw-bind"><span>配对码（Mac 屏幕上的 6 位数字，5 分钟有效）</span>
+              <input value={code} onChange={e => setCode(e.target.value.replace(/\D/g, '').slice(0, 6))} placeholder="6 位数字" inputMode="numeric" />
+            </label>
+          </div>
+          <div className="aw-field">
+            <label className="aw-bind"><span>这台手机的名字（Mac 上确认时看到）</span>
+              <input value={deviceName} onChange={e => setDeviceName(e.target.value)} />
+            </label>
+          </div>
+          <button className="btn primary" disabled={pairBusy || code.length !== 6 || (channel === 'lan' ? !lanAddr.trim() : !relayBox.trim())} onClick={() => void doPair()}>
+            {pairBusy ? '配对中…' : '开始配对'}
+          </button>
+          {pairStatus && <div className="aw-note" style={{ marginTop: 8 }}>{pairStatus}</div>}
+          <div className="aw-note" style={{ marginTop: 8 }}>全程端到端加密：任务内容只在你的手机和 Mac 上是明文，中转只转发密文。</div>
+        </div>
+      </div>
+    )
+  }
+
+  const online = probe?.state === 'online'
+  return (
+    <div className="aw-wrap">
+      <div className="aw-card">
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+          {online ? <Wifi size={16} /> : <WifiOff size={16} />}
+          <b>{host.macName}</b>
+          {probe === null && <span className="aw-note">正在探测连接…</span>}
+          {online && (
+            <span className="aw-note">
+              已连接 · {probe.channel === 'lan' ? '局域网直连' : probe.channel === 'tailscale' ? 'Tailscale 直连' : '自建中转'}
+              {probe.latencyMs !== null ? ` · ${probe.latencyMs}ms` : ''}
+            </span>
+          )}
+          {probe?.state === 'unreachable' && <span className="aw-note">Mac 已睡眠或不可达（灰字状态，连上后会自动恢复）</span>}
+          {probe?.state === 'offline' && <span className="aw-note">手机离线（派活会先排队）</span>}
+          <span style={{ marginLeft: 'auto', display: 'flex', gap: 6 }}>
+            <button className="btn sm" onClick={() => host && void refresh(host)}><RefreshCw size={13} /> 刷新</button>
+            <button className="btn sm" onClick={() => { saveRemoteHost(null); setHost(null); setTasks([]) }}><Unlink size={13} /> 解除配对</button>
+          </span>
+        </div>
+        {queueCount > 0 && <div className="aw-note" style={{ marginTop: 6 }}>离线队列里还有 {queueCount} 条派活，连上 Mac 后自动补发。</div>}
+        {notice && <div className="aw-note" style={{ marginTop: 6 }}>{notice}</div>}
+      </div>
+
+      <div className="aw-card">
+        <div style={{ display: 'flex', gap: 8 }}>
+          <input
+            value={text} onChange={e => setText(e.target.value)} placeholder="给 Mac 上的 Agent 派个活…"
+            onKeyDown={e => { if (e.key === 'Enter') void doDispatch() }}
+            style={{ flex: 1, minWidth: 0 }}
+          />
+          <button className="btn primary" disabled={busy || !text.trim()} onClick={() => void doDispatch()}>
+            <Send size={14} /> {online ? '派活' : '排队派活'}
+          </button>
+        </div>
+        <div className="aw-note" style={{ marginTop: 6 }}>派给 Mac 上第一个已启用、可命令行派活的 Agent；绑付费账户的会先落「待放行」等你确认。</div>
+      </div>
+
+      <div className="aw-card">
+        <b>任务板</b>
+        {tasks.length === 0 && <div className="aw-note" style={{ marginTop: 6 }}>{online ? 'Mac 上还没有任务。' : '连不上 Mac，先显示不了任务板。'}</div>}
+        {tasks.map(t => (
+          <div key={t.id} className="aw-agent-row" style={{ marginTop: 8, alignItems: 'flex-start' }}>
+            <div className="aw-agent-main">
+              <b>{t.title}</b>
+              <div className="aw-note">{t.agentName} · {STATUS_LABEL[t.status] ?? t.status}{t.note ? ` · ${t.note}` : ''}</div>
+              {detail?.id === t.id && (
+                <pre style={{ whiteSpace: 'pre-wrap', wordBreak: 'break-word', fontSize: 12, marginTop: 6, maxHeight: 300, overflow: 'auto' }}>{detail.output || '（暂无输出）'}</pre>
+              )}
+              {t.status === 'waiting-approval' && detail?.id === t.id && detail.approvalReason && (
+                <div className="aw-note" style={{ marginTop: 4 }}>{detail.approvalReason}</div>
+              )}
+            </div>
+            <span style={{ display: 'flex', gap: 6, flex: 'none' }}>
+              <button className="btn sm" onClick={() => (detail?.id === t.id ? setDetail(null) : void openDetail(t))}>{detail?.id === t.id ? '收起' : '看结果'}</button>
+              {t.status === 'waiting-approval' && (
+                confirmFor === t.id ? (
+                  <>
+                    <button className="btn sm primary" onClick={() => void actOnTask(t, 'task.approve')}>确认放行</button>
+                    <button className="btn sm" onClick={() => setConfirmFor(null)}>再想想</button>
+                  </>
+                ) : (
+                  <>
+                    <button className="btn sm primary" onClick={() => { setConfirmFor(t.id); void openDetail(t) }}>放行…</button>
+                    <button className="btn sm danger" onClick={() => void actOnTask(t, 'task.reject')}>拒绝</button>
+                  </>
+                )
+              )}
+            </span>
+          </div>
+        ))}
+      </div>
+    </div>
+  )
+}

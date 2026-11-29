@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { Bot, Repeat, ShieldCheck, FolderLock, Crown, ArrowUp, ArrowDown, RefreshCw, AlertTriangle, Trash2, Pencil, ChevronDown, SlidersHorizontal } from 'lucide-react'
+import { Bot, Repeat, ShieldCheck, FolderLock, Crown, ArrowUp, ArrowDown, RefreshCw, AlertTriangle, Trash2, Pencil, ChevronDown, SlidersHorizontal, Smartphone } from 'lucide-react'
+import { RemoteAccessCard } from './RemoteAccessCard'
 import type { Account, QuotaSnapshot } from '../core/types'
 import {
   entryUsage, agentUsage, formatTokenCount, loadQuotaCache, entryQuotaView, agentQuotaView,
@@ -21,7 +22,7 @@ import { selectPruneVictims, vaultTotals, formatBytes, formatDuration, type Vaul
 import { PROVIDER_MAP } from '../data/providers'
 import { JellyToggle } from './agentUi'
 
-type Cat = 'agents' | 'relay' | 'quota' | 'vault' | 'master'
+type Cat = 'agents' | 'relay' | 'quota' | 'vault' | 'master' | 'remote'
 
 const CATS: Array<{ id: Cat; name: string; desc: string; icon: typeof Bot }> = [
   { id: 'agents', name: 'Agent 管理', desc: '启用开关与供 Key 绑定', icon: Bot },
@@ -29,6 +30,7 @@ const CATS: Array<{ id: Cat; name: string; desc: string; icon: typeof Bot }> = [
   { id: 'quota', name: '额度护栏', desc: '只走免费与花费上限', icon: ShieldCheck },
   { id: 'vault', name: '权限与保险箱', desc: '最大权限与文件可还原', icon: FolderLock },
   { id: 'master', name: '主控与审查', desc: '主控选择与交叉审查', icon: Crown },
+  { id: 'remote', name: '远程访问', desc: '手机远程派活与放行', icon: Smartphone },
 ]
 
 function bindingValue(b: KeyBinding | undefined): string {
@@ -102,7 +104,7 @@ function QuotaArea({ view }: { view: QuotaView }) {
   )
 }
 
-export function AgentSettingsPanel({ settings, onChange, accounts, quotas, detectMap, ledger, onRedetect, vaultEntries, onPruneNow, notify }: {
+export function AgentSettingsPanel({ settings, onChange, accounts, quotas, detectMap, ledger, onRedetect, vaultEntries, onPruneNow, notify, onOpenAudit }: {
   settings: AgentSettings
   onChange: (s: AgentSettings) => void
   accounts: Account[]
@@ -114,6 +116,8 @@ export function AgentSettingsPanel({ settings, onChange, accounts, quotas, detec
   vaultEntries: VaultEntry[]
   onPruneNow: () => void
   notify: (m: string, kind?: 'ok' | 'err') => void
+  /** v0.1.543：远程访问卡的审计入口（跳设置 · 安全隐私 · 审计日志） */
+  onOpenAudit?: () => void
 }) {
   const [cat, setCat] = useState<Cat>('agents')
   const set = (patch: Partial<AgentSettings>) => onChange({ ...settings, ...patch })
@@ -875,6 +879,8 @@ export function AgentSettingsPanel({ settings, onChange, accounts, quotas, detec
           )}
         </div>
       )}
+
+      {cat === 'remote' && <RemoteAccessCard onOpenAudit={onOpenAudit} />}
 
       {/* v0.1.518：删除隔离条目的二次确认（连带删本机凭据目录，不留孤儿） */}
       {deleteFor && (
