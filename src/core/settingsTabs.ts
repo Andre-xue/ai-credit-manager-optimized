@@ -26,7 +26,7 @@ export const SETTINGS_SUBTABS: Record<SettingsCategory, SettingsSubTabDef[]> = {
   data: [
     { id: 'sync', label: '同步与备份', sections: ['云同步', 'WebDAV 同步', 'iCloud Drive 同步', '自建账号同步', '数据备份'] },
     { id: 'update', label: '应用更新', sections: ['应用更新'] },
-    { id: 'account', label: '账号管理', sections: ['自建账号', '账号审核'] },
+    { id: 'account', label: '账号管理', sections: ['自建账号'] },
     { id: 'datamgmt', label: '数据管理', sections: ['数据管理', '照片图库授权', '数据存储', '数据概览', '关于'] },
   ],
   security: [

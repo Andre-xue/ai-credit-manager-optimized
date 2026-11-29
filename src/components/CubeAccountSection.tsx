@@ -2,19 +2,17 @@
 // - CubeSyncSectionBody：同步与备份页签里的「自建账号同步」分段（登录态 + 通道状态 + 服务器地址）
 // - CubeAccountSectionBody：账号管理页签里的「自建账号」分段（账号信息 / Passkey 绑定 /
 //   我的设备 / 手机扫码确认登录入口）
-// - CubeAdminSectionBody：账号管理页签里的「账号审核」分段（管理员令牌本机加密保存，
-//   待审核列表 + 通过/拒绝；没有令牌就只有一个入口行，普通用户看不到审核内容）
+// v0.1.564：原「账号审核」分段（CubeAdminSectionBody）已全端摘除——App 公开
+// 发布，管理入口不进客户端，审核改走服务器 /admin 网页。
 
 import { useEffect, useRef, useState } from 'react'
-import { Camera, Check, Loader2, QrCode, ShieldCheck, X } from 'lucide-react'
+import { Camera, Loader2, QrCode, X } from 'lucide-react'
 import jsQR from 'jsqr'
 import {
   getAccountBaseUrl, setAccountBaseUrlOverride, bindPasskey, fetchMyDevices,
   qrConfirm, parseQrTicket, AccountApiError,
   passkeyBindVisible, passkeyWebOnlyNote,
-  saveAdminToken, loadAdminToken, hasAdminToken, clearAdminToken,
-  adminListUsers, adminReviewUser,
-  type CubeUser, type AdminUser,
+  type CubeUser,
 } from '../core/accountServer'
 import { isDesktopApp, isNativeApp } from '../core/openExternal'
 
@@ -23,7 +21,14 @@ function errText(e: unknown): string {
   return (e as Error)?.message ?? String(e)
 }
 
-const rowWrap: React.CSSProperties = { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, padding: '9px 0', borderBottom: '1px solid var(--border-soft, rgba(127,127,127,.14))' }
+// v0.1.564（⑤）：行容器允许换行 + 文本列 flex:1 且保底宽 160px。旧写法文本
+// 列没有 flex 底线，窄屏下右侧固定宽控件（210px 输入框等 flexShrink:0）会
+// 把文本列压到 min-content——中文可逐字断行，于是说明文字被挤成一字一行
+// 的窄竖条（Ethan 截图实证，原账号审核节最明显）。保底宽的用意：空间不够
+// 时整组控件换到下一行、文本列拿回全宽（只设 minWidth:0 则文本永远可缩、
+// 换行永不触发，实测服务器地址行仍被压到 31px）。宽屏布局不变。
+const rowWrap: React.CSSProperties = { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap', padding: '9px 0', borderBottom: '1px solid var(--border-soft, rgba(127,127,127,.14))' }
+const rowText: React.CSSProperties = { flex: 1, minWidth: 160 }
 const rowTitle: React.CSSProperties = { fontSize: 13, color: 'var(--text-1)' }
 const rowDesc: React.CSSProperties = { fontSize: 11.5, color: 'var(--text-3)', marginTop: 2, lineHeight: 1.6 }
 
@@ -42,7 +47,7 @@ export function CubeSyncSectionBody({ cubeUser, accountSyncText, altSyncing, onL
   return (
     <div>
       <div style={rowWrap}>
-        <div>
+        <div style={rowText}>
           <div style={rowTitle}>{cubeUser ? `已登录：${cubeUser.email}` : '未登录（此通道未启用）'}</div>
           <div style={rowDesc}>{cubeUser ? `数据多一条同步通道 · ${accountSyncText}` : '登录自建账号后，数据会经你的服务器（/data）多同步一份，与 WebDAV 等通道并列，规则一致：静默覆盖、新盖旧'}</div>
         </div>
@@ -56,7 +61,7 @@ export function CubeSyncSectionBody({ cubeUser, accountSyncText, altSyncing, onL
         )}
       </div>
       <div style={rowWrap}>
-        <div>
+        <div style={rowText}>
           <div style={rowTitle}>服务器地址</div>
           <div style={rowDesc}>默认 cube.xandr.asia；自建了同款账号服务可改这里。只保存在本机，不进同步与备份{baseMsg ? ` · ${baseMsg}` : ''}</div>
         </div>
@@ -90,7 +95,7 @@ export function CubeAccountSectionBody({ cubeUser, onLoginClick, onLogout, onUse
     return (
       <div>
         <div style={rowWrap}>
-          <div>
+          <div style={rowText}>
             <div style={rowTitle}>未登录自建账号</div>
             <div style={rowDesc}>登录后多一条自建服务器同步通道，手机端还能扫码确认其他端的登录</div>
           </div>
@@ -135,14 +140,14 @@ export function CubeAccountSectionBody({ cubeUser, onLoginClick, onLogout, onUse
   return (
     <div>
       <div style={rowWrap}>
-        <div>
+        <div style={rowText}>
           <div style={rowTitle}>{cubeUser.email}</div>
           <div style={rowDesc}>状态：{cubeUser.status === 'active' ? '正常' : cubeUser.status} · 注册于 {new Date(cubeUser.createdAt).toLocaleString()}{cubeUser.oauth.length ? ` · 已绑第三方：${cubeUser.oauth.join('、')}` : ''}</div>
         </div>
         <button className="btn sm ghost" style={{ flexShrink: 0 }} onClick={onLogout}>退出登录</button>
       </div>
       <div style={rowWrap}>
-        <div>
+        <div style={rowText}>
           <div style={rowTitle}>Passkey</div>
           <div style={rowDesc}>{cubeUser.passkeyCount > 0 ? `已绑定 ${cubeUser.passkeyCount} 个` : '未绑定'} · {pkBindable ? '绑定后可在网页版用指纹/面容快捷登录' : passkeyWebOnlyNote(baseHost)}{pkMsg ? ` · ${pkMsg}` : ''}</div>
           {pkDetail && (
@@ -160,7 +165,7 @@ export function CubeAccountSectionBody({ cubeUser, onLoginClick, onLogout, onUse
       </div>
       {isNativeApp() && (
         <div style={rowWrap}>
-          <div>
+          <div style={rowText}>
             <div style={rowTitle}>扫码确认登录</div>
             <div style={rowDesc}>桌面/网页端登录页出二维码时，用这里扫码确认那台设备登录本账号</div>
           </div>
@@ -170,7 +175,7 @@ export function CubeAccountSectionBody({ cubeUser, onLoginClick, onLogout, onUse
         </div>
       )}
       <div style={rowWrap}>
-        <div>
+        <div style={rowText}>
           <div style={rowTitle}>我的登录设备</div>
           <div style={rowDesc}>这个账号当前保持登录的设备会话（服务端记录）</div>
         </div>
@@ -304,97 +309,6 @@ function QrScanSheet({ onClose, notify }: { onClose: () => void; notify: (m: str
           </p>
         </div>
       </div>
-    </div>
-  )
-}
-
-// ---------------- 管理员审核分段 ----------------
-
-export function CubeAdminSectionBody({ notify }: { notify: (m: string) => void }) {
-  const [tokenSaved, setTokenSaved] = useState<boolean | null>(null)
-  const [tokenInput, setTokenInput] = useState('')
-  const [users, setUsers] = useState<AdminUser[] | null>(null)
-  const [busy, setBusy] = useState(false)
-  const [err, setErr] = useState('')
-  const [note, setNote] = useState('')
-
-  useEffect(() => { void hasAdminToken().then(setTokenSaved) }, [])
-
-  const loadPending = async () => {
-    setBusy(true)
-    setErr('')
-    setNote('')
-    try {
-      const token = await loadAdminToken()
-      if (!token) { setErr('管理员令牌未保存'); return }
-      const list = await adminListUsers(token, 'pending')
-      setUsers(list)
-      if (!list.length) setNote('目前没有待审核的注册')
-    } catch (e) { setErr(errText(e)) } finally { setBusy(false) }
-  }
-
-  const doSaveToken = async () => {
-    const v = tokenInput.trim()
-    if (!v) { setErr('请先粘贴管理员令牌'); return }
-    setErr('')
-    try {
-      // saveAdminToken 内部回读校验通过才算成功；失败如实报错：
-      // 不置「已保存」、输入保留方便重试（559 修旧版无条件谎报已保存）
-      await saveAdminToken(v)
-    } catch (e) { setErr(errText(e)); return }
-    setTokenInput('')
-    setTokenSaved(true)
-    notify('管理员令牌已保存（本机加密）')
-    void loadPending()
-  }
-
-  const doReview = async (u: AdminUser, action: 'approve' | 'reject') => {
-    setBusy(true)
-    setErr('')
-    try {
-      const token = await loadAdminToken()
-      await adminReviewUser(token, u.id, action)
-      notify(action === 'approve' ? `已通过：${u.email}` : `已拒绝：${u.email}`)
-      await loadPending()
-    } catch (e) { setErr(errText(e)); setBusy(false) }
-  }
-
-  return (
-    <div>
-      {tokenSaved === false && (
-        <div style={rowWrap}>
-          <div>
-            <div style={rowTitle}>管理员令牌</div>
-            <div style={rowDesc}>仅管理员本人需要：填入服务器的管理员令牌后，这里会出现待审核注册列表。令牌只保存在本机（设备密钥加密），不回显、不进日志。普通用户不用填。</div>
-          </div>
-          <div style={{ display: 'flex', gap: 6, flexShrink: 0 }}>
-            <input className="input" type="password" style={{ width: 180 }} value={tokenInput} onChange={e => setTokenInput(e.target.value)} placeholder="粘贴管理员令牌" />
-            <button className="btn sm primary" onClick={() => void doSaveToken()}>保存</button>
-          </div>
-        </div>
-      )}
-      {tokenSaved && (
-        <div style={rowWrap}>
-          <div>
-            <div style={rowTitle}>待审核注册</div>
-            <div style={rowDesc}>管理员令牌已保存（本机加密）。通过后对方即可登录；拒绝后对方登录会提示已被拒绝。{note ? ` ${note}` : ''}</div>
-          </div>
-          <div style={{ display: 'flex', gap: 6, flexShrink: 0 }}>
-            <button className="btn sm" disabled={busy} onClick={() => void loadPending()}>{busy ? '加载中…' : '加载待审核'}</button>
-            <button className="btn sm ghost" onClick={() => { clearAdminToken(); setTokenSaved(false); setUsers(null) }}>清除令牌</button>
-          </div>
-        </div>
-      )}
-      {err && <div style={{ color: 'var(--red)', fontSize: 12, marginTop: 8, display: 'flex', gap: 6, alignItems: 'center' }}><ShieldCheck size={13} /> {err}</div>}
-      {users && users.map(u => (
-        <div key={u.id} className="set-stat" style={{ justifyContent: 'space-between' }}>
-          <span>{u.email} · {new Date(u.createdAt).toLocaleString()}{u.inviteCodeUsed ? ` · 邀请码 ${u.inviteCodeUsed}` : ''}</span>
-          <span style={{ display: 'flex', gap: 6 }}>
-            <button className="btn sm" disabled={busy} onClick={() => void doReview(u, 'approve')}><Check size={13} /> 通过</button>
-            <button className="btn sm ghost" style={{ color: 'var(--red, #d92d20)' }} disabled={busy} onClick={() => void doReview(u, 'reject')}>拒绝</button>
-          </span>
-        </div>
-      ))}
     </div>
   )
 }

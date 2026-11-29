@@ -104,9 +104,10 @@ import {
   requiresStepUp, tryKeychainAutoUnlock, type UnlockKind,
 } from './core/persistentUnlock'
 import { useServiceController, type ServiceController } from './core/useServiceController'
+import { watchKeyboardVisibility } from './core/keyboardVisibility'
 import { ServiceSwitch } from './components/ServiceSwitch'
 import { CubeAccountLoginModal } from './components/CubeAccountLogin'
-import { CubeSyncSectionBody, CubeAccountSectionBody, CubeAdminSectionBody } from './components/CubeAccountSection'
+import { CubeSyncSectionBody, CubeAccountSectionBody } from './components/CubeAccountSection'
 import { restoreAccountSession, hasAccountSession, accountIO, logoutAccount, type CubeUser } from './core/accountServer'
 import { CommandPalette, type PaletteItem } from './components/CommandPalette'
 // 性能优化：标签页级代码分割 —— 重型视图按需加载，减小首屏解析与内存占用（本地资源加载近乎瞬时）
@@ -882,6 +883,15 @@ function App() {
   /** 角标/看板卡展示的待签数：手机 = 真签到中心口径，桌面 = 工具大全口径（现状） */
   const checkinBadgeCount = isPhone ? realPendingCheckins : pendingCheckins.length
 
+  // ---- v0.1.564：手机端软键盘弹起时隐藏底部导航（录屏实证：打字时底栏骑在
+  // 键盘上方夹住输入框）。检测走 core/keyboardVisibility 的双信号（聚焦 +
+  // visualViewport 高度大跌），键盘收起自动恢复。仅手机壳挂载。 ----
+  const [kbNavHidden, setKbNavHidden] = useState(false)
+  useEffect(() => {
+    if (!isPhone) return
+    return watchKeyboardVisibility(setKbNavHidden)
+  }, [isPhone])
+
   const lowQuota = views.filter((v) => v.usagePercent >= 80)
   const runningOut = views.filter((v) =>
     v.forecast?.level === 'exhausted' || v.forecast?.level === 'critical' ||
@@ -1321,7 +1331,8 @@ function App() {
     motionOn ? 'motion-ui' : 'no-motion',
     sidebarVisible ? '' : 'sidebar-collapsed',
     // v0.1.547：手机端底部导航常驻，has-bottom-nav（内容底部留白）不再依赖开关
-    state.settings.showBottomNav || isPhone ? 'has-bottom-nav' : '',
+    // v0.1.564：键盘弹起、底栏隐藏期间一并撤掉底部留白，输入区拿回全高
+    (state.settings.showBottomNav || isPhone) && !kbNavHidden ? 'has-bottom-nav' : '',
     sidebarVisible && closedNavGroups.length > 0 ? 'nav-any-closed' : '',
   ].filter(Boolean).join(' ')
 
@@ -1572,6 +1583,7 @@ function App() {
           {tab === 'more' && isPhone && <PhoneMoreView
             onOpenTab={(id) => openTab(id)}
             onOpenSettings={() => openTab('settings')}
+            checkinBadge={checkinBadgeCount}
             cloud={{
               dot: !cubeUser ? 'off' : altSyncing ? 'busy' : altSyncError ? 'err' : 'ok',
               title: !cubeUser ? t('本地模式') : altSyncing ? t('同步中…') : altSyncError ? t('同步失败') : t('已云同步'),
@@ -1586,6 +1598,7 @@ function App() {
             }}
           />}
           {tab === 'dashboard' && <>
+          {isPhone && <div style={{ marginBottom: 10 }}><button className="btn sm ghost" onClick={() => openTab('more')}><ArrowLeft size={14} /> 返回更多</button></div>}
           {state.accounts.length === 0 && !onboardingOff && <div className="onboarding-card">
             <button className="onboarding-close" onClick={() => { try { localStorage.setItem('acm.onboarding.dismissed', '1') } catch { /* 忽略 */ } setOnboardingOff(true) }} title={t('不再显示')}><X size={15} /></button>
             <h3>{t('三步上手 AI 魔方')}</h3>
@@ -1708,6 +1721,7 @@ function App() {
               真签到中心只挂在工坊里、工坊手机端已删，导致手机上无入口——本版纠正。 */}
           {tab === 'checkin' && (isPhone ? (
             <div className="phone-checkin">
+              <div style={{ marginBottom: 10 }}><button className="btn sm ghost" onClick={() => openTab('more')}><ArrowLeft size={14} /> 返回更多</button></div>
               <CheckinTool sessionPwd={sessionPwd} onUnlock={unlockSession} notify={notify} />
             </div>
           ) : (
@@ -1930,24 +1944,25 @@ function App() {
       })()}
 
       {/* 底部导航：
-          - v0.1.547 手机端：五格常驻，任何页面可达，不再依赖设置开关与侧边栏抽屉。
+          - v0.1.547 手机端：常驻，任何页面可达，不再依赖设置开关与侧边栏抽屉。
           - v0.1.549：第二格由「工坊」改为「签到」（直达签到中心），工坊在手机端
             整体取消；待签角标从「更多」格移到「签到」格；从「更多」进的子页
             （Key/用量/日历等）保持「更多」高亮。
+          - v0.1.564：改三格（工作台/助手/更多，助手居中，Ethan 定版）；签到与
+            看板撤下底栏、降级为「更多」页内入口（子页里「更多」格保持高亮，
+            待签角标随之移到更多页的签到行）；键盘弹起时整栏隐藏（kbNavHidden）。
           - 非手机壳：沿用旧行为（仅设置「底部菜单栏」开启时显示旧五入口）。 */}
       {(isPhone || state.settings.showBottomNav) && (isPhone ? (
-        <nav className="bottom-nav phone-bottom-nav" aria-label={t('主导航')}>
+        <nav className={`bottom-nav phone-bottom-nav${kbNavHidden ? ' nav-kb-hidden' : ''}`} aria-label={t('主导航')}>
           {([
-            { id: 'ai' as Tab, label: t('助手'), icon: Sparkles, active: tab === 'ai' },
-            { id: 'checkin' as Tab, label: t('签到'), icon: CalendarCheck2, active: tab === 'checkin', badge: checkinBadgeCount > 0 ? checkinBadgeCount : undefined },
-            { id: 'dashboard' as Tab, label: t('看板'), icon: LayoutDashboard, active: tab === 'dashboard' },
             { id: 'agents' as Tab, label: t('工作台'), icon: Bot, active: tab === 'agents' },
-            { id: 'more' as Tab, label: t('更多'), icon: MoreHorizontal, active: tab === 'more' || tab === 'keys' || tab === 'usage' || tab === 'calendar' || tab === 'report' || tab === 'voice' || tab === 'plugins' },
+            { id: 'ai' as Tab, label: t('助手'), icon: Sparkles, active: tab === 'ai' },
+            { id: 'more' as Tab, label: t('更多'), icon: MoreHorizontal, active: tab === 'more' || tab === 'dashboard' || tab === 'checkin' || tab === 'keys' || tab === 'usage' || tab === 'calendar' || tab === 'report' || tab === 'voice' || tab === 'plugins' },
           ]).map(item => {
             const Icon = item.icon
             return (
               <button key={item.id} className={`bottom-nav-item ${item.active ? 'active' : ''}`} onClick={() => openTab(item.id)}>
-                <span className="bottom-nav-icon-wrap"><Icon size={20} />{item.badge ? <span className="bottom-nav-badge">{item.badge}</span> : null}</span>
+                <span className="bottom-nav-icon-wrap"><Icon size={20} /></span>
                 <span>{item.label}</span>
               </button>
             )
@@ -6596,10 +6611,6 @@ function SettingsView({ state, onChange, notify, onOpenVault, onClear, onChangeP
               onUserChanged={u => onCubeUserChanged?.(u)}
               notify={notify}
             />
-          </SettingsSection>)}
-
-          {dataSub === 'account' && (<SettingsSection title="账号审核" desc="管理员专用：审核自建账号的新注册" icon={KeyRound} tone="amber">
-            <CubeAdminSectionBody notify={notify} />
           </SettingsSection>)}
 
           {dataSub === 'update' && (<SettingsSection title="应用更新" desc={t('当前版本 v{ver} · 检查并安装新版本', { ver: APP_VERSION })} icon={RefreshCw} tone="green">

@@ -1,12 +1,14 @@
 // 自建账号系统 · App 端客户端（v0.1.557 一期）：
 // 邮箱密码登录 / 邮箱验证码注册（人工审核）/ 邀请码直通 / 扫码登录 / Passkey 绑定 /
-// /data 同步通道 / 管理员审核。与 WorkBuddy 云登录并列、不取代。
+// /data 同步通道。与 WorkBuddy 云登录并列、不取代。
+// v0.1.564：管理员审核已全端摘除——App 公开发布，管理入口不进客户端；
+// 审核走服务器 /admin 网页，本模块不再保存管理员令牌、不再调 /admin 接口。
 //
 // 服务端：https://cube.xandr.asia（/auth、/data、/admin），接口口径见
 // ~/workspace/ai-cube-account-server/README.md。服务器地址仅本机可改（localStorage），
 // 默认值与 551 的中转默认同源。
 //
-// 凭据口径：access/refresh 令牌与管理员令牌一律以设备密钥加密（deviceKey 的 L1 密文）
+// 凭据口径：access/refresh 令牌一律以设备密钥加密（deviceKey 的 L1 密文）
 // 只存本机 localStorage，绝不进云同步/备份；与保险箱主密码体系完全分开，账号密码
 // 本身从不落盘（登录成功后立即丢弃，只留令牌）。
 //
@@ -26,7 +28,6 @@ import { directHttpRequest } from './directHttpNative'
 export const ACCOUNT_DEFAULT_BASE = 'https://cube.xandr.asia'
 const BASE_KEY = 'acm.account.baseUrl.v1'
 const SESSION_KEY = 'acm.account.session.v1'
-const ADMIN_KEY = 'acm.account.admin.v1'
 
 export function getAccountBaseUrl(): string {
   try {
@@ -64,15 +65,6 @@ export interface AccountProviders {
   passkey: boolean
   qr: boolean
   phoneSms: boolean
-}
-
-export interface AdminUser {
-  id: string
-  email: string
-  status: string
-  createdAt: string
-  identities: Record<string, string | null>
-  inviteCodeUsed?: string | null
 }
 
 /** 服务端错误：message 是服务端给的人话（直接展示），detail 留原始响应供展开查看 */
@@ -574,52 +566,4 @@ export function accountIO(): ChannelIO {
 
 export async function fetchDataInfo(): Promise<{ exists: boolean; size: number; updatedAt: string | null }> {
   return apiJson('GET', '/data/info', { auth: true })
-}
-
-// ---------------- 管理员审核 ----------------
-
-export async function saveAdminToken(token: string): Promise<void> {
-  try {
-    localStorage.setItem(ADMIN_KEY, await encryptLocalSecret(token))
-  } catch (e) {
-    // 旧写法把加密/写入失败全吞了，UI 却报「已保存」，随后读不到又报「未保存」，自相矛盾（559 修）
-    throw new Error(`管理员令牌没能保存到本机（${causeText(e)}），请重试`)
-  }
-  // 回读校验：读回值必须与原令牌一致才算真保存成功
-  if ((await loadAdminToken()) !== token) {
-    throw new Error('管理员令牌保存后校验没通过（读回不一致），请重试')
-  }
-}
-
-export async function loadAdminToken(): Promise<string> {
-  try {
-    const raw = localStorage.getItem(ADMIN_KEY)
-    if (!raw) return ''
-    if (isLocalCipher(raw)) return await decryptLocalSecret(raw)
-    return ''
-  } catch { return '' }
-}
-
-export async function hasAdminToken(): Promise<boolean> { return !!(await loadAdminToken()) }
-
-export function clearAdminToken(): void {
-  try { localStorage.removeItem(ADMIN_KEY) } catch { /* 忽略 */ }
-}
-
-async function adminJson<T>(method: string, path: string, token: string, body?: unknown): Promise<T> {
-  const headers: Record<string, string> = { 'x-admin-token': token }
-  const bodyText = body !== undefined ? JSON.stringify(body) : undefined
-  if (bodyText !== undefined) headers['Content-Type'] = 'application/json'
-  const r = await rawHttp(method, `${getAccountBaseUrl()}${path}`, headers, bodyText)
-  if (r.status < 200 || r.status >= 300) throw errFromResult(r)
-  try { return JSON.parse(r.text) as T } catch { throw new AccountApiError(r.status, '账号服务器响应无法解析', r.text.slice(0, 500)) }
-}
-
-export async function adminListUsers(token: string, status: string): Promise<AdminUser[]> {
-  const r = await adminJson<{ users: AdminUser[] }>('GET', `/admin/api/users?status=${encodeURIComponent(status)}`, token)
-  return r.users
-}
-
-export async function adminReviewUser(token: string, userId: string, action: 'approve' | 'reject'): Promise<void> {
-  await adminJson('POST', `/admin/api/users/${encodeURIComponent(userId)}/${action}`, token, {})
 }

@@ -64,6 +64,7 @@ import type { Account, PromptTemplate, AiToolbarPrefs } from '../core/types'
 import { mergeToolbarOrder } from '../core/types'
 import { LOCAL_SERVICE_CHANGED_EVENT, isAccountServiceEnabled, shouldShowLocalCategory } from '../core/localServicesSettings'
 import { decryptSecret, getBiometricPassword, verifyVault } from '../core/crypto'
+import { tryKeychainAutoUnlock, keepUnlockedEnabled, keychainStoreMasterPassword } from '../core/persistentUnlock'
 import { PROVIDER_MAP } from '../data/providers'
 import { groupOptionsByPlatform, platformKeyOf, platformNameOf, modelNameOf, isFreeModelName, freeModelsFirst, filterModelsByQuery, composeEngineRows } from '../core/modelCascade'
 import {
@@ -1041,10 +1042,27 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
    * 自有模型解密凭据：与 Key 管理页的解锁状态完全独立。
    * 优先用指纹/人脸模式保存的凭据自动解密（无感）；纯密码模式用本次会话内输入并验证过的密码。
    * 这样"解锁"只作用于 Key 管理页，AI 助手不再受其影响，所有平台一致。
+   * v0.1.564 例外（仅手机端）：改为与 App 会话同一套「本机保持解锁」口径——
+   * 见下方挂载恢复逻辑；桌面端此独立口径不变。
    */
   const resolvePwd = useCallback(() => getBiometricPassword() || aiPwd || '', [aiPwd])
   const hasCredential = !!getBiometricPassword() || !!aiPwd
   const needPwd = !!currentAccount && !!currentAccount.encryptedKey && !hasCredential
+
+  // v0.1.564：手机端挂载时从「保持解锁」托管通道静默恢复凭据（录屏实证：
+  // 冷启动进助手必弹验证条）。走既有 persistentUnlock 通道、不另起存储：
+  // tryKeychainAutoUnlock 内含开关判断（关→返回 null→照常弹条）与保险箱
+  // 校验；桌面端不传 phoneShell，此路不启用、行为零改动。恢复出的密码只
+  // 服务「调用自有模型」本身；看 Key 明文/删 Key 的 step-up 验证在 Key 管理
+  // 页，与此无关，边界不变。
+  useEffect(() => {
+    if (!phoneShell) return
+    let cancelled = false
+    void tryKeychainAutoUnlock().then(pwd => {
+      if (!cancelled && pwd) setAiPwd(prev => prev || pwd)
+    }).catch(() => { /* 恢复失败照旧走手动验证条 */ })
+    return () => { cancelled = true }
+  }, [phoneShell])
 
   /** 在 AI 页内验证主密码（本次会话记住，验证成功才可用） */
   const verifyAiPwd = async () => {
@@ -1055,6 +1073,12 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
       if (!ok) { notify(t('主密码错误')); return }
       setAiPwd(aiPwdInput)
       setAiPwdInput('')
+      // v0.1.564：手机端验证成功后把密码写进既有「保持解锁」托管通道
+      // （deviceKey 加密、仅本机），下次冷启动由上方挂载逻辑静默恢复；
+      // 开关关着时不写，保持「每次都要验」的原口径。
+      if (phoneShell && keepUnlockedEnabled()) {
+        void keychainStoreMasterPassword(aiPwdInput).catch(() => { /* 写托管失败不影响本次会话 */ })
+      }
       notify(t('已验证，本次会话调用自有模型无需再次输入'))
     } finally { setAiPwdBusy(false) }
   }

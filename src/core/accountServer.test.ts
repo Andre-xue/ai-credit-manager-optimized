@@ -34,13 +34,11 @@ import {
   visibleAuthTabs, unavailableMethods, registerOutcomeMessage, parseQrTicket,
   b64urlToBytes, bytesToB64url, getAccountBaseUrl, setAccountBaseUrlOverride,
   hasAccountSession, clearSession, ACCOUNT_DEFAULT_BASE,
-  saveAdminToken, loadAdminToken, clearAdminToken,
   loginWithPassword, cachedAccountUser, type CubeUser,
   classifyAccountNetworkError, accountNetworkError, AccountApiError,
   passkeyBindVisible, passkeyWebOnlyNote, passkeyCreateError,
   type AccountProviders,
 } from './accountServer'
-import { isLocalCipher } from './deviceKey'
 import { DirectFallbackError } from './directFallback'
 
 const fullProviders: AccountProviders = { email: true, telegram: true, oauth: ['github'], passkey: true, qr: true, phoneSms: true }
@@ -110,23 +108,14 @@ describe('accountServer 服务器地址（仅本机覆盖）', () => {
   })
 })
 
-describe('accountServer 会话与管理员令牌存储（设备密钥加密、不进明文）', () => {
+describe('accountServer 会话存储（设备密钥加密、不进明文）', () => {
   beforeEach(() => { localStorage.clear(); clearSession() })
   it('无会话时 hasAccountSession 为 false', () => {
     expect(hasAccountSession()).toBe(false)
   })
-  it('管理员令牌落盘为 L1 密文、读回明文一致、清除后为空', async () => {
-    await saveAdminToken('test-admin-token-xyz')
-    const raw = localStorage.getItem('acm.account.admin.v1') ?? ''
-    expect(isLocalCipher(raw)).toBe(true)
-    expect(raw).not.toContain('test-admin-token-xyz')
-    expect(await loadAdminToken()).toBe('test-admin-token-xyz')
-    clearAdminToken()
-    expect(await loadAdminToken()).toBe('')
-  })
 })
 
-// 559 回归：保存失败必须如实抛错，不许吞错后让 UI 谎报「已保存」
+// 559 回归：保存失败必须如实抛错，不许吞错后让上层谎报成功（会话保存用）
 const lsObj = globalThis.localStorage as unknown as { setItem: (k: string, v: string) => void }
 let origSetItem: ((k: string, v: string) => void) | null = null
 function patchSetItem(fn: (k: string, v: string) => void) {
@@ -136,30 +125,6 @@ function patchSetItem(fn: (k: string, v: string) => void) {
 function restoreSetItem() {
   if (origSetItem) { lsObj.setItem = origSetItem; origSetItem = null }
 }
-
-describe('accountServer.saveAdminToken 保存失败如实抛错（559 回归）', () => {
-  beforeEach(() => { localStorage.clear(); clearSession(); encryptGate.fail = false })
-  afterEach(() => { restoreSetItem(); encryptGate.fail = false })
-
-  it('localStorage.setItem 抛错 → 抛带人话原因的错、读回为空', async () => {
-    patchSetItem(() => { throw new Error('QuotaExceededError') })
-    await expect(saveAdminToken('tok-1')).rejects.toThrow('管理员令牌没能保存到本机')
-    expect(await loadAdminToken()).toBe('')
-  })
-
-  it('加密失败 → 抛错且不落盘', async () => {
-    encryptGate.fail = true
-    await expect(saveAdminToken('tok-2')).rejects.toThrow('管理员令牌没能保存到本机')
-    expect(localStorage.getItem('acm.account.admin.v1')).toBeNull()
-    expect(await loadAdminToken()).toBe('')
-  })
-
-  it('setItem 静默丢弃（写入不生效）→ 回读校验拦下并抛错', async () => {
-    patchSetItem(() => { /* 静默丢弃 */ })
-    await expect(saveAdminToken('tok-3')).rejects.toThrow('校验没通过')
-    expect(await loadAdminToken()).toBe('')
-  })
-})
 
 describe('accountServer 会话保存失败如实抛错（559 同病：防「登录成功但重启掉线」）', () => {
   const fakeUser: CubeUser = {

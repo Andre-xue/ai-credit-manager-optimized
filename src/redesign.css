@@ -344,6 +344,9 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--primary); }
 .phone-shell .bottom-nav { display: flex; position: fixed; left: 10px; right: 10px; bottom: calc(10px + env(safe-area-inset-bottom, 0px)); z-index: 50; background: rgba(255,255,255,.92); backdrop-filter: blur(16px); border: 1px solid var(--border); border-radius: 20px; box-shadow: var(--shadow-lg); padding: 6px; justify-content: space-around; }
 .phone-shell .bottom-nav-item { flex: 1; border: none; background: transparent; display: flex; flex-direction: column; align-items: center; gap: 3px; padding: 7px 2px; border-radius: 14px; font-size: 10.5px; font-weight: 600; color: var(--text-3); cursor: pointer; }
 .phone-shell .bottom-nav-item.active { color: var(--primary); background: var(--primary-soft); }
+/* v0.1.564：软键盘弹起时底栏整栏隐藏（core/keyboardVisibility 双信号判定后加类），
+   键盘收起自动恢复；直接 display:none 不做动画——键盘动画期间不跟随抖动 */
+.phone-shell .bottom-nav.nav-kb-hidden { display: none; }
 :root[data-theme="dark"] .phone-shell .bottom-nav { background: rgba(24, 22, 34, .92); }
 :root[data-theme="warm"] .phone-shell .bottom-nav { background: rgba(255, 253, 248, .94); }
 .phone-shell { background: var(--bg) !important; }

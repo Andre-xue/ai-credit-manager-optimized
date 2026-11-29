@@ -232,4 +232,8 @@ export const PART_MISC: Record<string, Partial<Record<Lang, string>>> = {
   '在工作台里连接家里 Mac 的画面': { 'zh-TW': '在工作台裡連接家裡 Mac 的畫面', en: 'Connect to your Mac screen from the workbench', ja: 'ワークベンチから自宅 Mac の画面に接続', ko: '워크벤치에서 집 Mac 화면에 연결' },
   '只含手机端相关的项': { 'zh-TW': '只含手機端相關的項', en: 'Phone-relevant items only', ja: 'スマートフォン関連の項目のみ', ko: '휴대폰 관련 항목만' },
   '朗读与语音服务配置': { 'zh-TW': '朗讀與語音服務配置', en: 'Speech and voice service settings', ja: '読み上げと音声サービスの設定', ko: '읽기 및 음성 서비스 설정' },
+  // v0.1.564 底栏三格化：看板/签到降级到「更多」页的入口行
+  '每日签到': { 'zh-TW': '每日簽到', en: 'Daily check-in', ja: '毎日チェックイン', ko: '매일 출석' },
+  '总估值、体检与账户额度': { 'zh-TW': '總估值、體檢與帳戶額度', en: 'Total value, health checks and account quotas', ja: '総額、ヘルスチェックとアカウント枠', ko: '총액, 상태 점검 및 계정 할당량' },
+  '各平台签到领积分': { 'zh-TW': '各平台簽到領積分', en: 'Check in on each platform for points', ja: '各プラットフォームでチェックインしてポイント獲得', ko: '각 플랫폼 출석으로 포인트 받기' },
 }
