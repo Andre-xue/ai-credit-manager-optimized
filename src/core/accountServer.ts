@@ -112,6 +112,62 @@ export function registerOutcomeMessage(status: string): string {
   return `注册已提交（状态：${status}）`
 }
 
+/** 账号请求统一超时（毫秒）：三端传输都按这个数掐断，不许无限等（560） */
+export const ACCOUNT_HTTP_TIMEOUT_MS = 15000
+
+/** 传输层失败分类：timeout（超时/被中止） vs connect（连不上、连接被断等其余网络失败） */
+export function classifyAccountNetworkError(e: unknown): 'timeout' | 'connect' {
+  const name = (e as { name?: string } | null)?.name ?? ''
+  const msg = (e instanceof Error ? e.message : String(e ?? '')).toLowerCase()
+  if (name === 'AbortError' || /timeout|timed out|超时|abort/.test(msg)) return 'timeout'
+  return 'connect'
+}
+
+/**
+ * 把传输层抛出的原始错误（英文/平台原文）翻成人话 AccountApiError（560）：
+ * - 已是 AccountApiError（服务端业务错误，如 401「邮箱或密码不正确」）→ 原样透传，绝不覆盖；
+ * - 超时一类 → 「连接账号服务器超时」；其余网络失败 → 「连不上账号服务器」；
+ *   两类都在文案后带一句代理提示（真机实证：代理/VPN 把域名甩去节点是最常见诱因），
+ *   原始错误收进 detail 供展开查看，不直出。
+ */
+export function accountNetworkError(e: unknown, host: string): AccountApiError {
+  if (e instanceof AccountApiError) return e
+  const raw = e instanceof Error ? e.message : String(e ?? '')
+  if (e instanceof SyntaxError) return new AccountApiError(0, '账号服务器响应无法解析，请稍后重试', raw)
+  const hint = `若这台设备开着代理/VPN 软件，请确认 ${host || 'cube.xandr.asia'} 走直连，或先关掉代理再试`
+  if (classifyAccountNetworkError(e) === 'timeout') {
+    return new AccountApiError(0, `连接账号服务器超时（${Math.round(ACCOUNT_HTTP_TIMEOUT_MS / 1000)} 秒内没响应），请检查网络后重试。${hint}`, raw)
+  }
+  return new AccountApiError(0, `连不上账号服务器，请检查网络后重试。${hint}`, raw)
+}
+
+/**
+ * Passkey 绑定入口显隐（560）：WebAuthn 要求页面 origin 与 RP ID 同域，桌面（Tauri）/
+ * 手机（Capacitor 原生）的页面源是本机地址，与账号服务器域名永远对不上，点了一定失败，
+ * 不放假入口——只有网页版且页面域名与账号服务器域名一致时才给「绑定 Passkey」按钮。
+ */
+export function passkeyBindVisible(input: { desktop: boolean; native: boolean; pageHostname: string; baseHostname: string }): boolean {
+  if (input.desktop || input.native) return false
+  return !!input.pageHostname && !!input.baseHostname && input.pageHostname === input.baseHostname
+}
+
+/** 非网页同源环境下 Passkey 行的人话说明（不放按钮） */
+export function passkeyWebOnlyNote(baseHostname: string): string {
+  return `Passkey 只能在网页版（${baseHostname || 'cube.xandr.asia'}）绑定和使用，桌面/手机端请用密码或扫码登录`
+}
+
+/** WebAuthn 创建失败的人话映射（560）：DOMException 英文原文翻成中文原因，原文收进 detail */
+export function passkeyCreateError(e: unknown): AccountApiError {
+  const raw = e instanceof Error ? e.message : String(e ?? '')
+  const name = (e as { name?: string } | null)?.name ?? ''
+  let msg = 'Passkey 创建失败，请重试'
+  if (name === 'NotAllowedError') msg = 'Passkey 创建被取消或超时了，请重试并在系统弹窗里确认'
+  else if (name === 'InvalidStateError') msg = '这台设备上已经绑定过这个账号的 Passkey 了'
+  else if (name === 'SecurityError' || /origin|rp id|rpid/i.test(raw)) msg = '当前页面域名与账号服务器对不上，Passkey 只能在网页版里绑定'
+  else if (name === 'NotSupportedError') msg = '当前设备或浏览器不支持 Passkey'
+  return new AccountApiError(0, msg, raw)
+}
+
 /** 从扫码内容里取票据：aicube://login?ticket=XXX 或裸票据串；取不到返回 null */
 export function parseQrTicket(content: string): string | null {
   const s = (content ?? '').trim()
@@ -148,12 +204,31 @@ function isLoopbackUrl(url: string): boolean {
   } catch { return false }
 }
 
+/**
+ * 三端传输的唯一出口（560）：任何传输层抛错（超时/连不上/连接被断/TLS 等）
+ * 都在这里统一翻成人话 AccountApiError 再往外抛，调用方不再见到英文原文；
+ * HTTP 状态码级的业务错误不在这里处理（走 errFromResult 透传服务端人话）。
+ * 三端超时统一 ACCOUNT_HTTP_TIMEOUT_MS（15 秒）：桌面经 plugin_http 的
+ * timeoutMs 参数让 reqwest 掐断（共享客户端全局 120 秒对登录太长）、安卓走
+ * CapacitorHttp 的 connect/read timeout、网页 fetch 走 AbortController。
+ */
 async function rawHttp(method: string, url: string, headers: Record<string, string>, bodyText?: string): Promise<HttpResult> {
+  let host = ''
+  try { host = new URL(url).hostname } catch { /* 地址异常时提示文案用默认域名兜底 */ }
+  try {
+    return await rawHttpInner(method, url, headers, bodyText)
+  } catch (e) {
+    throw accountNetworkError(e, host)
+  }
+}
+
+async function rawHttpInner(method: string, url: string, headers: Record<string, string>, bodyText?: string): Promise<HttpResult> {
   const w = window as unknown as { __TAURI_INTERNALS__?: { invoke?: (c: string, a?: Record<string, unknown>) => Promise<string> } }
   if (typeof window !== 'undefined' && w.__TAURI_INTERNALS__?.invoke) {
     const raw = await w.__TAURI_INTERNALS__.invoke('plugin_http', {
       url, method, headersJson: JSON.stringify(headers), body: bodyText ?? null,
       allowRemoteHttp: isLoopbackUrl(url),
+      timeoutMs: ACCOUNT_HTTP_TIMEOUT_MS,
     })
     const parsed = JSON.parse(raw) as { status: number; body: string }
     return { status: parsed.status, text: parsed.body }
@@ -162,12 +237,12 @@ async function rawHttp(method: string, url: string, headers: Record<string, stri
     const { CapacitorHttp } = await import('@capacitor/core')
     const res = await CapacitorHttp.request({
       url, method, headers, data: bodyText,
-      connectTimeout: 15000, readTimeout: 15000, responseType: 'text',
+      connectTimeout: ACCOUNT_HTTP_TIMEOUT_MS, readTimeout: ACCOUNT_HTTP_TIMEOUT_MS, responseType: 'text',
     })
     return { status: res.status, text: typeof res.data === 'string' ? res.data : JSON.stringify(res.data ?? '') }
   }
   const ctrl = new AbortController()
-  const timer = setTimeout(() => ctrl.abort(), 15000)
+  const timer = setTimeout(() => ctrl.abort(), ACCOUNT_HTTP_TIMEOUT_MS)
   try {
     const res = await fetch(url, { method, headers, body: bodyText, signal: ctrl.signal })
     return { status: res.status, text: await res.text() }
@@ -435,9 +510,10 @@ export async function bindPasskey(name?: string): Promise<CubeUser> {
       },
     })
   } catch (e) {
-    throw new Error(`Passkey 创建被取消或失败：${(e as Error)?.message ?? String(e)}`)
+    // WebAuthn 的 DOMException 是英文原文，一律经人话映射再抛（原文进 detail，560）
+    throw passkeyCreateError(e)
   }
-  if (!cred) throw new Error('Passkey 创建被取消')
+  if (!cred) throw new AccountApiError(0, 'Passkey 创建被取消或超时了，请重试并在系统弹窗里确认')
   const resp = (cred as PublicKeyCredential).response as AuthenticatorAttestationResponse
   const r = await apiJson<{ user: CubeUser }>('POST', '/auth/passkey/register/verify', {
     auth: true,

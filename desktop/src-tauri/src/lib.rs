@@ -371,7 +371,7 @@ mod req {
 /// 按插件清单校验。与 call_provider_api 不同：不强制 Bearer 头、不要求成功状态码，
 /// 状态码与响应体原样回传给插件自行判断。
 #[tauri::command]
-async fn plugin_http(url: String, method: String, headers_json: Option<String>, body: Option<String>, allow_remote_http: Option<bool>) -> Result<String, String> {
+async fn plugin_http(url: String, method: String, headers_json: Option<String>, body: Option<String>, allow_remote_http: Option<bool>, timeout_ms: Option<u64>) -> Result<String, String> {
     // allow_remote_http 仅 WebDAV 同步在用户显式开启「允许 http（自建服务器）」时传 true：
     // 放行远程 http 且跳过其 DNS 解析校验（自建服务器可能就在局域网内，用户自担明文风险）；
     // 不传/传 false 时与原行为完全一致，https 的解析校验不受影响。
@@ -394,6 +394,10 @@ async fn plugin_http(url: String, method: String, headers_json: Option<String>, 
         }
     }
     if let Some(b) = body { req = req.body(b); }
+    // 可选单请求超时（v0.1.560）：共享客户端的全局超时是 120 秒，对登录这类
+    // 交互请求太长——账号客户端传 15 秒，超时由 reqwest 掐断并报错，前端再
+    // 人话化。不传的调用方（WebDAV 同步等）行为与原先完全一致。
+    if let Some(ms) = timeout_ms { req = req.timeout(std::time::Duration::from_millis(ms)); }
     let resp = req.send().await.map_err(|e| format!("请求失败：{}", e))?;
     let status = resp.status().as_u16();
     let mut headers_map = serde_json::Map::new();
@@ -6913,7 +6917,13 @@ fn gateway_start(port: u16, token: String) -> Result<String, String> {
         while !stop.load(std::sync::atomic::Ordering::SeqCst) {
             match listener.accept() {
                 Ok((stream, _)) => {
-                    std::thread::spawn(move || gateway_handle_conn(stream));
+                    // v0.1.560 同病同修（屏幕助手回环通道根因）：macOS 上 accept
+                    // 出的连接继承监听的 O_NONBLOCK，gateway_handle_conn 的阻塞
+                    // 读首读 WouldBlock 就会丢连接（客户端发得快时靠竞态侥幸能
+                    // 通、慢一点就断）。恢复阻塞失败就丢弃这条连接，不带病处理。
+                    if stream.set_nonblocking(false).is_ok() {
+                        std::thread::spawn(move || gateway_handle_conn(stream));
+                    }
                 }
                 Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock => {
                     std::thread::sleep(std::time::Duration::from_millis(120));
@@ -7044,7 +7054,14 @@ fn remote_start(app: tauri::AppHandle, port: u16) -> Result<String, String> {
         while !stop.load(std::sync::atomic::Ordering::SeqCst) {
             match listener.accept() {
                 Ok((stream, _)) => {
-                    std::thread::spawn(move || remote_handle_conn(stream));
+                    // v0.1.560 同病同修（屏幕助手回环通道根因）：macOS 上 accept
+                    // 出的连接继承监听的 O_NONBLOCK，remote_handle_conn 的阻塞
+                    // 读首读 WouldBlock 就丢连接；/remote/screen 长连接处理
+                    // （remote_screen_conn）共用这条已接受连接，一并覆盖。
+                    // 恢复阻塞失败就丢弃这条连接，不带病处理。
+                    if stream.set_nonblocking(false).is_ok() {
+                        std::thread::spawn(move || remote_handle_conn(stream));
+                    }
                 }
                 Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock => {
                     std::thread::sleep(std::time::Duration::from_millis(120));
@@ -7847,7 +7864,25 @@ fn screen_spawn_helper(app: &tauri::AppHandle) -> Result<String, String> {
             match listener.accept() {
                 Ok((stream, _)) => {
                     let _ = stream.set_nodelay(true);
-                    screen_helper_conn(stream, generation);
+                    // v0.1.560 根因修复：监听 socket 设了 O_NONBLOCK 后，macOS 上
+                    // accept 出的连接会继承非阻塞属性，screen_helper_conn 的阻塞读
+                    // 第一次 read 就拿到 WouldBlock 立即断开、助手收到 EOF 按协议
+                    // exit(0)——真机「助手一启动就退出（退出码 0、无 stderr）、
+                    // 关开屏幕远程开关无效」即此。交给读循环前必须恢复阻塞模式；
+                    // 恢复失败不带病硬撑：记进状态走统一错误呈现，助手随后会因
+                    // 连不上/被断开退出，wait 线程的自动重启按既有策略处理。
+                    match stream.set_nonblocking(false) {
+                        Ok(()) => screen_helper_conn(stream, generation),
+                        Err(e) => {
+                            if let Ok(mut g) = screen_inner().lock() {
+                                if g.generation == generation && g.state != "off" {
+                                    g.state = "error".to_string();
+                                    g.message = format!("屏幕捕获助手连接建立失败：{}", e);
+                                }
+                            }
+                            screen_emit_status();
+                        }
+                    }
                     break;
                 }
                 Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock => {

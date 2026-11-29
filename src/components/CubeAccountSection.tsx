@@ -11,11 +11,12 @@ import jsQR from 'jsqr'
 import {
   getAccountBaseUrl, setAccountBaseUrlOverride, bindPasskey, fetchMyDevices,
   qrConfirm, parseQrTicket, AccountApiError,
+  passkeyBindVisible, passkeyWebOnlyNote,
   saveAdminToken, loadAdminToken, hasAdminToken, clearAdminToken,
   adminListUsers, adminReviewUser,
   type CubeUser, type AdminUser,
 } from '../core/accountServer'
-import { isNativeApp } from '../core/openExternal'
+import { isDesktopApp, isNativeApp } from '../core/openExternal'
 
 function errText(e: unknown): string {
   if (e instanceof AccountApiError) return e.message
@@ -80,6 +81,7 @@ export function CubeAccountSectionBody({ cubeUser, onLoginClick, onLogout, onUse
 }) {
   const [pkBusy, setPkBusy] = useState(false)
   const [pkMsg, setPkMsg] = useState('')
+  const [pkDetail, setPkDetail] = useState('')
   const [devices, setDevices] = useState<{ id: string; device?: { name?: string; platform?: string }; lastActiveAt: string; current: boolean }[] | null>(null)
   const [devBusy, setDevBusy] = useState(false)
   const [scanOpen, setScanOpen] = useState(false)
@@ -98,14 +100,29 @@ export function CubeAccountSectionBody({ cubeUser, onLoginClick, onLogout, onUse
     )
   }
 
+  // Passkey 入口收口（560）：只有网页版且页面域名与账号服务器域名一致时
+  // WebAuthn 才可能成功；桌面/手机端页面源是本机地址、与 RP ID 永远对不上，
+  // 不放点了必失败的按钮，改给人话说明。
+  const baseHost = (() => { try { return new URL(getAccountBaseUrl()).hostname } catch { return '' } })()
+  const pkBindable = passkeyBindVisible({
+    desktop: isDesktopApp(),
+    native: isNativeApp(),
+    pageHostname: typeof window !== 'undefined' ? window.location.hostname : '',
+    baseHostname: baseHost,
+  })
+
   const doBindPasskey = async () => {
     setPkBusy(true)
     setPkMsg('')
+    setPkDetail('')
     try {
       const u = await bindPasskey()
       onUserChanged(u)
       setPkMsg('Passkey 已绑定，下次可用 Passkey 快捷登录（网页版）')
-    } catch (e) { setPkMsg(errText(e)) } finally { setPkBusy(false) }
+    } catch (e) {
+      if (e instanceof AccountApiError) { setPkMsg(e.message); setPkDetail(e.detail || '') }
+      else { setPkMsg(errText(e)); setPkDetail('') }
+    } finally { setPkBusy(false) }
   }
 
   const doLoadDevices = async () => {
@@ -127,11 +144,19 @@ export function CubeAccountSectionBody({ cubeUser, onLoginClick, onLogout, onUse
       <div style={rowWrap}>
         <div>
           <div style={rowTitle}>Passkey</div>
-          <div style={rowDesc}>{cubeUser.passkeyCount > 0 ? `已绑定 ${cubeUser.passkeyCount} 个` : '未绑定'} · 绑定后可在网页版用指纹/面容快捷登录{pkMsg ? ` · ${pkMsg}` : ''}</div>
+          <div style={rowDesc}>{cubeUser.passkeyCount > 0 ? `已绑定 ${cubeUser.passkeyCount} 个` : '未绑定'} · {pkBindable ? '绑定后可在网页版用指纹/面容快捷登录' : passkeyWebOnlyNote(baseHost)}{pkMsg ? ` · ${pkMsg}` : ''}</div>
+          {pkDetail && (
+            <details style={{ marginTop: 4 }}>
+              <summary style={{ fontSize: 11, color: 'var(--text-3)', cursor: 'pointer' }}>详情</summary>
+              <div style={{ fontSize: 11, color: 'var(--text-3)', whiteSpace: 'pre-wrap', wordBreak: 'break-all', marginTop: 4 }}>{pkDetail}</div>
+            </details>
+          )}
         </div>
-        <button className="btn sm" style={{ flexShrink: 0 }} disabled={pkBusy} onClick={() => void doBindPasskey()}>
-          {pkBusy ? <><Loader2 size={13} className="spin" /> 处理中…</> : '绑定 Passkey'}
-        </button>
+        {pkBindable && (
+          <button className="btn sm" style={{ flexShrink: 0 }} disabled={pkBusy} onClick={() => void doBindPasskey()}>
+            {pkBusy ? <><Loader2 size={13} className="spin" /> 处理中…</> : '绑定 Passkey'}
+          </button>
+        )}
       </div>
       {isNativeApp() && (
         <div style={rowWrap}>

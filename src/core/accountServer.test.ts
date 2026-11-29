@@ -36,6 +36,8 @@ import {
   hasAccountSession, clearSession, ACCOUNT_DEFAULT_BASE,
   saveAdminToken, loadAdminToken, clearAdminToken,
   loginWithPassword, cachedAccountUser, type CubeUser,
+  classifyAccountNetworkError, accountNetworkError, AccountApiError,
+  passkeyBindVisible, passkeyWebOnlyNote, passkeyCreateError,
   type AccountProviders,
 } from './accountServer'
 import { isLocalCipher } from './deviceKey'
@@ -194,5 +196,81 @@ describe('accountServer 会话保存失败如实抛错（559 同病：防「登�
     expect(hasAccountSession()).toBe(true)
     clearSession()
     expect(hasAccountSession()).toBe(false)
+  })
+})
+
+describe('accountServer 网络错误人话化（560：超时/连不上/业务错误透传）', () => {
+  it('分类：AbortError 与 timeout 字样 → timeout；connection closed → connect', () => {
+    const abort = new Error('The operation was aborted'); abort.name = 'AbortError'
+    expect(classifyAccountNetworkError(abort)).toBe('timeout')
+    expect(classifyAccountNetworkError(new Error('request timed out after 15s'))).toBe('timeout')
+    expect(classifyAccountNetworkError(new Error('connection closed'))).toBe('connect')
+    expect(classifyAccountNetworkError(new Error('Failed to fetch'))).toBe('connect')
+  })
+
+  it('超时 → 「连接账号服务器超时」+ 代理提示，原文进 detail 不直出', () => {
+    const e = accountNetworkError(new Error('The operation timed out'), 'cube.xandr.asia')
+    expect(e).toBeInstanceOf(AccountApiError)
+    expect(e.message).toContain('连接账号服务器超时')
+    expect(e.message).toContain('代理/VPN')
+    expect(e.message).toContain('cube.xandr.asia 走直连')
+    expect(e.message).not.toContain('timed out')
+    expect(e.detail).toBe('The operation timed out')
+  })
+
+  it('连接关闭 → 「连不上账号服务器」+ 代理提示，英文原文只进 detail', () => {
+    const e = accountNetworkError(new Error('connection closed'), 'cube.xandr.asia')
+    expect(e.message).toContain('连不上账号服务器')
+    expect(e.message).toContain('代理/VPN')
+    expect(e.message).not.toContain('connection closed')
+    expect(e.detail).toBe('connection closed')
+  })
+
+  it('服务端业务错误（AccountApiError）原样透传，绝不被人话化覆盖', () => {
+    const biz = new AccountApiError(401, '邮箱或密码不正确', '{"error":"邮箱或密码不正确"}')
+    const e = accountNetworkError(biz, 'cube.xandr.asia')
+    expect(e).toBe(biz)
+    expect(e.status).toBe(401)
+    expect(e.message).toBe('邮箱或密码不正确')
+  })
+})
+
+describe('accountServer.passkeyBindVisible 入口显隐四态（560）', () => {
+  const host = 'cube.xandr.asia'
+  it('桌面（Tauri）→ 不给按钮', () => {
+    expect(passkeyBindVisible({ desktop: true, native: false, pageHostname: host, baseHostname: host })).toBe(false)
+  })
+  it('手机原生（Capacitor）→ 不给按钮', () => {
+    expect(passkeyBindVisible({ desktop: false, native: true, pageHostname: host, baseHostname: host })).toBe(false)
+  })
+  it('网页版且同源 → 给按钮', () => {
+    expect(passkeyBindVisible({ desktop: false, native: false, pageHostname: host, baseHostname: host })).toBe(true)
+  })
+  it('网页版但异源（页面域名与服务器域名不一致）→ 不给按钮', () => {
+    expect(passkeyBindVisible({ desktop: false, native: false, pageHostname: 'localhost', baseHostname: host })).toBe(false)
+    expect(passkeyBindVisible({ desktop: false, native: false, pageHostname: '', baseHostname: host })).toBe(false)
+  })
+  it('人话说明带域名与替代登录方式', () => {
+    const note = passkeyWebOnlyNote(host)
+    expect(note).toContain('Passkey 只能在网页版（cube.xandr.asia）')
+    expect(note).toContain('密码或扫码登录')
+  })
+})
+
+describe('accountServer.passkeyCreateError WebAuthn 失败人话化（560）', () => {
+  it('NotAllowedError → 被取消或超时，原文进 detail', () => {
+    const raw = new Error('The operation either timed out or was not allowed'); raw.name = 'NotAllowedError'
+    const e = passkeyCreateError(raw)
+    expect(e.message).toContain('被取消或超时')
+    expect(e.detail).toContain('timed out or was not allowed')
+  })
+  it('origin/RP ID 不符 → 只能在网页版绑定的人话', () => {
+    const e = passkeyCreateError(new Error('The origin of the document is not authorized for the provided RP ID'))
+    expect(e.message).toContain('只能在网页版里绑定')
+    expect(e.message).not.toContain('origin of the document')
+  })
+  it('InvalidStateError → 已绑定过', () => {
+    const raw = new Error('already exists'); raw.name = 'InvalidStateError'
+    expect(passkeyCreateError(raw).message).toContain('已经绑定过')
   })
 })

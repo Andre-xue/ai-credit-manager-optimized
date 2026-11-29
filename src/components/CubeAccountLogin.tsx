@@ -186,7 +186,8 @@ export function CubeAccountLoginModal({ onClose, onSuccess }: {
             <div>AI 魔方自建账号（服务器 cube.xandr.asia），与 WorkBuddy 云登录并列、互不影响。登录后数据多一条同步通道；注册需管理员审核通过后才能登录（有邀请码可免审核）。</div>
           </div>
 
-          {providersErr && <ErrBox err={{ msg: `连不上账号服务器：${providersErr.msg}`, detail: providersErr.detail }} />}
+          {/* 560：传输错误已在 accountServer 人话化（消息自带「连不上账号服务器/超时」+ 代理提示），直接展示、不再叠前缀 */}
+          {providersErr && <ErrBox err={providersErr} />}
 
           <div className="login-methods">
             <button className={`login-method ${activeTab === 'password' ? 'active' : ''}`} onClick={() => switchTab('password')}>
