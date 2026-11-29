@@ -194,7 +194,7 @@ export function RemotePhoneView() {
             <label className="aw-bind"><span>连接方式</span>
               <select value={channel} onChange={e => setChannel(e.target.value as 'lan' | 'relay')}>
                 <option value="lan">局域网直连（在家，和 Mac 同一个 Wi-Fi）</option>
-                <option value="relay">自建中转（在外面，经 Nodaroo 加密转发）</option>
+                <option value="relay">自建中转（在外面，经自建服务器加密转发）</option>
               </select>
             </label>
           </div>

@@ -19,7 +19,7 @@ import { decryptLocalSecret, encryptLocalSecret } from './deviceKey'
 
 // ---------- 常量 ----------
 export const REMOTE_DEFAULT_PORT = 18923
-export const REMOTE_DEFAULT_RELAY = 'http://se2.nodaroo.fun:26170'
+export const REMOTE_DEFAULT_RELAY = 'https://cube.xandr.asia'
 export const PAIR_CODE_TTL_MS = 5 * 60_000
 export const PAIR_MAX_ATTEMPTS = 5
 

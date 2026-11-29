@@ -6781,7 +6781,7 @@ function SettingsView({ state, onChange, notify, onOpenVault, onClear, onChangeP
               <Toggle checked={wcfg.enabled} onChange={v => patchW({ ...wcfg, enabled: v })} />
             </SettingsRow>
             <SettingsRow title="服务器地址" desc="坚果云默认已填好；其他支持 WebDAV 的网盘改这里；自建服务器用 http 地址时打开下方开关">
-              <input className="input" style={{ width: 250 }} value={wcfg.url} onChange={e => patchW({ ...wcfg, url: e.target.value })} placeholder="https://dav.jianguoyun.com/dav/" />
+              <input className="input" style={{ width: 250 }} value={wcfg.url} onChange={e => patchW({ ...wcfg, url: e.target.value })} placeholder="https://cube.xandr.asia/dav" />
             </SettingsRow>
             {webdavHttpBlocked(wcfg.url, wcfg.allowHttp) && (
               <p className="set-note" style={{ color: 'var(--danger, #c0392b)' }}>当前填的是远程 http 地址：未打开下方「允许 http 地址」开关时会被拦截（http 仅允许本机地址）。</p>

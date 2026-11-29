@@ -69,7 +69,7 @@ export function RemoteAccessCard({ onOpenAudit }: { onOpenAudit?: () => void }) 
               </div>
               <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                 {dot(check ? check.relay : null)}
-                <span>自建中转（Nodaroo）</span>
+                <span>自建中转（腾讯云）</span>
                 <Lock size={12} />
                 <span className="aw-note">{REMOTE_DEFAULT_RELAY}（预置，只转发密文）</span>
                 <span style={{ marginLeft: 'auto' }}>

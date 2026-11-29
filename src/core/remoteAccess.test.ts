@@ -4,6 +4,7 @@ import {
   executeRemoteRequest, registerRemoteTaskHandlers, remoteAuthorize,
   generateEcdhKeyPair, deriveSharedKeyBytes, importAesKey, encryptEnvelope, decryptEnvelope,
   loadRemoteDevices, saveRemoteDevices, loadDispatchQueue, enqueueDispatch,
+  REMOTE_DEFAULT_RELAY, loadRemoteSettings,
   screenRequestDecision, registerRemoteScreenHandler, SCREEN_RELAY_REJECT_MESSAGE,
   PAIR_MAX_ATTEMPTS,
 } from './remoteAccess'
@@ -230,6 +231,26 @@ describe('屏幕远程会话决策（v0.1.546）', () => {
     const r2 = await executeRemoteRequest({ id: 's3', action: 'screen.request' }, 'direct')
     expect(r2.ok).toBe(false)
     expect(r2.error).toContain('未就绪')
+  })
+})
+
+describe('默认中转地址（v0.1.551，腾讯云自建站）', () => {
+  it('默认值是 https://cube.xandr.asia（443、无端口后缀、无旧地址残留）', () => {
+    expect(REMOTE_DEFAULT_RELAY).toBe('https://cube.xandr.asia')
+    expect(REMOTE_DEFAULT_RELAY).not.toContain('nodaroo')
+  })
+
+  it('未保存过设置时，loadRemoteSettings 的 relayBase 落新默认', () => {
+    localStorage.removeItem('acm.remote.mac.v1')
+    expect(loadRemoteSettings().relayBase).toBe('https://cube.xandr.asia')
+  })
+
+  it('已保存的自定义中转地址不被改写', () => {
+    localStorage.setItem('acm.remote.mac.v1', JSON.stringify({
+      settings: { relayBase: 'https://relay.example.com:9999' }, devices: [],
+    }))
+    expect(loadRemoteSettings().relayBase).toBe('https://relay.example.com:9999')
+    localStorage.removeItem('acm.remote.mac.v1')
   })
 })
 
