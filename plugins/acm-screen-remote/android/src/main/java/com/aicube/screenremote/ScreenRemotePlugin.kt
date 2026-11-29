@@ -87,16 +87,24 @@ class ScreenRemotePlugin : Plugin() {
         val y = call.getDouble("y") ?: 0.0
         val w = call.getDouble("width") ?: 0.0
         val h = call.getDouble("height") ?: 0.0
-        activity.runOnUiThread {
+        // 不用 Plugin.activity：Capacitor 8 里它的类型是 AppCompatActivity，
+        // 插件 classpath 没有 appcompat 会编译失败。改走 WebView 贴回 UI 线程、
+        // 画面层挂 WebView 父容器。
+        val webView = bridge.webView
+        webView.post {
             val sv = ensureSurfaceView()
-            val density = activity.resources.displayMetrics.density
+            val density = webView.resources.displayMetrics.density
             val lp = FrameLayout.LayoutParams(
                 (w * density).toInt().coerceAtLeast(1),
                 (h * density).toInt().coerceAtLeast(1),
             )
             lp.leftMargin = (x * density).toInt()
             lp.topMargin = (y * density).toInt()
-            sv.layoutParams = lp
+            if (sv.parent == null) {
+                (webView.parent as? ViewGroup)?.addView(sv, lp)
+            } else {
+                sv.layoutParams = lp
+            }
             sv.visibility = View.VISIBLE
             sv.bringToFront()
         }
@@ -105,7 +113,7 @@ class ScreenRemotePlugin : Plugin() {
 
     @PluginMethod
     fun hide(call: PluginCall) {
-        activity.runOnUiThread {
+        bridge.webView.post {
             surfaceView?.visibility = View.GONE
         }
         call.resolve()
@@ -113,7 +121,7 @@ class ScreenRemotePlugin : Plugin() {
 
     private fun ensureSurfaceView(): SurfaceView {
         surfaceView?.let { return it }
-        val sv = SurfaceView(activity)
+        val sv = SurfaceView(bridge.context)
         sv.holder.addCallback(object : SurfaceHolder.Callback {
             override fun surfaceCreated(holder: SurfaceHolder) {
                 surfaceReady = true
@@ -135,11 +143,7 @@ class ScreenRemotePlugin : Plugin() {
             true
         }
         val parent = bridge.webView.parent as? ViewGroup
-        if (parent != null) {
-            parent.addView(sv, FrameLayout.LayoutParams(1, 1))
-        } else {
-            activity.addContentView(sv, FrameLayout.LayoutParams(1, 1))
-        }
+        parent?.addView(sv, FrameLayout.LayoutParams(1, 1))
         surfaceView = sv
         return sv
     }
