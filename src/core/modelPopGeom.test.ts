@@ -32,9 +32,15 @@ describe('clampModelPopGeom', () => {
     expect(g.h).toBeLessThanOrEqual(420 - 16)
   })
 
+  it('存下的过窄宽度恢复时被最小宽度夹住（542：头部两行装得下）', () => {
+    // 541 时期折叠态存下/算出的 276 窄宽，恢复时不得小于 POP_MIN_W
+    const g = clampModelPopGeom({ x: 100, y: 80, w: 276, h: 500 }, 1280, 800)
+    expect(g.w).toBe(360)
+  })
+
   it('负坐标与过小尺寸被托底', () => {
     const g = clampModelPopGeom({ x: -50, y: -20, w: 100, h: 100 }, 1280, 800)
-    expect(g).toEqual({ x: 8, y: 8, w: 320, h: 300 })
+    expect(g).toEqual({ x: 8, y: 8, w: 360, h: 300 })
   })
 })
 

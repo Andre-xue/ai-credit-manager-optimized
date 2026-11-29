@@ -4,9 +4,18 @@ export interface ModelPopGeom { x: number; y: number; w: number; h: number }
 export const POP_GEOM_KEY = 'acm.aiModelPop.geom.v1'
 export const POP_PREFS_KEY = 'acm.aiModelPop.prefs.v1'
 
+/**
+ * 窗体最小宽度（v0.1.542）：头部两行（类型标签条、搜索框+推理分段控件 178px）
+ * 在任何状态下都要完整装得下——541 版折叠窄宽 276px 时推理控件被挤出右
+ * 框线、标签条截断（Ethan 录屏实证）。头部所需 ≈ 内边距 24 + 边框 2 +
+ * 搜索框可收缩下限 ~120 + 间距 8 + 推理 178 ≈ 332，取 360 留余量。
+ * 折叠态宽度与几何恢复下限都以此为准。
+ */
+export const POP_MIN_W = 360
+
 /** 夹回可视区：尺寸封顶在视口内、位置不许出界（恢复记忆位置时也走这里） */
 export function clampModelPopGeom(g: ModelPopGeom, vw: number, vh: number): ModelPopGeom {
-  const w = Math.min(Math.max(g.w, 320), Math.max(320, vw - 16))
+  const w = Math.min(Math.max(g.w, POP_MIN_W), Math.max(POP_MIN_W, vw - 16))
   const h = Math.min(Math.max(g.h, 300), Math.max(300, vh - 16))
   const x = Math.min(Math.max(g.x, 8), Math.max(8, vw - w - 8))
   const y = Math.min(Math.max(g.y, 8), Math.max(8, vh - h - 8))

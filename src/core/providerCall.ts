@@ -88,13 +88,57 @@ function chatUrl(account: Account): string {
   return `${base}/chat/completions`
 }
 
-/** /v1/models 端点：拉取该 Key 实际可用的模型引擎 */
-function modelsUrl(account: Account): string {
+/** 账户 API base（去掉 /chat/completions 后缀、补 /v1 版本段） */
+function apiBaseOf(account: Account): string {
   let base = (account.apiUrl || '').trim().replace(/\/+$/, '')
   if (!base) throw new Error('该账户未填写 API 地址')
   if (base.includes('/chat/completions')) base = base.replace(/\/chat\/completions$/, '')
   if (!/\/v\d+/.test(base)) base += '/v1'
-  return `${base}/models`
+  return base
+}
+
+/** /v1/models 端点：拉取该 Key 实际可用的模型引擎 */
+function modelsUrl(account: Account): string {
+  return `${apiBaseOf(account)}/models`
+}
+
+/**
+ * 语音转写（v0.1.542）：OpenAI 兼容 POST /audio/transcriptions（multipart：
+ * file + model），供附件理解管线把音频附件转成文字。已接入平台的转写模型
+ * （硅基流动 FunAudioLLM/SenseVoiceSmall、GLM glm-asr-2512）走这一条。
+ * 桌面端 JSON 代理传不了 multipart，改走 Rust 的 call_provider_transcribe
+ * （base64 入参、Rust 侧组 multipart）；其余端 fetch + FormData 直连。
+ * 失败抛 Error：HTTP 错误走 httpErrorText 口径（code/message 前置保留）。
+ */
+export async function callTranscribe(
+  account: Account, apiKey: string,
+  file: { base64: string; name: string; mime: string },
+  model: string,
+): Promise<string> {
+  const url = `${apiBaseOf(account)}/audio/transcriptions`
+  if (isDesktopApp()) {
+    const w = window as unknown as InvokeWindow
+    if (!w.__TAURI_INTERNALS__?.invoke) throw Object.assign(new Error('桌面代理不可用'), { cors: true })
+    const raw = await w.__TAURI_INTERNALS__.invoke('call_provider_transcribe', {
+      url, apiKey, model,
+      fileName: file.name, mime: file.mime || 'audio/mpeg', fileBase64: file.base64,
+    })
+    const json = JSON.parse(raw) as { text?: unknown }
+    if (typeof json?.text !== 'string') throw new Error('转写接口未返回文本')
+    return json.text
+  }
+  const bin = atob(file.base64)
+  const bytes = new Uint8Array(bin.length)
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i)
+  const form = new FormData()
+  form.append('file', new Blob([bytes], { type: file.mime || 'audio/mpeg' }), file.name)
+  form.append('model', model)
+  const res = await fetch(url, { method: 'POST', headers: { Authorization: `Bearer ${apiKey}` }, body: form })
+  const text = await res.text()
+  if (!res.ok) throw new Error(httpErrorText(res.status, text))
+  const json = JSON.parse(text) as { text?: unknown }
+  if (typeof json?.text !== 'string') throw new Error('转写接口未返回文本')
+  return json.text
 }
 
 /**

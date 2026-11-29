@@ -81,11 +81,12 @@ import {
 import { saveAccountModels, accountModelsOf, manualModelsOf } from '../core/accountModels'
 import {
   clampModelPopGeom, defaultModelPopGeom, loadModelPopGeom, saveModelPopGeom, clearModelPopGeom,
-  loadModelPopPrefs, saveModelPopPrefs, type ModelPopGeom,
+  loadModelPopPrefs, saveModelPopPrefs, POP_MIN_W, type ModelPopGeom,
 } from '../core/modelPopGeom'
 import {
   fileToAttachment, isTextAttachment, decodeAttachmentText, type PickedAttachment,
 } from '../core/attachments'
+import { prepareMediaAttachments } from '../core/mediaUnderstand'
 import { needsBinaryParse, parseBinaryDocument } from '../core/documentParse'
 import { AttachmentPicker } from './AttachmentPicker'
 import {
@@ -342,6 +343,13 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
     if (!modelOpen) return
     const closeOnOutside = (e: MouseEvent) => {
       if (popPinRef.current) return
+      // v0.1.542：必须先看 composedPath——折叠/展开按钮点击后，React 在同一次
+      // click 事件传播途中就把被点按钮换成窄轨/列体（节点脱离 DOM），事件
+      // 继续冒泡到 document 时 target.closest 已找不到窗体祖先、会误判窗外
+      // 把窗关掉（541 录屏实证：每次点折叠/展开窗都消失、状态却已切换）。
+      // composedPath 是分发开始时捕获的路径快照，节点脱离后仍完整。
+      const path = typeof e.composedPath === 'function' ? e.composedPath() : []
+      if (path.some(n => n instanceof HTMLElement && (n.classList.contains('ai-model-pop') || n.classList.contains('ai-model-open-btn')))) return
       const t = e.target as HTMLElement | null
       if (t && t.closest('.ai-model-pop, .ai-model-open-btn')) return
       setModelOpen(false)
@@ -1441,6 +1449,33 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
     if (textareaRef.current) textareaRef.current.style.height = 'auto'
     const imageUrls = attachments.filter(a => a.mime.startsWith('image/')).map(a => a.dataUrl)
     const attachNote = attachments.length ? `\n${attachments.map(a => `[附件:${a.name}]`).join(' ')}` : ''
+    // 视频/音频附件（v0.1.542）：发送前先抽帧/转写，让内容真正进上下文；
+    // 单个附件失败只在块里如实标注并回落文件名占位，绝不拦截整条消息。
+    const media = await prepareMediaAttachments(attachments, {
+      accounts,
+      resolveKey: async (acct) => {
+        const pwd = resolvePwd()
+        if (!pwd || !acct.encryptedKey) return null
+        try { return await decryptSecret(acct.encryptedKey, pwd) } catch { return null }
+      },
+    })
+    for (const n of media.notices) notify(n)
+    if (media.frames.length) imageUrls.push(...media.frames)
+    if (media.framedVideos > 0) {
+      // 当前所选模型不是视觉模型时帧不会被理解：只给非阻塞提示，
+      // 不静默丢帧、更不自动替用户换模型（499 定案）
+      const sel = allOptions.find(o => o.key === (optKey ?? model))
+      let visionCapable = false
+      if (sel?.account) {
+        const mid = engineId || ''
+        const r = probeStore.results[`own:${sel.account.id}:${mid}`]
+        visionCapable = isVisionModelId(mid)
+          || classifyModelFunction(sel.account.providerId, mid, r ? { chatOk: r.ok, visionOk: r.visionOk ?? undefined } : undefined, loadFunctionOverrides()).fn === 'vision'
+      } else if (sel) {
+        visionCapable = isVisionModelId(sel.localModel ?? freeModelIdOf(sel))
+      }
+      if (!visionCapable) notify(t('当前模型可能不支持看图，视频帧可能无法被理解，可换视觉模型再试'))
+    }
     // 文本/文档附件：把真实内容解码后随消息发给 AI。
     // 之前的版本只把文件名拼给用户气泡、AI 侧只收到有效文字，导致“AI 说看不到文件内容”。
     const textBlocks = (await Promise.all(attachments
@@ -1461,7 +1496,8 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
         const text = raw.length > 12000 ? `${raw.slice(0, 12000)}\n…（内容过长，已截断）` : raw
         return `----- 附件：${a.name} -----\n${text || '（该文件无可读文本内容）'}`
       })))
-    const aiText = textBlocks.length ? `${effectiveText}\n\n${textBlocks.join('\n\n')}` : effectiveText
+    const allBlocks = [...textBlocks, ...media.blocks]
+    const aiText = allBlocks.length ? `${effectiveText}\n\n${allBlocks.join('\n\n')}` : effectiveText
     const userMsg: ChatMessage = { id: `${Date.now()}-u`, role: 'user', content: effectiveText + attachNote, at: Date.now() }
     setMessages(prev => [...prev, userMsg])
     setAttachments([])
@@ -2314,11 +2350,15 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
   const popGeomEff = clampModelPopGeom(popGeom ?? defaultModelPopGeom(window.innerWidth, window.innerHeight), window.innerWidth, window.innerHeight)
   const modelPop = modelOpen ? (
     <div className="ai-model-pop"
-      style={popModelCollapsed
-        // 模型列收起时显式给窄宽（平台列 190 + 折叠条 30 + 间距/内边距 ≈ 276；
-        // 两列都收起时只剩两条窄条 + 搜索行 ≈ 330）——用 auto 会被内容
-        // max-content 反撑得比展开还宽（verify541 U6b 实测）
-        ? { left: popGeomEff.x, top: popGeomEff.y, width: popPlatCollapsed ? 330 : 276, height: popGeomEff.h }
+      style={popModelCollapsed || popPlatCollapsed
+        // 任一列折叠（v0.1.542 修 541 录屏实证两处）：
+        // ①宽度不再按列宽算窄（旧 276/330 装不下头部：搜索框 min-content
+        //   202 + 推理分段 178 > 内容区 250，推理被挤出右框线、标签条截断），
+        //   统一给 POP_MIN_W（头部两行完整装得下的最小宽度）；
+        // ②高度按内容自适应（头部+列表自然高度），以记忆高度封顶——
+        //   旧版折叠后仍占着展开态的大高度、列表下方一大片空白。
+        // 展开时回到记忆几何（popGeomEff），折叠不改写记忆尺寸。
+        ? { left: popGeomEff.x, top: popGeomEff.y, width: POP_MIN_W, height: 'auto', maxHeight: popGeomEff.h }
         : { left: popGeomEff.x, top: popGeomEff.y, width: popGeomEff.w, height: popGeomEff.h }}>
       <div className="ai-model-pop-head" onPointerDown={onPopHeadPointerDown} onDoubleClick={resetPopGeom}>
         <span className="ai-model-pop-title"><GripHorizontal size={14} /> {t('选择模型')}</span>

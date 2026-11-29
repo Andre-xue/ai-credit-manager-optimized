@@ -291,6 +291,7 @@ export const PART_AI: Record<string, Partial<Record<Lang, string>>> = {
   '当前所选模型 {name} 刚检测未通过，可换一个模型；直接发送时若开了自动切换会顺延到下一条免费路线': { 'zh-TW': '目前所選模型 {name} 剛檢測未通過，可換一個模型；直接傳送時若開了自動切換會順延到下一條免費路線', en: 'The selected model {name} just failed the probe. You can switch models; if auto-switch is on, sending will fall through to the next free route', ja: '選択中のモデル {name} はプローブに失敗しました。モデルを切り替えるか、自動切替が有効なら送信時に次の無料ルートへ順延されます', ko: '선택한 모델 {name}이(가) 방금 검사에 실패했습니다. 모델을 바꾸거나, 자동 전환이 켜져 있으면 전송 시 다음 무료 경로로 넘어갑니다' },
   '探测完成：{ok}/{total} 个模型可用': { 'zh-TW': '探測完成：{ok}/{total} 個模型可用', en: 'Probe done: {ok}/{total} models available', ja: 'プローブ完了：{ok}/{total} モデルが利用可能', ko: '검사 완료: {ok}/{total}개 모델 사용 가능' },
   '单测自有账户模型需先在本页验证主密码': { 'zh-TW': '單測自有帳戶模型需先在本頁驗證主密碼', en: 'Verify your master password on this page before testing your own account models', ja: '自分のアカウントのモデルをテストするには、このページでマスターパスワードを確認してください', ko: '내 계정 모델을 테스트하려면 이 페이지에서 마스터 비밀번호를 먼저 확인하세요' },
+  '当前模型可能不支持看图，视频帧可能无法被理解，可换视觉模型再试': { 'zh-TW': '目前模型可能不支援看圖，影片幀可能無法被理解，可換視覺模型再試', en: 'The current model may not support images, so the video frames may not be understood. Try a vision model instead', ja: '現在のモデルは画像に対応していない可能性があり、動画フレームを理解できないかもしれません。視覚モデルでお試しください', ko: '현재 모델이 이미지를 지원하지 않을 수 있어 동영상 프레임을 이해하지 못할 수 있습니다. 비전 모델로 바꿔 보세요' },
   '暂时不可用（{n}）': { 'zh-TW': '暫時不可用（{n}）', en: 'Temporarily unavailable ({n})', ja: '一時的に利用不可（{n}）', ko: '일시적으로 사용 불가 ({n})' },
   '模型探测结果': { 'zh-TW': '模型探測結果', en: 'Model probe results', ja: 'モデルプローブ結果', ko: '모델 검사 결과' },
   '已完成': { 'zh-TW': '已完成', en: 'Done', ja: '完了', ko: '완료' },

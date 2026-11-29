@@ -677,6 +677,9 @@ tbody tr:hover { background: var(--panel-2); }
   box-shadow: 0 18px 50px rgba(15, 18, 30, .22), 0 4px 14px rgba(15, 18, 30, .10);
   padding: 10px 12px 12px;
   animation: ai-pop-in .14s ease;
+  /* 与 core/modelPopGeom 的 POP_MIN_W 同值：头部两行（标签条/搜索+推理）在
+     任何状态下都要装得下，窄于此头部必然溢出（541 折叠窄宽录屏实证） */
+  min-width: 360px;
 }
 @keyframes ai-pop-in { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
 .ai-model-pop-head {
@@ -692,7 +695,7 @@ tbody tr:hover { background: var(--panel-2); }
 }
 .ai-pop-icon-btn:hover { background: var(--panel-2); color: var(--text); }
 .ai-pop-icon-btn.active { color: var(--primary); background: var(--primary-soft); }
-.ai-model-pop-cats { display: flex; gap: 4px; overflow-x: auto; padding-bottom: 8px; scrollbar-width: thin; flex: none; }
+.ai-model-pop-cats { display: flex; gap: 4px; overflow-x: auto; padding-bottom: 8px; scrollbar-width: thin; flex: none; min-width: 0; max-width: 100%; }
 .ai-pop-cat {
   display: inline-flex; align-items: center; gap: 6px; padding: 5px 10px;
   border: 1px solid var(--border); border-radius: 999px; background: transparent;
@@ -700,8 +703,10 @@ tbody tr:hover { background: var(--panel-2); }
 }
 .ai-pop-cat:hover { border-color: var(--primary); color: var(--primary); }
 .ai-pop-cat.active { background: var(--primary-soft); color: var(--primary); border-color: var(--primary); font-weight: 600; }
-.ai-model-pop-searchrow { display: flex; align-items: center; gap: 8px; flex: none; }
-.ai-model-pop-searchrow .ai-model-search { flex: 1; margin: 0; }
+.ai-model-pop-searchrow { display: flex; align-items: center; gap: 8px; flex: none; min-width: 0; }
+/* 搜索框必须可收缩（min-width: 0）：541 版它顶着 min-content 202px 不让位，
+   把右侧推理分段控件整段挤出窗体右框线（542 录屏实证后修） */
+.ai-model-pop-searchrow .ai-model-search { flex: 1; min-width: 0; margin: 0; }
 .ai-model-search-spacer { flex: 1; }
 .ai-pop-reasoning { display: inline-flex; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; flex: none; }
 .ai-pop-reasoning-btn { border: none; background: transparent; padding: 6px 10px; font-size: 12px; color: var(--text-2); cursor: pointer; }
@@ -717,6 +722,11 @@ tbody tr:hover { background: var(--panel-2); }
 .ai-model-pop-colhead {
   display: flex; align-items: center; justify-content: space-between; flex: none;
   font-size: 11px; font-weight: 600; color: var(--text-3); letter-spacing: .02em; padding: 0 2px 6px;
+}
+/* 列头折叠箭头的点击热区不小于 28×28（542：541 版只有约 21px，
+   录屏里对着箭头瞄了约 2 秒才点中）；展开则整条窄轨都是按钮、本就可点 */
+.ai-model-pop-colhead .ai-pop-icon-btn {
+  min-width: 28px; min-height: 28px; padding: 6px; justify-content: center;
 }
 .ai-model-pop-scroll { overflow-y: auto; flex: 1; min-height: 0; overscroll-behavior: contain; }
 /* 弹窗内模型列整体滚动，旧菜单的 288px 内层封顶不再叠加 */
@@ -736,10 +746,10 @@ tbody tr:hover { background: var(--panel-2); }
 }
 /* 窄屏/手机壳（预览定版）：弹窗贴底全宽，平台列与模型列上下堆叠 */
 @media (max-width: 760px) {
-  .ai-model-pop { left: 8px !important; right: 8px; top: auto !important; bottom: 8px; width: auto !important; height: min(72vh, 560px) !important; }
+  .ai-model-pop { left: 8px !important; right: 8px; top: auto !important; bottom: 8px; width: auto !important; height: min(72vh, 560px) !important; min-width: 0; }
   .ai-model-open-echo { max-width: 46vw; }
 }
-.phone-shell .ai-model-pop { left: 8px !important; right: 8px; top: auto !important; bottom: 8px; width: auto !important; height: min(72vh, 560px) !important; }
+.phone-shell .ai-model-pop { left: 8px !important; right: 8px; top: auto !important; bottom: 8px; width: auto !important; height: min(72vh, 560px) !important; min-width: 0; }
 @media (max-width: 760px) {
   .ai-model-pop-body { flex-direction: column; }
   .ai-model-pop-plats { width: auto; border-right: none; border-bottom: 1px solid var(--border); padding-right: 0; padding-bottom: 8px; max-height: 138px; }
