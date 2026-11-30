@@ -212,7 +212,7 @@ export function unlockTts(): void {
   } catch { /* 忽略：部分 WebView 不支持朗读空文本 */ }
 }
 
-import { getTtsConfig, proxyAuthHeaders } from './voice-download'
+import { getTtsConfig, loadTtsConfig, proxyAuthHeaders } from './voice-download'
 import { getClonedVoiceId, listClonedVoices, ensureWavDataUrl } from './voiceClone'
 import { isDirectMode, ttsSynthesizeDirect, voicestudioSynthesize } from './ttsDirect'
 import { getSpeakPref, getEdgeVoiceId, synthesizeEdgeMp3 } from './edgeTts'
@@ -422,7 +422,7 @@ export async function speakAsync(
       if (cancelWatcher) clearInterval(cancelWatcher)
     }
   }
-  const cfg = getTtsConfig()
+  const cfg = await loadTtsConfig()
   const direct = isDirectMode(cfg)
   const voiceStudio = isVoiceStudio(cfg)
   if (cloned && (direct || voiceStudio || cfg.endpoint)) {

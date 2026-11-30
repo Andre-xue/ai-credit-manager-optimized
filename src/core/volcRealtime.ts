@@ -7,7 +7,7 @@
 // Web/手机端暂不支持（需另部署支持自定义 header 的 WS 中继），调用会给出明确提示。
 
 import { isDesktopApp } from './openExternal'
-import { getVolcConfig } from './volcConfig'
+import { loadVolcConfig } from './volcConfig'
 
 export type VolcRealtimeEvent =
   | { type: 'connected' | 'session_ready' | 'aiAudioEnd'; data?: string }
@@ -49,7 +49,7 @@ export async function startVolcRealtime(handlers: VolcRealtimeHandlers): Promise
   }
   const inv = invoke()
   if (!inv) return { ok: false, error: '桌面接口不可用，请重启应用' }
-  const cfg = getVolcConfig()
+  const cfg = await loadVolcConfig()
   if (!cfg.appId.trim() || !cfg.accessToken.trim()) {
     return { ok: false, error: '请先在「语音配置 → 火山引擎」填写 APP ID 与 Access Token' }
   }

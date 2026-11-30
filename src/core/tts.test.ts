@@ -118,7 +118,8 @@ vi.mock('./edgeTts', async (importOriginal) => {
 
 vi.mock('./voice-download', async (importOriginal) => {
   const orig = await importOriginal<typeof import('./voice-download')>()
-  return { ...orig, getTtsConfig: () => ({ provider: 'qwentts', endpoint: '', mode: 'direct' }) }
+  const cfg = { provider: 'qwentts', endpoint: '', mode: 'direct' } as const
+  return { ...orig, getTtsConfig: () => cfg, loadTtsConfig: async () => cfg }
 })
 
 vi.mock('./openExternal', async (importOriginal) => {

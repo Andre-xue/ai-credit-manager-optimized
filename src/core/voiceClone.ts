@@ -5,7 +5,7 @@
 // 支持保存多个克隆音色，可命名、切换、删除；每个音色在本机独立记录其云端 voiceId。
 // Qwen 音色无云端 ID：voiceId 为 qwen-local: 前缀，参考音频存在本机 IndexedDB，合成时随请求带上。
 
-import { getTtsConfig, proxyAuthHeaders } from './voice-download'
+import { loadTtsConfig, proxyAuthHeaders } from './voice-download'
 import { isDirectMode, ttsCloneDirect, voicestudioClone } from './ttsDirect'
 import { isNativeApp } from './openExternal'
 import { qwenTtsSynthesize, saveQwenVoice, describeQwenCloneFailure } from './qwenTts'
@@ -480,7 +480,7 @@ export function friendlyCloneError(raw: string): string {
 }
 
 export async function cloneVoiceFromSample(sample: VoiceSample, name?: string, refText?: string, onProgress?: CloneProgressCallback): Promise<CloneResult> {
-  const cfg = getTtsConfig()
+  const cfg = await loadTtsConfig()
   if (!cfg.provider) {
     return { ok: false, error: '请先在下方配置第三方语音服务' }
   }

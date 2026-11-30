@@ -71,6 +71,7 @@ import { todayISO } from './core/store'
 import {
   isVaultInitialized, initVault, verifyVault, encryptSecret, decryptSecret, fingerprint, resetVault,
   changeMasterPassword, saveBiometricPassword, getBiometricPassword, clearBiometricPassword,
+  loadBiometricPassword, vaultNeedsIterationUpgrade, upgradeVaultIterations,
 } from './core/crypto'
 import { formatUsageBalance, errorText, NO_BALANCE_API_NOTE } from './core/adapters'
 import { PLUGINS_EVENT } from './core/plugins'
@@ -517,6 +518,9 @@ function App() {
   useEffect(() => {
     void biometricAvailable().then(setBioAvailableGlobal)
     void biometricLabel().then(setBioLabel)
+    // v0.1.569：指纹副本改设备密钥加密后是异步载入，启动先预热缓存，
+    // 各页同步读 getBiometricPassword() 时副本已就绪。
+    void loadBiometricPassword()
     touchCurrentDevice()
   }, [])
 
@@ -1127,6 +1131,28 @@ function App() {
   useEffect(() => {
     if (!sessionPwd) return
     void migrateAllOperationalCreds(sessionPwd).catch(() => { /* 失败不打扰：功能用到旧凭据时会以「一次性迁移」名义再请解锁 */ })
+  }, [sessionPwd])
+
+  // ---- v0.1.569：保险箱 PBKDF2 迭代升级（210k → 600k）——任一路径解锁成功后，
+  // 若校验记录次数低于目标，按改主密码同款把全部账户密文用 600k 密钥重加密后
+  // 才重写校验记录（盐与密码不变，用户无感）。升级失败不打扰：保险箱仍以旧
+  // 次数正常工作，下次解锁再试（进行中守卫防并发，失败后清守卫）。 ----
+  const iterUpgradeBusyRef = useRef(false)
+  useEffect(() => {
+    if (!sessionPwd) return
+    if (iterUpgradeBusyRef.current) return
+    if (!vaultNeedsIterationUpgrade()) return
+    iterUpgradeBusyRef.current = true
+    void (async () => {
+      try {
+        const keyAccounts = stateRef.current.accounts.filter(a => a.encryptedKey)
+        const renewed = await upgradeVaultIterations(sessionPwd, keyAccounts.map(a => a.encryptedKey!))
+        renewed.forEach((cipher, i) => {
+          setState(s => ({ ...s, accounts: s.accounts.map(a => a.id === keyAccounts[i].id ? { ...a, encryptedKey: cipher } : a) }))
+        })
+      } catch { /* 失败不打扰：下次解锁再试 */ }
+      finally { iterUpgradeBusyRef.current = false }
+    })()
   }, [sessionPwd])
 
   // ---- 免费游戏定时巡查（v0.1.384；v0.1.421 起解锁也触发；v0.1.502 改为只刷新不领取）----
@@ -1895,7 +1921,7 @@ function App() {
             renewed.forEach((cipher, i) => {
               setState(s => ({ ...s, accounts: s.accounts.map(a => a.id === keyAccounts[i].id ? { ...a, encryptedKey: cipher } : a) }))
             })
-            if (state.settings.unlockMethod === 'biometric') { saveBiometricPassword(newPwd); void bindVaultPasswordNative(newPwd) }
+            if (state.settings.unlockMethod === 'biometric') { void saveBiometricPassword(newPwd); void bindVaultPasswordNative(newPwd) }
             unlockSession(newPwd)
             // v0.1.486：钥匙串托管条目同步换成新密码（开关关时确保条目不存在）
             void refreshKeychainAfterPasswordChange(newPwd)
@@ -2065,7 +2091,7 @@ function App() {
         onClose={() => setVaultOpen(false)} notify={notify}
         onInit={async (pwd) => {
           await initVault(pwd)
-          if (state.settings.unlockMethod === 'biometric') { saveBiometricPassword(pwd); void bindVaultPasswordNative(pwd) }
+          if (state.settings.unlockMethod === 'biometric') { void saveBiometricPassword(pwd); void bindVaultPasswordNative(pwd) }
           setState(s => ({ ...s, settings: { ...s.settings, vaultInitialized: true } }))
           unlockSession(pwd)
           notify('保险箱已创建')
@@ -6282,7 +6308,7 @@ function SettingsView({ state, onChange, notify, onOpenVault, onClear, onChangeP
     try {
       const ok = await verifyVault(bioSwitchPwd)
       if (!ok) { notify('主密码错误，未切换'); return }
-      saveBiometricPassword(bioSwitchPwd)
+      void saveBiometricPassword(bioSwitchPwd)
       void bindVaultPasswordNative(bioSwitchPwd)
       onChange({ unlockMethod: 'biometric' })
       setBioSwitchOpen(false)

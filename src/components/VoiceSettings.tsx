@@ -17,12 +17,12 @@ import {
 import { isDesktopApp } from '../core/openExternal'
 import { VOICE_PROVIDERS } from '../core/voiceProviders'
 import {
-  hasTtsConfig, getTtsConfig, saveTtsConfig, clearTtsConfig,
+  hasTtsConfig, getTtsConfig, saveTtsConfig, clearTtsConfig, loadTtsConfig,
   loadProxySecret, saveProxySecret,
   type TtsProviderConfig,
 } from '../core/voice-download'
 import {
-  getVolcConfig, saveVolcConfig, clearVolcConfig, type VolcConfig,
+  getVolcConfig, saveVolcConfig, clearVolcConfig, loadVolcConfig, type VolcConfig,
 } from '../core/volcConfig'
 import { ttsTestDirect, voicestudioTest, voicestudioList } from '../core/ttsDirect'
 import { EDGE_VOICES, getEdgeVoiceId, setEdgeVoiceId, getSpeakPref, setSpeakPref } from '../core/edgeTts'
@@ -49,6 +49,10 @@ export function VoiceSettings({ notify, accounts, sessionPwd, onUnlock, serviceC
   const [config, setConfig] = useState<TtsProviderConfig>(() => getTtsConfig())
   const [proxySecret, setProxySecret] = useState('')
   useEffect(() => { let live = true; void loadProxySecret().then(s => { if (live) setProxySecret(s) }); return () => { live = false } }, [])
+  // v0.1.569：TTS Key / 火山 Token 改设备密钥加密后，同步初值拿不到密钥本体，
+  // 挂载后异步载入全量配置回填表单（与上方代理密钥同款）。
+  useEffect(() => { let live = true; void loadTtsConfig().then(c => { if (live) setConfig(c) }); return () => { live = false } }, [])
+  useEffect(() => { let live = true; void loadVolcConfig().then(c => { if (live) setVolcConfig(c) }); return () => { live = false } }, [])
   const [testingKey, setTestingKey] = useState(false)
   const [importingVoices, setImportingVoices] = useState(false)
   // 语音配置账户解锁（生物识别免密 / 本次会话密码）
@@ -271,19 +275,19 @@ export function VoiceSettings({ notify, accounts, sessionPwd, onUnlock, serviceC
     finally { setRefTranscribing(false) }
   }
   const saveConfig = () => {
-    if (!config.provider) { saveTtsConfig({ provider: '', endpoint: '', mode: 'direct' }); setTtsConfigured(false); notify(t('已清除语音服务配置')); return }
+    if (!config.provider) { void saveTtsConfig({ provider: '', endpoint: '', mode: 'direct' }); setTtsConfigured(false); notify(t('已清除语音服务配置')); return }
     if (isQwenTts) {
       // Qwen3-TTS 本地服务：无需 Key、无需端点，服务地址固定本机 :18123
-      saveTtsConfig({ ...config, mode: 'direct' })
+      void saveTtsConfig({ ...config, mode: 'direct' })
     } else if (isVoiceStudio) {
       // VoiceStudio：本机回环无需 Key，端点留空默认 http://127.0.0.1:3900
-      saveTtsConfig({ ...config, mode: 'direct' })
+      void saveTtsConfig({ ...config, mode: 'direct' })
     } else if (isDirect) {
       if (!config.apiKey?.trim()) { notify(t('请填写阿里云百炼 API Key')); return }
-      saveTtsConfig(config)
+      void saveTtsConfig(config)
     } else {
       if (!config.endpoint?.trim()) { notify(t('请填写服务端点')); return }
-      saveTtsConfig(config)
+      void saveTtsConfig(config)
       void saveProxySecret(proxySecret)
     }
     setTtsConfigured(true)
@@ -857,7 +861,7 @@ export function VoiceSettings({ notify, accounts, sessionPwd, onUnlock, serviceC
           {t('端到端实时语音：需桌面端原生桥接，当前为骨架、未启用联调。凭据仅存本机、不进云同步。')}
         </div>
         <div className="voice-config-actions">
-          <button className="btn sm primary" onClick={() => { saveVolcConfig(volcConfig); notify(t('火山引擎配置已保存')) }}>{t('保存')}</button>
+          <button className="btn sm primary" onClick={() => { void saveVolcConfig(volcConfig); notify(t('火山引擎配置已保存')) }}>{t('保存')}</button>
           <button className="btn sm ghost" onClick={() => { clearVolcConfig(); const d = getVolcConfig(); setVolcConfig(d); notify(t('已清除火山配置')) }}>{t('清除')}</button>
         </div>
       </div>}

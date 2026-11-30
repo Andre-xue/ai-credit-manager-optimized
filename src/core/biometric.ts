@@ -91,14 +91,15 @@ export async function unbindVaultPasswordNative(): Promise<void> {
 
 /**
  * 生物解锁保险箱的统一取密：
- * 原生端优先钥匙串（读出即已验证）；桌面/Web 走系统生物验证 + 本地混淆存储。
+ * 原生端优先钥匙串（读出即已验证）；桌面/Web 走系统生物验证 + 本地设备密钥
+ * 加密副本（v0.1.569 起走 loadBiometricPassword 异步载入，含旧混淆存量迁移）。
  * 返回 null 表示未通过验证或没有已保存的凭据。
  */
 export async function resolveBiometricVaultPassword(reason: string): Promise<string | null> {
   const nativePwd = await readVaultPasswordNative()
   if (nativePwd) return nativePwd
   const { biometricAuth } = await import('./openExternal')
-  const { getBiometricPassword } = await import('./crypto')
+  const { loadBiometricPassword } = await import('./crypto')
   if (!(await biometricAuth(reason))) return null
-  return getBiometricPassword()
+  return loadBiometricPassword()
 }

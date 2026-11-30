@@ -8,9 +8,9 @@
 import { isNativeApp, isDesktopApp } from './openExternal'
 
 // v0.1.285 安全收口：以下三类敏感项**不再镜像**到明文文件/Preferences——
-// - acm.vault.bioPwd：指纹解锁存的主密码副本（可逆混淆），与密文+盐同文件即等于保险箱全量泄露；
+// - acm.vault.bioPwd：指纹解锁存的主密码副本（v0.1.569 起为设备密钥加密，仍是可还原的主密码副本），与密文+盐同文件即等于保险箱全量泄露；
 // - workbuddy-cloud.session：云登录会话令牌，泄露即账号被接管；
-// - acm.volc.config.v1：旧版火山语音 Token（混淆存储，明文等价）。
+// - acm.volc.config.v1：火山语音 Token（v0.1.569 起为设备密钥加密，仍是凭据本体）。
 // 代价：WebView 存储被清后需重输一次主密码、重登一次云端，远小于全量泄露风险。
 // 旧镜像文件里已有的这些键在 restore 时也不会再被读回（下方恢复逻辑只认 KEYS），
 // 且下一次 backup 写出的新文件不再包含它们，旧文件会被整体覆盖。

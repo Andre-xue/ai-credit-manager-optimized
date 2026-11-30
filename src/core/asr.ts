@@ -3,18 +3,18 @@
 // 用途：手机系统自带识别服务在部分国产 ROM 上不可用时（如 vivo 接受会话但永不返回结果），
 // 聊天听写改走「原生录音 → 云端转写」，不依赖本机识别服务。
 
-import { getTtsConfig } from './voice-download'
+import { getTtsConfig, loadTtsConfig, hasStoredTtsApiKey } from './voice-download'
 import { isNativeApp } from './openExternal'
 
-/** 是否已配置可用的百炼 Key（云端听写的前提） */
+/** 是否已配置可用的百炼 Key（云端听写的前提；Key 只判在位、不解密） */
 export function cloudAsrConfigured(): boolean {
   const c = getTtsConfig()
-  return c.mode === 'direct' && c.provider === 'aliyun' && !!c.apiKey?.trim()
+  return c.mode === 'direct' && c.provider === 'aliyun' && hasStoredTtsApiKey()
 }
 
 /** 把一段录音（data URI）转成文字；识别不到内容时返回空串 */
 export async function transcribeWithDashScope(audioDataUrl: string): Promise<string> {
-  const cfg = getTtsConfig()
+  const cfg = await loadTtsConfig()
   const apiKey = cfg.apiKey?.trim()
   if (cfg.mode !== 'direct' || cfg.provider !== 'aliyun' || !apiKey) {
     throw new Error('未配置阿里百炼 Key：请先到「语音配置」填写并保存')
