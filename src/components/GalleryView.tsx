@@ -13,6 +13,7 @@ import { loadCaptions, saveCaption, visionTagImage, isVisionModelId, captionMatc
 import { isVoiceConfigAccount } from '../core/modelCategories'
 import { isAccountEnabled } from '../core/keyFilters'
 import { loadProbeStore } from '../core/probeCenter'
+import { allowAssetFile, allowAssetDirectories, assetScopeSupported } from '../core/assetScope'
 import { manualModelsOf } from '../core/accountModels'
 import { classifyModelFunction } from '../core/modelFunctions'
 import { PROVIDER_MAP } from '../data/providers'
@@ -110,6 +111,8 @@ export function GalleryView({ accounts, sessionPwd, notify, onBack }: {
   const thumbCache = useRef(new Map<string, string>())
   const [assetUrls, setAssetUrls] = useState<Map<string, string>>(new Map())
   const assetBusy = useRef(new Set<string>())
+  // v0.1.571：asset 登记失败的提示按路径去重，避免列表自动预加载时刷屏
+  const assetFailNotified = useRef(new Set<string>())
   const [hoverVideo, setHoverVideo] = useState<{ path: string; x: number; y: number } | null>(null)
   const hoverTimer = useRef<number | null>(null)
   // AI 索引/搜索
@@ -140,6 +143,14 @@ export function GalleryView({ accounts, sessionPwd, notify, onBack }: {
     if (!invoke) return
     setScanning(true)
     try {
+      // v0.1.571：asset 静态 scope 已收窄为空，扫描前先把来源根登记进可读范围
+      // （目录级），保证随后 convertFileSrc 的大图/视频都在范围内；单个文件在
+      // ensureAssetUrl 里还会再逐个登记兜底。登记失败明示，不静默变裂图。
+      const scopeDirs = [mediaDir, ...(photosOn ? [photosDir] : []), ...folders].filter((d): d is string => !!d)
+      if (scopeDirs.length) {
+        const failed = await allowAssetDirectories([...new Set(scopeDirs)])
+        if (failed.length) notify(`有个图库文件夹没能登记到可读范围，里面的图片和视频可能无法预览：${failed[0]}`)
+      }
       const sources: { dir: string; label: string; ai: boolean }[] = []
       if (mediaDir) sources.push({ dir: mediaDir, label: 'AI 生成', ai: true })
       for (const f of folders) if (f !== mediaDir && f !== photosDir) sources.push({ dir: f, label: baseName(f), ai: false })
@@ -184,7 +195,7 @@ export function GalleryView({ accounts, sessionPwd, notify, onBack }: {
       fullScannedRef.current = true
       void saveScanCache(scanKey, merged)
     } finally { setScanning(false) }
-  }, [folders, mediaDir, photosDir, photosOn])
+  }, [folders, mediaDir, photosDir, photosOn, notify])
 
   const scanKey = useMemo(() => [mediaDir ?? '', photosOn ? (photosDir ?? '') : '', ...folders].join('|'),
     [mediaDir, photosDir, photosOn, folders])
@@ -352,10 +363,18 @@ export function GalleryView({ accounts, sessionPwd, notify, onBack }: {
     if (assetUrls.has(path) || assetBusy.current.has(path)) return
     assetBusy.current.add(path)
     try {
+      // v0.1.571：asset 静态 scope 已收窄为空，先把这个文件登记进可读范围再拼
+      // asset 地址；登记失败必须明示，不许静默变裂图/黑屏（按路径去重提示）
+      await allowAssetFile(path)
       const { convertFileSrc } = await import('@tauri-apps/api/core')
       setAssetUrls(prev => new Map(prev).set(path, convertFileSrc(path)))
-    } catch { /* 非桌面端忽略 */ } finally { assetBusy.current.delete(path) }
-  }, [assetUrls])
+    } catch (e) {
+      if (assetScopeSupported() && !assetFailNotified.current.has(path)) {
+        assetFailNotified.current.add(path)
+        notify(`这个文件暂时无法预览：本地文件读取范围登记失败（${e instanceof Error ? e.message : '未知错误'}）`)
+      }
+    } finally { assetBusy.current.delete(path) }
+  }, [assetUrls, notify])
 
   const getThumbDataUrl = useCallback(async (path: string): Promise<string> => {
     const hit = thumbCache.current.get(path) ?? thumbs.get(path)

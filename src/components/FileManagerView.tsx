@@ -14,6 +14,7 @@ import {
   type FileSearchHit,
 } from '../core/fileIndex'
 import { Pager } from './Pager'
+import { allowAssetFile, allowAssetDirectories, assetScopeSupported } from '../core/assetScope'
 import { runWorkshopChat } from '../core/workshopChat'
 import { useRouteData, RouteSelect } from './WorkshopView'
 
@@ -133,15 +134,24 @@ export function FileManagerView({ accounts, sessionPwd, notify, onBack }: {
   }, [server, thumbs, thumbBusy])
 
   /** 可播视频：经 Tauri convertFileSrc 拿 asset 流地址（支持大文件边播边读） */
+  const videoFailNotified = useRef(new Set<string>())
   const ensureVideoUrl = useCallback(async (path: string) => {
     if (videoUrls.has(path) || videoUrlBusy.has(path)) return
     videoUrlBusy.add(path)
     try {
+      // v0.1.571：asset 静态 scope 已收窄为空，先把这个文件登记进可读范围再拼
+      // asset 地址；登记失败必须明示，不许静默黑屏（按路径去重提示）
+      await allowAssetFile(path)
       const { convertFileSrc } = await import('@tauri-apps/api/core')
       const url = convertFileSrc(path)
       setVideoUrls(prev => new Map(prev).set(path, url))
-    } catch { /* 非桌面端忽略 */ } finally { videoUrlBusy.delete(path) }
-  }, [videoUrls, videoUrlBusy])
+    } catch (e) {
+      if (assetScopeSupported() && !videoFailNotified.current.has(path)) {
+        videoFailNotified.current.add(path)
+        notify(`这个视频暂时无法播放：本地文件读取范围登记失败（${e instanceof Error ? e.message : '未知错误'}）`)
+      }
+    } finally { videoUrlBusy.delete(path) }
+  }, [videoUrls, videoUrlBusy, notify])
 
   /** 其他格式视频（ts/mkv 等）：经 Rust qlmanage 生成缩略图（macOS），存进 thumbs 与图片共用展示 */
   const ensureVideoThumb = useCallback(async (path: string) => {
@@ -200,6 +210,13 @@ export function FileManagerView({ accounts, sessionPwd, notify, onBack }: {
         if (dead || r.isError) return
         const dirs = parseAllowedDirs(r.text)
         setRoots(dirs)
+        // v0.1.571：asset 静态 scope 已收窄为空，把文件管理根目录登记进可读
+        // 范围（目录级，与这些根已通过 MCP 暴露给本应用的范围一致）；单个待播
+        // 文件在 ensureVideoUrl 里还会再逐个登记兜底。登记失败明示一次。
+        if (dirs.length) {
+          const failed = await allowAssetDirectories(dirs)
+          if (!dead && failed.length) notify(`有个文件夹没能登记到可读范围，里面的视频可能无法播放：${failed[0]}`)
+        }
         if (dirs.length && !cwd) void loadDir(server, dirs[0])
       } catch { /* 未连接时忽略 */ }
     })()
