@@ -37,7 +37,10 @@ import {
   loginWithPassword, cachedAccountUser, type CubeUser,
   classifyAccountNetworkError, accountNetworkError, AccountApiError,
   passkeyBindVisible, passkeyWebOnlyNote, passkeyCreateError,
-  type AccountProviders,
+  fetchProviders, registerAccount, bindIdentity, telegramLogin, telegramTicketPoll,
+  telegramErrorMessage, TELEGRAM_UNBOUND_MESSAGE, telegramWidgetVisible,
+  oauthProviderLabel, unboundOAuthProviders, runPollFlow, TicketFlowCancelledError,
+  type AccountProviders, type TicketPollResult,
 } from './accountServer'
 import { DirectFallbackError } from './directFallback'
 
@@ -248,5 +251,214 @@ describe('accountServer.passkeyCreateError WebAuthn 失败人话化（560）', (
   it('InvalidStateError → 已绑定过', () => {
     const raw = new Error('already exists'); raw.name = 'InvalidStateError'
     expect(passkeyCreateError(raw).message).toContain('已经绑定过')
+  })
+})
+
+describe('accountServer.telegramWidgetVisible 入口显隐（573）', () => {
+  const host = 'cube.xandr.asia'
+  const base = { telegram: true, telegramBot: 'aicube_login_bot', desktop: false, native: false, pageHostname: host, baseHostname: host }
+  it('网页版同域 + bot 已知 → 显示 widget', () => {
+    expect(telegramWidgetVisible(base)).toBe(true)
+  })
+  it('桌面 / 原生 → 不显示（走浏览器桥）', () => {
+    expect(telegramWidgetVisible({ ...base, desktop: true })).toBe(false)
+    expect(telegramWidgetVisible({ ...base, native: true })).toBe(false)
+  })
+  it('bot 用户名缺失或 telegram 未开 → 不显示', () => {
+    expect(telegramWidgetVisible({ ...base, telegramBot: undefined })).toBe(false)
+    expect(telegramWidgetVisible({ ...base, telegram: false })).toBe(false)
+  })
+  it('网页版异源 → 不显示', () => {
+    expect(telegramWidgetVisible({ ...base, pageHostname: 'localhost' })).toBe(false)
+  })
+})
+
+describe('accountServer.telegramErrorMessage 未绑定人话映射（573）', () => {
+  it('「未提供邮箱」原文 → 专属人话（先邮箱登录再绑定）', () => {
+    const e = new AccountApiError(400, '该第三方账号未提供邮箱，无法自动创建账号；请先用邮箱注册，再在登录后绑定', '{}')
+    expect(telegramErrorMessage(e)).toBe(TELEGRAM_UNBOUND_MESSAGE)
+    expect(TELEGRAM_UNBOUND_MESSAGE).toContain('先用邮箱登录')
+    expect(TELEGRAM_UNBOUND_MESSAGE).toContain('绑定 Telegram')
+  })
+  it('其余业务错误（待审核等）透传服务端人话', () => {
+    const e = new AccountApiError(403, '账号待管理员审核，通过后才能登录', '')
+    expect(telegramErrorMessage(e)).toBe('账号待管理员审核，通过后才能登录')
+  })
+  it('普通 Error 取 message', () => {
+    expect(telegramErrorMessage(new Error('网络断了'))).toBe('网络断了')
+  })
+})
+
+describe('accountServer OAuth 标签与未绑筛选（573）', () => {
+  it('四家标签映射 + 未知键首字母大写兜底', () => {
+    expect(oauthProviderLabel('github')).toBe('GitHub')
+    expect(oauthProviderLabel('gitee')).toBe('Gitee')
+    expect(oauthProviderLabel('google')).toBe('Google')
+    expect(oauthProviderLabel('microsoft')).toBe('Microsoft')
+    expect(oauthProviderLabel('gitlab')).toBe('Gitlab')
+  })
+  it('unboundOAuthProviders：只留已配置未绑定的', () => {
+    const user: CubeUser = {
+      id: 'u1', email: 'a@b.c', status: 'active', createdAt: '2026-11-29T00:00:00Z',
+      identities: {}, oauth: ['github'], passkeyCount: 0,
+    }
+    const p: AccountProviders = { ...bareProviders, oauth: ['github', 'gitee'] }
+    expect(unboundOAuthProviders(user, p)).toEqual(['gitee'])
+    expect(unboundOAuthProviders(user, null)).toEqual([])
+    expect(unboundOAuthProviders(null, p)).toEqual(['github', 'gitee'])
+  })
+})
+
+describe('accountServer.runPollFlow 轮询状态机（573）', () => {
+  const user: CubeUser = {
+    id: 'u9', email: 't@b.c', status: 'active', createdAt: '2026-11-30T00:00:00Z',
+    identities: {}, oauth: [], passkeyCount: 0,
+  }
+  const wait = (ms: number) => new Promise(r => setTimeout(r, ms))
+
+  it('pending 数轮后 done → resolve user', async () => {
+    let n = 0
+    const flow = runPollFlow(async (): Promise<TicketPollResult> => (++n >= 3 ? { status: 'done', user } : { status: 'pending' }), 'tk', { intervalMs: 5, timeoutMs: 2000 })
+    await expect(flow.done).resolves.toBe(user)
+    expect(n).toBe(3)
+  })
+
+  it('业务错误（HTTP 状态非 0）立即停并抛', async () => {
+    let n = 0
+    const flow = runPollFlow(async (): Promise<TicketPollResult> => { n++; throw new AccountApiError(400, '未绑定人话', '') }, 'tk', { intervalMs: 5, timeoutMs: 2000 })
+    await expect(flow.done).rejects.toThrow('未绑定人话')
+    await wait(30)
+    expect(n).toBe(1)
+  })
+
+  it('传输层失败（status 0）不放弃，下一轮继续', async () => {
+    let n = 0
+    const flow = runPollFlow(async (): Promise<TicketPollResult> => {
+      n++
+      if (n < 3) throw new AccountApiError(0, '连不上', '')
+      return { status: 'done', user }
+    }, 'tk', { intervalMs: 5, timeoutMs: 2000 })
+    await expect(flow.done).resolves.toBe(user)
+    expect(n).toBe(3)
+  })
+
+  it('cancel → 抛可辨识的取消错且真停轮询', async () => {
+    let n = 0
+    const flow = runPollFlow(async (): Promise<TicketPollResult> => { n++; return { status: 'pending' } }, 'tk', { intervalMs: 5, timeoutMs: 5000 })
+    const assertion = expect(flow.done).rejects.toBeInstanceOf(TicketFlowCancelledError)
+    await wait(16)
+    flow.cancel()
+    await assertion
+    const atCancel = n
+    await wait(30)
+    expect(n).toBe(atCancel)
+  })
+
+  it('超时 → 抛「等待超时」人话', async () => {
+    const flow = runPollFlow(async (): Promise<TicketPollResult> => ({ status: 'pending' }), 'tk', { intervalMs: 5, timeoutMs: 25 })
+    await expect(flow.done).rejects.toThrow('等待超时，请重新发起')
+  })
+})
+
+describe('accountServer 573 接口封装（fetch 路由桩）', () => {
+  const fakeUser: CubeUser = {
+    id: 'u1', email: 'a@b.c', status: 'active', createdAt: '2026-11-29T00:00:00Z',
+    identities: {}, oauth: [], passkeyCount: 0,
+  }
+  const g = globalThis as unknown as { window?: unknown; fetch?: unknown }
+  let origFetch: unknown
+  let handler: (url: string) => { status: number; body: unknown }
+  let calls: { url: string; method: string; body: unknown; headers?: Record<string, string> }[]
+
+  beforeEach(() => {
+    localStorage.clear(); clearSession()
+    g.window = {}
+    origFetch = g.fetch
+    calls = []
+    handler = () => ({ status: 200, body: {} })
+    g.fetch = async (url: string, init: { method?: string; body?: string; headers?: Record<string, string> } = {}) => {
+      const body = init.body ? JSON.parse(init.body) : undefined
+      calls.push({ url: String(url), method: init.method || 'GET', body, headers: init.headers })
+      const r = handler(String(url))
+      return { status: r.status, text: async () => JSON.stringify(r.body) }
+    }
+  })
+  afterEach(() => { g.fetch = origFetch; delete g.window })
+
+  it('fetchProviders 解析 telegramBot 字段', async () => {
+    handler = url => url.includes('/auth/providers')
+      ? { status: 200, body: { providers: { ...fullProviders, telegramBot: 'aicube_login_bot' } } }
+      : { status: 404, body: { error: 'not found' } }
+    const p = await fetchProviders()
+    expect(p.telegramBot).toBe('aicube_login_bot')
+    expect(p.telegram).toBe(true)
+  })
+
+  it('registerAccount 透传四个登记字段（空值不带、自动 trim）', async () => {
+    handler = url => url.includes('/auth/register')
+      ? { status: 200, body: { status: 'pending', message: 'ok' } }
+      : { status: 404, body: { error: 'not found' } }
+    await registerAccount({ email: 'a@b.c', password: 'password1', code: '123456', phone: ' 13800000000 ', wechat: '  ', qq: '12345', telegram: '@someone' })
+    const call = calls.find(c => c.url.includes('/auth/register'))
+    expect(call?.method).toBe('POST')
+    const body = call?.body as Record<string, unknown>
+    expect(body.phone).toBe('13800000000')
+    expect(body.qq).toBe('12345')
+    expect(body.telegram).toBe('@someone')
+    expect('wechat' in body).toBe(false)
+  })
+
+  it('bindIdentity 走 /auth/bind 带会话并回最新 user', async () => {
+    const bound = { ...fakeUser, identities: { phone: '13800000000' } }
+    handler = url => {
+      if (url.includes('/auth/login')) return { status: 200, body: { accessToken: 'acc-x', refreshToken: 'ref-x', user: fakeUser } }
+      if (url.includes('/auth/bind')) return { status: 200, body: { user: bound } }
+      return { status: 404, body: { error: 'not found' } }
+    }
+    await loginWithPassword('a@b.c', 'pw')
+    const u = await bindIdentity('phone', '13800000000')
+    expect(u.identities.phone).toBe('13800000000')
+    expect(cachedAccountUser()?.identities.phone).toBe('13800000000')
+    const call = calls.find(c => c.url.includes('/auth/bind'))
+    expect(call?.body).toEqual({ type: 'phone', value: '13800000000' })
+    expect(JSON.stringify(call?.headers || {})).toContain('acc-x')
+  })
+
+  it('telegramLogin 未绑定 → 抛专属人话而不是服务端原文', async () => {
+    handler = url => url.includes('/auth/telegram/login')
+      ? { status: 400, body: { error: '该第三方账号未提供邮箱，无法自动创建账号；请先用邮箱注册，再在登录后绑定' } }
+      : { status: 404, body: { error: 'not found' } }
+    await expect(telegramLogin({ id: 42, auth_date: 1700000000, hash: 'h' })).rejects.toThrow(TELEGRAM_UNBOUND_MESSAGE)
+    expect(hasAccountSession()).toBe(false)
+  })
+
+  it('telegramTicketPoll：pending → done（扁平 tokens）落盘会话', async () => {
+    let n = 0
+    handler = url => {
+      if (url.includes('/auth/telegram/ticket/poll')) {
+        n++
+        return n === 1
+          ? { status: 200, body: { status: 'pending' } }
+          : { status: 200, body: { status: 'done', accessToken: 'acc-t', refreshToken: 'ref-t', user: fakeUser } }
+      }
+      return { status: 404, body: { error: 'not found' } }
+    }
+    await expect(telegramTicketPoll('tk1')).resolves.toEqual({ status: 'pending' })
+    const done = await telegramTicketPoll('tk1')
+    expect(done.status).toBe('done')
+    if (done.status === 'done') expect(done.user.email).toBe('a@b.c')
+    expect(hasAccountSession()).toBe(true)
+  })
+
+  it('telegramTicketPoll：bind 形状 done 只回 user、不新建会话', async () => {
+    const boundUser = { ...fakeUser, identities: { telegram: '@someone' }, oauth: ['telegram'] }
+    handler = url => url.includes('/auth/telegram/ticket/poll')
+      ? { status: 200, body: { status: 'done', bound: true, user: boundUser } }
+      : { status: 404, body: { error: 'not found' } }
+    const done = await telegramTicketPoll('tk2')
+    expect(done.status).toBe('done')
+    if (done.status === 'done') expect(done.user.identities.telegram).toBe('@someone')
+    expect(hasAccountSession()).toBe(false)
+    expect(cachedAccountUser()?.identities.telegram).toBe('@someone')
   })
 })

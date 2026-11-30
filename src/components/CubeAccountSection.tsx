@@ -12,9 +12,13 @@ import {
   getAccountBaseUrl, setAccountBaseUrlOverride, bindPasskey, fetchMyDevices,
   qrConfirm, parseQrTicket, AccountApiError,
   passkeyBindVisible, passkeyWebOnlyNote,
-  type CubeUser,
+  fetchProviders, bindIdentity, telegramBind, telegramTicketStart, runTelegramTicketFlow,
+  oauthTicketStart, runOAuthTicketFlow, oauthProviderLabel, unboundOAuthProviders,
+  telegramWidgetVisible, TicketFlowCancelledError,
+  type CubeUser, type AccountProviders, type TelegramAuthPayload, type TicketFlowHandle,
 } from '../core/accountServer'
-import { isDesktopApp, isNativeApp } from '../core/openExternal'
+import { isDesktopApp, isNativeApp, openExternal } from '../core/openExternal'
+import { TelegramLoginWidget } from './CubeAccountLogin'
 
 function errText(e: unknown): string {
   if (e instanceof AccountApiError) return e.message
@@ -90,6 +94,35 @@ export function CubeAccountSectionBody({ cubeUser, onLoginClick, onLogout, onUse
   const [devices, setDevices] = useState<{ id: string; device?: { name?: string; platform?: string }; lastActiveAt: string; current: boolean }[] | null>(null)
   const [devBusy, setDevBusy] = useState(false)
   const [scanOpen, setScanOpen] = useState(false)
+  // v0.1.573：providers（Telegram / OAuth 绑定入口按服务端配置显隐）、绑定桥等待态、登记资料草稿
+  const [providers, setProviders] = useState<AccountProviders | null>(null)
+  const [tgMsg, setTgMsg] = useState('')
+  const [bindBridge, setBindBridge] = useState<{ label: string } | null>(null)
+  const bindFlowRef = useRef<TicketFlowHandle | null>(null)
+  const [idDrafts, setIdDrafts] = useState<Record<string, string>>({})
+  const [idBusy, setIdBusy] = useState('')
+
+  useEffect(() => {
+    let live = true
+    void fetchProviders().then(p => { if (live) setProviders(p) }).catch(() => { /* 拉不到就不显示绑定入口 */ })
+    return () => { live = false }
+  }, [])
+  useEffect(() => () => { bindFlowRef.current?.cancel() }, [])
+  useEffect(() => {
+    const onVis = () => { if (document.visibilityState === 'visible') bindFlowRef.current?.pollNow() }
+    document.addEventListener('visibilitychange', onVis)
+    return () => document.removeEventListener('visibilitychange', onVis)
+  }, [])
+  useEffect(() => {
+    if (cubeUser) {
+      setIdDrafts({
+        phone: cubeUser.identities.phone || '',
+        wechat: cubeUser.identities.wechat || '',
+        qq: cubeUser.identities.qq || '',
+        telegram: cubeUser.identities.telegram || '',
+      })
+    }
+  }, [cubeUser])
 
   if (!cubeUser) {
     return (
@@ -137,6 +170,93 @@ export function CubeAccountSectionBody({ cubeUser, onLoginClick, onLogout, onUse
     finally { setDevBusy(false) }
   }
 
+  // ---- v0.1.573：Telegram 绑定 / OAuth 绑定 / 登记资料 ----
+  const tgVerified = cubeUser.oauth.includes('telegram')
+  const tgValue = cubeUser.identities.telegram || ''
+  const tgWidgetOk = providers ? telegramWidgetVisible({
+    telegram: providers.telegram,
+    telegramBot: providers.telegramBot,
+    desktop: isDesktopApp(),
+    native: isNativeApp(),
+    pageHostname: typeof window !== 'undefined' ? window.location.hostname : '',
+    baseHostname: baseHost,
+  }) : false
+
+  const cancelBindBridge = () => {
+    bindFlowRef.current?.cancel()
+    bindFlowRef.current = null
+    setBindBridge(null)
+  }
+
+  /** 绑定桥通用启动：建票（带会话）→ 系统浏览器打开 → 等待态轮询 → 成功刷新 user */
+  const startBindBridge = async (
+    label: string,
+    starter: () => Promise<{ ticket: string; url: string }>,
+    runner: (ticket: string) => TicketFlowHandle,
+    okMsg: string,
+  ) => {
+    try {
+      const { ticket, url } = await starter()
+      const opened = await openExternal(url)
+      if (!opened) { notify('没能打开系统浏览器，请检查默认浏览器设置后重试'); return }
+      const flow = runner(ticket)
+      bindFlowRef.current = flow
+      setBindBridge({ label })
+      flow.done.then(u => {
+        bindFlowRef.current = null
+        setBindBridge(null)
+        onUserChanged(u)
+        notify(okMsg)
+      }).catch(e => {
+        bindFlowRef.current = null
+        setBindBridge(null)
+        if (e instanceof TicketFlowCancelledError) return
+        notify(errText(e))
+      })
+    } catch (e) { notify(errText(e)) }
+  }
+
+  const startTelegramBindBridge = () => void startBindBridge(
+    'Telegram',
+    async () => { const r = await telegramTicketStart('bind'); return { ticket: r.ticket, url: r.authUrl } },
+    t => runTelegramTicketFlow(t),
+    'Telegram 已绑定，之后可以用它直接登录',
+  )
+
+  const startOAuthBind = (provider: string) => void startBindBridge(
+    oauthProviderLabel(provider),
+    async () => { const r = await oauthTicketStart(provider, 'bind'); return { ticket: r.ticket, url: r.startUrl } },
+    t => runOAuthTicketFlow(t),
+    `${oauthProviderLabel(provider)} 已绑定，之后可以用它直接登录`,
+  )
+
+  const doTelegramWidgetBind = async (payload: TelegramAuthPayload) => {
+    setTgMsg('')
+    try {
+      const u = await telegramBind(payload)
+      onUserChanged(u)
+      setTgMsg('已绑定，之后可以用 Telegram 直接登录')
+    } catch (e) { setTgMsg(errText(e)) }
+  }
+
+  const saveIdentity = async (type: 'phone' | 'wechat' | 'qq' | 'telegram') => {
+    setIdBusy(type)
+    try {
+      const u = await bindIdentity(type, (idDrafts[type] || '').trim() || null)
+      onUserChanged(u)
+      notify('登记资料已保存')
+    } catch (e) { notify(`保存失败：${errText(e)}`) }
+    finally { setIdBusy('') }
+  }
+
+  const identityFields: { key: 'phone' | 'wechat' | 'qq' | 'telegram'; label: string; placeholder: string }[] = [
+    { key: 'phone', label: '手机号', placeholder: '手机号' },
+    { key: 'wechat', label: '微信号', placeholder: '微信号' },
+    { key: 'qq', label: 'QQ 号', placeholder: 'QQ 号' },
+    { key: 'telegram', label: 'Telegram 号', placeholder: 'Telegram 号' },
+  ]
+  const oauthToBind = unboundOAuthProviders(cubeUser, providers)
+
   return (
     <div>
       <div style={rowWrap}>
@@ -163,6 +283,88 @@ export function CubeAccountSectionBody({ cubeUser, onLoginClick, onLogout, onUse
           </button>
         )}
       </div>
+      <div style={rowWrap}>
+        <div style={rowText}>
+          <div style={rowTitle}>Telegram</div>
+          <div style={rowDesc}>
+            {!providers
+              ? '正在读取服务端配置…'
+              : !providers.telegram
+                ? '服务端尚未配置，暂不可绑定'
+                : tgVerified
+                  ? `已绑定 ${tgValue}，可用 Telegram 直接登录`
+                  : tgValue
+                    ? `已登记 ${tgValue}（未验证）；绑定后可用 Telegram 直接登录`
+                    : '未绑定；绑定后可用 Telegram 直接登录'}
+            {tgMsg ? ` · ${tgMsg}` : ''}
+          </div>
+        </div>
+        {providers?.telegram && !tgVerified && (
+          tgWidgetOk && providers.telegramBot ? (
+            <div style={{ flexShrink: 0 }}>
+              <TelegramLoginWidget botUsername={providers.telegramBot} size="medium" onAuth={p => void doTelegramWidgetBind(p)} />
+            </div>
+          ) : (
+            <button className="btn sm" style={{ flexShrink: 0 }} disabled={!!bindBridge} onClick={startTelegramBindBridge}>
+              绑定 Telegram
+            </button>
+          )
+        )}
+      </div>
+      {oauthToBind.length > 0 && (
+        <div style={rowWrap}>
+          <div style={rowText}>
+            <div style={rowTitle}>第三方账号</div>
+            <div style={rowDesc}>绑定后可用对应账号直接登录</div>
+          </div>
+          <div style={{ display: 'flex', gap: 6, flexShrink: 0, flexWrap: 'wrap' }}>
+            {oauthToBind.map(p => (
+              <button key={p} className="btn sm" disabled={!!bindBridge} onClick={() => startOAuthBind(p)}>
+                绑定 {oauthProviderLabel(p)}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+      {bindBridge && (
+        <div style={rowWrap}>
+          <div style={rowText}>
+            <div style={rowTitle} aria-live="polite"><Loader2 size={13} className="spin" /> 已在浏览器打开 {bindBridge.label} 验证页</div>
+            <div style={rowDesc}>在浏览器里确认后会自动完成绑定</div>
+          </div>
+          <button className="btn sm" style={{ flexShrink: 0 }} onClick={cancelBindBridge}>取消等待</button>
+        </div>
+      )}
+      <div style={rowWrap}>
+        <div style={rowText}>
+          <div style={rowTitle}>登记资料</div>
+          <div style={rowDesc}>微信 / QQ 没有官方验证码登录通道，只能登记、供管理员审核时核对；改完逐项保存</div>
+        </div>
+      </div>
+      {identityFields.map(f => {
+        const verifiedTg = f.key === 'telegram' && tgVerified
+        return (
+          <div key={f.key} style={rowWrap}>
+            <div style={rowText}>
+              <div style={rowTitle}>{f.label}</div>
+              <div style={rowDesc}>
+                {verifiedTg
+                  ? '已通过 Telegram 验证绑定（见 Telegram 行）'
+                  : cubeUser.identities[f.key] ? `当前：${cubeUser.identities[f.key]}` : '未登记'}
+              </div>
+            </div>
+            {!verifiedTg && (
+              <div style={{ display: 'flex', gap: 6, flexShrink: 0 }}>
+                <input className="input" style={{ width: 180 }} value={idDrafts[f.key] || ''}
+                  onChange={e => setIdDrafts(d => ({ ...d, [f.key]: e.target.value }))} placeholder={f.placeholder} />
+                <button className="btn sm" disabled={idBusy === f.key} onClick={() => void saveIdentity(f.key)}>
+                  {idBusy === f.key ? '保存中…' : '保存'}
+                </button>
+              </div>
+            )}
+          </div>
+        )
+      })}
       {isNativeApp() && (
         <div style={rowWrap}>
           <div style={rowText}>

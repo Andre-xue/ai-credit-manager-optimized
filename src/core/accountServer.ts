@@ -61,6 +61,8 @@ export interface CubeUser {
 export interface AccountProviders {
   email: boolean
   telegram: boolean
+  /** Telegram bot 用户名（服务端 getMe 缓存或 config 兜底）；缺失时网页版 widget 入口隐藏、桥入口保留 */
+  telegramBot?: string
   oauth: string[]
   passkey: boolean
   qr: boolean
@@ -425,11 +427,24 @@ export async function sendRegisterCode(email: string): Promise<{ devMode: boolea
 
 export async function registerAccount(input: {
   email: string; password: string; code: string; inviteCode?: string
+  /** 可选登记资料（仅登记、供管理员人工审核，不是登录验证方式）：填了才透传 */
+  phone?: string; wechat?: string; qq?: string; telegram?: string
 }): Promise<{ status: string; message: string }> {
   const body: Record<string, unknown> = { email: input.email, password: input.password, code: input.code }
   if (input.inviteCode?.trim()) body.inviteCode = input.inviteCode.trim()
+  if (input.phone?.trim()) body.phone = input.phone.trim()
+  if (input.wechat?.trim()) body.wechat = input.wechat.trim()
+  if (input.qq?.trim()) body.qq = input.qq.trim()
+  if (input.telegram?.trim()) body.telegram = input.telegram.trim()
   const r = await apiJson<{ status: string; message: string }>('POST', '/auth/register', { body })
   return { status: r.status, message: r.message }
+}
+
+/** 改登记资料（已登录态）：phone/wechat/qq/telegram 四项，value 传 null 为清空 */
+export async function bindIdentity(type: 'phone' | 'wechat' | 'qq' | 'telegram', value: string | null): Promise<CubeUser> {
+  const r = await apiJson<{ user: CubeUser }>('POST', '/auth/bind', { auth: true, body: { type, value } })
+  memUser = r.user
+  return r.user
 }
 
 interface TokenBundle { accessToken: string; refreshToken: string; user: CubeUser }
@@ -485,6 +500,241 @@ export async function qrExchange(ticket: string): Promise<CubeUser> {
 /** 手机端确认一张待登录票据（须已登录自建账号） */
 export async function qrConfirm(ticket: string): Promise<void> {
   await apiJson('POST', '/auth/qr/confirm', { auth: true, body: { ticket } })
+}
+
+// ---------------- Telegram 登录 / 绑定（v0.1.573） ----------------
+
+/** Telegram Login Widget / oauth.telegram.org 回跳共用的已验签字段集 */
+export interface TelegramAuthPayload {
+  id: number
+  first_name?: string
+  last_name?: string
+  username?: string
+  photo_url?: string
+  auth_date: number
+  hash: string
+}
+
+/** Telegram 尚未绑定的专属人话：服务端 thirdPartySignIn 的「未提供邮箱」原文只留详情 */
+export const TELEGRAM_UNBOUND_MESSAGE =
+  '这个 Telegram 还没有绑定过魔方账号。请先用邮箱登录，在「设置 → 账户与数据 → 自建账号」里绑定 Telegram，之后就能用它直接登录了'
+
+/** Telegram 错误收口：未绑定 → 专属人话；其余（待审核等）透传服务端人话 */
+export function telegramErrorMessage(e: unknown): string {
+  if (e instanceof AccountApiError) {
+    if (e.message.includes('未提供邮箱')) return TELEGRAM_UNBOUND_MESSAGE
+    return e.message
+  }
+  return e instanceof Error ? e.message : String(e)
+}
+
+/** 把 AccountApiError 换成映射后的人话（保留状态码与详情）；其余异常原样 */
+function telegramErrorFrom(e: unknown): unknown {
+  if (e instanceof AccountApiError) {
+    const msg = telegramErrorMessage(e)
+    if (msg !== e.message) return new AccountApiError(e.status, msg, e.detail)
+  }
+  return e
+}
+
+/**
+ * 官方 widget 入口是否可用（同 Passkey 口径）：仅网页版、且页面域名与账号基址域名一致时，
+ * widget 的 origin 校验才过；桌面/手机（localhost 源）一律走浏览器桥。
+ */
+export function telegramWidgetVisible(input: {
+  telegram: boolean
+  telegramBot?: string
+  desktop: boolean
+  native: boolean
+  pageHostname: string
+  baseHostname: string
+}): boolean {
+  if (!input.telegram || !input.telegramBot) return false
+  if (input.desktop || input.native) return false
+  if (!input.pageHostname || !input.baseHostname) return false
+  return input.pageHostname === input.baseHostname
+}
+
+/** 网页版 widget 登录：payload → /auth/telegram/login → 与邮箱登录相同的落盘路径 */
+export async function telegramLogin(payload: TelegramAuthPayload): Promise<CubeUser> {
+  try {
+    const t = await apiJson<TokenBundle>('POST', '/auth/telegram/login', {
+      body: { ...payload, device: accountDevice() },
+    })
+    return adoptTokens(t)
+  } catch (e) {
+    throw telegramErrorFrom(e)
+  }
+}
+
+/** 网页版 widget 绑定：payload → /auth/telegram/bind → 回最新 user */
+export async function telegramBind(payload: TelegramAuthPayload): Promise<CubeUser> {
+  try {
+    const r = await apiJson<{ bound: boolean; user: CubeUser }>('POST', '/auth/telegram/bind', { auth: true, body: { ...payload } })
+    memUser = r.user
+    return r.user
+  } catch (e) {
+    throw telegramErrorFrom(e)
+  }
+}
+
+/** 桥：建一次性 ticket（bind 须带会话）→ { ticket, authUrl } */
+export async function telegramTicketStart(purpose: 'login' | 'bind'): Promise<{ ticket: string; authUrl: string }> {
+  try {
+    const r = await apiJson<{ ticket: string; authUrl: string }>('POST', '/auth/telegram/ticket', {
+      auth: purpose === 'bind',
+      body: { purpose, device: accountDevice() },
+    })
+    return { ticket: r.ticket, authUrl: r.authUrl }
+  } catch (e) {
+    throw telegramErrorFrom(e)
+  }
+}
+
+export type TicketPollResult = { status: 'pending' } | { status: 'done'; user: CubeUser }
+
+/** 桥：轮询 ticket；done 时 login 结果（扁平 tokens）走落盘、bind 结果刷新内存 user */
+export async function telegramTicketPoll(ticket: string): Promise<TicketPollResult> {
+  try {
+    const r = await apiJson<{ status: string; accessToken?: string; refreshToken?: string; user?: CubeUser }>('POST', '/auth/telegram/ticket/poll', { body: { ticket } })
+    if (r.status === 'pending') return { status: 'pending' }
+    if (r.accessToken && r.refreshToken && r.user) {
+      return { status: 'done', user: await adoptTokens({ accessToken: r.accessToken, refreshToken: r.refreshToken, user: r.user }) }
+    }
+    if (r.user) { memUser = r.user; return { status: 'done', user: r.user } }
+    return { status: 'pending' }
+  } catch (e) {
+    throw telegramErrorFrom(e)
+  }
+}
+
+// ---------------- OAuth 登录 / 绑定桥（v0.1.573） ----------------
+
+/** provider 键 → 展示标签；未知键首字母大写兜底 */
+export const OAUTH_PROVIDER_LABELS: Record<string, string> = {
+  github: 'GitHub',
+  gitee: 'Gitee',
+  google: 'Google',
+  microsoft: 'Microsoft',
+}
+export function oauthProviderLabel(provider: string): string {
+  return OAUTH_PROVIDER_LABELS[provider] || (provider ? provider.charAt(0).toUpperCase() + provider.slice(1) : provider)
+}
+
+/** 服务端已配置、但当前账号尚未绑定的 provider 列表（账号区显示「绑定」按钮用） */
+export function unboundOAuthProviders(user: CubeUser | null | undefined, providers: AccountProviders | null | undefined): string[] {
+  if (!providers) return []
+  const bound = new Set(user?.oauth || [])
+  return providers.oauth.filter((p) => !bound.has(p))
+}
+
+/** OAuth 桥：建一次性 ticket（bind 须带会话）→ { ticket, startUrl } */
+export async function oauthTicketStart(provider: string, purpose: 'login' | 'bind'): Promise<{ ticket: string; startUrl: string }> {
+  const r = await apiJson<{ ticket: string; startUrl: string }>('POST', '/auth/oauth/ticket', {
+    auth: purpose === 'bind',
+    body: { provider, purpose, device: accountDevice() },
+  })
+  return { ticket: r.ticket, startUrl: r.startUrl }
+}
+
+/** OAuth 桥：轮询 ticket；错误（待审核等服务端人话）如实透出 */
+export async function oauthTicketPoll(ticket: string): Promise<TicketPollResult> {
+  const r = await apiJson<{ status: string; accessToken?: string; refreshToken?: string; user?: CubeUser }>('POST', '/auth/oauth/ticket/poll', { body: { ticket } })
+  if (r.status === 'pending') return { status: 'pending' }
+  if (r.accessToken && r.refreshToken && r.user) {
+    return { status: 'done', user: await adoptTokens({ accessToken: r.accessToken, refreshToken: r.refreshToken, user: r.user }) }
+  }
+  if (r.user) { memUser = r.user; return { status: 'done', user: r.user } }
+  return { status: 'pending' }
+}
+
+// ---------------- ticket 轮询状态机（Telegram / OAuth 共用） ----------------
+
+/** 用户主动取消轮询时 done 抛此错（组件据此静默收尾，不弹错误） */
+export class TicketFlowCancelledError extends Error {
+  constructor() {
+    super('已取消')
+    this.name = 'TicketFlowCancelledError'
+  }
+}
+
+export interface TicketFlowHandle {
+  done: Promise<CubeUser>
+  cancel: () => void
+  /** App 切回前台时立即补一轮 poll */
+  pollNow: () => void
+}
+
+/**
+ * 通用轮询内核：每 intervalMs 轮询一次，timeoutMs 超时停；业务错误（服务端回了
+ * HTTP 错误）立即停并抛；传输层失败（status 0）等下一轮。pollFn 可注入便于单测。
+ */
+export function runPollFlow(
+  pollFn: (ticket: string) => Promise<TicketPollResult>,
+  ticket: string,
+  opts: { intervalMs?: number; timeoutMs?: number } = {},
+): TicketFlowHandle {
+  const intervalMs = opts.intervalMs ?? 2000
+  const timeoutMs = opts.timeoutMs ?? 5 * 60 * 1000
+  let cancelled = false
+  let timer: ReturnType<typeof setTimeout> | null = null
+  let inFlight = false
+  const startedAt = Date.now()
+  let resolveDone: (u: CubeUser) => void = () => {}
+  let rejectDone: (e: unknown) => void = () => {}
+  const done = new Promise<CubeUser>((res, rej) => { resolveDone = res; rejectDone = rej })
+
+  const stop = () => { if (timer) { clearTimeout(timer); timer = null } }
+  const fail = (e: unknown) => { stop(); rejectDone(e) }
+
+  const schedule = () => {
+    if (cancelled) return
+    if (Date.now() - startedAt >= timeoutMs) {
+      fail(new AccountApiError(0, '等待超时，请重新发起'))
+      return
+    }
+    stop()
+    timer = setTimeout(() => { void tick() }, intervalMs)
+  }
+  const tick = async () => {
+    if (cancelled || inFlight) return
+    inFlight = true
+    try {
+      const r = await pollFn(ticket)
+      inFlight = false
+      if (cancelled) return
+      if (r.status === 'done') { stop(); resolveDone(r.user); return }
+      schedule()
+    } catch (e) {
+      inFlight = false
+      if (cancelled) return
+      // 业务错误立即停；传输层失败（status 0）不放弃，等下一轮
+      if (e instanceof AccountApiError && e.status !== 0) { fail(e); return }
+      schedule()
+    }
+  }
+
+  schedule()
+  return {
+    done,
+    cancel: () => {
+      if (cancelled) return
+      cancelled = true
+      stop()
+      rejectDone(new TicketFlowCancelledError())
+    },
+    pollNow: () => { void tick() },
+  }
+}
+
+/** Telegram 桥轮询：错误已在 telegramTicketPoll 内收口映射 */
+export function runTelegramTicketFlow(ticket: string, opts: { intervalMs?: number; timeoutMs?: number } = {}): TicketFlowHandle {
+  return runPollFlow(telegramTicketPoll, ticket, opts)
+}
+
+/** OAuth 桥轮询：错误透传服务端人话 */
+export function runOAuthTicketFlow(ticket: string, opts: { intervalMs?: number; timeoutMs?: number } = {}): TicketFlowHandle {
+  return runPollFlow(oauthTicketPoll, ticket, opts)
 }
 
 // ---------------- Passkey 绑定（已登录后） ----------------

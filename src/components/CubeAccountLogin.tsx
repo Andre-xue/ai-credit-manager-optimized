@@ -4,16 +4,24 @@
 // 页签由服务端 /auth/providers 驱动显隐（扫码未开放就不出现，不放假入口）；
 // 注册走邮箱验证码 + 管理员人工审核：pending 时明确提示「已提交，等管理员审核
 // 通过后可登录」；带邀请码注册直接通过。错误一律透传服务端人话，原文收进详情。
+// v0.1.573：补 Telegram 登录（网页版同域嵌官方 widget；桌面/手机走浏览器桥
+// ticket 流）与 OAuth 第三方登录（providers.oauth 里有哪家才渲染哪家按钮，同走
+// ticket 桥）；注册表单补四个可选登记字段（仅登记、供管理员审核）。弹窗内不放
+// 常驻说明小字（Ethan 定案）：只留操作反馈（错误/结果/状态变化）。
 
 import { useEffect, useRef, useState } from 'react'
-import { X, Mail, KeyRound, QrCode, Loader2, UserPlus, ShieldCheck, RefreshCw } from 'lucide-react'
+import { X, Mail, KeyRound, QrCode, Loader2, UserPlus, ShieldCheck, RefreshCw, Send } from 'lucide-react'
 import QRCode from 'qrcode'
 import {
   fetchProviders, sendRegisterCode, registerAccount, loginWithPassword,
-  qrCreate, qrStatus, qrExchange, visibleAuthTabs, unavailableMethods,
-  registerOutcomeMessage, AccountApiError,
-  type AccountProviders, type AuthTab, type CubeUser,
+  qrCreate, qrStatus, qrExchange, visibleAuthTabs,
+  registerOutcomeMessage, AccountApiError, getAccountBaseUrl,
+  telegramLogin, telegramTicketStart, runTelegramTicketFlow,
+  oauthTicketStart, runOAuthTicketFlow, oauthProviderLabel, telegramWidgetVisible,
+  TicketFlowCancelledError,
+  type AccountProviders, type AuthTab, type CubeUser, type TelegramAuthPayload, type TicketFlowHandle,
 } from '../core/accountServer'
+import { isDesktopApp, isNativeApp, openExternal } from '../core/openExternal'
 
 interface ErrState { msg: string; detail?: string }
 
@@ -37,6 +45,39 @@ function ErrBox({ err }: { err: ErrState | null }) {
   )
 }
 
+// ---------------- Telegram 官方 Login Widget（仅网页版同域可用） ----------------
+
+let tgWidgetSeq = 0
+
+/** 嵌官方 widget 脚本；授权完成经全局回调把已验签字段集交回 onAuth。账号区绑定复用同一组件。 */
+export function TelegramLoginWidget({ botUsername, size = 'large', onAuth }: {
+  botUsername: string
+  size?: 'large' | 'medium'
+  onAuth: (payload: TelegramAuthPayload) => void
+}) {
+  const hostRef = useRef<HTMLDivElement | null>(null)
+  const cbRef = useRef(onAuth)
+  cbRef.current = onAuth
+  useEffect(() => {
+    const host = hostRef.current
+    if (!host) return
+    const name = `__acmTgAuth${++tgWidgetSeq}`
+    const w = window as unknown as Record<string, unknown>
+    w[name] = (user: TelegramAuthPayload) => cbRef.current(user)
+    const script = document.createElement('script')
+    script.async = true
+    script.src = 'https://telegram.org/js/telegram-widget.js?22'
+    script.setAttribute('data-telegram-login', botUsername)
+    script.setAttribute('data-size', size)
+    script.setAttribute('data-radius', '8')
+    script.setAttribute('data-request-access', 'write')
+    script.setAttribute('data-onauth', `${name}(user)`)
+    host.appendChild(script)
+    return () => { host.innerHTML = ''; delete w[name] }
+  }, [botUsername, size])
+  return <div ref={hostRef} style={{ display: 'flex', justifyContent: 'center', minHeight: size === 'large' ? 40 : 32 }} />
+}
+
 export function CubeAccountLoginModal({ onClose, onSuccess }: {
   onClose: () => void
   onSuccess: (user: CubeUser) => void
@@ -56,6 +97,10 @@ export function CubeAccountLoginModal({ onClose, onSuccess }: {
   const [regCode, setRegCode] = useState('')
   const [regPassword, setRegPassword] = useState('')
   const [inviteCode, setInviteCode] = useState('')
+  const [regPhone, setRegPhone] = useState('')
+  const [regWechat, setRegWechat] = useState('')
+  const [regQq, setRegQq] = useState('')
+  const [regTelegram, setRegTelegram] = useState('')
   const [countdown, setCountdown] = useState(0)
   const [codeSent, setCodeSent] = useState(false)
   const [devMode, setDevMode] = useState(false)
@@ -68,6 +113,10 @@ export function CubeAccountLoginModal({ onClose, onSuccess }: {
   const qrTicketRef = useRef<string>('')
   const qrTimerRef = useRef<number | null>(null)
 
+  // 浏览器桥（Telegram / OAuth 共用等待态）
+  const [bridge, setBridge] = useState<{ label: string } | null>(null)
+  const flowRef = useRef<TicketFlowHandle | null>(null)
+
   useEffect(() => {
     let live = true
     void fetchProviders()
@@ -76,9 +125,25 @@ export function CubeAccountLoginModal({ onClose, onSuccess }: {
     return () => { live = false }
   }, [])
 
+  // 卸载时真停桥轮询；切回前台立即补一轮 poll
+  useEffect(() => () => { flowRef.current?.cancel() }, [])
+  useEffect(() => {
+    const onVis = () => { if (document.visibilityState === 'visible') flowRef.current?.pollNow() }
+    document.addEventListener('visibilitychange', onVis)
+    return () => document.removeEventListener('visibilitychange', onVis)
+  }, [])
+
   const tabs = visibleAuthTabs(providers)
   const activeTab: AuthTab = tabs.includes(tab) ? tab : 'password'
-  const hidden = unavailableMethods(providers)
+
+  const widgetOk = providers ? telegramWidgetVisible({
+    telegram: providers.telegram,
+    telegramBot: providers.telegramBot,
+    desktop: isDesktopApp(),
+    native: isNativeApp(),
+    pageHostname: typeof location !== 'undefined' ? location.hostname : '',
+    baseHostname: (() => { try { return new URL(getAccountBaseUrl()).hostname } catch { return '' } })(),
+  }) : false
 
   const stopQrPoll = () => {
     if (qrTimerRef.current !== null) { window.clearInterval(qrTimerRef.current); qrTimerRef.current = null }
@@ -137,6 +202,60 @@ export function CubeAccountLoginModal({ onClose, onSuccess }: {
     } catch (e) { setErr(toErr(e)) } finally { setBusy(false) }
   }
 
+  const doTelegramWidgetLogin = async (payload: TelegramAuthPayload) => {
+    setErr(null)
+    setBusy(true)
+    try {
+      const user = await telegramLogin(payload)
+      onSuccess(user)
+    } catch (e) { setErr(toErr(e)) } finally { setBusy(false) }
+  }
+
+  const cancelBridge = () => {
+    flowRef.current?.cancel()
+    flowRef.current = null
+    setBridge(null)
+  }
+
+  /** 桥流通用启动：建票 → 系统浏览器打开 → 等待态轮询 → 成功走 onSuccess */
+  const startBridge = async (
+    label: string,
+    starter: () => Promise<{ ticket: string; url: string }>,
+    runner: (ticket: string) => TicketFlowHandle,
+  ) => {
+    setErr(null)
+    try {
+      const { ticket, url } = await starter()
+      const opened = await openExternal(url)
+      if (!opened) { setErr({ msg: '没能打开系统浏览器，请检查默认浏览器设置后重试' }); return }
+      const flow = runner(ticket)
+      flowRef.current = flow
+      setBridge({ label })
+      flow.done.then(user => {
+        flowRef.current = null
+        setBridge(null)
+        onSuccess(user)
+      }).catch(e => {
+        flowRef.current = null
+        setBridge(null)
+        if (e instanceof TicketFlowCancelledError) return
+        setErr(toErr(e))
+      })
+    } catch (e) { setErr(toErr(e)) }
+  }
+
+  const startTelegramBridge = () => void startBridge(
+    'Telegram',
+    async () => { const r = await telegramTicketStart('login'); return { ticket: r.ticket, url: r.authUrl } },
+    t => runTelegramTicketFlow(t),
+  )
+
+  const startOAuthBridge = (provider: string) => void startBridge(
+    oauthProviderLabel(provider),
+    async () => { const r = await oauthTicketStart(provider, 'login'); return { ticket: r.ticket, url: r.startUrl } },
+    t => runOAuthTicketFlow(t),
+  )
+
   const doSendCode = async () => {
     setErr(null)
     const v = regEmail.trim()
@@ -161,7 +280,10 @@ export function CubeAccountLoginModal({ onClose, onSuccess }: {
     if (regPassword.length < 8) { setErr({ msg: '密码至少 8 位' }); return }
     setBusy(true)
     try {
-      const r = await registerAccount({ email: v, password: regPassword, code: regCode.trim(), inviteCode })
+      const r = await registerAccount({
+        email: v, password: regPassword, code: regCode.trim(), inviteCode,
+        phone: regPhone, wechat: regWechat, qq: regQq, telegram: regTelegram,
+      })
       setRegPassword('')
       setRegCode('')
       if (r.status === 'active') {
@@ -174,20 +296,16 @@ export function CubeAccountLoginModal({ onClose, onSuccess }: {
   }
 
   const switchTab = (t: AuthTab) => { setTab(t); setErr(null); setQrErr(null) }
+  const handleClose = () => { cancelBridge(); onClose() }
 
   return (
-    <div className="overlay" onMouseDown={e => { if (e.target === e.currentTarget) onClose() }}>
+    <div className="overlay" onMouseDown={e => { if (e.target === e.currentTarget) handleClose() }}>
       <div className="modal" style={{ maxWidth: 440 }}>
         <div className="modal-head">
           <h3>自建账号</h3>
-          <button className="icon-btn" onClick={onClose}><X size={18} /></button>
+          <button className="icon-btn" onClick={handleClose}><X size={18} /></button>
         </div>
         <div className="modal-body">
-          <div className="notice-box" style={{ marginBottom: 16 }}>
-            <ShieldCheck size={15} />
-            <div>AI 魔方自建账号（服务器 cube.xandr.asia）：登录后开启云同步，数据经账号服务器在各端之间同步；注册需管理员审核通过后才能登录（有邀请码可免审核）。</div>
-          </div>
-
           {/* 560：传输错误已在 accountServer 人话化（消息自带「连不上账号服务器/超时」+ 代理提示），直接展示、不再叠前缀 */}
           {providersErr && <ErrBox err={providersErr} />}
 
@@ -219,9 +337,39 @@ export function CubeAccountLoginModal({ onClose, onSuccess }: {
             <button className="btn primary" style={{ width: '100%', marginTop: 18, justifyContent: 'center' }} onClick={() => void doLogin()} disabled={busy}>
               {busy ? <><Loader2 size={14} className="spin" /> 登录中…</> : '登录'}
             </button>
-            <div style={{ fontSize: 11, color: 'var(--text-3)', marginTop: 8, lineHeight: 1.6 }}>
-              还没有账号？切到「注册」用邮箱验证码注册，管理员审核通过后即可登录。
-            </div>
+
+            {bridge ? (
+              <div style={{ marginTop: 16, textAlign: 'center' }}>
+                <div style={{ fontSize: 12.5, color: 'var(--text-2)', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8, lineHeight: 1.6 }}>
+                  <Loader2 size={14} className="spin" /> 已在浏览器打开 {bridge.label} 验证页，在浏览器里确认后会自动登录
+                </div>
+                <button className="btn" style={{ marginTop: 10 }} onClick={cancelBridge}>取消等待</button>
+              </div>
+            ) : <>
+              {providers?.telegram && (
+                <div style={{ marginTop: 16 }}>
+                  {widgetOk && providers.telegramBot ? (
+                    <TelegramLoginWidget botUsername={providers.telegramBot} onAuth={p => void doTelegramWidgetLogin(p)} />
+                  ) : (
+                    <button className="btn" style={{ width: '100%', justifyContent: 'center' }} onClick={startTelegramBridge} disabled={busy}>
+                      <Send size={14} /> 用 Telegram 登录
+                    </button>
+                  )}
+                </div>
+              )}
+              {providers && providers.oauth.length > 0 && (
+                <div style={{ marginTop: 16 }}>
+                  <div style={{ fontSize: 12, color: 'var(--text-3)', marginBottom: 8 }}>第三方账号</div>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+                    {providers.oauth.map(p => (
+                      <button key={p} className="btn" style={{ flex: '1 1 45%', justifyContent: 'center' }} onClick={() => startOAuthBridge(p)} disabled={busy}>
+                        用 {oauthProviderLabel(p)} 登录
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </>}
           </>}
 
           {activeTab === 'register' && <>
@@ -260,13 +408,29 @@ export function CubeAccountLoginModal({ onClose, onSuccess }: {
                 邀请码（可选，有邀请码免审核）
                 <input className="input" value={inviteCode} onChange={e => { setInviteCode(e.target.value); setErr(null) }} placeholder="INV-XXXXXX，没有可留空" disabled={busy} />
               </label>
+              <div style={{ marginTop: 16 }}>
+                <div style={{ fontSize: 12, color: 'var(--text-3)', marginBottom: 4 }}>联系方式（可选，供管理员审核）</div>
+                <label className="form-label" style={{ marginTop: 8 }}>
+                  手机号
+                  <input className="input" value={regPhone} onChange={e => setRegPhone(e.target.value)} placeholder="仅登记，不是登录验证方式" disabled={busy} />
+                </label>
+                <label className="form-label" style={{ marginTop: 8 }}>
+                  微信号
+                  <input className="input" value={regWechat} onChange={e => setRegWechat(e.target.value)} placeholder="仅登记" disabled={busy} />
+                </label>
+                <label className="form-label" style={{ marginTop: 8 }}>
+                  QQ 号
+                  <input className="input" value={regQq} onChange={e => setRegQq(e.target.value)} placeholder="仅登记" disabled={busy} />
+                </label>
+                <label className="form-label" style={{ marginTop: 8 }}>
+                  Telegram 号（仅登记）
+                  <input className="input" value={regTelegram} onChange={e => setRegTelegram(e.target.value)} placeholder="仅登记，与登录绑定是两回事" disabled={busy} />
+                </label>
+              </div>
               <ErrBox err={err} />
               <button className="btn primary" style={{ width: '100%', marginTop: 18, justifyContent: 'center' }} onClick={() => void doRegister()} disabled={busy}>
                 {busy ? <><Loader2 size={14} className="spin" /> 处理中…</> : <><Mail size={14} /> 提交注册</>}
               </button>
-              <div style={{ fontSize: 11, color: 'var(--text-3)', marginTop: 8, lineHeight: 1.6 }}>
-                提交后账号处于待审核状态，管理员通过后才能登录；审核结果不会另行发邮件，过段时间直接试登录即可。
-              </div>
             </>}
           </>}
 
@@ -280,9 +444,9 @@ export function CubeAccountLoginModal({ onClose, onSuccess }: {
                 </div>
               )}
               <div style={{ fontSize: 12.5, color: 'var(--text-2)', marginTop: 10, lineHeight: 1.7 }}>
-                {qrState === 'waiting' && '用已登录自建账号的手机端魔方，在「设置 → 账号管理 → 自建账号」里点「扫码确认登录」扫这个码'}
-                {qrState === 'confirmed' && '已在手机上确认，正在完成登录…'}
-                {qrState === 'expired' && '二维码已过期，请刷新后重新扫'}
+                {qrState === 'waiting' && '等待手机端确认…'}
+                {qrState === 'confirmed' && '已确认，正在完成登录…'}
+                {qrState === 'expired' && '二维码已过期'}
               </div>
               <ErrBox err={qrErr} />
               {(qrState === 'expired' || qrState === 'error') && (
@@ -291,12 +455,6 @@ export function CubeAccountLoginModal({ onClose, onSuccess }: {
                 </button>
               )}
             </div>
-          )}
-
-          {hidden.length > 0 && (
-            <p style={{ fontSize: 11, color: 'var(--text-3)', margin: '16px 0 0', lineHeight: 1.6 }}>
-              暂未开放：{hidden.join('、')}（服务端尚未配置，配置后会自动出现入口）。
-            </p>
           )}
         </div>
       </div>
