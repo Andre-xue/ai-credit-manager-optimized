@@ -30,8 +30,8 @@
    | `DASHSCOPE_API_KEY` | `sk-你的key` | 百炼 API Key |
    | `WORKSPACE_ID` | `ws-xxx`（可留空） | 业务空间 ID；**建议先留空**走通用域名，跑通后再填专属域名 |
    | `TARGET_MODEL` | `cosyvoice-v3.5-flash` | 可选，默认即此值 |
-   | `PROXY_SECRET` | 自己定一串足够长的随机字符 | **强烈建议设置**（v0.1.535）：设置后所有接口必须带请求头 `X-Proxy-Secret` 且与之相等，否则回 401；App 端要在「语音配置 → 代理模式」里填同一串（见下方 App 端配置）。**不设 = 任何人拿到函数地址都能免费用你的百炼/火山额度** |
-   | `PROXY_ALLOW_ORIGINS` | `tauri://localhost,http://tauri.localhost` | 可选：CORS 放行来源（逗号分隔）。不设时：已设 `PROXY_SECRET` 默认只放行这两个 App 来源；未设 `PROXY_SECRET` 时仍回 `*`（旧行为） |
+   | `PROXY_SECRET` | 自己定一串足够长的随机字符 | **必填**（v0.1.535 引入，v0.1.572 起强制）：设置后所有接口必须带请求头 `X-Proxy-Secret` 且与之相等，否则回 401；App 端要在「语音配置 → 代理模式」里填同一串（见下方 App 端配置）。**v0.1.572 起不设 = 代理拒绝一切业务请求（503），不再无鉴权提供服务** |
+   | `PROXY_ALLOW_ORIGINS` | `tauri://localhost,http://tauri.localhost` | 可选：CORS 放行来源（逗号分隔）。不设时默认只放行这两个 App 来源（v0.1.572 起不再回 `*`） |
 
    另外把函数的 **执行超时时间** 从默认 60 秒改成 **120 秒**（创建音色要轮询审核状态，避免超时）。
 6. 保存并部署。函数详情里会给出一个 **HTTP 触发器公网地址**，形如：
@@ -44,7 +44,7 @@
 2. 服务商选 **阿里云百炼 CosyVoice / Qwen3-TTS**。
 3. 端点填函数地址（**不要带 /clone 等路径，结尾不要斜杠**）：
    `https://xxxx.cn-beijing.fcapp.run`
-4. 若服务端设了 `PROXY_SECRET`，把 **代理密钥** 填成同一串（在本机加密保存，不进云同步/备份；服务端没设可留空）。
+4. 把 **代理密钥** 填成与服务端 `PROXY_SECRET` 同一串（在本机加密保存，不进云同步/备份）。v0.1.572 起服务端未设 `PROXY_SECRET` 时代理会拒绝服务（503），App 无法调用，须先在控制台设置。
 5. 保存。
 6. 在「声音克隆」区录音或导入音频（WAV/MP3/M4A，10~20 秒、清晰人声），点「克隆为 AI 发音」。
 7. 成功后 AI 回复会用克隆音色朗读。
@@ -66,7 +66,7 @@
 ## 安全说明
 
 - API Key 只作为函数环境变量，App 不持有，聊天与备份都不包含它。
-- 函数 URL 是公开的，**务必设置 `PROXY_SECRET`**（v0.1.535 起内置）：设置后接口校验请求头 `X-Proxy-Secret`，CORS 也只放行 App 来源（`tauri://localhost` / `http://tauri.localhost`，可用 `PROXY_ALLOW_ORIGINS` 覆盖）；不设时服务启动日志会打印无鉴权警告，且任何人拿到地址都能盗用你的额度产生费用。
+- 函数 URL 是公开的，**必须设置 `PROXY_SECRET`**（v0.1.535 起内置校验，v0.1.572 起强制）：设置后接口校验请求头 `X-Proxy-Secret`，CORS 也只放行 App 来源（`tauri://localhost` / `http://tauri.localhost`，可用 `PROXY_ALLOW_ORIGINS` 覆盖）；不设时新版代理拒绝一切业务请求（503），启动日志会打印醒目提示。上游供应商的报错原文只写服务端日志，客户端只收到通用报错 + 请求ID，不再透传。
 - **已部署的旧实例不会自动生效**：把新版 `app.py` / `index.py` 重新部署到函数计算，并在控制台环境变量里加上 `PROXY_SECRET`，再在 App 端填同一串代理密钥，三步缺一不可。
 
 ---

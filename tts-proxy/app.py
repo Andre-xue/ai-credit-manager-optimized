@@ -26,13 +26,13 @@ AI 积分管家 · 声音克隆 TTS 代理（阿里云函数计算 FC · 自定�
     VOLC_LANGUAGE         可选，音色语种 0=中文(默认) 1=英文
   函数执行超时建议改成 120 秒以上（创建音色需轮询审核状态）。
 
-  代理鉴权（v0.1.535 安全修复，强烈建议配置）：
-    PROXY_SECRET       设置后所有 API 接口必须带请求头 X-Proxy-Secret 且与之相等，
+  代理鉴权（v0.1.535 引入，v0.1.572 收口）：
+    PROXY_SECRET       必填。所有 API 接口必须带请求头 X-Proxy-Secret 且与之相等，
                        否则回 401；App 侧在「设置 → 语音」代理模式里填同一串密钥。
-                       不设置 = 任何人拿到函数地址都能白嫖你的百炼/火山额度（旧行为）。
-    PROXY_ALLOW_ORIGINS 可选，逗号分隔的 CORS 放行来源；不设时：已设 PROXY_SECRET
-                       默认只放行 tauri://localhost 与 http://tauri.localhost，
-                       未设 PROXY_SECRET 时仍回 *（兼容旧部署）。
+                       v0.1.572 起：未设置 PROXY_SECRET 时代理拒绝一切业务请求
+                       （回 503 并明示未配置），不再无鉴权放行。
+    PROXY_ALLOW_ORIGINS 可选，逗号分隔的 CORS 放行来源；不设时默认只放行
+                       tauri://localhost 与 http://tauri.localhost（不再回 *）。
 """
 
 import os
@@ -67,18 +67,29 @@ if WORKSPACE_ID:
 else:
     BASE = "https://dashscope.aliyuncs.com/api/v1"
 
-# ---------------- 代理鉴权与 CORS（v0.1.535）----------------
+# ---------------- 代理鉴权与 CORS（v0.1.535 引入，v0.1.572 收口）----------------
 PROXY_SECRET = os.environ.get("PROXY_SECRET", "").strip()
+
+
+class _ClientError(Exception):
+    """消息可直接回给客户端的错误：代理自生成的指引，不含任何上游原文。
+    其余异常一律视为内部错误——原文只写服务端日志，客户端只回通用报错 + 请求ID。"""
+
+
+def _log_internal_error(where, exc):
+    """把内部/上游错误原文写进服务端日志，返回请求ID供客户端报错对账。"""
+    rid = uuid.uuid4().hex[:8]
+    print("[tts-proxy] %s 处理失败 req=%s: %s" % (where, rid, exc), file=sys.stderr)
+    return rid
 
 
 def _resolve_allow_origins():
     raw = os.environ.get("PROXY_ALLOW_ORIGINS", "").strip()
     if raw:
         return [o.strip() for o in raw.split(",") if o.strip()]
-    if PROXY_SECRET:
-        # App（Tauri WebView）的实际 Origin：macOS 为 tauri://localhost，Windows 为 http://tauri.localhost
-        return ["tauri://localhost", "http://tauri.localhost"]
-    return ["*"]
+    # App（Tauri WebView）的实际 Origin：macOS 为 tauri://localhost，Windows 为 http://tauri.localhost
+    # v0.1.572：未显式配置时一律只放行 App 来源，不再回 *（含未设 PROXY_SECRET 的状态）。
+    return ["tauri://localhost", "http://tauri.localhost"]
 
 
 ALLOW_ORIGINS = _resolve_allow_origins()
@@ -89,12 +100,11 @@ def _cors_origin(origin):
         return "*"
     if origin and origin in ALLOW_ORIGINS:
         return origin
-    return ALLOW_ORIGINS[0] if ALLOW_ORIGINS else "*"
+    return ALLOW_ORIGINS[0] if ALLOW_ORIGINS else "tauri://localhost"
 
 
 def _secret_ok(got):
-    if not PROXY_SECRET:
-        return True
+    # 仅在 PROXY_SECRET 已设置时调用（未设置的拒绝逻辑在 Handler._auth 里）。
     return hmac.compare_digest(got or "", PROXY_SECRET)
 
 
@@ -143,7 +153,9 @@ def _volc_post_json(url, payload, timeout=90, resource_id="volc.megatts.timbre")
     except urllib.error.HTTPError as e:
         detail = e.read().decode("utf-8", "ignore")[:500]
         if "not granted" in detail or "45000030" in detail:
-            raise RuntimeError("火山服务未授权：API Key 所属项目未开通该音色资源（正式版声音复刻服务）。请在火山控制台「开通管理」开通豆包声音复刻模型2.0 + 音色服务，或确认 API Key 属于已开通的项目。原始：" + detail)
+            # 上游原文只进服务端日志；回客户端的是代理自生成的开通指引（_ClientError）。
+            print("[tts-proxy] 火山未授权，上游原文（仅服务端日志）: %s" % detail, file=sys.stderr)
+            raise _ClientError("火山服务未授权：API Key 所属项目未开通该音色资源（正式版声音复刻服务）。请在火山控制台「开通管理」开通豆包声音复刻模型2.0 + 音色服务，或确认 API Key 属于已开通的项目。")
         raise RuntimeError("火山 HTTP %s: %s" % (e.code, detail))
     except (urllib.error.URLError, HTTPException, TimeoutError) as e:
         raise RuntimeError("火山请求失败: %s" % e)
@@ -236,7 +248,7 @@ def _create_voice(audio_data_uri):
         if status and status not in ("PENDING", "RUNNING", "DEPLOYING", "AUDITING"):
             raise RuntimeError("音色状态异常: %s" % status)
         time.sleep(1)
-    raise RuntimeError("音色创建超时，请稍后在百炼控制台确认")
+    raise _ClientError("音色创建超时，请稍后在百炼控制台确认")
 
 
 def _synthesize(voice_id, text):
@@ -260,7 +272,11 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Access-Control-Allow-Headers", "Content-Type, X-Proxy-Secret")
 
     def _auth(self):
-        """PROXY_SECRET 已设置时校验 X-Proxy-Secret（常量时间比较）；不符回 401 并返回 False。"""
+        """v0.1.572：未设置 PROXY_SECRET 时一律 503 拒绝服务（不再无鉴权放行）；
+        已设置时校验 X-Proxy-Secret（常量时间比较），不符回 401 并返回 False。"""
+        if not PROXY_SECRET:
+            self._error("服务未配置：服务端未设置 PROXY_SECRET，代理拒绝服务。请在函数计算控制台设置 PROXY_SECRET，并在 App「设置 → 语音」代理模式里填同一串。", 503)
+            return False
         if _secret_ok(self.headers.get("X-Proxy-Secret")):
             return True
         self._error("未授权：缺少或错误的 X-Proxy-Secret（服务端已设置 PROXY_SECRET，请在 App 语音设置里填同一串代理密钥）", 401)
@@ -333,8 +349,11 @@ class Handler(BaseHTTPRequestHandler):
             else:
                 voice_id = _create_voice(audio)
             self._json({"voiceId": voice_id})
+        except _ClientError as e:
+            self._error(str(e))
         except Exception as e:
-            self._error(e)
+            rid = _log_internal_error("/clone", e)
+            self._error("服务处理失败，请稍后重试（请求ID %s）" % rid)
 
     def do_GET(self):
         if not self._auth():
@@ -364,8 +383,11 @@ class Handler(BaseHTTPRequestHandler):
             else:
                 audio_bytes = _synthesize(voice, text)
             self._audio(audio_bytes)
+        except _ClientError as e:
+            self._error(str(e))
         except Exception as e:
-            self._error(e)
+            rid = _log_internal_error("/synthesize", e)
+            self._error("服务处理失败，请稍后重试（请求ID %s）" % rid)
 
     def log_message(self, fmt, *args):
         pass  # 减少日志噪声
@@ -374,8 +396,7 @@ class Handler(BaseHTTPRequestHandler):
 if __name__ == "__main__":
     if not PROXY_SECRET:
         print("=" * 68, file=sys.stderr)
-        print("⚠ 警告：未设置环境变量 PROXY_SECRET，TTS 代理处于无鉴权状态！", file=sys.stderr)
-        print("⚠ 任何人拿到本函数地址都能调用 /clone、/synthesize 白嫖你的百炼/火山额度。", file=sys.stderr)
+        print("⚠ 未设置环境变量 PROXY_SECRET：TTS 代理将拒绝一切业务请求（503）。", file=sys.stderr)
         print("⚠ 请在函数计算控制台设置 PROXY_SECRET，并在 App「设置 → 语音」代理模式里填同一串。", file=sys.stderr)
         print("=" * 68, file=sys.stderr)
     ThreadingHTTPServer(("0.0.0.0", 9000), Handler).serve_forever()

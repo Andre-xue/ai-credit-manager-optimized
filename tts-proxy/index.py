@@ -20,13 +20,13 @@ API Key 只作为函数环境变量保存，客户端不接触密钥。
   TARGET_MODEL       可选，默认 cosyvoice-v3.5-flash（创建音色免费）
   说明：也兼容旧域名 dashscope.aliyuncs.com（当 WORKSPACE_ID 为空时）。
 
-  代理鉴权（v0.1.535 安全修复，强烈建议配置）：
-  PROXY_SECRET       设置后所有 API 接口必须带请求头 X-Proxy-Secret 且与之相等，
+  代理鉴权（v0.1.535 引入，v0.1.572 收口）：
+  PROXY_SECRET       必填。所有 API 接口必须带请求头 X-Proxy-Secret 且与之相等，
                      否则回 401；App 侧在「设置 → 语音」代理模式里填同一串密钥。
-                     不设置 = 任何人拿到函数地址都能白嫖你的百炼额度（旧行为）。
-  PROXY_ALLOW_ORIGINS 可选，逗号分隔的 CORS 放行来源；不设时：已设 PROXY_SECRET
-                     默认只放行 tauri://localhost 与 http://tauri.localhost，
-                     未设 PROXY_SECRET 时仍回 *（兼容旧部署）。
+                     v0.1.572 起：未设置 PROXY_SECRET 时代理拒绝一切业务请求
+                     （回 503 并明示未配置），不再无鉴权放行。
+  PROXY_ALLOW_ORIGINS 可选，逗号分隔的 CORS 放行来源；不设时默认只放行
+                     tauri://localhost 与 http://tauri.localhost（不再回 *）。
 """
 
 import os
@@ -34,6 +34,7 @@ import sys
 import hmac
 import json
 import time
+import uuid
 import base64
 import urllib.request
 import urllib.error
@@ -49,26 +50,36 @@ if WORKSPACE_ID:
 else:
     BASE = "https://dashscope.aliyuncs.com/api/v1"
 
-# ---------------- 代理鉴权与 CORS（v0.1.535）----------------
+# ---------------- 代理鉴权与 CORS（v0.1.535 引入，v0.1.572 收口）----------------
 PROXY_SECRET = os.environ.get("PROXY_SECRET", "").strip()
+
+
+class _ClientError(Exception):
+    """消息可直接回给客户端的错误：代理自生成的指引，不含任何上游原文。
+    其余异常一律视为内部错误——原文只写服务端日志，客户端只回通用报错 + 请求ID。"""
+
+
+def _log_internal_error(where, exc):
+    """把内部/上游错误原文写进服务端日志，返回请求ID供客户端报错对账。"""
+    rid = uuid.uuid4().hex[:8]
+    print("[tts-proxy] %s 处理失败 req=%s: %s" % (where, rid, exc), file=sys.stderr)
+    return rid
 
 
 def _resolve_allow_origins():
     raw = os.environ.get("PROXY_ALLOW_ORIGINS", "").strip()
     if raw:
         return [o.strip() for o in raw.split(",") if o.strip()]
-    if PROXY_SECRET:
-        # App（Tauri WebView）的实际 Origin：macOS 为 tauri://localhost，Windows 为 http://tauri.localhost
-        return ["tauri://localhost", "http://tauri.localhost"]
-    return ["*"]
+    # App（Tauri WebView）的实际 Origin：macOS 为 tauri://localhost，Windows 为 http://tauri.localhost
+    # v0.1.572：未显式配置时一律只放行 App 来源，不再回 *（含未设 PROXY_SECRET 的状态）。
+    return ["tauri://localhost", "http://tauri.localhost"]
 
 
 ALLOW_ORIGINS = _resolve_allow_origins()
 
 if not PROXY_SECRET:
     print("=" * 68, file=sys.stderr)
-    print("⚠ 警告：未设置环境变量 PROXY_SECRET，TTS 代理处于无鉴权状态！", file=sys.stderr)
-    print("⚠ 任何人拿到本函数地址都能调用 /clone、/synthesize 白嫖你的百炼额度。", file=sys.stderr)
+    print("⚠ 未设置环境变量 PROXY_SECRET：TTS 代理将拒绝一切业务请求（503）。", file=sys.stderr)
     print("⚠ 请在函数计算控制台设置 PROXY_SECRET，并在 App「设置 → 语音」代理模式里填同一串。", file=sys.stderr)
     print("=" * 68, file=sys.stderr)
 
@@ -80,7 +91,7 @@ def _cors_headers(environ):
     elif origin and origin in ALLOW_ORIGINS:
         allow = origin
     else:
-        allow = ALLOW_ORIGINS[0] if ALLOW_ORIGINS else "*"
+        allow = ALLOW_ORIGINS[0] if ALLOW_ORIGINS else "tauri://localhost"
     return {
         "Access-Control-Allow-Origin": allow,
         "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
@@ -89,8 +100,7 @@ def _cors_headers(environ):
 
 
 def _secret_ok(got):
-    if not PROXY_SECRET:
-        return True
+    # 仅在 PROXY_SECRET 已设置时调用（未设置的拒绝逻辑在 handler 里）。
     return hmac.compare_digest(got or "", PROXY_SECRET)
 
 
@@ -153,7 +163,7 @@ def _create_voice(audio_data_uri, name):
         if status and status not in ("PENDING", "RUNNING", "DEPLOYING", "AUDITING"):
             raise RuntimeError("音色状态异常: %s" % status)
         time.sleep(1)
-    raise RuntimeError("音色创建超时，请稍后在百炼控制台确认")
+    raise _ClientError("音色创建超时，请稍后在百炼控制台确认")
 
 
 def _synthesize(voice_id, text):
@@ -205,7 +215,10 @@ def handler(environ, start_response):
     if method == "OPTIONS":
         return _json_resp(start_response, {}, cors=cors)
 
-    # 鉴权（v0.1.535）：PROXY_SECRET 已设置时，API 接口必须带对的 X-Proxy-Secret
+    # 鉴权（v0.1.535 引入，v0.1.572 收口）：未设置 PROXY_SECRET 一律 503 拒绝服务；
+    # 已设置时 API 接口必须带对的 X-Proxy-Secret，否则 401。
+    if not PROXY_SECRET:
+        return _err_resp(start_response, "服务未配置：服务端未设置 PROXY_SECRET，代理拒绝服务。请在函数计算控制台设置 PROXY_SECRET，并在 App「设置 → 语音」代理模式里填同一串。", "503 Service Unavailable", cors)
     if not _secret_ok(environ.get("HTTP_X_PROXY_SECRET", "")):
         return _err_resp(start_response, "未授权：缺少或错误的 X-Proxy-Secret（服务端已设置 PROXY_SECRET，请在 App 语音设置里填同一串代理密钥）", "401 Unauthorized", cors)
 
@@ -242,5 +255,8 @@ def handler(environ, start_response):
             return _audio_resp(start_response, data, cors)
 
         return _err_resp(start_response, "未知路径: " + path, "404 Not Found", cors)
+    except _ClientError as e:
+        return _err_resp(start_response, str(e), cors=cors)
     except Exception as e:
-        return _err_resp(start_response, e, cors=cors)
+        rid = _log_internal_error(path, e)
+        return _err_resp(start_response, "服务处理失败，请稍后重试（请求ID %s）" % rid, cors=cors)
