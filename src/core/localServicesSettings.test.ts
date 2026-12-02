@@ -8,7 +8,7 @@ import type { AppSettings } from './types'
 
 const base = (localServices?: Record<string, boolean>): AppSettings => ({
   vaultInitialized: true, monthlyBudget: 200, checkinReminder: true, checkinProviders: [],
-  alertDays: 7, defaultUnit: 'credit', backupReminder: true,
+  alertDays: 7, defaultUnit: 'credit', 
   unlockMethod: 'password', unitPrices: {},
   localServices,
 })

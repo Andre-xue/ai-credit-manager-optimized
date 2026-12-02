@@ -29,7 +29,7 @@ function mkState(): AppState {
     checkins: [],
     benefitMarks: [],
     usage: [],
-    settings: { vaultInitialized: true, monthlyBudget: 200, checkinReminder: true, checkinProviders: [], alertDays: 7, defaultUnit: 'credit', backupReminder: true, backupReminderDays: 7, unlockMethod: 'password', uiStyle: 'claude', uiMotion: true, unitPrices: {} },
+    settings: { vaultInitialized: true, monthlyBudget: 200, checkinReminder: true, checkinProviders: [], alertDays: 7, defaultUnit: 'credit', unlockMethod: 'password', uiStyle: 'claude', uiMotion: true, unitPrices: {} },
   } as unknown as AppState
 }
 

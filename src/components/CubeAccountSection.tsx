@@ -13,6 +13,7 @@ import {
   qrConfirm, parseQrTicket, AccountApiError,
   passkeyBindVisible, passkeyWebOnlyNote,
   fetchProviders, bindIdentity, telegramBind, telegramTicketStart, runTelegramTicketFlow,
+  telegramBindTicketStart, runTelegramBotBindFlow,
   oauthTicketStart, runOAuthTicketFlow, oauthProviderLabel, unboundOAuthProviders,
   telegramWidgetVisible, TicketFlowCancelledError,
   type CubeUser, type AccountProviders, type TelegramAuthPayload, type TicketFlowHandle,
@@ -97,7 +98,7 @@ export function CubeAccountSectionBody({ cubeUser, onLoginClick, onLogout, onUse
   // v0.1.573：providers（Telegram / OAuth 绑定入口按服务端配置显隐）、绑定桥等待态、登记资料草稿
   const [providers, setProviders] = useState<AccountProviders | null>(null)
   const [tgMsg, setTgMsg] = useState('')
-  const [bindBridge, setBindBridge] = useState<{ label: string } | null>(null)
+  const [bindBridge, setBindBridge] = useState<{ label: string; waitTitle: string; waitDesc: string } | null>(null)
   const bindFlowRef = useRef<TicketFlowHandle | null>(null)
   const [idDrafts, setIdDrafts] = useState<Record<string, string>>({})
   const [idBusy, setIdBusy] = useState('')
@@ -188,20 +189,25 @@ export function CubeAccountSectionBody({ cubeUser, onLoginClick, onLogout, onUse
     setBindBridge(null)
   }
 
-  /** 绑定桥通用启动：建票（带会话）→ 系统浏览器打开 → 等待态轮询 → 成功刷新 user */
+  /** 绑定桥通用启动：建票（带会话）→ 打开验证入口 → 等待态轮询 → 成功刷新 user */
   const startBindBridge = async (
     label: string,
     starter: () => Promise<{ ticket: string; url: string }>,
     runner: (ticket: string) => TicketFlowHandle,
     okMsg: string,
+    wait: { title: string; desc: string; openFail: string } = {
+      title: `已在浏览器打开 ${label} 验证页`,
+      desc: '在浏览器里确认后会自动完成绑定',
+      openFail: '没能打开系统浏览器，请检查默认浏览器设置后重试',
+    },
   ) => {
     try {
       const { ticket, url } = await starter()
       const opened = await openExternal(url)
-      if (!opened) { notify('没能打开系统浏览器，请检查默认浏览器设置后重试'); return }
+      if (!opened) { notify(wait.openFail); return }
       const flow = runner(ticket)
       bindFlowRef.current = flow
-      setBindBridge({ label })
+      setBindBridge({ label, waitTitle: wait.title, waitDesc: wait.desc })
       flow.done.then(u => {
         bindFlowRef.current = null
         setBindBridge(null)
@@ -221,6 +227,20 @@ export function CubeAccountSectionBody({ cubeUser, onLoginClick, onLogout, onUse
     async () => { const r = await telegramTicketStart('bind'); return { ticket: r.ticket, url: r.authUrl } },
     t => runTelegramTicketFlow(t),
     'Telegram 已绑定，之后可以用它直接登录',
+  )
+
+  // v0.1.574：机器人深链绑定为主入口（直达 Telegram 客户端、不经网页）；
+  // 建票失败（如服务端未配 bot 用户名）如实报错，网页验证入口仍在旁边可改走。
+  const startTelegramBotBind = () => void startBindBridge(
+    'Telegram',
+    async () => { const r = await telegramBindTicketStart(); return { ticket: r.code, url: r.deepLink } },
+    t => runTelegramBotBindFlow(t),
+    'Telegram 已绑定，之后可以用它直接登录',
+    {
+      title: '已打开 Telegram',
+      desc: '在机器人对话里点 Start 即可完成绑定',
+      openFail: '没能打开 Telegram，请确认已安装 Telegram 后重试',
+    },
   )
 
   const startOAuthBind = (provider: string) => void startBindBridge(
@@ -305,9 +325,14 @@ export function CubeAccountSectionBody({ cubeUser, onLoginClick, onLogout, onUse
               <TelegramLoginWidget botUsername={providers.telegramBot} size="medium" onAuth={p => void doTelegramWidgetBind(p)} />
             </div>
           ) : (
-            <button className="btn sm" style={{ flexShrink: 0 }} disabled={!!bindBridge} onClick={startTelegramBindBridge}>
-              绑定 Telegram
-            </button>
+            <span style={{ display: 'flex', gap: 6, flexShrink: 0, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+              <button className="btn sm" disabled={!!bindBridge} onClick={startTelegramBotBind}>
+                绑定 Telegram
+              </button>
+              <button className="btn sm ghost" disabled={!!bindBridge} onClick={startTelegramBindBridge}>
+                改用网页验证
+              </button>
+            </span>
           )
         )}
       </div>
@@ -329,8 +354,8 @@ export function CubeAccountSectionBody({ cubeUser, onLoginClick, onLogout, onUse
       {bindBridge && (
         <div style={rowWrap}>
           <div style={rowText}>
-            <div style={rowTitle} aria-live="polite"><Loader2 size={13} className="spin" /> 已在浏览器打开 {bindBridge.label} 验证页</div>
-            <div style={rowDesc}>在浏览器里确认后会自动完成绑定</div>
+            <div style={rowTitle} aria-live="polite"><Loader2 size={13} className="spin" /> {bindBridge.waitTitle}</div>
+            <div style={rowDesc}>{bindBridge.waitDesc}</div>
           </div>
           <button className="btn sm" style={{ flexShrink: 0 }} onClick={cancelBindBridge}>取消等待</button>
         </div>

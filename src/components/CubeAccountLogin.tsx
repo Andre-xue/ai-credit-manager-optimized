@@ -17,6 +17,7 @@ import {
   qrCreate, qrStatus, qrExchange, visibleAuthTabs,
   registerOutcomeMessage, AccountApiError, getAccountBaseUrl,
   telegramLogin, telegramTicketStart, runTelegramTicketFlow,
+  telegramLoginTicketStart, runTelegramBotLoginFlow,
   oauthTicketStart, runOAuthTicketFlow, oauthProviderLabel, telegramWidgetVisible,
   TicketFlowCancelledError,
   type AccountProviders, type AuthTab, type CubeUser, type TelegramAuthPayload, type TicketFlowHandle,
@@ -114,7 +115,7 @@ export function CubeAccountLoginModal({ onClose, onSuccess }: {
   const qrTimerRef = useRef<number | null>(null)
 
   // 浏览器桥（Telegram / OAuth 共用等待态）
-  const [bridge, setBridge] = useState<{ label: string } | null>(null)
+  const [bridge, setBridge] = useState<{ label: string; waitText: string } | null>(null)
   const flowRef = useRef<TicketFlowHandle | null>(null)
 
   useEffect(() => {
@@ -217,20 +218,22 @@ export function CubeAccountLoginModal({ onClose, onSuccess }: {
     setBridge(null)
   }
 
-  /** 桥流通用启动：建票 → 系统浏览器打开 → 等待态轮询 → 成功走 onSuccess */
+  /** 桥流通用启动：建票 → 打开验证入口 → 等待态轮询 → 成功走 onSuccess */
   const startBridge = async (
     label: string,
     starter: () => Promise<{ ticket: string; url: string }>,
     runner: (ticket: string) => TicketFlowHandle,
+    waitText = `已在浏览器打开 ${label} 验证页，在浏览器里确认后会自动登录`,
+    openFailMsg = '没能打开系统浏览器，请检查默认浏览器设置后重试',
   ) => {
     setErr(null)
     try {
       const { ticket, url } = await starter()
       const opened = await openExternal(url)
-      if (!opened) { setErr({ msg: '没能打开系统浏览器，请检查默认浏览器设置后重试' }); return }
+      if (!opened) { setErr({ msg: openFailMsg }); return }
       const flow = runner(ticket)
       flowRef.current = flow
-      setBridge({ label })
+      setBridge({ label, waitText })
       flow.done.then(user => {
         flowRef.current = null
         setBridge(null)
@@ -248,6 +251,16 @@ export function CubeAccountLoginModal({ onClose, onSuccess }: {
     'Telegram',
     async () => { const r = await telegramTicketStart('login'); return { ticket: r.ticket, url: r.authUrl } },
     t => runTelegramTicketFlow(t),
+  )
+
+  // v0.1.574：机器人深链登录为主入口（直达 Telegram 客户端、不经网页）；
+  // 建票失败如实报错，网页验证入口仍在下方可改走。
+  const startTelegramBotLogin = () => void startBridge(
+    'Telegram',
+    async () => { const r = await telegramLoginTicketStart(); return { ticket: r.code, url: r.deepLink } },
+    t => runTelegramBotLoginFlow(t),
+    '已打开 Telegram，在机器人对话里点 Start 即可完成登录',
+    '没能打开 Telegram，请确认已安装 Telegram 后重试',
   )
 
   const startOAuthBridge = (provider: string) => void startBridge(
@@ -341,7 +354,7 @@ export function CubeAccountLoginModal({ onClose, onSuccess }: {
             {bridge ? (
               <div style={{ marginTop: 16, textAlign: 'center' }}>
                 <div style={{ fontSize: 12.5, color: 'var(--text-2)', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8, lineHeight: 1.6 }}>
-                  <Loader2 size={14} className="spin" /> 已在浏览器打开 {bridge.label} 验证页，在浏览器里确认后会自动登录
+                  <Loader2 size={14} className="spin" /> {bridge.waitText}
                 </div>
                 <button className="btn" style={{ marginTop: 10 }} onClick={cancelBridge}>取消等待</button>
               </div>
@@ -351,9 +364,14 @@ export function CubeAccountLoginModal({ onClose, onSuccess }: {
                   {widgetOk && providers.telegramBot ? (
                     <TelegramLoginWidget botUsername={providers.telegramBot} onAuth={p => void doTelegramWidgetLogin(p)} />
                   ) : (
-                    <button className="btn" style={{ width: '100%', justifyContent: 'center' }} onClick={startTelegramBridge} disabled={busy}>
-                      <Send size={14} /> 用 Telegram 登录
-                    </button>
+                    <>
+                      <button className="btn" style={{ width: '100%', justifyContent: 'center' }} onClick={startTelegramBotLogin} disabled={busy}>
+                        <Send size={14} /> 用 Telegram 登录
+                      </button>
+                      <button className="btn ghost sm" style={{ width: '100%', justifyContent: 'center', marginTop: 6 }} onClick={startTelegramBridge} disabled={busy}>
+                        改用网页验证
+                      </button>
+                    </>
                   )}
                 </div>
               )}

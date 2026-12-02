@@ -22,7 +22,7 @@ const memStore = new Map<string, string>()
 
 const baseState = {
   version: 1, accounts: [], quotas: [], checkins: [], benefitMarks: [], usage: [], audit: [],
-  settings: { vaultInitialized: false, monthlyBudget: 0, checkinReminder: true, checkinProviders: [], alertDays: 7, defaultUnit: 'credit', backupReminder: true, backupReminderDays: 7, unlockMethod: 'password', uiStyle: 'claude', uiMotion: true, unitPrices: {} },
+  settings: { vaultInitialized: false, monthlyBudget: 0, checkinReminder: true, checkinProviders: [], alertDays: 7, defaultUnit: 'credit', unlockMethod: 'password', uiStyle: 'claude', uiMotion: true, unitPrices: {} },
 } as unknown as AppState
 
 describe('altSync.davFileUrl', () => {

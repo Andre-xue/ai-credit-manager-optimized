@@ -482,7 +482,6 @@ function App() {
   // v0.1.499：通知改为队列（最多同时 3 条，纵向排队不重叠）——旧实现是单条状态，
   // 快速连发的两条通知（如启停服务连环报错）在真机录屏里被看成两条压盖在一起。
   const [toasts, setToasts] = useState<{ id: number; msg: string; kind: 'ok' | 'err'; ts: number }[]>([])
-  const [backupDue, setBackupDue] = useState(false)
   const [bioAvailableGlobal, setBioAvailableGlobal] = useState(false)
   const [bioLabel, setBioLabel] = useState('生物识别')
   /**
@@ -821,26 +820,6 @@ function App() {
     if (format === 'json') setState(prev => updateSettings(prev, { lastExportAt: new Date().toISOString() }))
     setState(prev => appendAudit(prev, makeAuditEntry(format === 'json' ? '导出备份' : '导出数据', format.toUpperCase())))
   }, [notify])
-
-  /** 备份提醒：全平台通用的界面横幅。超过阈值天数未备份即提示。 */
-  const checkBackupDue = useCallback(() => {
-    const st = stateRef.current.settings
-    if (!st.backupReminder) { setBackupDue(false); return }
-    try {
-      const snooze = Number(localStorage.getItem('acm.backup.snoozeUntil') ?? 0)
-      if (snooze && Date.now() < snooze) { setBackupDue(false); return }
-    } catch { /* 忽略 */ }
-    const days = st.backupReminderDays ?? 7
-    const ref = st.lastExportAt || stateRef.current.accounts[0]?.createdAt
-    if (!ref) { setBackupDue(false); return }   // 没有数据时无需提醒
-    const elapsed = Date.now() - new Date(ref).getTime()
-    setBackupDue(elapsed >= days * 86400000)
-  }, [])
-  useEffect(() => {
-    checkBackupDue()
-    const t = window.setInterval(checkBackupDue, 60 * 60 * 1000)
-    return () => window.clearInterval(t)
-  }, [checkBackupDue, state.settings.backupReminder, state.settings.backupReminderDays, state.settings.lastExportAt])
 
   const views: AccountView[] = useMemo(() => state.accounts.map((account) => {
     const provider = PROVIDER_MAP[account.providerId]
@@ -2209,14 +2188,6 @@ function App() {
         <span><Check size={15} /> {undo.label}</span>
         <button onClick={doUndo}><RotateCcw size={14} /> {t('撤回')}</button>
         <i className="undo-countdown" />
-      </div>}
-      {backupDue && !undo && <div className="backup-due-bar">
-        <AlertTriangle size={15} />
-        <span>{t('已超过 {days} 天未备份数据。', { days: state.settings.backupReminderDays ?? 7 })}</span>
-        <button onClick={() => { void doExport('json') }}>{t('立即导出备份')}</button>
-        <button onClick={() => { if (cubeUser) { void runAltSync(true); setBackupDue(false) } else setCubeLoginOpen(true) }}>{cubeUser ? t('备份到云端') : t('登录后云备份')}</button>
-        <button onClick={() => { try { localStorage.setItem('acm.backup.snoozeUntil', String(Date.now() + 3 * 86400000)) } catch { /* 忽略 */ } setBackupDue(false) }}>{t('3 天后再提醒')}</button>
-        <button className="backup-due-close" onClick={() => setBackupDue(false)} title={t('本次忽略')}><X size={14} /></button>
       </div>}
       {!undo && toasts.length > 0 && <div className="toast-stack">{toasts.map(x => <div key={x.id} className={x.kind === 'err' ? 'toast err' : 'toast'}>{x.kind === 'err' ? <AlertTriangle size={15} /> : <Check size={15} />} {t(x.msg)}</div>)}</div>}
     </div>
@@ -6757,17 +6728,6 @@ function SettingsView({ state, onChange, notify, onOpenVault, onClear, onChangeP
           </SettingsSection>)}
 
           {dataSub === 'datamgmt' && (<SettingsSection title="数据管理" desc="备份、恢复与清理" icon={HardDrive} tone="amber">
-            <SettingsRow title="备份提醒" desc="超过设定天数未备份时在界面提示（全平台通用）">
-              <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                <select className="select" style={{ width: 76 }} value={s.backupReminderDays ?? 7}
-                  onChange={e => onChange({ backupReminderDays: Number(e.target.value) as 3 | 7 | 15 })}>
-                  <option value={3}>{t('{d} 天', { d: 3 })}</option>
-                  <option value={7}>{t('{d} 天', { d: 7 })}</option>
-                  <option value={15}>{t('{d} 天', { d: 15 })}</option>
-                </select>
-                <Toggle checked={s.backupReminder} onChange={v => onChange({ backupReminder: v })} />
-              </span>
-            </SettingsRow>
             <SettingsRow title="清空全部数据" desc="删除全部账户、额度、签到、用量记录与 AI 聊天历史（含归档）；设置与保险箱保留">
               {confirmClear ? (
                 <span style={{ display: 'flex', gap: 6 }}>

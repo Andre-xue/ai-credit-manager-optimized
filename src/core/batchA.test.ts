@@ -24,7 +24,7 @@ const baseState = (patch: Partial<AppState> = {}): AppState => ({
     { id: 'u3', accountId: 'a1', date: '2026-10-15', inputTokens: 10, outputTokens: 10, estimatedCost: 5 },
   ],
   benefitMarks: [],
-  settings: { vaultInitialized: true, monthlyBudget: 100, checkinReminder: false, checkinProviders: [], alertDays: 3, defaultUnit: 'token', backupReminder: false, unlockMethod: 'password', unitPrices: {} } as any,
+  settings: { vaultInitialized: true, monthlyBudget: 100, checkinReminder: false, checkinProviders: [], alertDays: 3, defaultUnit: 'token', unlockMethod: 'password', unitPrices: {} } as any,
   ...patch,
 })
 

@@ -92,7 +92,7 @@ export function trimSnapshots<T>(list: T[], keep: number): T[] {
   return list.slice(-Math.max(1, keep))
 }
 
-/** 自动备份是否到期（本机偏好口径，保留供备份提醒类逻辑复用） */
+/** 自动备份是否到期（本机偏好口径：开关开且距上次自动备份超过间隔） */
 export function cloudBackupDue(prefs: CloudBackupPrefs, now = Date.now()): boolean {
   if (!prefs.enabled) return false
   return now - cloudBackupLastAt() >= prefs.intervalHours * 3600_000

@@ -18,7 +18,7 @@ class MemStorage {
 
 const fresh = (): AppState => ({
   version: 1, accounts: [], quotas: [], checkins: [], benefitMarks: [], usage: [],
-  settings: { vaultInitialized: false, monthlyBudget: 200, checkinReminder: true, checkinProviders: [], alertDays: 7, defaultUnit: 'credit', backupReminder: true, unlockMethod: 'password', unitPrices: {} },
+  settings: { vaultInitialized: false, monthlyBudget: 200, checkinReminder: true, checkinProviders: [], alertDays: 7, defaultUnit: 'credit', unlockMethod: 'password', unitPrices: {} },
 })
 
 describe('store 持久化与基础操作', () => {
@@ -196,7 +196,6 @@ describe('设置管理', () => {
     const s = loadState()
     expect(s.settings.alertDays).toBe(7)
     expect(s.settings.defaultUnit).toBe('credit')
-    expect(s.settings.backupReminder).toBe(true)
     expect(s.settings.monthlyBudget).toBe(100)
   })
 

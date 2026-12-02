@@ -201,10 +201,6 @@ export interface AppSettings {
   alertDays: number
   /** 新账户录入额度时的默认单位 */
   defaultUnit: CreditUnit
-  /** 备份提醒开关（超过 backupReminderDays 天未备份时提示） */
-  backupReminder: boolean
-  /** 备份提醒阈值天数（3/7/15），缺省按 7 天 */
-  backupReminderDays?: 3 | 7 | 15
   /** 解锁方式：系统生物识别（指纹/Face ID/Touch ID）或密码 */
   unlockMethod: 'biometric' | 'password'
   /** 各平台每单位额度价值（元），key 为 providerId，'default' 为兜底；用户可自行校准 */

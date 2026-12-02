@@ -608,6 +608,64 @@ export async function telegramTicketPoll(ticket: string): Promise<TicketPollResu
   }
 }
 
+// ---------------- Telegram 机器人深链验证（v0.1.574） ----------------
+// 浏览器桥在没登录过 Telegram 的浏览器里会要求输手机号；深链流改走 Telegram
+// 客户端：建一次性 code → 打开 t.me/<bot>?start=<code> 直达机器人对话 →
+// 用户点 Start 后服务端经 webhook 完成绑定/登录 → App 轮询领结果。
+
+/** 机器人深链建票结果：deepLink 在手机上直达 Telegram 客户端 */
+export interface TelegramBotTicket {
+  code: string
+  botUsername: string
+  deepLink: string
+}
+
+/** 机器人绑定建票（须带会话） */
+export async function telegramBindTicketStart(): Promise<TelegramBotTicket> {
+  try {
+    const r = await apiJson<TelegramBotTicket>('POST', '/auth/telegram/bind-ticket', { auth: true, body: {} })
+    return { code: r.code, botUsername: r.botUsername, deepLink: r.deepLink }
+  } catch (e) {
+    throw telegramErrorFrom(e)
+  }
+}
+
+/** 机器人绑定轮询；done 时刷新内存 user（与桥 bind 形状一致） */
+export async function telegramBindTicketPoll(code: string): Promise<TicketPollResult> {
+  try {
+    const r = await apiJson<{ status: string; user?: CubeUser }>('POST', '/auth/telegram/bind-ticket/poll', { auth: true, body: { code } })
+    if (r.status === 'pending') return { status: 'pending' }
+    if (r.user) { memUser = r.user; return { status: 'done', user: r.user } }
+    return { status: 'pending' }
+  } catch (e) {
+    throw telegramErrorFrom(e)
+  }
+}
+
+/** 机器人登录建票 */
+export async function telegramLoginTicketStart(): Promise<TelegramBotTicket> {
+  try {
+    const r = await apiJson<TelegramBotTicket>('POST', '/auth/telegram/login-ticket', { body: { device: accountDevice() } })
+    return { code: r.code, botUsername: r.botUsername, deepLink: r.deepLink }
+  } catch (e) {
+    throw telegramErrorFrom(e)
+  }
+}
+
+/** 机器人登录轮询；done 时扁平 tokens 走与邮箱登录相同的落盘路径，未绑定翻专属人话 */
+export async function telegramLoginTicketPoll(code: string): Promise<TicketPollResult> {
+  try {
+    const r = await apiJson<{ status: string; accessToken?: string; refreshToken?: string; user?: CubeUser }>('POST', '/auth/telegram/login-ticket/poll', { body: { code } })
+    if (r.status === 'pending') return { status: 'pending' }
+    if (r.accessToken && r.refreshToken && r.user) {
+      return { status: 'done', user: await adoptTokens({ accessToken: r.accessToken, refreshToken: r.refreshToken, user: r.user }) }
+    }
+    return { status: 'pending' }
+  } catch (e) {
+    throw telegramErrorFrom(e)
+  }
+}
+
 // ---------------- OAuth 登录 / 绑定桥（v0.1.573） ----------------
 
 /** provider 键 → 展示标签；未知键首字母大写兜底 */
@@ -735,6 +793,16 @@ export function runTelegramTicketFlow(ticket: string, opts: { intervalMs?: numbe
 /** OAuth 桥轮询：错误透传服务端人话 */
 export function runOAuthTicketFlow(ticket: string, opts: { intervalMs?: number; timeoutMs?: number } = {}): TicketFlowHandle {
   return runPollFlow(oauthTicketPoll, ticket, opts)
+}
+
+/** Telegram 机器人绑定轮询：错误已在 telegramBindTicketPoll 内收口映射 */
+export function runTelegramBotBindFlow(code: string, opts: { intervalMs?: number; timeoutMs?: number } = {}): TicketFlowHandle {
+  return runPollFlow(telegramBindTicketPoll, code, opts)
+}
+
+/** Telegram 机器人登录轮询：错误已在 telegramLoginTicketPoll 内收口映射 */
+export function runTelegramBotLoginFlow(code: string, opts: { intervalMs?: number; timeoutMs?: number } = {}): TicketFlowHandle {
+  return runPollFlow(telegramLoginTicketPoll, code, opts)
 }
 
 // ---------------- Passkey 绑定（已登录后） ----------------

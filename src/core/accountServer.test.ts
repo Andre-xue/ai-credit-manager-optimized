@@ -38,6 +38,8 @@ import {
   classifyAccountNetworkError, accountNetworkError, AccountApiError,
   passkeyBindVisible, passkeyWebOnlyNote, passkeyCreateError,
   fetchProviders, registerAccount, bindIdentity, telegramLogin, telegramTicketPoll,
+  telegramBindTicketStart, telegramBindTicketPoll, telegramLoginTicketStart, telegramLoginTicketPoll,
+  runTelegramBotLoginFlow,
   telegramErrorMessage, TELEGRAM_UNBOUND_MESSAGE, telegramWidgetVisible,
   oauthProviderLabel, unboundOAuthProviders, runPollFlow, TicketFlowCancelledError,
   type AccountProviders, type TicketPollResult,
@@ -460,5 +462,95 @@ describe('accountServer 573 接口封装（fetch 路由桩）', () => {
     if (done.status === 'done') expect(done.user.identities.telegram).toBe('@someone')
     expect(hasAccountSession()).toBe(false)
     expect(cachedAccountUser()?.identities.telegram).toBe('@someone')
+  })
+
+  it('telegramBindTicketStart：带会话建票回深链；501 人话如实透出', async () => {
+    handler = url => {
+      if (url.includes('/auth/login')) return { status: 200, body: { accessToken: 'acc-x', refreshToken: 'ref-x', user: fakeUser } }
+      if (url.includes('/auth/telegram/bind-ticket')) return { status: 200, body: { code: 'c0de', botUsername: 'test_bot', deepLink: 'https://t.me/test_bot?start=c0de', expiresInSeconds: 300 } }
+      return { status: 404, body: { error: 'not found' } }
+    }
+    await loginWithPassword('a@b.c', 'pw')
+    const r = await telegramBindTicketStart()
+    expect(r).toEqual({ code: 'c0de', botUsername: 'test_bot', deepLink: 'https://t.me/test_bot?start=c0de' })
+    const call = calls.find(c => c.url.includes('/auth/telegram/bind-ticket'))
+    expect(call?.method).toBe('POST')
+    expect(JSON.stringify(call?.headers || {})).toContain('acc-x')
+
+    handler = url => url.includes('/auth/telegram/bind-ticket')
+      ? { status: 501, body: { error: 'Telegram 机器人用户名尚未配置，暂时无法生成机器人链接，请改用网页验证' } }
+      : { status: 404, body: { error: 'not found' } }
+    await expect(telegramBindTicketStart()).rejects.toThrow('请改用网页验证')
+  })
+
+  it('telegramBindTicketPoll：pending → done 只回 user 并刷新缓存', async () => {
+    const boundUser = { ...fakeUser, identities: { telegram: '@botuser' }, oauth: ['telegram'] }
+    let n = 0
+    handler = url => {
+      if (url.includes('/auth/login')) return { status: 200, body: { accessToken: 'acc-x', refreshToken: 'ref-x', user: fakeUser } }
+      if (url.includes('/auth/telegram/bind-ticket/poll')) {
+        n++
+        return n === 1
+          ? { status: 200, body: { status: 'pending' } }
+          : { status: 200, body: { status: 'done', bound: true, user: boundUser } }
+      }
+      return { status: 404, body: { error: 'not found' } }
+    }
+    await loginWithPassword('a@b.c', 'pw')
+    await expect(telegramBindTicketPoll('c0de')).resolves.toEqual({ status: 'pending' })
+    const done = await telegramBindTicketPoll('c0de')
+    expect(done.status).toBe('done')
+    if (done.status === 'done') expect(done.user.identities.telegram).toBe('@botuser')
+    expect(cachedAccountUser()?.identities.telegram).toBe('@botuser')
+    const call = calls.find(c => c.url.includes('/auth/telegram/bind-ticket/poll'))
+    expect(call?.body).toEqual({ code: 'c0de' })
+    expect(JSON.stringify(call?.headers || {})).toContain('acc-x')
+  })
+
+  it('telegramLoginTicketStart 回深链；Poll done 扁平 tokens 落盘会话', async () => {
+    handler = url => {
+      if (url.includes('/auth/telegram/login-ticket/poll')) return { status: 200, body: { status: 'done', accessToken: 'acc-b', refreshToken: 'ref-b', user: fakeUser } }
+      if (url.includes('/auth/telegram/login-ticket')) return { status: 200, body: { code: 'l0gin', botUsername: 'test_bot', deepLink: 'https://t.me/test_bot?start=l0gin', expiresInSeconds: 300 } }
+      return { status: 404, body: { error: 'not found' } }
+    }
+    const r = await telegramLoginTicketStart()
+    expect(r.deepLink).toBe('https://t.me/test_bot?start=l0gin')
+    const done = await telegramLoginTicketPoll('l0gin')
+    expect(done.status).toBe('done')
+    if (done.status === 'done') expect(done.user.email).toBe('a@b.c')
+    expect(hasAccountSession()).toBe(true)
+  })
+
+  it('telegramLoginTicketPoll 未绑定 → 抛专属人话而不是服务端原文', async () => {
+    handler = url => url.includes('/auth/telegram/login-ticket/poll')
+      ? { status: 400, body: { error: '该第三方账号未提供邮箱，无法自动创建账号；请先用邮箱注册，再在登录后绑定' } }
+      : { status: 404, body: { error: 'not found' } }
+    await expect(telegramLoginTicketPoll('l0gin')).rejects.toThrow(TELEGRAM_UNBOUND_MESSAGE)
+    expect(hasAccountSession()).toBe(false)
+  })
+
+  it('runTelegramBotLoginFlow：pending 后 done 正常收口；未绑定业务错误立即停', async () => {
+    let n = 0
+    handler = url => {
+      if (url.includes('/auth/telegram/login-ticket/poll')) {
+        n++
+        return n === 1
+          ? { status: 200, body: { status: 'pending' } }
+          : { status: 200, body: { status: 'done', accessToken: 'acc-f', refreshToken: 'ref-f', user: fakeUser } }
+      }
+      return { status: 404, body: { error: 'not found' } }
+    }
+    const user = await runTelegramBotLoginFlow('l0gin', { intervalMs: 0, timeoutMs: 5000 }).done
+    expect(user.email).toBe('a@b.c')
+    expect(hasAccountSession()).toBe(true)
+
+    clearSession()
+    let m = 0
+    handler = url => {
+      if (url.includes('/auth/telegram/login-ticket/poll')) { m++; return { status: 400, body: { error: '该第三方账号未提供邮箱，无法自动创建账号；请先用邮箱注册，再在登录后绑定' } } }
+      return { status: 404, body: { error: 'not found' } }
+    }
+    await expect(runTelegramBotLoginFlow('l0gin', { intervalMs: 0, timeoutMs: 5000 }).done).rejects.toThrow(TELEGRAM_UNBOUND_MESSAGE)
+    expect(m).toBe(1) // 业务错误不重试
   })
 })

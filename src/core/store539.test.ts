@@ -17,7 +17,7 @@ class MemStorage {
 
 const fresh = (): AppState => ({
   version: 1, accounts: [], quotas: [], checkins: [], benefitMarks: [], usage: [],
-  settings: { vaultInitialized: false, monthlyBudget: 200, checkinReminder: true, checkinProviders: [], alertDays: 7, defaultUnit: 'credit', backupReminder: true, unlockMethod: 'password', unitPrices: {} },
+  settings: { vaultInitialized: false, monthlyBudget: 200, checkinReminder: true, checkinProviders: [], alertDays: 7, defaultUnit: 'credit', unlockMethod: 'password', unitPrices: {} },
 } as AppState)
 
 describe('v0.1.539 本机存储加固（M2/M4 裁剪 + N1 形状兜底）', () => {
