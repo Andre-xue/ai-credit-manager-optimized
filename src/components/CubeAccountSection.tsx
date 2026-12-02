@@ -19,7 +19,28 @@ import {
   type CubeUser, type AccountProviders, type TelegramAuthPayload, type TicketFlowHandle,
 } from '../core/accountServer'
 import { isDesktopApp, isNativeApp, openExternal } from '../core/openExternal'
+import { loadBotDispatchEnabled, saveBotDispatchEnabled } from '../core/botDispatch'
 import { TelegramLoginWidget } from './CubeAccountLogin'
+
+/** 果冻开关（与桌面其他开关同款动效） */
+function JellyToggle({ checked, onChange }: { checked: boolean; onChange: (v: boolean) => void }) {
+  const [anim, setAnim] = useState<'on' | 'off' | null>(null)
+  const prev = useRef(checked)
+  useEffect(() => {
+    if (prev.current !== checked) {
+      setAnim(checked ? 'on' : 'off')
+      prev.current = checked
+      const t = window.setTimeout(() => setAnim(null), 360)
+      return () => window.clearTimeout(t)
+    }
+  }, [checked])
+  return (
+    <button role="switch" aria-checked={checked} onClick={() => onChange(!checked)}
+      className={`jelly-toggle ${checked ? 'is-on' : ''}`} aria-label={checked ? '关闭' : '开启'}>
+      <span className={`jelly-dot ${anim ? `anim-${anim}` : (checked ? 'static-on' : 'static-off')}`} />
+    </button>
+  )
+}
 
 function errText(e: unknown): string {
   if (e instanceof AccountApiError) return e.message
@@ -98,6 +119,8 @@ export function CubeAccountSectionBody({ cubeUser, onLoginClick, onLogout, onUse
   // v0.1.573：providers（Telegram / OAuth 绑定入口按服务端配置显隐）、绑定桥等待态、登记资料草稿
   const [providers, setProviders] = useState<AccountProviders | null>(null)
   const [tgMsg, setTgMsg] = useState('')
+  // v0.1.575：机器人派活开关（仅桌面端，本机偏好，默认开）
+  const [botDispatchOn, setBotDispatchOn] = useState(() => loadBotDispatchEnabled())
   const [bindBridge, setBindBridge] = useState<{ label: string; waitTitle: string; waitDesc: string } | null>(null)
   const bindFlowRef = useRef<TicketFlowHandle | null>(null)
   const [idDrafts, setIdDrafts] = useState<Record<string, string>>({})
@@ -336,6 +359,15 @@ export function CubeAccountSectionBody({ cubeUser, onLoginClick, onLogout, onUse
           )
         )}
       </div>
+      {isDesktopApp() && providers?.telegram && tgVerified && (
+        <div style={rowWrap}>
+          <div style={rowText}>
+            <div style={rowTitle}>机器人派活</div>
+            <div style={rowDesc}>在 Telegram 机器人里发文字即可派活给工作台 Agent；Mac 在线时自动接收并执行，结果在机器人里发「结果」查询</div>
+          </div>
+          <JellyToggle checked={botDispatchOn} onChange={v => { setBotDispatchOn(v); saveBotDispatchEnabled(v) }} />
+        </div>
+      )}
       {oauthToBind.length > 0 && (
         <div style={rowWrap}>
           <div style={rowText}>

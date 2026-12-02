@@ -48,12 +48,17 @@ import {
   type VaultEntry, type VaultPruneLog,
 } from '../core/agentVault'
 import { isDesktopApp } from '../core/openExternal'
-import { isNativeApp, registerRemoteTaskHandlers } from '../core/remoteAccess'
+import { isNativeApp, registerRemoteTaskHandlers, type RemoteTaskHandlers } from '../core/remoteAccess'
 import {
   confirmRemotePairing, getRemoteSnapshot, rejectRemotePairing,
   setRemoteAuditSink, subscribeRemoteHost, syncRemoteHostWithSettings,
 } from '../core/remoteHost'
 import { RemotePhoneView } from './RemotePhoneView'
+import {
+  BOT_DISPATCH_POLL_MS, botDispatchTick, loadBotDispatchEnabled,
+  loadBotDispatchMap, saveBotDispatchMap, type BotLocalTaskState,
+} from '../core/botDispatch'
+import { botTaskReportStatus, botTasksPending, hasAccountSession } from '../core/accountServer'
 import { decryptSecret, verifyVault } from '../core/crypto'
 import { resolveVaultPassword, tryKeychainAutoUnlock, VAULT_KEY_CANCELLED_ERROR } from '../core/persistentUnlock'
 import { enginesFor } from '../data/engines'
@@ -1381,7 +1386,7 @@ export function AgentWorkbench({ accounts, quotas, sessionPwd, notify, onUnlocke
   useEffect(() => {
     if (!desktop) return
     setRemoteAuditSink((action, detail) => onAuditRef.current?.(action, detail))
-    registerRemoteTaskHandlers({
+    const remoteHandlers: RemoteTaskHandlers = {
       list: async () => ({
         tasks: tasksRef.current.slice(0, 50).map(t => ({
           id: t.id, title: t.title || t.text.slice(0, 60), status: t.status,
@@ -1406,7 +1411,7 @@ export function AgentWorkbench({ accounts, quotas, sessionPwd, notify, onUnlocke
           approvalReason: t.approvalReason ?? '',
         }
       },
-      create: async (rawText, entryId) => {
+      create: async (rawText, entryId, opts) => {
         const text = rawText.trim()
         if (!text) throw new Error('任务内容为空')
         const st = settingsRef.current
@@ -1435,6 +1440,8 @@ export function AgentWorkbench({ accounts, quotas, sessionPwd, notify, onUnlocke
           agentId: def.id, agentName: entryDisplayName(entry), kind: def.kind,
           workdir: st.vault.workdir || '', heavy: false, outsideOk: !st.vault.enabled,
           status: 'queued', output: [], createdAt: Date.now(), accountEntryId: entry.id,
+          ...(opts?.source ? { source: opts.source } : {}),
+          ...(opts?.botTaskId ? { botTaskId: opts.botTaskId } : {}),
         }
         const gated = prepareDerivedTask(base)
         setTasks(prev => [gated, ...prev].slice(0, 100))
@@ -1486,9 +1493,53 @@ export function AgentWorkbench({ accounts, quotas, sessionPwd, notify, onUnlocke
             }
           }),
       }),
-    })
+    }
+    registerRemoteTaskHandlers(remoteHandlers)
+    // v0.1.575 Telegram 机器人派活：每 10 秒领一次服务器队列，经上面同一套
+    // 派活路径建卡（护栏/保险箱/工作目录同规），终态回报结果摘要。开关关或
+    // 未登录账号时本轮直接跳过；轮询失败静默重试。
+    const botDeps = {
+      isEnabled: async () => loadBotDispatchEnabled() && await hasAccountSession(),
+      fetchPending: botTasksPending,
+      createTask: async (text: string, botTaskId: string) => {
+        const r = await remoteHandlers.create(text, undefined, { source: 'telegram' as const, botTaskId }) as { taskId: string }
+        return { taskId: r.taskId }
+      },
+      getLocalTask: (taskId: string): BotLocalTaskState | null => {
+        let t = tasksRef.current.find(x => x.id === taskId)
+        if (!t) return null
+        // 接力后跟随到接棒任务的终态再回报
+        while (t.relayToId) {
+          const next = tasksRef.current.find(x => x.id === t!.relayToId)
+          if (!next) break
+          t = next
+        }
+        const rawTail = t.output.slice(-80).join('\n').slice(-6000)
+        const parsed = parseCliOutput(t.agentId, t.output)
+        const summary = t.status === 'done'
+          ? (parsed.finalText || cleanRawTailForDisplay(rawTail))
+          : (t.note || parsed.finalText || cleanRawTailForDisplay(rawTail))
+        return { status: t.status, summary }
+      },
+      cancelLocalTask: async (taskId: string) => {
+        const t = tasksRef.current.find(x => x.id === taskId)
+        if (!t) return false
+        if (t.status === 'waiting-approval') { rejectTask(t); return true }
+        if (t.status === 'queued' || t.status === 'queued-heavy' || t.status === 'waiting-relay') {
+          updateTask(t.id, { status: 'stopped', endedAt: Date.now(), note: '已从 Telegram 取消' })
+          return true
+        }
+        if (t.status === 'running') { await stopTask(t); return true }
+        return ['done', 'failed', 'stopped', 'unresolved'].includes(t.status)
+      },
+      reportStatus: botTaskReportStatus,
+      loadMap: loadBotDispatchMap,
+      saveMap: saveBotDispatchMap,
+    }
+    void botDispatchTick(botDeps)
+    const botTimer = window.setInterval(() => { void botDispatchTick(botDeps) }, BOT_DISPATCH_POLL_MS)
     void syncRemoteHostWithSettings()
-    return () => { registerRemoteTaskHandlers(null); setRemoteAuditSink(null) }
+    return () => { window.clearInterval(botTimer); registerRemoteTaskHandlers(null); setRemoteAuditSink(null) }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [desktop])
 
@@ -2027,6 +2078,7 @@ export function AgentWorkbench({ accounts, quotas, sessionPwd, notify, onUnlocke
                       const tt = task.tier ?? (task.dispatch ? (task.dispatch === 'cli' ? 1 : 3) : null)
                       return tt ? <span className={`aw-tier t${tt}`}>{tierLabel(tt as 1 | 3)}</span> : null
                     })()}
+                    {task.source === 'telegram' && <span className="aw-tag">来自 Telegram</span>}
                     {task.raceId && <span className="aw-tag heavy"><Swords size={11} /> 赛马 {task.raceSlot}</span>}
                     {task.raceOutcome === 'winner' && <span className="aw-tag ok"><Trophy size={11} /> 胜出（已合并）</span>}
                     {task.raceOutcome === 'loser' && <span className="aw-tag off">落选（已清理）</span>}

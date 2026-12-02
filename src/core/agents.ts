@@ -940,6 +940,10 @@ export interface AgentTask {
   raceReview?: AgentReviewState
   /** 赛马结局：winner = 胜出已合并；loser = 落选已清理 */
   raceOutcome?: 'winner' | 'loser'
+  /** v0.1.575 机器人派活：任务来源（telegram = 经 Telegram 机器人派入） */
+  source?: 'telegram'
+  /** v0.1.575：对应的服务端机器人任务 id（状态回报对账用） */
+  botTaskId?: string
 }
 
 export const AGENT_TASKS_KEY = 'acm.agents.tasks.v1'

@@ -666,6 +666,30 @@ export async function telegramLoginTicketPoll(code: string): Promise<TicketPollR
   }
 }
 
+// ---------------- Telegram 机器人派活（v0.1.575） ----------------
+
+export interface BotPendingTask {
+  id: string
+  text: string
+  status: 'queued' | 'running'
+  cancelRequested: boolean
+  createdAt: number
+}
+
+/** 拉机器人待派任务（queued + 待取消的 running） */
+export async function botTasksPending(): Promise<BotPendingTask[]> {
+  const r = await apiJson<{ tasks: BotPendingTask[] }>('GET', '/bot/tasks/pending', { auth: true })
+  return Array.isArray(r.tasks) ? r.tasks : []
+}
+
+/** 回报机器人任务状态（done 带纯文本结果摘要，failed 带人话原因） */
+export async function botTaskReportStatus(id: string, status: 'running' | 'done' | 'failed' | 'cancelled', extra?: { result?: string; error?: string }): Promise<void> {
+  await apiJson('POST', `/bot/tasks/${encodeURIComponent(id)}/status`, {
+    auth: true,
+    body: { status, ...(extra?.result ? { result: extra.result } : {}), ...(extra?.error ? { error: extra.error } : {}) },
+  })
+}
+
 // ---------------- OAuth 登录 / 绑定桥（v0.1.573） ----------------
 
 /** provider 键 → 展示标签；未知键首字母大写兜底 */
