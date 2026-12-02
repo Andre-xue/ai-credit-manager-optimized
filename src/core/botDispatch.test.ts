@@ -50,6 +50,26 @@ describe('botDispatchTick', () => {
     expect(reports).toEqual([])
   })
 
+  it('指定执行者/核实者透传给建卡', async () => {
+    const createTask = vi.fn(async () => ({ taskId: 'local1' }))
+    const { deps } = makeDeps({
+      fetchPending: async () => [{ ...queued(), agentName: 'Codex', verifierName: 'DSH' }],
+      createTask,
+    })
+    await botDispatchTick(deps)
+    expect(createTask).toHaveBeenCalledWith('查报错', 'bt1', { agentName: 'Codex', verifierName: 'DSH' })
+  })
+
+  it('指定 Agent 解析失败回报 failed 带没找到原因，不建卡', async () => {
+    const { deps, reports, getMap } = makeDeps({
+      fetchPending: async () => [{ ...queued(), agentName: '不存在的' }],
+      createTask: async () => { throw new Error('没找到名为 不存在的 的 Agent，请确认名字，或不指定 Agent 重新派') },
+    })
+    await botDispatchTick(deps)
+    expect(getMap()).toEqual({})
+    expect(reports).toEqual([{ id: 'bt1', status: 'failed', error: '没找到名为 不存在的 的 Agent，请确认名字，或不指定 Agent 重新派' }])
+  })
+
   it('建卡真实失败回报 failed 带人话原因', async () => {
     const { deps, reports } = makeDeps({
       fetchPending: async () => [queued()],

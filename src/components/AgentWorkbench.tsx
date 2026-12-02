@@ -11,7 +11,7 @@ import {
   loadAgentSettings, saveAgentSettings, loadAgentTasks, saveAgentTasks,
   loadDispatchDraft, saveDispatchDraft, resolveDispatchDraft, nextCardWorkdirOnSettingsChange, type AgentDispatchDraft,
   loadAgentLedger, saveAgentLedger, summarizeLedger, ledgerSpentSince,
-  effectiveDispatch, multiAccountCapable, pickEntryLru,
+  effectiveDispatch, multiAccountCapable, pickEntryLru, resolveBotExecutor, resolveBotVerifier,
   parseSessionId, tierLabel, nativeEntryId,
   markAgentVerified, loginStateText, entryKeyEnvPairs, entryCredDecision, dshEntryKeyState, entryDisplayName, setEntryIdentity,
   type AgentDef, type AgentSettings, type AgentTask, type AgentLedgerEntry, type AgentDetectResult,
@@ -658,10 +658,11 @@ export function AgentWorkbench({ accounts, quotas, sessionPwd, notify, onUnlocke
   /** 交叉审查发起：把目标 + 输出摘要 + 改动清单递给审查者 CLI；失败如实标在任务卡上 */
   const maybeStartReview = useCallback(async (task: AgentTask, outputText: string) => {
     const st = settingsRef.current
-    if (!st.master.crossReview && !task.forceReview) return
+    // v0.1.576：本单指定了核实者（机器人派活）时以本单为准，不改全局设置
+    if (!st.master.crossReview && !task.forceReview && !task.reviewerAgentId) return
     const fail = (reason: string, reviewerName?: string) =>
       updateTask(task.id, { review: { state: 'failed', reviewerName, reason } })
-    const reviewerId = st.master.reviewerAgentId
+    const reviewerId = task.reviewerAgentId || st.master.reviewerAgentId
     if (!reviewerId) { fail('未选择审查者（到设置 · 主控与审查里选一个）'); return }
     const rDef = agentDef(reviewerId)
     if (!rDef || effectiveDispatch(rDef, detectMapRef.current[reviewerId]) !== 'cli') { fail('审查者不是可真派活的无头/CLI 型 Agent'); return }
@@ -1415,10 +1416,28 @@ export function AgentWorkbench({ accounts, quotas, sessionPwd, notify, onUnlocke
         const text = rawText.trim()
         if (!text) throw new Error('任务内容为空')
         const st = settingsRef.current
+        // v0.1.576：机器人指定执行者/核实者——按名字解析注册表条目，解析失败
+        // 如实抛人话（机器人侧回报失败），绝不静默改派默认 Agent。
+        let specifiedDef: AgentDef | undefined
+        let specifiedEntry: AgentAccountEntry | undefined
+        let specifiedReviewerId: string | undefined
+        if (opts?.agentName) {
+          const r = resolveBotExecutor(opts.agentName, st)
+          if (!r.ok) throw new Error(r.error)
+          specifiedDef = r.def
+          specifiedEntry = r.entry
+        }
+        if (opts?.verifierName) {
+          const v = resolveBotVerifier(opts.verifierName, st)
+          if (!v.ok) throw new Error(v.error)
+          specifiedReviewerId = v.agentId
+        }
         // v0.1.558（⑦）：手机可指定派给哪个条目——逐项校验给人话，不合法不许
         // 静默换人；不带 entryId 时维持现行「第一个已启用可派活条目」。
         let entry = entryId ? st.accounts.find(e => e.id === entryId) : undefined
-        if (entryId) {
+        if (specifiedDef) {
+          entry = specifiedEntry
+        } else if (entryId) {
           if (!entry) throw new Error('你选的 Agent 条目在 Mac 上找不到了，请刷新后重新选')
           if (!entry.enabled) throw new Error(`「${entryDisplayName(entry)}」在 Mac 上没有启用，请先在 Mac 工作台启用，或换一个`)
           const ed = agentDef(entry.agentId)
@@ -1430,16 +1449,18 @@ export function AgentWorkbench({ accounts, quotas, sessionPwd, notify, onUnlocke
             return !!d && (d.dispatch === 'cli' || d.headlessCli)
           })
         }
-        if (!entry) throw new Error('Mac 上没有已启用、可命令行派活的 Agent；请先在 Mac 工作台启用一个')
-        const def = agentDef(entry.agentId)!
+        if (!specifiedDef && !entry) throw new Error('Mac 上没有已启用、可命令行派活的 Agent；请先在 Mac 工作台启用一个')
+        const def = specifiedDef ?? agentDef(entry!.agentId)!
         if (st.vault.enabled && !st.vault.workdir) {
           throw new Error('Mac 上还没设默认工作目录，远程派活已停住；请先在 Mac 上：工作台 → 设置 → 权限与保险箱 → 默认工作目录 里填好')
         }
         const base: AgentTask = {
           id: uid(), text, title: text.split('\n')[0].slice(0, 60),
-          agentId: def.id, agentName: entryDisplayName(entry), kind: def.kind,
+          agentId: def.id, agentName: entry ? entryDisplayName(entry) : def.name, kind: def.kind,
           workdir: st.vault.workdir || '', heavy: false, outsideOk: !st.vault.enabled,
-          status: 'queued', output: [], createdAt: Date.now(), accountEntryId: entry.id,
+          status: 'queued', output: [], createdAt: Date.now(),
+          ...(entry ? { accountEntryId: entry.id } : {}),
+          ...(specifiedReviewerId ? { reviewerAgentId: specifiedReviewerId, forceReview: true } : {}),
           ...(opts?.source ? { source: opts.source } : {}),
           ...(opts?.botTaskId ? { botTaskId: opts.botTaskId } : {}),
         }
@@ -1501,8 +1522,11 @@ export function AgentWorkbench({ accounts, quotas, sessionPwd, notify, onUnlocke
     const botDeps = {
       isEnabled: async () => loadBotDispatchEnabled() && await hasAccountSession(),
       fetchPending: botTasksPending,
-      createTask: async (text: string, botTaskId: string) => {
-        const r = await remoteHandlers.create(text, undefined, { source: 'telegram' as const, botTaskId }) as { taskId: string }
+      createTask: async (text: string, botTaskId: string, specify?: { agentName?: string; verifierName?: string }) => {
+        const r = await remoteHandlers.create(text, undefined, {
+          source: 'telegram' as const, botTaskId,
+          agentName: specify?.agentName, verifierName: specify?.verifierName,
+        }) as { taskId: string }
         return { taskId: r.taskId }
       },
       getLocalTask: (taskId: string): BotLocalTaskState | null => {

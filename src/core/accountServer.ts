@@ -674,6 +674,10 @@ export interface BotPendingTask {
   status: 'queued' | 'running'
   cancelRequested: boolean
   createdAt: number
+  /** v0.1.576：机器人消息里指定的执行者名（服务端解析，未指定时不带） */
+  agentName?: string
+  /** v0.1.576：机器人消息里指定的核实者名 */
+  verifierName?: string
 }
 
 /** 拉机器人待派任务（queued + 待取消的 running） */

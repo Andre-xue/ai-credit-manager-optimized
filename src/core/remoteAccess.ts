@@ -284,7 +284,7 @@ export interface RemoteTaskHandlers {
   result: (taskId: string) => Promise<unknown>
   /** entryId（v0.1.558）：手机指定派给哪个条目；缺省 = Mac 侧自动选第一个可用。
    * opts（v0.1.575）：机器人派活标注来源与服务端任务 id */
-  create: (text: string, entryId?: string, opts?: { source?: 'telegram'; botTaskId?: string }) => Promise<unknown>
+  create: (text: string, entryId?: string, opts?: { source?: 'telegram'; botTaskId?: string; agentName?: string; verifierName?: string }) => Promise<unknown>
   approve: (taskId: string) => Promise<unknown>
   reject: (taskId: string) => Promise<unknown>
   /** 删除任务（v0.1.558）：仅已结束状态可删，Mac 侧校验并给人话 */

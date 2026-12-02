@@ -8,7 +8,7 @@ import {
   nextCardWorkdirOnSettingsChange,
   type AgentDispatchDraft,
   multiAccountCapable, normalizeAccountEntries, entryEnvPairs, entryCredDecision, loginCommandFor, nativeEntryId,
-  entryDisplayName, renameAccountEntry, setEntryIdentity,
+  entryDisplayName, renameAccountEntry, setEntryIdentity, resolveBotExecutor, resolveBotVerifier,
   entryDeleteConfirmText, entryDeleteNotice, fillLoginGuide,
   type AgentSettings, type AgentLedgerEntry,
 } from './agents'
@@ -477,5 +477,56 @@ describe('v0.1.558（③）：工作目录双向同步的跟随判定', () => {
   })
   it('卡被清空且与对齐值一致（清空也是对齐态）→ 设置新值跟随填入', () => {
     expect(nextCardWorkdirOnSettingsChange('', '', '/filled')).toBe('/filled')
+  })
+})
+
+describe('v0.1.576：机器人指定 Agent 解析', () => {
+  const s = () => settings({ enabled: { dsh: true, antigravity: true, 'codex-desktop': true, pi: true } })
+  it('按平台名命中条目（大小写不敏感）', () => {
+    const r = resolveBotExecutor('codex', s())
+    expect(r.ok).toBe(true)
+    if (r.ok) { expect(r.def.id).toBe('codex-desktop'); expect(r.entry?.agentId).toBe('codex-desktop') }
+  })
+  it('按条目 customLabel 命中', () => {
+    const st = s()
+    st.accounts = st.accounts.map(e => (e.agentId === 'antigravity' ? { ...e, customLabel: 'xwj' } : e))
+    const r = resolveBotExecutor('XWJ', st)
+    expect(r.ok).toBe(true)
+    if (r.ok) expect(r.def.id).toBe('antigravity')
+  })
+  it('空壳型无条目时按启用开关命中', () => {
+    const r = resolveBotExecutor('Pi', s())
+    expect(r.ok).toBe(true)
+    if (r.ok) { expect(r.def.id).toBe('pi'); expect(r.entry).toBeUndefined() }
+  })
+  it('名字不存在如实报没找到，不静默改派', () => {
+    const r = resolveBotExecutor('不存在的', s())
+    expect(r.ok).toBe(false)
+    if (!r.ok) expect(r.error).toContain('没找到名为 不存在的 的 Agent')
+  })
+  it('未启用如实报未启用', () => {
+    const r = resolveBotExecutor('OpenCode', s())
+    expect(r.ok).toBe(false)
+    if (!r.ok) expect(r.error).toContain('未启用')
+  })
+  it('条目停用报未启用', () => {
+    const st = s()
+    st.accounts = st.accounts.map(e => (e.agentId === 'dsh' ? { ...e, enabled: false } : e))
+    const r = resolveBotExecutor('DSH', st)
+    expect(r.ok).toBe(false)
+    if (!r.ok) expect(r.error).toContain('未启用')
+  })
+  it('粘贴型 Agent 不能命令行派活', () => {
+    const r = resolveBotExecutor('WorkBuddy', settings({ enabled: { 'workbuddy-app': true } }))
+    expect(r.ok).toBe(false)
+    if (!r.ok) expect(r.error).toContain('不能命令行派活')
+  })
+  it('核实者解析到 Agent id；不存在报核实 Agent 没找到', () => {
+    const ok = resolveBotVerifier('DSH', s())
+    expect(ok.ok).toBe(true)
+    if (ok.ok) expect(ok.agentId).toBe('dsh')
+    const bad = resolveBotVerifier('不存在的', s())
+    expect(bad.ok).toBe(false)
+    if (!bad.ok) expect(bad.error).toContain('核实 Agent')
   })
 })

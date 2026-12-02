@@ -479,6 +479,82 @@ export function pickEntryLru(entries: AgentAccountEntry[]): AgentAccountEntry | 
     || a.createdAt - b.createdAt)[0]
 }
 
+// ---------------- v0.1.576 机器人派活指定 Agent 解析 ----------------
+
+export type BotAgentResolution =
+  | { ok: true; def: AgentDef; entry?: AgentAccountEntry }
+  | { ok: false; error: string }
+
+export type BotVerifierResolution =
+  | { ok: true; agentId: string; agentName: string }
+  | { ok: false; error: string }
+
+function normalizeAgentName(s: string): string {
+  return String(s || '').trim().toLowerCase().replace(/[\s_-]+/g, ' ')
+}
+
+function defMatchesName(def: AgentDef, n: string): boolean {
+  const names = [def.id, def.name, ...(def.aliases ?? []), ...def.cliNames, ...def.appNames]
+  return names.some(x => normalizeAgentName(x) === n)
+}
+
+function entryMatchesName(e: AgentAccountEntry, n: string): boolean {
+  return [e.id, entryDisplayName(e), e.label, e.customLabel ?? ''].some(x => x && normalizeAgentName(x) === n)
+}
+
+function cliCapable(def: AgentDef): boolean {
+  return def.dispatch === 'cli' || !!def.headlessCli
+}
+
+/**
+ * 机器人指定的执行者名 → 注册表条目（匹配 id / 平台名 / 别名 / 条目 customLabel，
+ * 大小写不敏感）。解析失败如实报错，绝不静默改派默认 Agent。
+ */
+export function resolveBotExecutor(name: string, settings: AgentSettings): BotAgentResolution {
+  const n = normalizeAgentName(name)
+  const notFound: BotAgentResolution = { ok: false, error: `没找到名为 ${name} 的 Agent，请确认名字，或不指定 Agent 重新派` }
+  if (!n) return notFound
+  const entry = settings.accounts.find(e => entryMatchesName(e, n))
+  if (entry) {
+    const def = agentDef(entry.agentId)
+    if (!def) return notFound
+    if (!entry.enabled || !settings.enabled[def.id]) {
+      return { ok: false, error: `${name} 未启用，请先在 Mac 工作台启用后再派` }
+    }
+    if (!cliCapable(def)) return { ok: false, error: `${def.name} 不能命令行派活，机器人派活请换一个 Agent` }
+    return { ok: true, def, entry }
+  }
+  const def = AGENT_REGISTRY.find(d => defMatchesName(d, n))
+  if (!def) return notFound
+  if (!cliCapable(def)) return { ok: false, error: `${def.name} 不能命令行派活，机器人派活请换一个 Agent` }
+  const entries = settings.accounts.filter(e => e.agentId === def.id)
+  if (entries.length) {
+    const enabled = entries.filter(e => e.enabled)
+    if (!settings.enabled[def.id] || !enabled.length) {
+      return { ok: false, error: `${name} 未启用，请先在 Mac 工作台启用后再派` }
+    }
+    return { ok: true, def, entry: pickEntryLru(enabled) }
+  }
+  if (!settings.enabled[def.id]) {
+    return { ok: false, error: `${name} 未启用，请先在 Mac 工作台启用后再派` }
+  }
+  return { ok: true, def }
+}
+
+/** 机器人指定的核实者名 → 本单核实 Agent id（口径同执行者；核实须可命令行派活） */
+export function resolveBotVerifier(name: string, settings: AgentSettings): BotVerifierResolution {
+  const r = resolveBotExecutor(name, settings)
+  if (!r.ok) {
+    return {
+      ok: false,
+      error: r.error.includes('不能命令行派活')
+        ? `${name} 不能做核实（不是可命令行派活的 Agent），请换一个核实者`
+        : r.error.replace('的 Agent', '的核实 Agent'),
+    }
+  }
+  return { ok: true, agentId: r.def.id, agentName: r.def.name }
+}
+
 /** 登录指引填入实际目录路径 */
 export function fillLoginGuide(def: AgentDef, dirPath: string): string {
   return (def.loginGuide ?? '').replace('{dir}', dirPath || '<凭据目录>')
@@ -944,6 +1020,8 @@ export interface AgentTask {
   source?: 'telegram'
   /** v0.1.575：对应的服务端机器人任务 id（状态回报对账用） */
   botTaskId?: string
+  /** v0.1.576：本单指定的核实者（机器人派活指定，覆盖全局 reviewerAgentId，不改全局设置） */
+  reviewerAgentId?: string
 }
 
 export const AGENT_TASKS_KEY = 'acm.agents.tasks.v1'

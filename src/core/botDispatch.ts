@@ -23,7 +23,7 @@ export interface BotDispatchDeps {
   fetchPending: () => Promise<BotPendingTask[]>
   /** 建工作台任务：返回本地任务 id；处理器未就绪（工作台未打开）返回 null 表示稍后重试；
    * 真实失败（无可用 Agent 等）抛错，引擎据此回报 failed */
-  createTask: (text: string, botTaskId: string) => Promise<{ taskId: string } | null>
+  createTask: (text: string, botTaskId: string, specify?: { agentName?: string; verifierName?: string }) => Promise<{ taskId: string } | null>
   getLocalTask: (taskId: string) => BotLocalTaskState | null
   /** 取消本地任务（排队/待放行直接停，运行中杀进程）；成功返回 true */
   cancelLocalTask: (taskId: string) => Promise<boolean>
@@ -83,7 +83,7 @@ export async function botDispatchTick(deps: BotDispatchDeps): Promise<void> {
     for (const t of pending) {
       if (t.status !== 'queued' || map[t.id]) continue
       try {
-        const created = await deps.createTask(t.text, t.id)
+        const created = await deps.createTask(t.text, t.id, { agentName: t.agentName, verifierName: t.verifierName })
         if (!created) continue // 工作台未就绪，下轮再试（服务端保持 queued）
         map[t.id] = created.taskId
         mapChanged = true
