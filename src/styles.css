@@ -3835,6 +3835,10 @@ html.trs-pop-dark, html.trs-pop-dark body, html.trs-pop-dark #root { background:
 .asp-install-btns { display: flex; gap: 8px; }
 .asp-install-head { display: flex; align-items: center; gap: 10px; font-size: 12.5px; font-weight: 600; }
 .asp-install-out { margin: 6px 0 0; max-height: 160px; overflow: auto; background: var(--surface-muted, #f2efe6); border: 1px solid var(--border); border-radius: 6px; padding: 8px 10px; font-size: 11.5px; white-space: pre-wrap; word-break: break-all; }
+.asp-install-status { display: flex; gap: 8px; align-items: baseline; margin-top: 4px; font-size: 12px; color: var(--muted); min-width: 0; }
+.asp-install-status > span:first-child { flex: none; font-weight: 600; color: var(--text); }
+.asp-install-lastline { font-family: ui-monospace, monospace; font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.asp-install-stall { margin-top: 2px; font-size: 12px; color: var(--muted); }
 .asp-login-wrap { margin-top: 6px; }
 .asp-login-box { margin-top: 6px; display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
 

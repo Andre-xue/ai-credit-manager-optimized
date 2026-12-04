@@ -82,10 +82,59 @@ export function buildInstallCommand(def: AgentDef): { display: string; command: 
   const plan = def.installPlan
   if (!plan) return null
   if (plan.type === 'npm') {
-    return { display: `npm install -g ${plan.pkg}`, command: 'npm', args: ['install', '-g', plan.pkg], needsNpm: true }
+    // v0.1.579：npm 被管道捕获（非 TTY）时默认几乎零输出，大包下载期界面
+    // 长时间只有命令回显；加 --loglevel=http 让它逐请求吐行，前端据此归纳
+    // 阶段。仍走官方注册表，不换镜像源（509 定版）。
+    return { display: `npm install -g ${plan.pkg} --loglevel=http`, command: 'npm', args: ['install', '-g', plan.pkg, '--loglevel=http'], needsNpm: true }
   }
   const display = `curl -fsSL ${plan.url} | bash`
   return { display, command: 'bash', args: ['-c', display], needsNpm: false }
+}
+
+// ---- 一键安装进度反馈（v0.1.579）：阶段归纳 / 已用时 / 停滞提示（纯函数） ----
+// npm 非 TTY 拿不到真实百分比，界面只许报阶段与等待时长，不许编进度。
+
+export type InstallStage = 'preparing' | 'resolving' | 'downloading' | 'scripts' | 'finishing'
+
+export const INSTALL_STAGE_LABEL: Record<InstallStage, string> = {
+  preparing: '正在准备安装',
+  resolving: '正在解析依赖',
+  downloading: '正在下载包',
+  scripts: '正在运行安装脚本',
+  finishing: '正在收尾',
+}
+
+/** 从安装输出行归纳当前阶段：自末行向前找第一条可识别行；无可识别行 = 准备中 */
+export function installStageFromLines(lines: string[]): InstallStage {
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const l = lines[i]
+    if (!l || l.startsWith('$ ')) continue
+    if (/added \d+ packages|changed \d+ packages|removed \d+ packages|audited \d+ packages|up to date|npm notice/i.test(l)) return 'finishing'
+    if (/postinstall|preinstall|install script|node-gyp|building|compiling|run .* script|reify.*scripts/i.test(l)) return 'scripts'
+    if (/npm http fetch|http fetch|\.tgz\b|downloading|download/i.test(l)) return 'downloading'
+    if (/npm sill|idealTree|buildDeps|reify|resolving|fetch.*metadata|registry/i.test(l)) return 'resolving'
+    if (/installing|extracting|unpacking|安装|解包/i.test(l)) return 'scripts'
+  }
+  return 'preparing'
+}
+
+/** 已用时格式化：m:ss（满 1 小时 h:mm:ss） */
+export function formatInstallElapsed(ms: number): string {
+  const s = Math.max(0, Math.floor(ms / 1000))
+  const h = Math.floor(s / 3600)
+  const m = Math.floor((s % 3600) / 60)
+  const sec = String(s % 60).padStart(2, '0')
+  return h > 0 ? `${h}:${String(m).padStart(2, '0')}:${sec}` : `${m}:${sec}`
+}
+
+/** 停滞提示：30 秒无新输出给心跳说明，3 分钟无输出提示网络可能较慢；有输出则空 */
+export function installStallHint(lastOutputAt: number, now: number, isNpm: boolean): string {
+  const silentSec = Math.floor((now - lastOutputAt) / 1000)
+  if (silentSec < 30) return ''
+  if (silentSec >= 180) return `网络可能较慢，可继续等待或停止后重试（已 ${silentSec} 秒无新输出）`
+  return isNpm
+    ? `npm 下载中暂无输出（大包下载时常见），已等待 ${silentSec} 秒`
+    : `安装脚本暂无新输出，已等待 ${silentSec} 秒`
 }
 
 /** 去登录命令原文（登录由用户本人在官方流程里完成，工作台不经手密码） */
@@ -224,30 +273,40 @@ export const AGENT_REGISTRY: AgentDef[] = [
   {
     id: 'pi', name: 'Pi', kind: 'shell', dispatch: 'cli',
     appNames: [], bundleIds: [], cliNames: ['pi'], selfLogin: true,
+    loginCommandNative: 'pi',
+    loginGuide: '在终端运行 pi，进入界面后输入 /login，按提示选服务商并用订阅账号授权；完成后回到这里派活即可',
     installPlan: { type: 'npm', pkg: '@mariozechner/pi-coding-agent' },
     installHint: '终端运行 npm install -g @mariozechner/pi-coding-agent',
   },
   {
     id: 'opencode', name: 'OpenCode', kind: 'shell', dispatch: 'cli',
     appNames: [], bundleIds: [], cliNames: ['opencode'], selfLogin: true,
+    loginCommandNative: 'opencode auth login',
+    loginGuide: '在终端运行 opencode auth login，选服务商后按提示完成 OAuth 授权；完成后回到这里派活即可',
     installPlan: { type: 'npm', pkg: 'opencode-ai' },
     installHint: '终端运行 npm install -g opencode-ai（或 brew install opencode）',
   },
   {
     id: 'qwen-code', name: 'Qwen Code', kind: 'shell', dispatch: 'cli',
     appNames: [], bundleIds: [], cliNames: ['qwen'], selfLogin: true,
+    loginCommandNative: 'qwen',
+    loginGuide: '在终端运行 qwen，首次启动菜单或输入 /auth 后选「Qwen Account with Subscription」，在浏览器里用 chat.qwen.ai 的 Plus/Pro 订阅账号授权。注意：免费 OAuth 已于 2026-04-15 关闭，没订阅登了也没额度，建议改选免费路线或绑定账户',
     installPlan: { type: 'npm', pkg: '@qwen-code/qwen-code' },
     installHint: '终端运行 npm install -g @qwen-code/qwen-code',
   },
   {
     id: 'kimi-code', name: 'Kimi Code', kind: 'shell', dispatch: 'cli',
     appNames: [], bundleIds: [], cliNames: ['kimi'], selfLogin: true,
+    loginCommandNative: 'kimi login',
+    loginGuide: '在终端运行 kimi login，按提示打开链接、用 Kimi 账号登录并输入验证码授权（或运行 kimi 后输入 /login 选 Kimi Code OAuth）；完成后回到这里派活即可',
     installPlan: { type: 'script', url: 'https://code.kimi.com/kimi-code/install.sh' },
     installHint: '官方脚本：curl -fsSL https://code.kimi.com/kimi-code/install.sh | bash（免 Node）；或 npm install -g @moonshot-ai/kimi-code（需 Node 22.19+）',
   },
   {
     id: 'claude-code', name: 'Claude Code', kind: 'shell', dispatch: 'cli',
     appNames: [], bundleIds: [], cliNames: ['claude'], selfLogin: true,
+    loginCommandNative: 'claude auth login',
+    loginGuide: '在终端运行 claude auth login，在浏览器里用 Claude 订阅账号（Pro/Max 等）授权；免费档不含 Claude Code，没订阅建议改绑 Anthropic API 账户',
     installPlan: { type: 'npm', pkg: '@anthropic-ai/claude-code' },
     qualification: '免费档不含，需 Pro 订阅或绑定 Anthropic API 账户',
     installHint: '终端运行 npm install -g @anthropic-ai/claude-code',

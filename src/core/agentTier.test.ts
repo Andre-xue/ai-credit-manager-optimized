@@ -5,6 +5,7 @@ import {
   buildCliInvocation, parseSessionId, isHeadlessInterfaceFailure,
   normalizeAccountEntries, makeAccountEntry, pickEntryLru, agentAvailability,
   buildInstallCommand, loginCommandFor, humanizeAgentError,
+  installStageFromLines, formatInstallElapsed, installStallHint,
   entryKeyEnvPairs, dshEntryKeyState,
   defaultAgentSettings, type AgentDetectResult, type AgentAccountEntry,
 } from './agents'
@@ -156,16 +157,16 @@ describe('多账户条目', () => {
 })
 
 describe('一键安装命令拼装（逐家与官方口径一致）', () => {
-  it('npm 路线：DSH / Codex / Pi / OpenCode / Qwen / Claude Code', () => {
-    expect(buildInstallCommand(agentDef('dsh')!)?.display).toBe('npm install -g @deepseek-ai/dsh')
-    expect(buildInstallCommand(agentDef('codex-desktop')!)?.display).toBe('npm install -g @openai/codex')
-    expect(buildInstallCommand(agentDef('pi')!)?.display).toBe('npm install -g @mariozechner/pi-coding-agent')
-    expect(buildInstallCommand(agentDef('opencode')!)?.display).toBe('npm install -g opencode-ai')
-    expect(buildInstallCommand(agentDef('qwen-code')!)?.display).toBe('npm install -g @qwen-code/qwen-code')
-    expect(buildInstallCommand(agentDef('claude-code')!)?.display).toBe('npm install -g @anthropic-ai/claude-code')
+  it('npm 路线：DSH / Codex / Pi / OpenCode / Qwen / Claude Code（带 --loglevel=http 供阶段归纳）', () => {
+    expect(buildInstallCommand(agentDef('dsh')!)?.display).toBe('npm install -g @deepseek-ai/dsh --loglevel=http')
+    expect(buildInstallCommand(agentDef('codex-desktop')!)?.display).toBe('npm install -g @openai/codex --loglevel=http')
+    expect(buildInstallCommand(agentDef('pi')!)?.display).toBe('npm install -g @mariozechner/pi-coding-agent --loglevel=http')
+    expect(buildInstallCommand(agentDef('opencode')!)?.display).toBe('npm install -g opencode-ai --loglevel=http')
+    expect(buildInstallCommand(agentDef('qwen-code')!)?.display).toBe('npm install -g @qwen-code/qwen-code --loglevel=http')
+    expect(buildInstallCommand(agentDef('claude-code')!)?.display).toBe('npm install -g @anthropic-ai/claude-code --loglevel=http')
     const c = buildInstallCommand(agentDef('dsh')!)
     expect(c?.command).toBe('npm')
-    expect(c?.args).toEqual(['install', '-g', '@deepseek-ai/dsh'])
+    expect(c?.args).toEqual(['install', '-g', '@deepseek-ai/dsh', '--loglevel=http'])
     expect(c?.needsNpm).toBe(true)
   })
   it('官方脚本路线：agy / Kimi（curl 官方 install.sh | bash，免 Node）', () => {
@@ -178,6 +179,44 @@ describe('一键安装命令拼装（逐家与官方口径一致）', () => {
   it('纯桌面应用（WorkBuddy / Qoder）没有一键安装', () => {
     expect(buildInstallCommand(agentDef('workbuddy-app')!)).toBeNull()
     expect(buildInstallCommand(agentDef('qoder-app')!)).toBeNull()
+  })
+})
+
+describe('安装进度反馈（v0.1.579：阶段归纳 / 已用时 / 停滞提示）', () => {
+  it('阶段：只有命令回显 = 准备中；http fetch = 下载；postinstall = 脚本；added packages = 收尾', () => {
+    expect(installStageFromLines(['$ npm install -g @qwen-code/qwen-code --loglevel=http'])).toBe('preparing')
+    expect(installStageFromLines(['npm http fetch GET 200 https://registry.npmjs.org/@qwen-code%2fqwen-code 120ms'])).toBe('downloading')
+    expect(installStageFromLines(['npm http fetch GET 200 https://registry.npmjs.org/x/-/x-1.0.0.tgz 800ms', '> pkg@1.0.0 postinstall', '> node install.js'])).toBe('scripts')
+    expect(installStageFromLines(['added 120 packages in 45s'])).toBe('finishing')
+    // 自末行向前找：收尾行之后又出现下载行时以最新为准
+    expect(installStageFromLines(['added 1 package in 1s', 'npm http fetch GET 200 https://registry.npmjs.org/y/-/y-2.0.0.tgz 90ms'])).toBe('downloading')
+  })
+  it('已用时格式化 m:ss', () => {
+    expect(formatInstallElapsed(0)).toBe('0:00')
+    expect(formatInstallElapsed(83_000)).toBe('1:23')
+    expect(formatInstallElapsed(605_000)).toBe('10:05')
+    expect(formatInstallElapsed(3_723_000)).toBe('1:02:03')
+  })
+  it('selfLogin 五家都有登录指引与命令（选「使用自身登录」时展示）', () => {
+    const want: Record<string, string> = {
+      pi: 'pi', opencode: 'opencode auth login', 'qwen-code': 'qwen', 'kimi-code': 'kimi login', 'claude-code': 'claude auth login',
+    }
+    for (const [id, cmd] of Object.entries(want)) {
+      const d = agentDef(id)!
+      expect(d.selfLogin).toBe(true)
+      expect(d.loginCommandNative).toBe(cmd)
+      expect(d.loginGuide?.length ?? 0).toBeGreaterThan(10)
+    }
+    expect(agentDef('qwen-code')!.loginGuide).toContain('2026-04-15')
+    expect(agentDef('qwen-code')!.loginGuide).toContain('Qwen Account with Subscription')
+  })
+  it('停滞提示：30 秒内无提示，30 秒心跳，3 分钟提示网络可能较慢', () => {
+    const t0 = 1_000_000
+    expect(installStallHint(t0, t0 + 29_000, true)).toBe('')
+    expect(installStallHint(t0, t0 + 30_000, true)).toContain('npm 下载中暂无输出')
+    expect(installStallHint(t0, t0 + 45_000, true)).toContain('已等待 45 秒')
+    expect(installStallHint(t0, t0 + 180_000, true)).toContain('网络可能较慢')
+    expect(installStallHint(t0, t0 + 40_000, false)).toContain('安装脚本暂无新输出')
   })
 })
 

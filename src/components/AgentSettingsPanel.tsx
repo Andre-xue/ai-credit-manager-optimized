@@ -9,6 +9,7 @@ import {
 import {
   AGENT_REGISTRY, agentDef, agentAvailability, multiAccountCapable, makeAccountEntry, dispatchTier, tierLabel,
   detectHasCli, detectHasApp, nativeEntryId, fillLoginGuide, buildInstallCommand, loginCommandFor,
+  installStageFromLines, INSTALL_STAGE_LABEL, formatInstallElapsed, installStallHint,
   loginStateText, entryDisplayName, renameAccountEntry, dshEntryKeyState,
   entryDeleteConfirmText, entryDeleteNotice,
   type AgentSettings, type AgentDetectResult, type KeyBinding, type AgentDef, type AgentLedgerEntry, type AgentAccountEntry,
@@ -245,9 +246,18 @@ export function AgentSettingsPanel({ settings, onChange, accounts, quotas, detec
     void agentWhich('npm').then(p => { if (!cancelled) setNpmPath(p) })
     return () => { cancelled = true }
   }, [])
-  const [installs, setInstalls] = useState<Record<string, { phase: 'confirm' | 'running' | 'done' | 'failed'; lines: string[]; error?: string }>>({})
+  const [installs, setInstalls] = useState<Record<string, { phase: 'confirm' | 'running' | 'done' | 'failed'; lines: string[]; error?: string; startedAt?: number; lastOutputAt?: number }>>({})
   const [loginOpen, setLoginOpen] = useState<Record<string, boolean>>({})
   const installCursors = useRef(new Map<string, number>())
+  // v0.1.579：安装中每秒刷新已用时/停滞提示（npm 大包下载期无输出也要看得出在干活）
+  const [installNow, setInstallNow] = useState(() => Date.now())
+  const anyInstallRunning = Object.values(installs).some(i => i.phase === 'running')
+  useEffect(() => {
+    if (!anyInstallRunning) return
+    setInstallNow(Date.now())
+    const t = window.setInterval(() => setInstallNow(Date.now()), 1000)
+    return () => window.clearInterval(t)
+  }, [anyInstallRunning])
   useEffect(() => {
     const active = Object.keys(installs).filter(id => installs[id]?.phase === 'running')
     if (!active.length) return
@@ -257,7 +267,7 @@ export function AgentSettingsPanel({ settings, onChange, accounts, quotas, detec
         const poll = await agentRunPoll(runId, installCursors.current.get(agentId) ?? 0)
         installCursors.current.set(agentId, poll.next)
         if (poll.lines.length) {
-          setInstalls(prev => (prev[agentId] ? { ...prev, [agentId]: { ...prev[agentId], lines: [...prev[agentId].lines, ...poll.lines].slice(-200) } } : prev))
+          setInstalls(prev => (prev[agentId] ? { ...prev, [agentId]: { ...prev[agentId], lines: [...prev[agentId].lines, ...poll.lines].slice(-200), lastOutputAt: Date.now() } } : prev))
         }
         if (!poll.running && poll.exitCode !== null) {
           if (poll.exitCode === 0) {
@@ -281,7 +291,8 @@ export function AgentSettingsPanel({ settings, onChange, accounts, quotas, detec
     const plan = buildInstallCommand(def)
     if (!plan) return
     installCursors.current.set(def.id, 0)
-    setInstalls(prev => ({ ...prev, [def.id]: { phase: 'running', lines: [`$ ${plan.display}`] } }))
+    const now = Date.now()
+    setInstalls(prev => ({ ...prev, [def.id]: { phase: 'running', lines: [`$ ${plan.display}`], startedAt: now, lastOutputAt: now } }))
     try {
       await agentRunStart(`install-${def.id}`, plan.command, plan.args, '', [])
     } catch (e) {
@@ -337,10 +348,26 @@ export function AgentSettingsPanel({ settings, onChange, accounts, quotas, detec
         {(inst?.phase === 'running' || inst?.phase === 'done' || inst?.phase === 'failed') && (
           <div className="asp-install-run">
             <div className="asp-install-head">
-              <span>{inst.phase === 'running' ? '安装中…' : inst.phase === 'done' ? '安装完成，已重新检测' : `安装失败：${inst.error ?? ''}`}</span>
+              <span>{inst.phase === 'running'
+                ? `安装中 · 已用时 ${formatInstallElapsed(installNow - (inst.startedAt ?? installNow))}`
+                : inst.phase === 'done' ? '安装完成，已重新检测' : `安装失败：${inst.error ?? ''}`}</span>
               {inst.phase === 'running' && <button className="btn sm" onClick={() => void stopInstall(def)}>停止</button>}
               {inst.phase === 'failed' && <button className="btn sm" onClick={() => setInstalls(prev => ({ ...prev, [def.id]: { phase: 'confirm', lines: [] } }))}>重试</button>}
             </div>
+            {inst.phase === 'running' && (() => {
+              const stage = INSTALL_STAGE_LABEL[installStageFromLines(inst.lines)]
+              const lastLine = [...inst.lines].reverse().find(l => l.trim() && !l.startsWith('$ ')) ?? ''
+              const stall = installStallHint(inst.lastOutputAt ?? inst.startedAt ?? installNow, installNow, plan.needsNpm)
+              return (
+                <>
+                  <div className="asp-install-status">
+                    <span>当前阶段：{stage}</span>
+                    {lastLine && <span className="asp-install-lastline" title={lastLine}>{lastLine}</span>}
+                  </div>
+                  {stall && <div className="asp-install-stall">{stall}</div>}
+                </>
+              )
+            })()}
             <pre className="asp-install-out">{inst.lines.slice(-30).join('\n')}</pre>
           </div>
         )}
@@ -588,6 +615,18 @@ export function AgentSettingsPanel({ settings, onChange, accounts, quotas, detec
                       ))}
                     </select>
                   </label>
+                  {/* v0.1.579：选「使用自身登录」后给出怎么登录的指引（登录由用户本人在官方流程完成） */}
+                  {settings.bindings[def.id]?.kind === 'self' && def.loginGuide && (
+                    <div className="asp-login-box">
+                      <div className="aw-note">{def.loginGuide}</div>
+                      {def.loginCommandNative && (
+                        <>
+                          <code className="asp-install-cmd">{def.loginCommandNative}</code>
+                          <button className="btn sm ghost" onClick={() => { void navigator.clipboard?.writeText(def.loginCommandNative ?? ''); notify('登录命令已复制，去终端粘贴运行') }}>复制命令</button>
+                        </>
+                      )}
+                    </div>
+                  )}
                   {/* v0.1.538：空壳型平台级已用（账本按 Agent 聚合）与剩余额度（绑定的账户余额） */}
                   <UsageLine u={agentUsage(ledger, def.id, Date.now())} />
                   <QuotaArea view={agentQuotaView(def, settings.bindings[def.id], nativeEntryId(def.id), quotas, quotaCache, Date.now())} />
