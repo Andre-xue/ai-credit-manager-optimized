@@ -699,6 +699,34 @@ struct AgentDetectOut {
     cli_version: String,
 }
 
+/// HOME 下常见 CLI 落点（纯函数，单测钉住）：GUI 进程 PATH 不全，官方脚本
+/// 安装型 Agent 的落点必须逐个收进来，否则装完也检测不到（v0.1.580：
+/// Kimi Code 官方脚本装到 ~/.kimi-code/bin，此前不在清单、装完仍报未安装；
+/// agy 官方脚本落 ~/.local/bin，已在清单）。
+fn agent_cli_home_dirs(home: &std::path::Path) -> Vec<std::path::PathBuf> {
+    let h = home;
+    let mut extra = vec![
+        h.join(".local/bin"),
+        h.join(".cargo/bin"),
+        h.join(".npm-global/bin"),
+        h.join(".bun/bin"),
+        h.join(".volta/bin"),
+        h.join("Library/pnpm"),
+        h.join(".local/share/pnpm"),
+        h.join(".npm/bin"),
+        h.join(".kimi-code/bin"),
+    ];
+    // v0.1.511（③）：nvm 的 node 装在 ~/.nvm/versions/node/<版本>/bin，
+    // 逐个版本展开（读不到目录就静默跳过）
+    if let Ok(rd) = std::fs::read_dir(h.join(".nvm/versions/node")) {
+        for ent in rd.flatten() {
+            let bin = ent.path().join("bin");
+            if bin.is_dir() { extra.push(bin); }
+        }
+    }
+    extra
+}
+
 fn agent_cli_dirs() -> Vec<std::path::PathBuf> {
     let mut dirs: Vec<std::path::PathBuf> = std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()).collect();
     #[cfg(unix)]
@@ -709,23 +737,7 @@ fn agent_cli_dirs() -> Vec<std::path::PathBuf> {
             std::path::PathBuf::from("/opt/homebrew/sbin"),
         ];
         if let Some(home) = std::env::var_os("HOME") {
-            let h = std::path::PathBuf::from(&home);
-            extra.push(h.join(".local/bin"));
-            extra.push(h.join(".cargo/bin"));
-            extra.push(h.join(".npm-global/bin"));
-            extra.push(h.join(".bun/bin"));
-            extra.push(h.join(".volta/bin"));
-            extra.push(h.join("Library/pnpm"));
-            extra.push(h.join(".local/share/pnpm"));
-            extra.push(h.join(".npm/bin"));
-            // v0.1.511（③）：nvm 的 node 装在 ~/.nvm/versions/node/<版本>/bin，
-            // 逐个版本展开（读不到目录就静默跳过）
-            if let Ok(rd) = std::fs::read_dir(h.join(".nvm/versions/node")) {
-                for ent in rd.flatten() {
-                    let bin = ent.path().join("bin");
-                    if bin.is_dir() { extra.push(bin); }
-                }
-            }
+            extra.extend(agent_cli_home_dirs(&std::path::PathBuf::from(&home)));
         }
         for d in extra.into_iter() {
             if !dirs.contains(&d) { dirs.push(d); }
@@ -1727,6 +1739,21 @@ mod remote_lan_ip_tests {
         ];
         assert_eq!(remote_pick_mac(&bad, Some(ip("192.168.1.48"))), None);
         assert_eq!(remote_pick_mac(&[], None), None);
+    }
+}
+
+#[cfg(test)]
+mod agent_cli_dirs_tests {
+    use super::agent_cli_home_dirs;
+    use std::path::Path;
+
+    #[test]
+    fn home_dirs_cover_script_install_landings() {
+        // v0.1.580：Kimi Code 官方脚本落 ~/.kimi-code/bin、agy 落 ~/.local/bin，
+        // 两处都必须在检测清单里，装完才不会仍报未安装
+        let dirs = agent_cli_home_dirs(Path::new("/Users/tester"));
+        assert!(dirs.contains(&Path::new("/Users/tester/.kimi-code/bin").to_path_buf()));
+        assert!(dirs.contains(&Path::new("/Users/tester/.local/bin").to_path_buf()));
     }
 }
 

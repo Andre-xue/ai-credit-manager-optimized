@@ -4,8 +4,9 @@ import {
   agentDef, effectiveDispatch, dispatchTier, tierLabel, detectHasCli, detectHasApp,
   buildCliInvocation, parseSessionId, isHeadlessInterfaceFailure,
   normalizeAccountEntries, makeAccountEntry, pickEntryLru, agentAvailability,
-  buildInstallCommand, loginCommandFor, humanizeAgentError,
+  buildInstallCommand, loginCommandFor, humanizeAgentError, buildShellEnv, claudeProtocolHint,
   installStageFromLines, formatInstallElapsed, installStallHint,
+  installDoneState, installNotFoundHint, INSTALL_VERIFY_GRACE_MS,
   entryKeyEnvPairs, dshEntryKeyState,
   defaultAgentSettings, type AgentDetectResult, type AgentAccountEntry,
 } from './agents'
@@ -210,6 +211,16 @@ describe('安装进度反馈（v0.1.579：阶段归纳 / 已用时 / 停滞提�
     expect(agentDef('qwen-code')!.loginGuide).toContain('2026-04-15')
     expect(agentDef('qwen-code')!.loginGuide).toContain('Qwen Account with Subscription')
   })
+  it('安装完成口径（v0.1.580）：宽限内报核实中，宽限后未检测到命令如实报 notFound', () => {
+    const none = det({ installed: false })
+    expect(installDoneState(none, 0)).toBe('verifying')
+    expect(installDoneState(none, INSTALL_VERIFY_GRACE_MS - 1)).toBe('verifying')
+    expect(installDoneState(none, INSTALL_VERIFY_GRACE_MS)).toBe('notFound')
+    expect(installDoneState(undefined, INSTALL_VERIFY_GRACE_MS + 1000)).toBe('notFound')
+    expect(installDoneState(det({ cliPath: '/Users/x/.kimi-code/bin/kimi' }), 0)).toBe('found')
+    expect(installNotFoundHint('kimi')).toContain('~/.kimi-code/bin')
+    expect(installNotFoundHint('kimi')).toContain('重新检测')
+  })
   it('停滞提示：30 秒内无提示，30 秒心跳，3 分钟提示网络可能较慢', () => {
     const t0 = 1_000_000
     expect(installStallHint(t0, t0 + 29_000, true)).toBe('')
@@ -250,6 +261,31 @@ describe('humanizeAgentError（D：报错翻成人话）', () => {
   it('未知错误返回空（调用方保留原文案，原始信息留在输出区）', () => {
     expect(humanizeAgentError('something weird happened')).toBe('')
     expect(humanizeAgentError('')).toBe('')
+  })
+  it('Claude Code 绑非 Anthropic 账户失败时带协议层原因（v0.1.580）', () => {
+    const ctx = { anthropicOnly: true, boundNonAnthropic: true }
+    expect(humanizeAgentError('API Error: 404 model not found', ctx)).toContain('Anthropic 协议')
+    expect(humanizeAgentError('something weird happened', ctx)).toContain('Anthropic 协议')
+    expect(humanizeAgentError('something weird happened', { anthropicOnly: true, boundNonAnthropic: false })).toBe('')
+  })
+  it('Claude Code 免费路线不可用：env 不注入、可用性拦截、协议提示分账户（v0.1.580）', () => {
+    expect(buildShellEnv({ kind: 'free' }, undefined, undefined, undefined, 'claude-code')).toEqual({})
+    expect(buildShellEnv({ kind: 'free' }, undefined, undefined, undefined, 'qwen-code')).toEqual({
+      OPENAI_API_KEY: 'public', OPENAI_BASE_URL: 'https://opencode.ai/zen/v1',
+    })
+    const claude = agentDef('claude-code')!
+    expect(claude.anthropicOnly).toBe(true)
+    const st = defaultAgentSettings()
+    st.enabled['claude-code'] = true
+    st.bindings['claude-code'] = { kind: 'free' }
+    const avail = agentAvailability(claude, det({ cliPath: '/usr/local/bin/claude' }), st, [])
+    expect(avail.state).toBe('blocked')
+    expect(avail.reason).toContain('Anthropic 协议')
+    const anthropicAcct = { id: 'a1', providerId: 'anthropic', label: 'Claude 官方', encryptedKey: 'x' } as never
+    const otherAcct = { id: 'a2', providerId: 'deepseek', label: 'DeepSeek', encryptedKey: 'x' } as never
+    expect(claudeProtocolHint(claude, { kind: 'account', accountId: 'a1' }, anthropicAcct)).toContain('可直接用于 Claude Code')
+    expect(claudeProtocolHint(claude, { kind: 'account', accountId: 'a2' }, otherAcct)).toContain('/v1/messages')
+    expect(claudeProtocolHint(agentDef('qwen-code')!, { kind: 'free' }, undefined)).toBe('')
   })
   it('v0.1.511（⑤）成类、v0.1.517 改文案：MISSING_CREDENTIAL 给两条补 Key 的路，绝不映射成登录失效', () => {
     const raw = 'MISSING_CREDENTIAL: llm-deepseek: no API key for provider route "deepseek-official"; store DEEPSEEK_API_KEY through the credentials service (the web Models page writes it), or export DEEPSEEK_API_KEY in the launching environment'

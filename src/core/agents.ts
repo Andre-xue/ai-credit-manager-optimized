@@ -55,12 +55,28 @@ export interface AgentDef {
   /** 去登录命令原文：原生目录 / 隔离目录（{dir} 替换为凭据目录路径） */
   loginCommandNative?: string
   loginCommandIsolated?: string
+  /** 只认 Anthropic 协议（Claude Code）：免费路线（Zen 免费模型不支持
+   *  Claude Code 调用）不可用，绑非 Anthropic 账户需端点支持 Anthropic 协议 */
+  anthropicOnly?: boolean
 }
 
 /** 一键安装的命令拼装（纯函数）：返回给用户确认的完整命令原文与实际执行形式 */
 /** v0.1.509（D）：把 CLI/运行时的原始报错翻成人话（失败态规矩：不许英文原文直出）。
  * 命中已知模式返回人话原因；命不中返回 ''（调用方保留原有文案，原始信息仍留在任务输出区供排查）。 */
-export function humanizeAgentError(raw: string): string {
+export function humanizeAgentError(raw: string, ctx?: { anthropicOnly?: boolean; boundNonAnthropic?: boolean }): string {
+  const t = String(raw ?? '')
+  if (!t) return ''
+  const base = humanizeAgentErrorBase(t)
+  // v0.1.580：Claude Code 绑非 Anthropic 账户失败时带上协议层原因，
+  // 不许只报原始英文（端点只支持 OpenAI 协议是最常见死因）
+  if (ctx?.anthropicOnly && ctx.boundNonAnthropic) {
+    const proto = '所绑平台的端点需支持 Anthropic 协议（/v1/messages）才能给 Claude Code 用，只支持 OpenAI 协议的端点会派活失败'
+    return base ? `${base}；${proto}` : `派活失败：${proto}`
+  }
+  return base
+}
+
+function humanizeAgentErrorBase(raw: string): string {
   const t = String(raw ?? '')
   if (!t) return ''
   // v0.1.511（⑤）单独成类、v0.1.517 改文案：DSH 走官方 API 路线，MISSING_CREDENTIAL =
@@ -135,6 +151,25 @@ export function installStallHint(lastOutputAt: number, now: number, isNpm: boole
   return isNpm
     ? `npm 下载中暂无输出（大包下载时常见），已等待 ${silentSec} 秒`
     : `安装脚本暂无新输出，已等待 ${silentSec} 秒`
+}
+
+/** 安装完成后的核实宽限：退出码 0 后等重新检测结果回来的时间（v0.1.580） */
+export const INSTALL_VERIFY_GRACE_MS = 4000
+
+export type InstallDoneState = 'verifying' | 'found' | 'notFound'
+
+/** 安装进程退出码 0 后的诚实口径：检测到命令才算装好；宽限期内先报
+ *  「正在重新检测」，宽限后仍检测不到必须如实报未检测到，不许报假成功
+ *  （v0.1.580：Kimi Code 装到 ~/.kimi-code/bin 时旧版只报「安装完成」、
+ *  徽标却仍是未安装）。 */
+export function installDoneState(det: AgentDetectResult | undefined, elapsedSinceDoneMs: number): InstallDoneState {
+  if (detectHasCli(det)) return 'found'
+  return elapsedSinceDoneMs < INSTALL_VERIFY_GRACE_MS ? 'verifying' : 'notFound'
+}
+
+/** 未检测到时的下一步提示：写明已搜索的常见目录与可做的动作 */
+export function installNotFoundHint(cliName: string): string {
+  return `已搜索 PATH、~/.local/bin、~/.kimi-code/bin、Homebrew 与 npm 全局目录等常见位置，仍没找到 ${cliName} 命令。可以点「重新检测」再试一次；若你在终端里 which ${cliName} 能找到它，请把命令所在目录发给开发者补进搜索清单。`
 }
 
 /** 去登录命令原文（登录由用户本人在官方流程里完成，工作台不经手密码） */
@@ -304,7 +339,7 @@ export const AGENT_REGISTRY: AgentDef[] = [
   },
   {
     id: 'claude-code', name: 'Claude Code', kind: 'shell', dispatch: 'cli',
-    appNames: [], bundleIds: [], cliNames: ['claude'], selfLogin: true,
+    appNames: [], bundleIds: [], cliNames: ['claude'], selfLogin: true, anthropicOnly: true,
     loginCommandNative: 'claude auth login',
     loginGuide: '在终端运行 claude auth login，在浏览器里用 Claude 订阅账号（Pro/Max 等）授权；免费档不含 Claude Code，没订阅建议改绑 Anthropic API 账户',
     installPlan: { type: 'npm', pkg: '@anthropic-ai/claude-code' },
@@ -818,6 +853,11 @@ export function agentAvailability(
     }
     return { state: 'blocked', reason: '尚未绑定 Key：请在设置里绑定账户、选免费路线或使用自身登录' }
   }
+  // v0.1.580：Claude Code 只认 Anthropic 协议，免费路线（Zen 免费模型
+  // 不支持 Claude Code 调用）选了也必失败——可用性层直接拦下并说清原因
+  if (def.anthropicOnly && binding.kind === 'free') {
+    return { state: 'blocked', reason: 'Claude Code 只认 Anthropic 协议，免费路线走不通：请绑定 Anthropic 账户、支持 Anthropic 协议的平台账户，或选「使用自身登录」（需 Pro 订阅）' }
+  }
   if (binding.kind === 'account') {
     const acct = accounts.find(a => a.id === binding.accountId)
     if (!acct) return { state: 'blocked', reason: '绑定的账户已不存在，请重新绑定' }
@@ -859,15 +899,32 @@ export function capCheck(settings: AgentSettings, spentToday: number, spentSessi
 /** 免费路线端点：与 App 内置免费通道同一上游（OpenCode Zen 公共网关，免 Key 模型） */
 export const FREE_ROUTE_BASE_URL = 'https://opencode.ai/zen/v1'
 
+/** Claude Code 协议提示（v0.1.580）：绑定区展示与派活失败文案共用口径 */
+export function claudeProtocolHint(def: AgentDef, binding: KeyBinding | undefined, account: Account | undefined): string {
+  if (!def.anthropicOnly) return ''
+  if (binding?.kind === 'free') return 'Claude Code 只认 Anthropic 协议，免费路线走不通（Zen 免费模型不支持 Claude Code 调用），请改绑账户或使用自身登录'
+  if (binding?.kind === 'account') {
+    if (!account) return ''
+    if (account.providerId === 'anthropic') return 'Anthropic 账户可直接用于 Claude Code'
+    const name = account.label || PROVIDER_MAP[account.providerId]?.name || account.providerId
+    return `已绑定的「${name}」需其端点支持 Anthropic 协议（/v1/messages）才能给 Claude Code 用；只支持 OpenAI 协议的端点会派活失败`
+  }
+  return 'Claude Code 只认 Anthropic 协议：绑定 Anthropic 账户可直接用，其他平台需其端点支持 Anthropic 协议'
+}
+
 export function buildShellEnv(
   binding: KeyBinding | undefined,
   account: Account | undefined,
   plainKey: string | undefined,
   modelId?: string,
+  agentId?: string,
 ): Record<string, string> {
   if (!binding) return {}
   if (binding.kind === 'self') return {}
   if (binding.kind === 'free') {
+    // v0.1.580 防御：Claude Code 不读 OpenAI 变量且 Zen 免费模型拒绝其调用，
+    // 可用性层已拦派活，这里也不注入无用变量冒充可用
+    if (agentId === 'claude-code') return {}
     return { OPENAI_API_KEY: 'public', OPENAI_BASE_URL: FREE_ROUTE_BASE_URL }
   }
   // 绑定账户：按平台协议族注入

@@ -381,9 +381,9 @@ export function AgentWorkbench({ accounts, quotas, sessionPwd, notify, onUnlocke
       let plain = ''
       try { plain = await decryptSecret(acct.encryptedKey, pwd) } catch { return { error: '解密绑定账户的 Key 失败，已取消派活' } }
       const modelId = modelOverride ?? enginesFor(acct.providerId)[0]?.id
-      return { envPairs: Object.entries(buildShellEnv(binding, acct, plain, modelId)) }
+      return { envPairs: Object.entries(buildShellEnv(binding, acct, plain, modelId, def.id)) }
     }
-    return { envPairs: Object.entries(buildShellEnv(binding, undefined, undefined)) }
+    return { envPairs: Object.entries(buildShellEnv(binding, undefined, undefined, undefined, def.id)) }
   }, [ensureVaultPwd])
 
   /** v0.1.517：DSH 条目 Key 注入——条目绑了 Key 管理的 DeepSeek 账户时，解密后以
@@ -803,7 +803,10 @@ export function AgentWorkbench({ accounts, quotas, sessionPwd, notify, onUnlocke
     })
     updateTask(task.id, {
       status, endedAt: now, exitCode,
-      note: wasStopped ? '已被你停止' : exitCode === 0 ? undefined : (humanizeAgentError(outputText) || `进程退出码 ${exitCode}`),
+      note: wasStopped ? '已被你停止' : exitCode === 0 ? undefined : (humanizeAgentError(outputText, {
+        anthropicOnly: agentDef(task.agentId)?.anthropicOnly,
+        boundNonAnthropic: binding?.kind === 'account' && acct?.providerId !== 'anthropic',
+      }) || `进程退出码 ${exitCode}`),
     })
     // v0.1.511（②）：钥匙串保管登录态的 Agent 首次派活成功 → 落「已验证」标记，
     // 设置页/条目不再常年显示「读不到」、更不会误以为没登录（标记随 settings 落盘）

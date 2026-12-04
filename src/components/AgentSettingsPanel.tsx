@@ -10,6 +10,7 @@ import {
   AGENT_REGISTRY, agentDef, agentAvailability, multiAccountCapable, makeAccountEntry, dispatchTier, tierLabel,
   detectHasCli, detectHasApp, nativeEntryId, fillLoginGuide, buildInstallCommand, loginCommandFor,
   installStageFromLines, INSTALL_STAGE_LABEL, formatInstallElapsed, installStallHint,
+  installDoneState, installNotFoundHint, INSTALL_VERIFY_GRACE_MS, claudeProtocolHint,
   loginStateText, entryDisplayName, renameAccountEntry, dshEntryKeyState,
   entryDeleteConfirmText, entryDeleteNotice,
   type AgentSettings, type AgentDetectResult, type KeyBinding, type AgentDef, type AgentLedgerEntry, type AgentAccountEntry,
@@ -246,18 +247,21 @@ export function AgentSettingsPanel({ settings, onChange, accounts, quotas, detec
     void agentWhich('npm').then(p => { if (!cancelled) setNpmPath(p) })
     return () => { cancelled = true }
   }, [])
-  const [installs, setInstalls] = useState<Record<string, { phase: 'confirm' | 'running' | 'done' | 'failed'; lines: string[]; error?: string; startedAt?: number; lastOutputAt?: number }>>({})
+  const [installs, setInstalls] = useState<Record<string, { phase: 'confirm' | 'running' | 'done' | 'failed'; lines: string[]; error?: string; startedAt?: number; lastOutputAt?: number; doneAt?: number }>>({})
   const [loginOpen, setLoginOpen] = useState<Record<string, boolean>>({})
   const installCursors = useRef(new Map<string, number>())
   // v0.1.579：安装中每秒刷新已用时/停滞提示（npm 大包下载期无输出也要看得出在干活）
   const [installNow, setInstallNow] = useState(() => Date.now())
-  const anyInstallRunning = Object.values(installs).some(i => i.phase === 'running')
+  // v0.1.580：done 后核实宽限内也要 tick，好让「正在重新检测」准时切到
+  // 「未检测到命令」的诚实文案
+  const anyInstallTicking = Object.values(installs).some(i => i.phase === 'running'
+    || (i.phase === 'done' && installNow - (i.doneAt ?? installNow) < INSTALL_VERIFY_GRACE_MS + 1500))
   useEffect(() => {
-    if (!anyInstallRunning) return
+    if (!anyInstallTicking) return
     setInstallNow(Date.now())
     const t = window.setInterval(() => setInstallNow(Date.now()), 1000)
     return () => window.clearInterval(t)
-  }, [anyInstallRunning])
+  }, [anyInstallTicking])
   useEffect(() => {
     const active = Object.keys(installs).filter(id => installs[id]?.phase === 'running')
     if (!active.length) return
@@ -271,7 +275,7 @@ export function AgentSettingsPanel({ settings, onChange, accounts, quotas, detec
         }
         if (!poll.running && poll.exitCode !== null) {
           if (poll.exitCode === 0) {
-            setInstalls(prev => (prev[agentId] ? { ...prev, [agentId]: { ...prev[agentId], phase: 'done' } } : prev))
+            setInstalls(prev => (prev[agentId] ? { ...prev, [agentId]: { ...prev[agentId], phase: 'done', doneAt: Date.now() } } : prev))
             onRedetect()
           } else {
             setInstalls(prev => {
@@ -350,10 +354,25 @@ export function AgentSettingsPanel({ settings, onChange, accounts, quotas, detec
             <div className="asp-install-head">
               <span>{inst.phase === 'running'
                 ? `安装中 · 已用时 ${formatInstallElapsed(installNow - (inst.startedAt ?? installNow))}`
-                : inst.phase === 'done' ? '安装完成，已重新检测' : `安装失败：${inst.error ?? ''}`}</span>
+                : inst.phase === 'done'
+                  ? (installDoneState(det, installNow - (inst.doneAt ?? installNow)) === 'verifying'
+                    ? '安装脚本已完成，正在重新检测…'
+                    : installDoneState(det, installNow - (inst.doneAt ?? installNow)) === 'found'
+                      ? '安装完成，已重新检测'
+                      : `安装脚本已完成，但未检测到 ${def.cliNames[0] ?? ''} 命令`)
+                  : `安装失败：${inst.error ?? ''}`}</span>
               {inst.phase === 'running' && <button className="btn sm" onClick={() => void stopInstall(def)}>停止</button>}
               {inst.phase === 'failed' && <button className="btn sm" onClick={() => setInstalls(prev => ({ ...prev, [def.id]: { phase: 'confirm', lines: [] } }))}>重试</button>}
+              {inst.phase === 'done' && installDoneState(det, installNow - (inst.doneAt ?? installNow)) === 'notFound' && (
+                <button className="btn sm" onClick={() => {
+                  setInstalls(prev => (prev[def.id] ? { ...prev, [def.id]: { ...prev[def.id], doneAt: Date.now() } } : prev))
+                  onRedetect()
+                }}>重新检测</button>
+              )}
             </div>
+            {inst.phase === 'done' && installDoneState(det, installNow - (inst.doneAt ?? installNow)) === 'notFound' && (
+              <div className="asp-install-stall">{installNotFoundHint(def.cliNames[0] ?? '')}</div>
+            )}
             {inst.phase === 'running' && (() => {
               const stage = INSTALL_STAGE_LABEL[installStageFromLines(inst.lines)]
               const lastLine = [...inst.lines].reverse().find(l => l.trim() && !l.startsWith('$ ')) ?? ''
@@ -606,7 +625,9 @@ export function AgentSettingsPanel({ settings, onChange, accounts, quotas, detec
                         set({ bindings })
                       }}>
                       <option value="">未绑定（不可委派）</option>
-                      <option value="free">免费路线（自动）</option>
+                      {/* v0.1.580：Claude Code 只认 Anthropic 协议，免费路线不给选（旧存档选过则置灰明示不可用） */}
+                      {!def.anthropicOnly && <option value="free">免费路线（自动）</option>}
+                      {def.anthropicOnly && settings.bindings[def.id]?.kind === 'free' && <option value="free" disabled>免费路线（Claude Code 不可用）</option>}
                       {def.selfLogin && <option value="self">使用自身登录（如订阅账号）</option>}
                       {keyAccounts.map(a => (
                         <option key={a.id} value={`account:${a.id}`}>
@@ -627,6 +648,12 @@ export function AgentSettingsPanel({ settings, onChange, accounts, quotas, detec
                       )}
                     </div>
                   )}
+                  {def.anthropicOnly && (() => {
+                    const b = settings.bindings[def.id]
+                    const acct = b?.kind === 'account' ? keyAccounts.find(a => a.id === b.accountId) : undefined
+                    const hint = claudeProtocolHint(def, b, acct)
+                    return hint ? <div className="aw-note">{hint}</div> : null
+                  })()}
                   {/* v0.1.538：空壳型平台级已用（账本按 Agent 聚合）与剩余额度（绑定的账户余额） */}
                   <UsageLine u={agentUsage(ledger, def.id, Date.now())} />
                   <QuotaArea view={agentQuotaView(def, settings.bindings[def.id], nativeEntryId(def.id), quotas, quotaCache, Date.now())} />
