@@ -42,6 +42,29 @@ describe('fitRect', () => {
     expect(fitRect(0, 250, 1440, 900)).toEqual({ x: 0, y: 0, w: 0, h: 0 })
     expect(fitRect(AW, AH, 0, 900).w).toBe(0)
   })
+  // v0.1.578：横屏全屏按整个视口适配（工具条悬浮不占高），画面高度吃满、
+  // 黑边只出现在左右比例差处；旧布局工具条占高时高度被卡小（914×297 只剩 475 宽）
+  it('横屏视口下画面高度吃满全屏', () => {
+    const r = fitRect(914, 411, 1440, 900)
+    expect(r.h).toBe(411)
+    expect(r.w).toBeCloseTo(657.6)
+    expect(r.x).toBeCloseTo((914 - 657.6) / 2)
+    expect(r.y).toBe(0)
+  })
+  it('横屏视口下点按落点往返还原正确', () => {
+    // 区域 = 横屏 fit 矩形（657.6×411），放大 1.5 倍带平移时画面点↔区域点互逆
+    const w = 657.6
+    const h = 411
+    const pan = clampPan(w, h, 1.5, 40, -20)
+    const p = framePointToView(w, h, 1.5, pan.panX, pan.panY, 0.25, 0.75)
+    const back = viewPointToFrame(w, h, 1.5, pan.panX, pan.panY, p.x, p.y)
+    expect(back.nx).toBeCloseTo(0.25)
+    expect(back.ny).toBeCloseTo(0.75)
+    // z=1 时区域中心即画面中心
+    const c = viewPointToFrame(w, h, 1, 0, 0, w / 2, h / 2)
+    expect(c.nx).toBeCloseTo(0.5)
+    expect(c.ny).toBeCloseTo(0.5)
+  })
 })
 
 describe('clampZoom', () => {

@@ -190,7 +190,7 @@ function saveSessionStore(store: { sessions: ChatSession[]; activeId: string }):
   } catch { /* 忽略 */ }
 }
 
-export function AIView({ notify, accounts, settings, serviceController, prompts, onPromptsChange, onOpenSearch, phoneShell, phoneSync, onQuickAction }: {
+export function AIView({ notify, accounts, settings, serviceController, prompts, onPromptsChange, onOpenSearch, phoneShell, phoneSync }: {
   notify: (m: string, kind?: 'ok' | 'err') => void
   accounts: Account[]
   settings?: import('../core/types').AppSettings
@@ -205,7 +205,8 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
   /** v0.1.547：手机顶栏同步状态片（文案/状态点由 App 按云同步状态算好传入） */
   phoneSync?: { text: string; dot: 'ok' | 'off' | 'busy' | 'err'; onClick: () => void }
   /** v0.1.547：欢迎区快捷卡跳转（用量/签到），由 App 落到对应页面。
-   * v0.1.549：「翻译」卡随工坊在手机端整体取消而摘除。 */
+   * v0.1.578：欢迎区快捷卡整组摘除，本组件不再消费此回调（App 侧接线保留，
+   * 用量/签到入口在「更多」里照常可达）。 */
   onQuickAction?: (a: 'usage' | 'checkin') => void
 }) {
   const [sessionStore, setSessionStore] = useState<{ sessions: ChatSession[]; activeId: string }>(loadSessionStore)
@@ -3031,17 +3032,9 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
             <div className="ai-welcome">
               <div className="ai-welcome-mark" onClick={() => { setClonedVoices(listClonedVoices()); setIdentityOpen('bot') }} title={t('点击更换 AI 头像、名字与音色')}><img src={`${import.meta.env.BASE_URL}pwa-512.png`} alt={t('AI 魔方')} className="app-mark-img" /></div>
               <h2>{welcomeText(userProfile.nickname)}</h2>
-              {/* v0.1.547：手机欢迎区按定版预览补齐——免费路线状态行（真实状态：
-                  有免费选项且自动切换开着才显示）+ 三张快捷卡（真跳转，非摆设） */}
-              {phoneShell && allOptions.some(o => o.category === '免费模型') && chainMode === 'auto' && (
-                <div className="ai-welcome-status">{t('免费路线可用 · 失败会自动切换并说明原因')}</div>
-              )}
-              {phoneShell && (
-                <div className="ai-quick-row">
-                  <button className="ai-quick-card" onClick={() => onQuickAction?.('usage')}>{t('今日用量小结')}</button>
-                  <button className="ai-quick-card" onClick={() => onQuickAction?.('checkin')}>{t('查签到状态')}</button>
-                </div>
-              )}
+              {/* v0.1.578：手机欢迎区的免费路线状态行与「今日用量小结/查签到状态」
+                  快捷卡整组摘除（Ethan 圈注：每次打开都出现、不要了）；用量与签到
+                  入口在「更多」里照常可达，桌面端本就不渲染、保持不变 */}
             </div>
           ) : (
             <div className="ai-thread">

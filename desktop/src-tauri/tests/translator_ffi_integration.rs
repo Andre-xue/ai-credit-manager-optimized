@@ -180,6 +180,19 @@ fn t11_ocr_budget_logic() {
     println!("t11 通过：预算逻辑一致");
 }
 
+/// v0.1.578：OCR 快慢双档阶梯与会话取消纯逻辑。Ethan 机 Accurate
+/// perform 对小图也挂死（diag 实证），阶梯必须保证 Accurate 只给 6 秒
+/// 短缰绳、记着 Fast 就直走 Fast、协议前缀往返一致、取消标记不误伤。
+#[test]
+fn t12_ocr_tier_logic() {
+    println!("t12 OCR 双档阶梯纯逻辑（生产 ocr_tier_ladder/ocr_tier_deadline/ocr_parse_request）");
+    assert!(
+        ffi_probe::ocr_tier_logic_ok(),
+        "阶梯逻辑应满足：总预算 25 秒、Accurate 缰绳 6 秒、Fast 直走、协议前缀往返、取消标记只认同号"
+    );
+    println!("t12 通过：双档阶梯逻辑一致");
+}
+
 /// 用纯 C 接口画一张白底黑字 PNG，供 t08 使用：CoreGraphics 位图上下文
 /// + CoreText 排字（CTLineDraw）+ ImageIO 写 PNG。
 /// 注意不能用 CGContextSelectFont + CGContextShowTextAtPoint 画这张图：

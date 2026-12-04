@@ -47,6 +47,12 @@ export function TranslatorHost({ accounts, sessionPwd, notify }: {
 
     // 小窗最近一次弹出位置：小窗里切换语言重译时原地刷新，不跳位
     const lastPos = { x: 120, y: 120 }
+    // v0.1.578 截图会话关闭守卫：用户关掉小窗后，本会话迟到的 OCR 结果/
+    // 错误与翻译结果都不许再弹窗（Rust 侧已丢弃迟到事件，这里再拦一层，
+    // 覆盖 OCR 已交付、翻译进行中被关闭的路径）。会话号由 Rust 事件带入。
+    let shotSession = 0
+    let dismissedShotSession = -1
+    const shotDismissed = (session?: number) => session !== undefined && session === dismissedShotSession
 
     // v0.1.477 服务商上下文：小窗下拉只列已启用服务商（带实测耗时），
     // providerKey 为当前翻译引擎。算一次要读路线（可能含网络拉取），
@@ -73,7 +79,8 @@ export function TranslatorHost({ accounts, sessionPwd, notify }: {
       }).catch(() => { ctxRef.current.notify('还没有启用的翻译服务商：请到翻译助手设置里启用至少一家') })
     }
     const isNoProvidersError = (msg: string) => msg.includes('还没有启用的翻译服务商')
-    const showError = (message: string, x: number, y: number, sourceText = '') => {
+    const showError = (message: string, x: number, y: number, sourceText = '', session?: number) => {
+      if (shotDismissed(session)) { void noteTranslatorDiag('pop-dismissed-drop-host'); return }
       const s = loadTranslatorSettings()
       lastPos.x = x + s.offsetX; lastPos.y = y + s.offsetY
       // v0.1.465 流水线面包屑：错误小窗已请求弹出；连错误小窗都弹失败时
@@ -100,7 +107,8 @@ export function TranslatorHost({ accounts, sessionPwd, notify }: {
     // 宿主立刻弹识别中小窗（不等服务商上下文，OCR 成功后 translateAndShow
     // 同窗填原文续翻译，失败 showError 同窗换错误态）。popEnabled 关时
     // 沿用既有口径不弹小窗（最终译文复制剪贴板），只落面包屑。
-    const showShotPending = async (x: number, y: number) => {
+    const showShotPending = async (x: number, y: number, session?: number) => {
+      if (typeof session === 'number') shotSession = session
       const s = loadTranslatorSettings()
       lastPos.x = x + s.offsetX; lastPos.y = y + s.offsetY
       void noteTranslatorDiag('pop-pending-received')
@@ -116,11 +124,12 @@ export function TranslatorHost({ accounts, sessionPwd, notify }: {
       } catch { void noteTranslatorDiag('pop-pending-show-fail') }
     }
 
-    const translateAndShow = async (rawText: string, x: number, y: number) => {
+    const translateAndShow = async (rawText: string, x: number, y: number, session?: number) => {
+      if (shotDismissed(session)) { void noteTranslatorDiag('pop-dismissed-drop-host'); return }
       const { accounts: acc, sessionPwd: pwd, notify: nf } = ctxRef.current
       const s = loadTranslatorSettings()
       const text = preprocessText(rawText, s.preprocess)
-      if (!text.trim()) { showError('没有可翻译的文本', x, y); return }
+      if (!text.trim()) { showError('没有可翻译的文本', x, y, '', session); return }
       // v0.1.473 分段计时起点：与 Rust 侧 timing-capture / timing-ocr 及
       // 本函数的 timing pop-first / translate-first / translate-ok 拼成
       // 全链路耗时，供录屏对数验收（实机基线：OCR 热态约 1s、翻译约 6s）
@@ -140,7 +149,7 @@ export function TranslatorHost({ accounts, sessionPwd, notify }: {
         ctxP, new Promise<null>(res => { window.setTimeout(() => res(null), 400) }),
       ])
       let popShown = false
-      if (s.popEnabled) {
+      if (s.popEnabled && !shotDismissed(session)) {
         try {
           await showTranslatorPop({
             source: text, translated: '', targetLang: s.targetLang,
@@ -158,7 +167,7 @@ export function TranslatorHost({ accounts, sessionPwd, notify }: {
       let firstPartialAt: number | null = null
       let lastPushAt = 0
       const pushPartial = (full: string, force: boolean) => {
-        if (!popShown || !full) return
+        if (!popShown || !full || shotDismissed(session)) return
         const now = performance.now()
         if (!force && now - lastPushAt < 150) return
         lastPushAt = now
@@ -195,6 +204,7 @@ export function TranslatorHost({ accounts, sessionPwd, notify }: {
         void noteTranslatorDiag(`translate-ok ms=${Math.round(performance.now() - t0)}`)
         // 最终载荷的服务商上下文重算一次，让下拉里的耗时与刚回填的实测一致
         const ctx = await popCtx()
+        if (shotDismissed(session)) { void noteTranslatorDiag('pop-dismissed-drop-host'); return }
         if (s.popEnabled) {
           try {
             if (popShown) {
@@ -223,8 +233,9 @@ export function TranslatorHost({ accounts, sessionPwd, notify }: {
       } catch (e) {
         const msg = e instanceof Error ? e.message : '翻译失败'
         void noteTranslatorDiag(`translate-fail ${msg}`)
+        if (shotDismissed(session)) { void noteTranslatorDiag('pop-dismissed-drop-host'); return }
         if (isNoProvidersError(msg)) showNoProviders(x, y)
-        else showError(msg, x, y, text)
+        else showError(msg, x, y, text, session)
       }
     }
 
@@ -343,19 +354,25 @@ export function TranslatorHost({ accounts, sessionPwd, notify }: {
         unlistens.push(await listen('translator-open-settings', () => {
           void openTranslatorSettings()
         }))
-        unlistens.push(await listen<{ x: number; y: number }>('translator-shot-pending', e => {
-          void showShotPending(e.payload.x, e.payload.y)
+        unlistens.push(await listen<{ x: number; y: number; session?: number }>('translator-shot-pending', e => {
+          void showShotPending(e.payload.x, e.payload.y, e.payload.session)
         }))
-        unlistens.push(await listen<{ text: string; x: number; y: number }>('translator-shot-text', e => {
+        unlistens.push(await listen<{ text: string; x: number; y: number; session?: number }>('translator-shot-text', e => {
           // v0.1.465：OCR 文本到达宿主的到达回执——日志有 ocr-ok 没这行，
           // 就是事件没送到主窗口；有这行没 translate-ok，就是死在翻译段
           void noteTranslatorDiag(`shot-text-received chars=${e.payload.text.length}`)
-          void translateAndShow(e.payload.text, e.payload.x, e.payload.y)
+          void translateAndShow(e.payload.text, e.payload.x, e.payload.y, e.payload.session ?? shotSession)
         }))
-        unlistens.push(await listen<{ message: string; x?: number; y?: number }>('translator-error', e => {
+        unlistens.push(await listen<{ message: string; x?: number; y?: number; session?: number }>('translator-error', e => {
           void noteTranslatorDiag('rust-error-event')
-          if (typeof e.payload.x === 'number' && typeof e.payload.y === 'number') showError(e.payload.message, e.payload.x, e.payload.y)
+          if (shotDismissed(e.payload.session ?? shotSession)) { void noteTranslatorDiag('pop-dismissed-drop-host'); return }
+          if (typeof e.payload.x === 'number' && typeof e.payload.y === 'number') showError(e.payload.message, e.payload.x, e.payload.y, '', e.payload.session ?? shotSession)
           else ctxRef.current.notify(e.payload.message)
+        }))
+        // v0.1.578：用户关闭小窗 → 本截图会话作废，迟到结果/错误不再弹窗
+        unlistens.push(await listen<{ session?: number }>('translator-pop-closed', e => {
+          dismissedShotSession = typeof e.payload.session === 'number' ? e.payload.session : shotSession
+          void noteTranslatorDiag(`pop-closed n=${dismissedShotSession}`)
         }))
         unlistens.push(await listen<{ source: string; targetLang: string; sourceLang?: string; providerKey?: string }>('translator-retranslate', e => {
           void doRetranslate(e.payload)

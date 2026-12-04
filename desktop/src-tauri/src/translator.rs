@@ -486,6 +486,35 @@ pub mod ffi_probe {
             && super::ocr_timeout_message(Duration::from_millis(3500), "一次性识别进程未返回").contains("3 秒")
     }
 
+    /// v0.1.578：OCR 快慢双档阶梯 + 会话取消纯逻辑（生产 ocr_tier_ladder /
+    /// ocr_tier_deadline / ocr_parse_request / ocr_warm_request_line /
+    /// shot_session_cancelled 本体）——CI t12 钉住：Accurate 短缰绳 6 秒、
+    /// 记着 Fast 就直走 Fast、协议前缀往返、取消标记只认同号会话。
+    pub fn ocr_tier_logic_ok() -> bool {
+        use std::time::Duration;
+        let start = std::time::Instant::now();
+        let total = super::ocr_budget_deadline(start);
+        let acc_deadline = super::ocr_tier_deadline(super::OcrTier::Accurate, start, total);
+        let fast_deadline = super::ocr_tier_deadline(super::OcrTier::Fast, start, total);
+        let (t1, p1) = super::ocr_parse_request(&super::ocr_warm_request_line("/tmp/a.png", super::OcrTier::Fast));
+        let (t2, p2) = super::ocr_parse_request(&super::ocr_warm_request_line("/tmp/a.png", super::OcrTier::Accurate));
+        let (t3, p3) = super::ocr_parse_request(super::ocr_warmup_token(super::OcrTier::Fast));
+        super::OCR_TOTAL_BUDGET == Duration::from_secs(25)
+            && acc_deadline.duration_since(start) == super::OCR_ACCURATE_LEASH
+            && fast_deadline == total
+            && super::ocr_tier_ladder(super::OcrTier::Accurate) == [super::OcrTier::Accurate, super::OcrTier::Fast]
+            && super::ocr_tier_ladder(super::OcrTier::Fast) == [super::OcrTier::Fast]
+            && super::ocr_tier_from_str("fast") == super::OcrTier::Fast
+            && super::ocr_tier_from_str("accurate") == super::OcrTier::Accurate
+            && super::ocr_tier_from_str("") == super::OcrTier::Accurate
+            && super::OcrTier::Accurate.level() == 0 && super::OcrTier::Fast.level() == 1
+            && super::OcrTier::Accurate.language_correction() && !super::OcrTier::Fast.language_correction()
+            && t1 == super::OcrTier::Fast && p1 == "/tmp/a.png"
+            && t2 == super::OcrTier::Accurate && p2 == "/tmp/a.png"
+            && t3 == super::OcrTier::Fast && p3 == super::OCR_WARMUP_TOKEN
+            && !super::shot_session_cancelled(0)
+    }
+
     /// v0.1.468：Vision OCR 核心入口——与 --acm-ocr 子进程（run_ocr_cli）走的
     /// 是同一个生产函数（mac::vision_ocr_path），CI 集成测试 t08 用它对已知
     /// 文字 PNG 真跑 OCR，子进程与测试共用一份实现，不许测试里另写一份。
@@ -988,6 +1017,10 @@ pub fn translator_show_pop(
     store_pop_payload(&payload);
     let w = ensure_pop_window(&app)?;
     position_pop(&w, x, y);
+    // v0.1.578：先 emit 数据再 show——旧顺序 show 后才 emit，识别中小窗
+    // 首帧会闪过上一会话的旧错误文案（录屏实证）。先发数据，小窗显形时
+    // 已是新载荷。
+    let _ = w.emit("translator-pop-data", payload.clone());
     // v0.1.480：只 show 不 set_focus——show 只 orderFront（小窗自身出现、
     // 不激活应用），set_focus 会 activateIgnoringOtherApps 把主窗一起抬
     // 前台（见 start_capture 的同款修复）。输入小窗需要打字、保留聚焦，
@@ -1001,7 +1034,6 @@ pub fn translator_show_pop(
         payload.source.chars().count(),
         payload.translated.chars().count(),
     ));
-    let _ = w.emit("translator-pop-data", payload);
     Ok(())
 }
 
@@ -1103,6 +1135,19 @@ pub fn translator_pop_payload() -> Option<PopPayload> {
 pub fn translator_hide_pop(app: AppHandle) {
     // v0.1.473：与 pop-show / input-show 成对落盘，三模式窗口生命周期可审计
     diag("pop-hide", "");
+    // v0.1.578 关闭即取消本截图会话：标记取消号 + 通知宿主，迟到的 OCR
+    // 结果/错误与翻译结果都不许再把小窗弹回来；OCR 还在跑时顺手杀常驻
+    // 进程让 capture 线程尽快收尾（它会查取消标记丢弃结果）。
+    let session = capture_session_now();
+    SHOT_CANCELLED_SESSION.store(session, std::sync::atomic::Ordering::SeqCst);
+    diag("pop-dismissed", &format!("n={session}"));
+    if OCR_RUNNING.load(std::sync::atomic::Ordering::SeqCst) {
+        if let Ok(mut guard) = WARM_OCR.lock() {
+            warm_kill(&mut guard);
+        }
+        diag("ocr-cancel-kill", &format!("n={session}"));
+    }
+    emit_to_main(&app, "translator-pop-closed", serde_json::json!({ "session": session }));
     if let Some(w) = app.get_webview_window(POP_LABEL) {
         let _ = w.hide();
     }
@@ -1131,6 +1176,16 @@ static CAPTURE_SESSION: std::sync::atomic::AtomicU64 = std::sync::atomic::Atomic
 static CAPTURE_SESSION_ACTIVE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static OCR_RUNNING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static OCR_SINCE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// 已被用户关闭取消的截图会话号（v0.1.578）：translator_hide_pop 写入当前
+/// 会话号，capture 线程 emit 结果前查它——已取消只落 diag 不发事件，小窗
+/// 不再在关闭后自己弹回来（Ethan 实证：关识别中小窗后 OCR 失败又弹错误窗）。
+/// 新截图会话号递增，旧取消标记不影响新会话。
+static SHOT_CANCELLED_SESSION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+fn shot_session_cancelled(session: u64) -> bool {
+    session != 0 && SHOT_CANCELLED_SESSION.load(std::sync::atomic::Ordering::SeqCst) == session
+}
 
 fn capture_session_now() -> u64 {
     CAPTURE_SESSION.load(std::sync::atomic::Ordering::SeqCst)
@@ -1270,7 +1325,8 @@ pub fn translator_capture_cancel(app: AppHandle) {
 pub fn translator_capture_finish(app: AppHandle, x: f64, y: f64, w: f64, h: f64) {
     // v0.1.465 会话面包屑：松手 finish 真到了 Rust 才会有这行；会话到此结束、
     // 接力的是 OCR 进行中标记（线程结束清位），期间热键仍被单会话约束拦下
-    diag("capture-end", &format!("n={}", capture_session_now()));
+    let session = capture_session_now();
+    diag("capture-end", &format!("n={session}"));
     CAPTURE_SESSION_ACTIVE.store(false, std::sync::atomic::Ordering::SeqCst);
     OCR_RUNNING.store(true, std::sync::atomic::Ordering::SeqCst);
     OCR_SINCE.store(unix_secs(), std::sync::atomic::Ordering::SeqCst);
@@ -1284,7 +1340,7 @@ pub fn translator_capture_finish(app: AppHandle, x: f64, y: f64, w: f64, h: f64)
     // 小窗。473 的「弹窗先行」只覆盖翻译段，OCR 慢时用户松手后曾长时间
     // 无任何反馈（Ethan 录屏）；截图/OCR 后续成功或失败都在同窗覆盖。
     diag("pop-pending", &format!("at={cx:.0},{bottom:.0}"));
-    emit_to_main(&app, "translator-shot-pending", serde_json::json!({ "x": cx, "y": bottom }));
+    emit_to_main(&app, "translator-shot-pending", serde_json::json!({ "x": cx, "y": bottom, "session": session }));
     std::thread::spawn(move || {
         let app2 = app.clone();
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> Result<String, String> {
@@ -1301,7 +1357,7 @@ pub fn translator_capture_finish(app: AppHandle, x: f64, y: f64, w: f64, h: f64)
                 diag("capture-done", &format!("png-bytes={bytes}"));
                 diag("ocr-start", "subprocess");
                 let t_ocr = std::time::Instant::now();
-                let text = ocr_via_subprocess(&png);
+                let text = ocr_via_subprocess(&png, session);
                 diag("timing-ocr", &format!("ms={} ok={}", t_ocr.elapsed().as_millis(), text.is_ok()));
                 let _ = std::fs::remove_file(&png);
                 text
@@ -1310,26 +1366,31 @@ pub fn translator_capture_finish(app: AppHandle, x: f64, y: f64, w: f64, h: f64)
             let out = Err("截图翻译仅支持 macOS 桌面端".to_string());
             out
         }));
-        match result {
-            Ok(Ok(text)) if !text.trim().is_empty() => {
-                diag("ocr-ok", &format!("chars={}", text.chars().count()));
-                emit_to_main(&app2, "translator-shot-text", serde_json::json!({ "text": text, "x": cx, "y": bottom }));
-            }
-            Ok(Ok(_)) => {
-                diag("ocr-empty", "no-text");
-                emit_to_main(&app2, "translator-error", serde_json::json!({
-                    "message": "框选区域里没有识别到文字，换个区域试试", "x": cx, "y": bottom
-                }));
-            }
-            Ok(Err(e)) => {
-                diag("ocr-fail", &e);
-                emit_to_main(&app2, "translator-error", serde_json::json!({ "message": e, "x": cx, "y": bottom }));
-            }
-            Err(_) => {
-                diag("ocr-fail", "panic-caught");
-                emit_to_main(&app2, "translator-error", serde_json::json!({
-                    "message": "截图识别出了问题（内部错误已拦下），再试一次；反复出现请把诊断日志发给开发者", "x": cx, "y": bottom
-                }));
+        // v0.1.578：用户已关闭小窗的会话，迟到结果/错误一律丢弃不发事件
+        if shot_session_cancelled(session) {
+            diag("pop-dismissed-drop", &format!("n={session}"));
+        } else {
+            match result {
+                Ok(Ok(text)) if !text.trim().is_empty() => {
+                    diag("ocr-ok", &format!("chars={}", text.chars().count()));
+                    emit_to_main(&app2, "translator-shot-text", serde_json::json!({ "text": text, "x": cx, "y": bottom, "session": session }));
+                }
+                Ok(Ok(_)) => {
+                    diag("ocr-empty", "no-text");
+                    emit_to_main(&app2, "translator-error", serde_json::json!({
+                        "message": "框选区域里没有识别到文字，换个区域试试", "x": cx, "y": bottom, "session": session
+                    }));
+                }
+                Ok(Err(e)) => {
+                    diag("ocr-fail", &e);
+                    emit_to_main(&app2, "translator-error", serde_json::json!({ "message": e, "x": cx, "y": bottom, "session": session }));
+                }
+                Err(_) => {
+                    diag("ocr-fail", "panic-caught");
+                    emit_to_main(&app2, "translator-error", serde_json::json!({
+                        "message": "截图识别出了问题（内部错误已拦下），再试一次；反复出现请把诊断日志发给开发者", "x": cx, "y": bottom, "session": session
+                    }));
+                }
             }
         }
         // v0.1.465：OCR 接力结束，清进行中标记（单会话约束据此放行新会话）
@@ -1397,10 +1458,114 @@ fn ocr_read_frame<R: std::io::BufRead>(r: &mut R) -> std::io::Result<Option<Resu
     }
 }
 
-/// 一次截图 OCR 的总预算（v0.1.577）：常驻与一次性回退共用同一个
-/// deadline，不再常驻 30 秒超时后回退再叠加全新 30 秒（Ethan 录屏里
-/// 松手后约一分钟才报超时正是这条叠加链）。
-const OCR_TOTAL_BUDGET: Duration = Duration::from_secs(20);
+/// 一次截图 OCR 的总预算（v0.1.577 单一预算；v0.1.578 放宽到 25 秒容纳
+/// 快慢双档阶梯）：所有档位与回退共用同一个 deadline，不再叠加全新时限。
+const OCR_TOTAL_BUDGET: Duration = Duration::from_secs(25);
+/// Accurate 档短缰绳（v0.1.578）：Ethan 机上 Accurate perform 对小图也
+/// 挂死（diag 实证：req ready 后再无 perform 回帧），Accurate 只给 6 秒，
+/// 超时杀进程改走 Fast 档用剩余预算——能出字优先，不假装 Accurate。
+const OCR_ACCURATE_LEASH: Duration = Duration::from_secs(6);
+
+/// OCR 识别档位（v0.1.578 快慢双档）：Accurate = VNRecognitionLevelAccurate
+/// + 语言校正；Fast = VNRecognitionLevelFast + 关语言校正（更快、质量略降，
+/// diag 与文案如实标注 via=fast，不冒充 Accurate）。
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum OcrTier {
+    Accurate,
+    Fast,
+}
+
+impl OcrTier {
+    fn label(self) -> &'static str {
+        match self {
+            OcrTier::Accurate => "accurate",
+            OcrTier::Fast => "fast",
+        }
+    }
+    /// VNRecognitionLevel 原始值：Accurate=0、Fast=1
+    fn level(self) -> i64 {
+        match self {
+            OcrTier::Accurate => 0,
+            OcrTier::Fast => 1,
+        }
+    }
+    fn language_correction(self) -> bool {
+        matches!(self, OcrTier::Accurate)
+    }
+}
+
+fn ocr_tier_from_str(s: &str) -> OcrTier {
+    if s.trim() == "fast" { OcrTier::Fast } else { OcrTier::Accurate }
+}
+
+/// 档位阶梯（纯函数，CI t12 钉住）：本机记着 Fast 能跑通就直接走 Fast，
+/// 不再每次先在 Accurate 上挂 6 秒；记着 Accurate（或无记录）先 Accurate、
+/// 超时再降 Fast。
+fn ocr_tier_ladder(preferred: OcrTier) -> &'static [OcrTier] {
+    match preferred {
+        OcrTier::Accurate => &[OcrTier::Accurate, OcrTier::Fast],
+        OcrTier::Fast => &[OcrTier::Fast],
+    }
+}
+
+/// 单档 deadline（纯函数）：Accurate 只给短缰绳（从本次 OCR 起点算），
+/// Fast 用满总预算剩余。
+fn ocr_tier_deadline(tier: OcrTier, start: std::time::Instant, total_deadline: std::time::Instant) -> std::time::Instant {
+    match tier {
+        OcrTier::Accurate => std::cmp::min(start + OCR_ACCURATE_LEASH, total_deadline),
+        OcrTier::Fast => total_deadline,
+    }
+}
+
+/// 本机档位记录（~/.ai-credit-manager/translator/ocr-tier.txt，仅本机）：
+/// 哪档在本机跑通过就记哪档，下次启动直接用它。
+fn ocr_tier_path() -> Option<std::path::PathBuf> {
+    let home = std::env::var_os("HOME")?;
+    Some(std::path::PathBuf::from(home).join(".ai-credit-manager").join("translator").join("ocr-tier.txt"))
+}
+
+fn ocr_load_tier() -> OcrTier {
+    ocr_tier_path()
+        .and_then(|p| std::fs::read_to_string(p).ok())
+        .map(|s| ocr_tier_from_str(&s))
+        .unwrap_or(OcrTier::Accurate)
+}
+
+fn ocr_save_tier(tier: OcrTier) {
+    if let Some(p) = ocr_tier_path() {
+        if let Some(dir) = p.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        let _ = std::fs::write(&p, tier.label());
+    }
+}
+
+/// 常驻协议请求串（纯函数）：Fast 档加 `fast\t` 前缀，Accurate 保持裸路径
+/// （与旧协议兼容）；预热令牌同理分档。
+fn ocr_warm_request_line(path: &str, tier: OcrTier) -> String {
+    match tier {
+        OcrTier::Accurate => path.to_string(),
+        OcrTier::Fast => format!("fast\t{path}"),
+    }
+}
+
+fn ocr_warmup_token(tier: OcrTier) -> &'static str {
+    match tier {
+        OcrTier::Accurate => OCR_WARMUP_TOKEN,
+        OcrTier::Fast => "__warmup_fast__",
+    }
+}
+
+/// 解析常驻请求串（纯函数）：返回（档位， 路径或预热标记）。
+fn ocr_parse_request(req: &str) -> (OcrTier, &str) {
+    if req == "__warmup_fast__" {
+        (OcrTier::Fast, OCR_WARMUP_TOKEN)
+    } else if let Some(rest) = req.strip_prefix("fast\t") {
+        (OcrTier::Fast, rest)
+    } else {
+        (OcrTier::Accurate, req)
+    }
+}
 /// 预热预算（v0.1.577）：预热在热键注册时就开始，12 秒足够跑完冷加载；
 /// 缩短于真请求预算，避免预热长时间占着常驻进程。
 const OCR_WARMUP_BUDGET: Duration = Duration::from_secs(12);
@@ -1651,28 +1816,54 @@ fn ocr_warmup_async() {
         state.warmup_in_flight = true;
     }
     std::thread::spawn(|| {
+        // v0.1.578 双档预热：按本机记录档位阶梯预热——Accurate 只给短缰绳，
+        // 超时改预热 Fast 并记住档位（Ethan 机 Accurate 预热 perform 本身
+        // 挂死，旧单档预热每次都白等满预算）。总预热预算不变（12 秒）。
         let t0 = std::time::Instant::now();
-        let deadline = t0 + OCR_WARMUP_BUDGET;
-        let result = ocr_warm_request(OCR_WARMUP_TOKEN, deadline, WarmReqKind::Warmup);
-        match result {
-            Ok(_) => {
-                if let Ok(mut state) = WARM_OCR.lock() {
-                    state.warmup_in_flight = false;
-                    state.warmed = true;
-                }
-                diag("ocr-warm-ready", &format!("ms={}", t0.elapsed().as_millis()));
-            }
-            Err(e) => {
-                if let Ok(mut state) = WARM_OCR.lock() {
-                    state.warmup_in_flight = false;
-                    // ERR 帧说明引擎真跑过（只是预热图识别报错），标记 warmed
-                    // 防反复预热；被抢占/超时/断连不标记，下次再试
-                    if e.kind == OcrFailKind::Frame && state.proc.is_some() {
+        let total_deadline = t0 + OCR_WARMUP_BUDGET;
+        let preferred = ocr_load_tier();
+        let mut last_err: Option<OcrWarmError> = None;
+        for tier in ocr_tier_ladder(preferred) {
+            let tier = *tier;
+            let deadline = ocr_tier_deadline(tier, t0, total_deadline);
+            match ocr_warm_request(ocr_warmup_token(tier), deadline, WarmReqKind::Warmup) {
+                Ok(_) => {
+                    ocr_save_tier(tier);
+                    if let Ok(mut state) = WARM_OCR.lock() {
+                        state.warmup_in_flight = false;
                         state.warmed = true;
                     }
+                    diag("ocr-warm-ready", &format!("tier={} ms={}", tier.label(), t0.elapsed().as_millis()));
+                    return;
                 }
-                diag("ocr-warm-fail", &e.message);
+                Err(e) => {
+                    let is_timeout = e.kind == OcrFailKind::Timeout;
+                    let is_frame = e.kind == OcrFailKind::Frame;
+                    diag("ocr-warm-fail", &format!("tier={} kind={:?} {}", tier.label(), e.kind, e.message));
+                    last_err = Some(e);
+                    if is_frame {
+                        // ERR 帧说明引擎真跑过（只是预热图识别报错），标记 warmed 防反复预热
+                        if let Ok(mut state) = WARM_OCR.lock() {
+                            state.warmup_in_flight = false;
+                            if state.proc.is_some() {
+                                state.warmed = true;
+                            }
+                        }
+                        return;
+                    }
+                    if is_timeout && tier == OcrTier::Accurate {
+                        diag("ocr-tier-fallback", "warmup accurate->fast");
+                        continue;
+                    }
+                    break;
+                }
             }
+        }
+        if let Ok(mut state) = WARM_OCR.lock() {
+            state.warmup_in_flight = false;
+        }
+        if let Some(e) = last_err {
+            diag("ocr-warm-fail", &format!("exhausted {}", e.message));
         }
     });
 }
@@ -1713,14 +1904,15 @@ pub fn run_ocr_server() -> i32 {
 fn run_ocr_server_one(req: &str) -> Result<String, String> {
     #[cfg(target_os = "macos")]
     {
-        if req == OCR_WARMUP_TOKEN {
+        let (tier, target) = ocr_parse_request(req);
+        if target == OCR_WARMUP_TOKEN {
             let path = std::env::temp_dir().join(format!("acm-ocr-warmup-{}.png", std::process::id()));
             std::fs::write(&path, WARMUP_PNG).map_err(|e| format!("预热图写盘失败：{e}"))?;
-            let r = mac::vision_ocr_path(&path);
+            let r = mac::vision_ocr_path_tier(&path, tier);
             let _ = std::fs::remove_file(&path);
             return r;
         }
-        mac::vision_ocr_path(std::path::Path::new(req))
+        mac::vision_ocr_path_tier(std::path::Path::new(target), tier)
     }
     #[cfg(not(target_os = "macos"))]
     {
@@ -1729,55 +1921,106 @@ fn run_ocr_server_one(req: &str) -> Result<String, String> {
     }
 }
 
-/// OCR 执行分发（v0.1.473 常驻优先；v0.1.577 单一总预算）：优先走常驻
-/// 预热子进程（--acm-ocr-server，进程与 Vision 引擎跨次复用）；只有常驻
-/// 快速失败（启动/写入/帧协议错误）且总预算仍有剩余时才回退一次性子
-/// 进程，且回退只用剩余预算——常驻超时或 ERR 帧直接报真实原因，不再
-/// 叠加第二个完整时限（旧链总等待可达约 60 秒）。
-fn ocr_via_subprocess(png: &std::path::Path) -> Result<String, String> {
-    let t0 = std::time::Instant::now();
-    let deadline = ocr_budget_deadline(t0);
-    diag("ocr-budget", &format!("total_ms={}", OCR_TOTAL_BUDGET.as_millis()));
-    match ocr_warm_request(&png.to_string_lossy(), deadline, WarmReqKind::Real) {
-        Ok(text) => {
-            diag("ocr-done", &format!("via=warm ms={}", t0.elapsed().as_millis()));
-            Ok(text)
-        }
+/// 单档尝试：常驻优先；常驻快速失败（启动/写入/帧协议错误）且本档
+/// deadline 仍有剩余时回退同档一次性子进程（v0.1.577 口径保留）。
+fn ocr_attempt_tier(
+    png: &std::path::Path,
+    tier: OcrTier,
+    attempt_deadline: std::time::Instant,
+    started_at: std::time::Instant,
+    session: u64,
+) -> Result<String, OcrWarmError> {
+    let req = ocr_warm_request_line(&png.to_string_lossy(), tier);
+    match ocr_warm_request(&req, attempt_deadline, WarmReqKind::Real) {
+        Ok(text) => Ok(text),
         Err(e) => {
-            let remaining = ocr_remaining(std::time::Instant::now(), deadline);
+            let remaining = ocr_remaining(std::time::Instant::now(), attempt_deadline);
             diag(
                 "ocr-warm-fail",
-                &format!("kind={:?} remaining_ms={} {}", e.kind, remaining.as_millis(), e.message),
+                &format!("tier={} kind={:?} remaining_ms={} {}", tier.label(), e.kind, remaining.as_millis(), e.message),
             );
+            // 会话已被用户关闭：不许再回退一次性子进程白跑（capture 线程会丢弃结果）
+            if shot_session_cancelled(session) {
+                return Err(OcrWarmError::fast("识别已取消"));
+            }
             if ocr_should_fallback(e.kind, remaining) {
-                diag("ocr-warm-fallback", &e.message);
-                ocr_via_subprocess_oneshot(png, deadline, t0)
-            } else if e.kind == OcrFailKind::Frame {
-                Err(e.message)
+                diag("ocr-warm-fallback", &format!("tier={} {}", tier.label(), e.message));
+                ocr_via_subprocess_oneshot(png, tier, attempt_deadline, started_at)
             } else {
-                Err(ocr_timeout_message(t0.elapsed(), &e.message))
+                Err(e)
             }
         }
     }
 }
 
+/// OCR 执行分发（v0.1.473 常驻优先；v0.1.577 单一总预算；v0.1.578 快慢
+/// 双档阶梯）：按本机记录档位走阶梯——Accurate 只给 6 秒短缰绳，超时
+/// 杀进程改走 Fast 用剩余总预算（25 秒），Fast 跑通后记住档位下次直走；
+/// ERR 帧（引擎真报错）不换档、直接报真实原因；会话已被用户关闭时
+/// 立刻收尾（capture 线程会丢弃结果，不再白跑后续档位）。
+fn ocr_via_subprocess(png: &std::path::Path, session: u64) -> Result<String, String> {
+    let t0 = std::time::Instant::now();
+    let deadline = ocr_budget_deadline(t0);
+    let preferred = ocr_load_tier();
+    diag("ocr-budget", &format!("total_ms={} preferred={}", OCR_TOTAL_BUDGET.as_millis(), preferred.label()));
+    for tier in ocr_tier_ladder(preferred) {
+        let tier = *tier;
+        if shot_session_cancelled(session) {
+            diag("ocr-cancelled", &format!("n={session} tier={}", tier.label()));
+            return Err("识别已取消".to_string());
+        }
+        let attempt_deadline = ocr_tier_deadline(tier, t0, deadline);
+        match ocr_attempt_tier(png, tier, attempt_deadline, t0, session) {
+            Ok(text) => {
+                ocr_save_tier(tier);
+                diag("ocr-done", &format!("via={} ms={}", tier.label(), t0.elapsed().as_millis()));
+                return Ok(text);
+            }
+            Err(e) => {
+                if e.kind == OcrFailKind::Timeout && tier == OcrTier::Accurate {
+                    let remaining = ocr_remaining(std::time::Instant::now(), deadline);
+                    if remaining >= OCR_FALLBACK_MIN_REMAINING && !shot_session_cancelled(session) {
+                        diag("ocr-tier-fallback", &format!("accurate->fast remaining_ms={}", remaining.as_millis()));
+                        continue;
+                    }
+                }
+                if e.kind == OcrFailKind::Frame {
+                    return Err(e.message);
+                }
+                if e.kind == OcrFailKind::Timeout {
+                    return Err(ocr_timeout_message(
+                        t0.elapsed(),
+                        &format!("{}档未返回（{}）", if tier == OcrTier::Fast { "快速" } else { "精确" }, e.message),
+                    ));
+                }
+                return Err(e.message);
+            }
+        }
+    }
+    Err(ocr_timeout_message(t0.elapsed(), "识别进程未返回"))
+}
+
 /// 以当前 exe 自启 OCR 子进程（--acm-ocr 隐藏模式，见 main.rs 的拦截）：
 /// 与常驻路径共用同一总预算 deadline（v0.1.577），到点强杀；子进程崩溃/
 /// 非零退出只变成 Err，绝不影响主进程。
-fn ocr_via_subprocess_oneshot(png: &std::path::Path, deadline: std::time::Instant, started_at: std::time::Instant) -> Result<String, String> {
+fn ocr_via_subprocess_oneshot(png: &std::path::Path, tier: OcrTier, deadline: std::time::Instant, started_at: std::time::Instant) -> Result<String, OcrWarmError> {
     use std::io::Read;
     use std::process::{Command, Stdio};
-    let exe = std::env::current_exe().map_err(|e| format!("识别失败：找不到程序本体（{e}）"))?;
-    diag("ocr-spawn", &format!("exe={}", exe.display()));
-    let mut child = Command::new(&exe)
-        .arg("--acm-ocr")
-        .arg("--image")
-        .arg(png)
+    let _ = started_at;
+    let exe = std::env::current_exe()
+        .map_err(|e| OcrWarmError::fast(format!("识别失败：找不到程序本体（{e}）")))?;
+    diag("ocr-spawn", &format!("exe={} tier={}", exe.display(), tier.label()));
+    let mut cmd = Command::new(&exe);
+    cmd.arg("--acm-ocr").arg("--image").arg(png);
+    if tier == OcrTier::Fast {
+        cmd.arg("--fast");
+    }
+    let mut child = cmd
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .map_err(|e| format!("识别失败：无法启动识别子进程（{e}）"))?;
+        .map_err(|e| OcrWarmError::fast(format!("识别失败：无法启动识别子进程（{e}）")))?;
     // stdout/stderr 各开一个线程读完，避免管道写满把子进程堵死
     let mut out_pipe = child.stdout.take();
     let out_thread = std::thread::spawn(move || {
@@ -1805,12 +2048,12 @@ fn ocr_via_subprocess_oneshot(png: &std::path::Path, deadline: std::time::Instan
                 if std::time::Instant::now() >= deadline {
                     let _ = child.kill();
                     let _ = child.wait();
-                    diag("ocr-fail", &format!("subprocess-timeout budget_ms={}", OCR_TOTAL_BUDGET.as_millis()));
-                    return Err(ocr_timeout_message(started_at.elapsed(), "一次性识别进程未返回"));
+                    diag("ocr-fail", &format!("subprocess-timeout tier={} budget_ms={}", tier.label(), OCR_TOTAL_BUDGET.as_millis()));
+                    return Err(OcrWarmError::timeout("一次性识别进程未返回"));
                 }
                 std::thread::sleep(Duration::from_millis(50));
             }
-            Err(e) => return Err(format!("识别失败：等待子进程出错（{e}）")),
+            Err(e) => return Err(OcrWarmError::frame(format!("识别失败：等待子进程出错（{e}）"))),
         }
     };
     let out = out_thread.join().unwrap_or_default();
@@ -1821,11 +2064,11 @@ fn ocr_via_subprocess_oneshot(png: &std::path::Path, deadline: std::time::Instan
         let stderr = String::from_utf8_lossy(&errb).trim().to_string();
         let code = status.code().map(|c| c.to_string()).unwrap_or_else(|| "信号终止".to_string());
         diag("ocr-fail", &format!("exit={code} stderr={}", stderr.chars().take(200).collect::<String>()));
-        Err(if stderr.is_empty() {
+        Err(OcrWarmError::frame(if stderr.is_empty() {
             format!("本地 OCR 识别失败（识别进程异常退出，码 {code}），再试一次")
         } else {
             format!("本地 OCR 识别失败：{}", stderr.chars().take(120).collect::<String>())
-        })
+        }))
     }
 }
 
@@ -1846,12 +2089,16 @@ pub fn run_ocr_cli(args: &[String]) -> i32 {
 
 fn run_ocr_cli_inner(args: &[String]) -> i32 {
     let mut image: Option<String> = None;
+    let mut tier = OcrTier::Accurate;
     let mut it = args.iter();
     while let Some(a) = it.next() {
         if a == "--image" {
             image = it.next().cloned();
+        } else if a == "--fast" {
+            tier = OcrTier::Fast;
         }
     }
+    let _ = tier; // 非 macOS 分支不用它，消 unused 警告
     let Some(image) = image else {
         eprintln!("缺少 --image 参数");
         return 2;
@@ -1860,7 +2107,7 @@ fn run_ocr_cli_inner(args: &[String]) -> i32 {
     #[cfg(target_os = "macos")]
     {
         let t0 = std::time::Instant::now();
-        let r = mac::vision_ocr_path(std::path::Path::new(&image));
+        let r = mac::vision_ocr_path_tier(std::path::Path::new(&image), tier);
         // v0.1.473 分段计时：一次性子进程内 OCR 总耗时（与常驻进程的
         // ocr-server-perform 对照，验收预热收益时两条路径都有数）
         diag("ocr-child-total", &format!("ms={} ok={}", t0.elapsed().as_millis(), r.is_ok()));
@@ -2880,7 +3127,11 @@ mod mac {
     }
 
     pub fn vision_ocr_path(png_path: &std::path::Path) -> Result<String, String> {
-        vision_ocr(png_path)
+        vision_ocr(png_path, super::OcrTier::Accurate)
+    }
+
+    pub fn vision_ocr_path_tier(png_path: &std::path::Path, tier: super::OcrTier) -> Result<String, String> {
+        vision_ocr(png_path, tier)
     }
 
     /// v0.1.468 改法（根因见 vision_ocr_inner 头注释）：Vision 调用搬到
@@ -2888,13 +3139,13 @@ mod mac {
     /// 等结果——子进程里调用线程就是主线程，泵 runloop 的同时会处理
     /// libdispatch 主队列，Vision 内部若有往主队列派活再同步等的步骤也不
     /// 再死锁。autorelease pool 随 worker 线程建/销（pool 是线程局部的）。
-    fn vision_ocr(png_path: &std::path::Path) -> Result<String, String> {
+    fn vision_ocr(png_path: &std::path::Path, tier: super::OcrTier) -> Result<String, String> {
         let path = png_path.to_path_buf();
         let (tx, rx) = std::sync::mpsc::channel::<Result<String, String>>();
         std::thread::spawn(move || {
             let r = unsafe {
                 let pool = objc_autoreleasePoolPush();
-                let r = vision_ocr_inner(&path);
+                let r = vision_ocr_inner(&path, tier);
                 objc_autoreleasePoolPop(pool);
                 r
             };
@@ -2934,7 +3185,7 @@ mod mac {
     ///    performRequests:error:（无 completion block 可拼），且由
     ///    vision_ocr 的 worker 线程承载、调用线程泵 runloop 等待，
     ///    perform 内部若往主队列派活不再死锁。
-    unsafe fn vision_ocr_inner(png_path: &std::path::Path) -> Result<String, String> {
+    unsafe fn vision_ocr_inner(png_path: &std::path::Path, tier: super::OcrTier) -> Result<String, String> {
         let req_cls = class("VNRecognizeTextRequest");
         let handler_cls = class("VNImageRequestHandler");
         let arr_cls = class("NSArray");
@@ -2968,9 +3219,10 @@ mod mac {
             CGImageRelease(image);
             return Err("创建 OCR 请求失败".to_string());
         }
-        // VNRecognitionLevelAccurate = 0
-        msg_void_i64(req, sel("setRecognitionLevel:"), 0);
-        msg_void_bool(req, sel("setUsesLanguageCorrection:"), true);
+        // VNRecognitionLevel：Accurate=0（+语言校正）/ Fast=1（关校正，
+        // v0.1.578 双档：Accurate 在 Ethan 机上 perform 挂死时降 Fast 出字）
+        msg_void_i64(req, sel("setRecognitionLevel:"), tier.level());
+        msg_void_bool(req, sel("setUsesLanguageCorrection:"), tier.language_correction());
         let lang_names = ["zh-Hans", "zh-Hant", "en-US"];
         let lang_ptrs: Vec<Id> = lang_names.iter().map(|s| ns_string(s)).collect();
         let lang_arr = msg_arr_objs(arr_cls, sel("arrayWithObjects:count:"), lang_ptrs.as_ptr(), lang_ptrs.len());
@@ -2983,7 +3235,7 @@ mod mac {
             CGImageRelease(image);
             return Err("创建 OCR 处理器失败".to_string());
         }
-        super::diag("ocr-child-req", "ready");
+        super::diag("ocr-child-req", &format!("ready tier={}", tier.label()));
         // 3) 同步 perform（官方同步 API，无 block），读 results 的 topCandidates
         let req_arr = msg_id_id(arr_cls, sel("arrayWithObject:"), req);
         let mut err: Id = std::ptr::null_mut();

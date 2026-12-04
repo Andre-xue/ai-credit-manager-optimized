@@ -19,8 +19,11 @@ import android.view.TextureView
 import android.view.View
 import android.view.ViewConfiguration
 import android.view.ViewGroup
+import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.ImageButton
+import android.widget.LinearLayout
+import android.widget.TextView
 import com.getcapacitor.JSObject
 import com.getcapacitor.Plugin
 import com.getcapacitor.PluginCall
@@ -50,6 +53,9 @@ import com.getcapacitor.annotation.CapacitorPlugin
  *   一个双击窗口，双击则复位缩放、不把两次点按误发成 Mac 双击。
  * - 画面右下角的 ⛶ 全屏按钮长在本层（DOM 盖不住原生画面层）：点击经
  *   screenChrome 事件回壳进入横屏全屏；缩放倍率经 screenZoom 事件回壳。
+ * v0.1.578：横屏工具条改本层悬浮条覆盖画面顶部（setFsChrome 同步文案、
+ * screenChrome 回传点击）——旧 DOM 工具条排在画面上方占高，fitRect 被
+ * 剩余高度卡住、画面缩成中间一条；悬浮条不占布局，画面铺满全屏高度。
  */
 @CapacitorPlugin(name = "ScreenRemote")
 class ScreenRemotePlugin : Plugin() {
@@ -57,6 +63,13 @@ class ScreenRemotePlugin : Plugin() {
     private var container: FrameLayout? = null
     private var textureView: TextureView? = null
     private var chromeButton: ImageButton? = null
+    // v0.1.578 横屏悬浮工具条（覆盖画面顶部）：DOM 工具条盖不住原生画面层，
+    // 且排在画面上方占高会把 fitRect 卡矮——工具条改长在本层、画面铺满全屏
+    private var fsBar: LinearLayout? = null
+    private var fsStatsText: TextView? = null
+    private var fsResetBtn: Button? = null
+    private var fsModeBtn: Button? = null
+    private var fsKbBtn: Button? = null
     private var session: ScreenSession? = null
     private var textureSurface: Surface? = null
 
@@ -333,6 +346,63 @@ class ScreenRemotePlugin : Plugin() {
         fl.addView(btn, blp)
         chromeButton = btn
 
+        // v0.1.578 横屏悬浮工具条：半透明深色条覆盖画面顶部（不占布局高度，
+        // 画面按全屏高适配）；按钮点击经 screenChrome 事件回壳执行，文案与
+        // 显隐由壳经 setFsChrome 同步。条本身不吃触摸（空白处落回画面层），
+        // 只有按钮消费点击。
+        val bar = LinearLayout(ctx)
+        bar.orientation = LinearLayout.HORIZONTAL
+        bar.gravity = Gravity.CENTER_VERTICAL
+        bar.setBackgroundColor(Color.argb(170, 8, 8, 12))
+        val padH = (8 * density).toInt()
+        bar.setPadding(padH, 0, padH, 0)
+        fun barButton(text: String, action: String, color: Int = Color.WHITE): Button {
+            val b = Button(ctx)
+            b.text = text
+            b.textSize = 13f
+            b.setTextColor(color)
+            b.setBackgroundColor(Color.TRANSPARENT)
+            b.stateListAnimator = null
+            b.minWidth = 0
+            b.minimumWidth = 0
+            b.setPadding((8 * density).toInt(), 0, (8 * density).toInt(), 0)
+            b.setOnClickListener {
+                try {
+                    val obj = JSObject()
+                    obj.put("action", action)
+                    notifyListeners("screenChrome", obj)
+                } catch (_: Exception) { /* 忽略 */ }
+            }
+            return b
+        }
+        bar.addView(barButton("退出横屏", "exitFullscreen"))
+        val statsTv = TextView(ctx)
+        statsTv.textSize = 11f
+        statsTv.setTextColor(Color.rgb(207, 211, 220))
+        statsTv.isSingleLine = true
+        statsTv.ellipsize = android.text.TextUtils.TruncateAt.END
+        val statsLp = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        bar.addView(statsTv, statsLp)
+        fsStatsText = statsTv
+        val resetBtn = barButton("复位缩放", "resetZoom")
+        resetBtn.visibility = View.GONE
+        bar.addView(resetBtn)
+        fsResetBtn = resetBtn
+        val modeBtn = barButton("触控", "toggleMode")
+        bar.addView(modeBtn)
+        fsModeBtn = modeBtn
+        val kbBtn = barButton("键盘", "toggleKeyboard")
+        bar.addView(kbBtn)
+        fsKbBtn = kbBtn
+        bar.addView(barButton("断开", "disconnect", Color.rgb(255, 180, 180)))
+        val barLp = FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, (44 * density).toInt(),
+        )
+        barLp.gravity = Gravity.TOP
+        bar.visibility = View.GONE
+        fl.addView(bar, barLp)
+        fsBar = bar
+
         val parent = bridge.webView.parent as? ViewGroup
         parent?.addView(fl, ViewGroup.MarginLayoutParams(1, 1))
         container = fl
@@ -383,6 +453,40 @@ class ScreenRemotePlugin : Plugin() {
                     try { session?.cancelPendingTouch() } catch (_: Exception) { /* 忽略 */ }
                     resetZoomState()
                     applyZoom(notify = true)
+                } catch (_: Exception) { /* 忽略 */ }
+            }
+            call.resolve()
+        } catch (_: Exception) {
+            call.resolve()
+        }
+    }
+
+    /**
+     * v0.1.578：同步横屏悬浮工具条（壳在状态变化时调用）：visible 控制整条
+     * 显隐，statsText 为通道/延迟/帧率行，复位缩放键只在倍率≠100% 时出现，
+     * 键盘/触控模式键只在可控制时出现。条是容器的子 View，容器隐藏时随之隐藏。
+     */
+    @PluginMethod
+    fun setFsChrome(call: PluginCall) {
+        try {
+            val visible = call.getBoolean("visible") ?: false
+            val stats = call.getString("statsText") ?: ""
+            val zoom = call.getDouble("zoomScale") ?: 1.0
+            val control = call.getBoolean("control") ?: false
+            val mode = call.getString("mode") ?: "touch"
+            bridge.webView.post {
+                try {
+                    fsBar?.visibility = if (visible) View.VISIBLE else View.GONE
+                    fsStatsText?.text = stats
+                    fsResetBtn?.let {
+                        it.visibility = if (kotlin.math.abs(zoom - 1.0) > 0.001) View.VISIBLE else View.GONE
+                        it.text = "复位缩放 ${(zoom * 100).toInt()}%"
+                    }
+                    fsKbBtn?.visibility = if (control) View.VISIBLE else View.GONE
+                    fsModeBtn?.let {
+                        it.visibility = if (control) View.VISIBLE else View.GONE
+                        it.text = if (mode == "mouse") "鼠标" else "触控"
+                    }
                 } catch (_: Exception) { /* 忽略 */ }
             }
             call.resolve()

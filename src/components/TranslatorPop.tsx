@@ -407,7 +407,9 @@ export function TranslatorPop() {
           左栏原文（可改）、右栏放人话错误（标题+建议+原始错误可展开）、
           底部整宽品牌绿按钮变「重试」；不再是竖排堆叠的另一套版式，更不
           把原始 JSON 糊在界面上。trs-pop-errview 保留作错误态根容器类名 */}
-      {payload?.error && (
+      {/* v0.1.578：识别中不渲染旧 error——新会话首帧可能还带着上一会话的
+          错误载荷，识别态只显示识别中（Rust 侧已改先发数据再 show） */}
+      {payload?.error && !ocrPending && (
         <div className="trs-pop-errview">
           {langRow}
           <div className="trs-pop-cols">
@@ -457,7 +459,7 @@ export function TranslatorPop() {
         </div>
       )}
 
-      {payload && !payload.error && !noProviders && (
+      {payload && (!payload.error || ocrPending) && !noProviders && (
         <>
           {langRow}
 

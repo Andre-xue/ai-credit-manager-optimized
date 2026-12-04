@@ -15,8 +15,12 @@
 // - 全屏工具条只放真能用的键：键盘（复用既有键盘面板）、退出横屏、断开。
 //   预览里的「画质」键本版不放：画质在 Mac 助手启动时定死、无运行时切换
 //   通道，放了就是假入口（画质打磨另版再议）。
-import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react'
-import { Hand, Keyboard, Minimize2, MonitorSmartphone, MousePointer2, RotateCcw, X } from 'lucide-react'
+// v0.1.578：横屏画面铺满全屏高度——旧布局工具条在画面上方占高，fitRect
+// 被剩余高度卡住导致画面缩成中间一条。工具条改原生悬浮条（setFsChrome
+// 同步文案、screenChrome 回传点击），键盘面板打开时才在底部占位。
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
+import { Hand, Keyboard, MonitorSmartphone, MousePointer2, RotateCcw, X } from 'lucide-react'
 import type { RemoteProbe } from '../core/remoteClient'
 import {
   closeScreenSession, emitScreenFullscreen, openScreenSession, ScreenRemoteNative,
@@ -54,6 +58,11 @@ export function ScreenRemoteView({ probe }: { probe: RemoteProbe | null }) {
   fsRef.current = fsMode
   const landscapeRef = useRef(false)
   const orientReqRef = useRef<string>('')
+  const modeRef = useRef<'touch' | 'mouse'>('touch')
+  modeRef.current = mode
+  // 原生工具条事件在挂载期监听里回调 close/switchMode（两者在下方定义），经 ref 转交最新实现
+  const closeRef = useRef<() => Promise<void>>(async () => {})
+  const switchModeRef = useRef<(m: 'touch' | 'mouse') => void>(() => {})
 
   // autoEnabled 每次事件实时读本机偏好：用户刚在设置里关掉开关（本组件
   // 未重挂载）时，旋转不许再自动进全屏——不吃挂载时的旧快照。
@@ -128,7 +137,14 @@ export function ScreenRemoteView({ probe }: { probe: RemoteProbe | null }) {
         handles.push(await ScreenRemoteNative.addListener('screenStats', e => { if (!dead) setStats(e) }))
         handles.push(await ScreenRemoteNative.addListener('screenZoom', e => { if (!dead) setZoomScale(e.scale) }))
         handles.push(await ScreenRemoteNative.addListener('screenChrome', e => {
-          if (!dead && e.action === 'enterFullscreen') enterManual()
+          if (dead) return
+          // v0.1.578：横屏工具条长在原生层（悬浮覆盖画面顶部），点击经本事件回壳
+          if (e.action === 'enterFullscreen') enterManual()
+          else if (e.action === 'exitFullscreen') exitFs()
+          else if (e.action === 'toggleKeyboard') setKbOpen(v => !v)
+          else if (e.action === 'disconnect') void closeRef.current()
+          else if (e.action === 'resetZoom') resetZoomUi()
+          else if (e.action === 'toggleMode') switchModeRef.current(modeRef.current === 'touch' ? 'mouse' : 'touch')
         }))
       } catch { /* 非原生环境无此插件，界面保持 idle */ }
     })()
@@ -238,6 +254,8 @@ export function ScreenRemoteView({ probe }: { probe: RemoteProbe | null }) {
     setMode(m)
     void ScreenRemoteNative.setMode({ mode: m }).catch(() => {})
   }
+  closeRef.current = close
+  switchModeRef.current = switchMode
 
   const sendKbText = () => {
     const t = kbText
@@ -249,6 +267,15 @@ export function ScreenRemoteView({ probe }: { probe: RemoteProbe | null }) {
   const statsText = stats
     ? `${stats.rttMs}ms · ${stats.width}×${stats.height} · ${stats.fps} FPS · ${(stats.bitrateKbps / 1000).toFixed(1)} Mbps`
     : '正在测速…'
+
+  // v0.1.578：横屏工具条在原生层悬浮于画面顶部，文案/显隐随状态同步过去
+  useEffect(() => {
+    void ScreenRemoteNative.setFsChrome({
+      visible: fsMode !== 'off',
+      statsText: `${CHANNEL_LABEL[channel]} · ${statsText}${!control ? ' · 仅观看（Mac 上设的）' : ''}`,
+      zoomScale, control, mode,
+    }).catch(() => { /* 非原生环境无此插件 */ })
+  }, [fsMode, channel, statsText, zoomScale, control, mode])
 
   const modeRow = phase === 'live' && control && (
     <div style={{ display: 'flex', gap: 6, marginTop: 8, flexWrap: 'wrap', alignItems: 'center' }}>
@@ -287,49 +314,27 @@ export function ScreenRemoteView({ probe }: { probe: RemoteProbe | null }) {
   )
 
   // ---------- 横屏全屏布局 ----------
+  // v0.1.578 根因修复：旧布局把工具条排在画面上方占高度，fitRect 被剩余
+  // 高度卡住，Mac 画面只能缩成中间一条、左右大黑边。现在画面区铺满整个
+  // 横屏（fitRect 按全屏高适配，黑边只出现在比例差处），工具条改原生层
+  // 悬浮条覆盖画面顶部（DOM 盖不住原生画面层）；键盘面板打开时才在底部
+  // 占位、画面临时让高，关掉即恢复铺满。全屏层经 Portal 挂到 body：
+  // 工作台 .aw-wrap 带动画 transform，会成为 fixed 的包含块把全屏层困在
+  // 内容区（顶部被吃掉一截），挂 body 后 inset:0 才真对齐视口。
   if (fsMode !== 'off') {
     const fit = fitRect(fsArea.w, fsArea.h, dims.w, dims.h)
-    const fsBtn: CSSProperties = {
-      display: 'inline-flex', alignItems: 'center', gap: 5, padding: '6px 10px',
-      borderRadius: 8, border: '1px solid rgba(255,255,255,0.25)', background: 'rgba(255,255,255,0.08)',
-      color: '#fff', fontSize: 13, cursor: 'pointer', whiteSpace: 'nowrap',
-    }
-    return (
+    return createPortal(
       <div
         data-testid="screen-fs-root"
         style={{
           position: 'fixed', inset: 0, zIndex: 1300, background: '#000',
-          display: 'flex', flexDirection: 'column', padding: 8, boxSizing: 'border-box',
+          display: 'flex', flexDirection: 'column', boxSizing: 'border-box',
         }}
       >
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-          <button style={fsBtn} data-testid="screen-exit-fs" onClick={exitFs}>
-            <Minimize2 size={14} /> 退出横屏
-          </button>
-          <span style={{ color: '#cfd3dc', fontSize: 12 }} data-testid="screen-fs-stats">
-            {CHANNEL_LABEL[channel]} · {statsText}
-            {!control && ' · 仅观看（Mac 上设的）'}
-          </span>
-          <span style={{ marginLeft: 'auto', display: 'inline-flex', gap: 8 }}>
-            {zoomScale !== 1 && (
-              <button style={fsBtn} onClick={resetZoomUi}>
-                <RotateCcw size={14} /> 复位缩放 {Math.round(zoomScale * 100)}%
-              </button>
-            )}
-            {control && (
-              <button style={fsBtn} onClick={() => setKbOpen(v => !v)}>
-                <Keyboard size={14} /> 键盘
-              </button>
-            )}
-            <button style={{ ...fsBtn, borderColor: 'rgba(255,120,120,0.5)', color: '#ffb4b4' }} onClick={() => void close()}>
-              <X size={14} /> 断开
-            </button>
-          </span>
-        </div>
         <div
           ref={fsWrapRef}
           style={{
-            flex: 1, minHeight: 0, marginTop: 8, display: 'flex',
+            flex: 1, minHeight: 0, display: 'flex',
             alignItems: 'center', justifyContent: 'center', background: '#000',
           }}
         >
@@ -345,9 +350,14 @@ export function ScreenRemoteView({ probe }: { probe: RemoteProbe | null }) {
             {phase === 'connecting' && <span>正在连接 Mac 的画面…</span>}
           </div>
         </div>
-        {modeRow}
-        {kbPanel}
-      </div>
+        {kbOpen && (
+          <div style={{ background: '#0b0b0f', padding: '0 8px 8px', boxSizing: 'border-box' }}>
+            {modeRow}
+            {kbPanel}
+          </div>
+        )}
+      </div>,
+      document.body,
     )
   }
 

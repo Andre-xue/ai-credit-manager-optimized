@@ -16,8 +16,12 @@ export interface ScreenStateEvent { state: 'connecting' | 'live' | 'error' | 'cl
 export interface ScreenStatsEvent { fps: number; bitrateKbps: number; width: number; height: number; rttMs: number }
 /** v0.1.568：原生层缩放倍率变化（双指手势/复位后回传，供壳显示「复位缩放」入口） */
 export interface ScreenZoomEvent { scale: number }
-/** v0.1.568：原生层画面右下角 ⛶ 按钮点击（DOM 被原生画面层覆盖、放不下按钮，故按钮在原生层） */
-export interface ScreenChromeEvent { action: 'enterFullscreen' }
+/** v0.1.568：原生层画面右下角 ⛶ 按钮点击（DOM 被原生画面层覆盖、放不下按钮，故按钮在原生层）。
+ * v0.1.578：横屏工具条同样长在原生层（悬浮在画面顶部，画面铺满全屏高度），
+ * 退出/键盘/断开/复位缩放/触控鼠标切换都经本事件回壳执行。 */
+export interface ScreenChromeEvent {
+  action: 'enterFullscreen' | 'exitFullscreen' | 'toggleKeyboard' | 'disconnect' | 'resetZoom' | 'toggleMode'
+}
 
 export interface ScreenRemotePlugin {
   startSession(options: Record<string, unknown>): Promise<void>
@@ -31,6 +35,10 @@ export interface ScreenRemotePlugin {
   setOrientation(options: { mode: 'landscape' | 'user' | 'default' }): Promise<void>
   /** v0.1.568：缩放复位到 100% 适配 */
   resetZoom(): Promise<void>
+  /** v0.1.578：横屏原生悬浮工具条的显隐与文案（统计行/缩放倍率/控制态/触控模式） */
+  setFsChrome(options: {
+    visible: boolean; statsText: string; zoomScale: number; control: boolean; mode: 'touch' | 'mouse'
+  }): Promise<void>
   addListener(eventName: 'screenState', listenerFunc: (e: ScreenStateEvent) => void): Promise<PluginListenerHandle>
   addListener(eventName: 'screenStats', listenerFunc: (e: ScreenStatsEvent) => void): Promise<PluginListenerHandle>
   addListener(eventName: 'screenZoom', listenerFunc: (e: ScreenZoomEvent) => void): Promise<PluginListenerHandle>
