@@ -96,6 +96,26 @@ export function TranslatorHost({ accounts, sessionPwd, notify }: {
       if (modelId) saveProviderModelPref(providerKey, modelId, { ms })
     }
 
+    // v0.1.577：截图松手即时反馈——Rust 在 OCR 开始前发 pending 事件，
+    // 宿主立刻弹识别中小窗（不等服务商上下文，OCR 成功后 translateAndShow
+    // 同窗填原文续翻译，失败 showError 同窗换错误态）。popEnabled 关时
+    // 沿用既有口径不弹小窗（最终译文复制剪贴板），只落面包屑。
+    const showShotPending = async (x: number, y: number) => {
+      const s = loadTranslatorSettings()
+      lastPos.x = x + s.offsetX; lastPos.y = y + s.offsetY
+      void noteTranslatorDiag('pop-pending-received')
+      if (!s.popEnabled) { void noteTranslatorDiag('pop-pending-skipped'); return }
+      try {
+        await showTranslatorPop({
+          source: '', translated: '', targetLang: s.targetLang,
+          sourceLang: '自动检测', error: null,
+          ops: s.opsDisplay, x: lastPos.x, y: lastPos.y,
+          streaming: true, ocrPending: true,
+        })
+        void noteTranslatorDiag('pop-pending-show-ok')
+      } catch { void noteTranslatorDiag('pop-pending-show-fail') }
+    }
+
     const translateAndShow = async (rawText: string, x: number, y: number) => {
       const { accounts: acc, sessionPwd: pwd, notify: nf } = ctxRef.current
       const s = loadTranslatorSettings()
@@ -322,6 +342,9 @@ export function TranslatorHost({ accounts, sessionPwd, notify }: {
         }))
         unlistens.push(await listen('translator-open-settings', () => {
           void openTranslatorSettings()
+        }))
+        unlistens.push(await listen<{ x: number; y: number }>('translator-shot-pending', e => {
+          void showShotPending(e.payload.x, e.payload.y)
         }))
         unlistens.push(await listen<{ text: string; x: number; y: number }>('translator-shot-text', e => {
           // v0.1.465：OCR 文本到达宿主的到达回执——日志有 ocr-ok 没这行，

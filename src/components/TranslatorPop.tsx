@@ -25,6 +25,8 @@ interface PopPayload {
   mode?: string
   /** v0.1.473：译文流式到达中（先行弹窗 + 增量填入） */
   streaming?: boolean
+  /** v0.1.577：截图 OCR 进行中（原文区识别中、译文区等待态） */
+  ocrPending?: boolean
   /** v0.1.477：已启用服务商摘要 JSON（空串=未提供、'[]'=明确零启用） */
   providersJson?: string
   /** v0.1.477：当前翻译引擎 key */
@@ -300,7 +302,8 @@ export function TranslatorPop() {
   const noProviders = providers !== null && providers.length === 0
   const detected = payload?.sourceLang || (draft ? sourceLangLabel(draft) : '自动检测')
   const streaming = !!payload?.streaming
-  const showElapsed = !!elapsed && !!dst && !busy && !streaming
+  const ocrPending = !!payload?.ocrPending
+  const showElapsed = !!elapsed && !!dst && !busy && !streaming && !ocrPending
 
   // 布局骨架（v0.1.484 风格统一，Ethan 录屏拍板「都用左右对照版」）：语言行、
   // 原文栏、译文栏头抽成共用片段，输入态 / 结果成功态 / 错误态三者同构——
@@ -345,19 +348,25 @@ export function TranslatorPop() {
           </button>
         </span>
       </div>
-      <textarea
-        ref={payload?.mode === 'input' ? inputRef : undefined}
-        className="trs-pop-src-edit"
-        value={draft}
-        placeholder={payload?.mode === 'input' ? '输入要翻译的文本（⌘/Ctrl + Enter 翻译）' : '原文'}
-        onChange={e => setDraft(e.target.value)}
-        onKeyDown={e => {
-          if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
-            if (payload?.mode === 'input') void submitInput()
-            else void retranslate()
-          }
-        }}
-      />
+      {ocrPending ? (
+        <div className="trs-pop-dst">
+          <span className="trs-pop-loading"><Loader2 size={14} className="spin" /> 正在识别截图文字…</span>
+        </div>
+      ) : (
+        <textarea
+          ref={payload?.mode === 'input' ? inputRef : undefined}
+          className="trs-pop-src-edit"
+          value={draft}
+          placeholder={payload?.mode === 'input' ? '输入要翻译的文本（⌘/Ctrl + Enter 翻译）' : '原文'}
+          onChange={e => setDraft(e.target.value)}
+          onKeyDown={e => {
+            if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
+              if (payload?.mode === 'input') void submitInput()
+              else void retranslate()
+            }
+          }}
+        />
+      )}
     </div>
   )
   const dstColHead = (
@@ -458,7 +467,9 @@ export function TranslatorPop() {
             <div className="trs-pop-col">
               {dstColHead}
               <div className="trs-pop-dst">
-                {busy || (streaming && !dst)
+                {ocrPending
+                  ? <span className="trs-pop-loading"><Loader2 size={14} className="spin" /> 等待识别完成…</span>
+                  : busy || (streaming && !dst)
                   ? <span className="trs-pop-loading"><Loader2 size={14} className="spin" /> 翻译中…</span>
                   : (
                     <>
@@ -476,7 +487,7 @@ export function TranslatorPop() {
             disabled={busy || !draft.trim()}
             onClick={() => { if (payload.mode === 'input') void submitInput(); else void retranslate() }}
           >
-            {busy ? <><Loader2 size={15} className="spin" /> 翻译中…</> : '翻译'}
+            {ocrPending ? <><Loader2 size={15} className="spin" /> 识别中…</> : busy ? <><Loader2 size={15} className="spin" /> 翻译中…</> : '翻译'}
           </button>
           {showElapsed && (
             <div className="trs-pop-elapsed">耗时 {formatDurationMs(elapsed.ms)}{elapsed.label ? ` · ${elapsed.label}` : ''}</div>

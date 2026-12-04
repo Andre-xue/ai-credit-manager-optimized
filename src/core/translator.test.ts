@@ -204,6 +204,16 @@ describe('v0.1.473 小窗 invoke 契约（字段名与 Rust 命令逐字对齐�
     expect(calls[0].args.mode).toBe('result')
     expect(calls[0].args.source).toBe('Hello')
   })
+  it('showTranslatorPop 透传 ocrPending（v0.1.577 截图识别中先行小窗）', async () => {
+    await showTranslatorPop({
+      source: '', translated: '', targetLang: '简体中文', error: null,
+      ops: 'both', x: 10, y: 20, streaming: true, ocrPending: true,
+    })
+    expect(calls[0].cmd).toBe('translator_show_pop')
+    expect(calls[0].args.ocrPending).toBe(true)
+    expect(calls[0].args.streaming).toBe(true)
+    expect(calls[0].args.source).toBe('')
+  })
   it('updateTranslatorPop 调 translator_update_pop 且默认 streaming=false 收尾', async () => {
     await updateTranslatorPop({
       source: 'Hello', translated: '你好', targetLang: '简体中文', error: null, ops: 'both',
@@ -245,6 +255,12 @@ describe('v0.1.480 humanizeTranslateError（报错人话化）', () => {
   it('超时 → 「翻译超时」；网络失败 → 「网络连接失败」', () => {
     expect(humanizeTranslateError('翻译超时：模型通道 45 秒没有响应').title).toBe('翻译超时')
     expect(humanizeTranslateError('Failed to fetch').title).toBe('网络连接失败')
+  })
+  it('OCR 识别超时 → 「识别超时」，不许误报成模型通道的翻译超时（v0.1.577）', () => {
+    const h = humanizeTranslateError('识别超时：本地识别进程 20 秒内没有返回结果（常驻识别进程响应超时），请重试；反复出现请把诊断日志发给开发者')
+    expect(h.title).toBe('识别超时')
+    expect(h.hint).toContain('诊断日志')
+    expect(h.hint).not.toContain('模型通道')
   })
   it('无特征的整段 JSON → 标题只给「翻译失败」，不把 JSON 当标题', () => {
     const h = humanizeTranslateError('{"error":{"message":"something odd"}}')

@@ -348,6 +348,11 @@ export function humanizeTranslateError(raw: string): HumanizedError {
   if (has(/\b429\b|rate.?limit|too many requests|限流|请求太频繁/i)) {
     return { title: '请求太频繁，被限流了', hint: '稍等一会儿再试，或换一家服务商。', detail }
   }
+  // v0.1.577：OCR 超时必须先于通用「超时」认出——截图识别超时不是模型
+  // 通道慢，标题与建议都要指向识别进程（Ethan 截图里误显「翻译超时」）
+  if (has(/识别超时|本地识别|识别进程|OCR/i)) {
+    return { title: '识别超时', hint: '截图文字识别没有及时返回，稍后重试；反复出现请把诊断日志发给开发者。', detail }
+  }
   if (has(/超时|timeout|timed out/i)) {
     return { title: '翻译超时', hint: '模型通道响应太慢，稍后重试或换一家服务商。', detail }
   }
@@ -368,12 +373,14 @@ export async function showTranslatorPop(payload: {
   mode?: 'result' | 'input'
   /** v0.1.473：流式进行中——小窗已先行显示原文，译文随后经 updateTranslatorPop 填入 */
   streaming?: boolean
+  /** v0.1.577：截图 OCR 进行中——小窗原文区显示识别中、译文区等待态 */
+  ocrPending?: boolean
 } & PopProviderArgs): Promise<void> {
   const inv = tauriInvoke()
   if (!inv) return
   const { providersJson, providerKey, elapsedMs, usedLabel, errorDetail, errorHint, ...rest } = payload
   await inv('translator_show_pop', {
-    sourceLang: '', mode: 'result', streaming: false, ...rest,
+    sourceLang: '', mode: 'result', streaming: false, ocrPending: false, ...rest,
     ...popProviderArgs({ providersJson, providerKey, elapsedMs, usedLabel, errorDetail, errorHint }),
   } as unknown as Record<string, unknown>)
 }
@@ -381,12 +388,14 @@ export async function showTranslatorPop(payload: {
 /** 流式更新小窗内容（v0.1.473）：只换载荷不抢焦点；streaming=false 为最终结果 */
 export async function updateTranslatorPop(payload: {
   source: string; translated: string; targetLang: string; sourceLang?: string; error: string | null; ops: OpsDisplay; streaming?: boolean
+  /** v0.1.577：截图 OCR 进行中（一般由 showTranslatorPop 首发，更新时透传） */
+  ocrPending?: boolean
 } & PopProviderArgs): Promise<void> {
   const inv = tauriInvoke()
   if (!inv) return
   const { providersJson, providerKey, elapsedMs, usedLabel, errorDetail, errorHint, ...rest } = payload
   await inv('translator_update_pop', {
-    sourceLang: '', streaming: false, ...rest,
+    sourceLang: '', streaming: false, ocrPending: false, ...rest,
     ...popProviderArgs({ providersJson, providerKey, elapsedMs, usedLabel, errorDetail, errorHint }),
   } as unknown as Record<string, unknown>)
 }

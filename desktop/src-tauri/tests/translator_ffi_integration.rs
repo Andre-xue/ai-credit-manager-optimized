@@ -167,6 +167,19 @@ fn t10_warmup_png_ocr() {
     }
 }
 
+/// v0.1.577：OCR 单一总预算纯逻辑。Ethan 录屏里常驻 30 秒超时后回退
+/// 一次性子进程再叠加全新 30 秒，松手后约一分钟才报错；预算逻辑必须
+/// 保证总等待一个数、只有快速失败且剩余够时才回退、超时文案带真实秒数。
+#[test]
+fn t11_ocr_budget_logic() {
+    println!("t11 OCR 单一总预算纯逻辑（生产 ocr_budget_deadline/ocr_should_fallback/ocr_timeout_message）");
+    assert!(
+        ffi_probe::ocr_budget_logic_ok(),
+        "预算逻辑应满足：总预算一个数、超时/ERR 帧不回退、快速失败剩余不足不回退、超时文案带真实秒数"
+    );
+    println!("t11 通过：预算逻辑一致");
+}
+
 /// 用纯 C 接口画一张白底黑字 PNG，供 t08 使用：CoreGraphics 位图上下文
 /// + CoreText 排字（CTLineDraw）+ ImageIO 写 PNG。
 /// 注意不能用 CGContextSelectFont + CGContextShowTextAtPoint 画这张图：

@@ -7,6 +7,8 @@
 //
 // 事件（发给 main 窗口，宿主在 src/components/TranslatorHost.tsx）：
 // - translator-hotkey { action: "selection" | "input" }
+// - translator-shot-pending { x, y }（v0.1.577：框选松手后立刻发，宿主先弹识别中
+//   小窗；OCR 段不再让用户对着无反馈的桌面等）
 // - translator-shot-text { text, x, y }（OCR 完成，x/y 为选区中心/底部，逻辑点）
 // - translator-error { message, x?, y? }
 // 小窗数据：translator_show_pop 存入 POP_PAYLOAD 并向小窗发 translator-pop-data，
@@ -207,6 +209,10 @@ pub struct PopPayload {
     /// 人话建议（v0.1.480）：与 error（标题）分开传，小窗错误态作副文案
     #[serde(default)]
     pub error_hint: String,
+    /// 截图 OCR 进行中（v0.1.577）：true 时小窗原文区显示「正在识别截图
+    /// 文字…」、译文区等待态；OCR 成功/失败后由后续载荷以 false 覆盖。
+    #[serde(default)]
+    pub ocr_pending: bool,
 }
 
 static POP_PAYLOAD: Mutex<Option<PopPayload>> = Mutex::new(None);
@@ -463,6 +469,23 @@ pub mod ffi_probe {
         super::WARMUP_PNG.to_vec()
     }
 
+    /// v0.1.577：OCR 单一总预算纯逻辑（生产 ocr_budget_deadline /
+    /// ocr_should_fallback / ocr_timeout_message 本体）——CI t11 钉住：
+    /// 总预算一个数、只有快速失败且剩余够时才回退、超时文案带真实秒数。
+    /// 预算逻辑错位会让常驻超时后再叠加一次性等待（Ethan 录屏约 60 秒）。
+    pub fn ocr_budget_logic_ok() -> bool {
+        use std::time::Duration;
+        let start = std::time::Instant::now();
+        let deadline = super::ocr_budget_deadline(start);
+        deadline.duration_since(start) == super::OCR_TOTAL_BUDGET
+            && super::ocr_should_fallback(super::OcrFailKind::Fast, Duration::from_secs(3))
+            && !super::ocr_should_fallback(super::OcrFailKind::Timeout, Duration::from_secs(3))
+            && !super::ocr_should_fallback(super::OcrFailKind::Frame, Duration::from_secs(3))
+            && !super::ocr_should_fallback(super::OcrFailKind::Fast, Duration::from_secs(1))
+            && super::ocr_timeout_message(Duration::from_secs(20), "常驻识别进程响应超时").contains("20 秒")
+            && super::ocr_timeout_message(Duration::from_millis(3500), "一次性识别进程未返回").contains("3 秒")
+    }
+
     /// v0.1.468：Vision OCR 核心入口——与 --acm-ocr 子进程（run_ocr_cli）走的
     /// 是同一个生产函数（mac::vision_ocr_path），CI 集成测试 t08 用它对已知
     /// 文字 PNG 真跑 OCR，子进程与测试共用一份实现，不许测试里另写一份。
@@ -522,6 +545,7 @@ pub fn translator_shortcuts_apply(
     }
     diag("apply-step", "unregistered-old");
     let mut registered: Vec<Shortcut> = Vec::new();
+    let mut screenshot_registered = false;
     let mut register = |raw: &Option<String>, kind: &'static str| -> Result<(), String> {
         let Some(v) = raw else { return Ok(()) };
         if v.trim().is_empty() {
@@ -565,6 +589,9 @@ pub fn translator_shortcuts_apply(
             format!("快捷键「{v}」注册失败，可能已被其他应用占用，换个组合试试")
         })?;
         diag("shortcut-registered", &format!("kind={kind} value={v}"));
+        if kind == "screenshot" {
+            screenshot_registered = true;
+        }
         registered.push(sc);
         Ok(())
     };
@@ -578,6 +605,13 @@ pub fn translator_shortcuts_apply(
         *store = registered;
     }
     diag("apply-end", if r.is_ok() { "ok" } else { "err" });
+    // v0.1.577：截图热键注册成功即预热常驻 OCR，不再等用户按下截图热键才
+    // 冷启动引擎——应用启动/设置变更后到第一次截图之间有足够时间把 Vision
+    // 冷加载跑完。预热走后台线程且真请求可抢占（见 ocr_warm_request），
+    // 不会把注册命令或后续真请求堵住。
+    if r.is_ok() && screenshot_registered {
+        ocr_warmup_async();
+    }
     r
 }
 
@@ -932,6 +966,7 @@ pub fn translator_show_pop(
     used_label: Option<String>,
     error_detail: Option<String>,
     error_hint: Option<String>,
+    ocr_pending: Option<bool>,
 ) -> Result<(), String> {
     let payload = PopPayload {
         source,
@@ -948,6 +983,7 @@ pub fn translator_show_pop(
         used_label: used_label.unwrap_or_default(),
         error_detail: error_detail.unwrap_or_default(),
         error_hint: error_hint.unwrap_or_default(),
+        ocr_pending: ocr_pending.unwrap_or(false),
     };
     store_pop_payload(&payload);
     let w = ensure_pop_window(&app)?;
@@ -961,7 +997,7 @@ pub fn translator_show_pop(
     // 小窗不出现」时，日志有 pop-show 就是窗口层问题，没有就是死在更前面。
     diag("pop-show", &format!(
         "kind={} src-chars={} dst-chars={} at={x:.0},{y:.0}",
-        if payload.error.is_some() { "error" } else if payload.mode == "input" { "input" } else { "result" },
+        if payload.error.is_some() { "error" } else if payload.ocr_pending { "ocr-pending" } else if payload.mode == "input" { "input" } else { "result" },
         payload.source.chars().count(),
         payload.translated.chars().count(),
     ));
@@ -989,6 +1025,7 @@ pub fn translator_update_pop(
     used_label: Option<String>,
     error_detail: Option<String>,
     error_hint: Option<String>,
+    ocr_pending: Option<bool>,
 ) -> Result<(), String> {
     let payload = PopPayload {
         source,
@@ -1005,6 +1042,7 @@ pub fn translator_update_pop(
         used_label: used_label.unwrap_or_default(),
         error_detail: error_detail.unwrap_or_default(),
         error_hint: error_hint.unwrap_or_default(),
+        ocr_pending: ocr_pending.unwrap_or(false),
     };
     store_pop_payload(&payload);
     if let Some(w) = app.get_webview_window(POP_LABEL) {
@@ -1044,6 +1082,7 @@ pub fn translator_show_input(
         used_label: String::new(),
         error_detail: String::new(),
         error_hint: String::new(),
+        ocr_pending: false,
     };
     store_pop_payload(&payload);
     let w = ensure_pop_window(&app)?;
@@ -1241,6 +1280,11 @@ pub fn translator_capture_finish(app: AppHandle, x: f64, y: f64, w: f64, h: f64)
     let cx = x + w / 2.0;
     let bottom = y + h;
     diag("capture-finish", &format!("rect={x:.0},{y:.0} {w:.0}x{h:.0}"));
+    // v0.1.577：松手收起框选层后立刻发 pending 事件——宿主据此先弹识别中
+    // 小窗。473 的「弹窗先行」只覆盖翻译段，OCR 慢时用户松手后曾长时间
+    // 无任何反馈（Ethan 录屏）；截图/OCR 后续成功或失败都在同窗覆盖。
+    diag("pop-pending", &format!("at={cx:.0},{bottom:.0}"));
+    emit_to_main(&app, "translator-shot-pending", serde_json::json!({ "x": cx, "y": bottom }));
     std::thread::spawn(move || {
         let app2 = app.clone();
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> Result<String, String> {
@@ -1353,18 +1397,104 @@ fn ocr_read_frame<R: std::io::BufRead>(r: &mut R) -> std::io::Result<Option<Resu
     }
 }
 
+/// 一次截图 OCR 的总预算（v0.1.577）：常驻与一次性回退共用同一个
+/// deadline，不再常驻 30 秒超时后回退再叠加全新 30 秒（Ethan 录屏里
+/// 松手后约一分钟才报超时正是这条叠加链）。
+const OCR_TOTAL_BUDGET: Duration = Duration::from_secs(20);
+/// 预热预算（v0.1.577）：预热在热键注册时就开始，12 秒足够跑完冷加载；
+/// 缩短于真请求预算，避免预热长时间占着常驻进程。
+const OCR_WARMUP_BUDGET: Duration = Duration::from_secs(12);
+/// 真请求抢占预热的阈值：预热已在常驻进程里跑超过 1.5 秒时，真请求不再
+/// 排在它后面等，而是杀掉重拉只跑真图（预热图与真图都要付冷加载，排队
+/// 等预热跑完再跑真图只会更慢；1.5 秒内则排队，预热大概率马上收尾）。
+const OCR_WARMUP_PREEMPT_AFTER: Duration = Duration::from_millis(1500);
+/// 回退一次性子进程所需的最小剩余预算：剩余不足 2 秒时冷启动一次性进程
+/// 不可能跑完，直接按预算耗尽报错，不做无意义的叠加等待。
+const OCR_FALLBACK_MIN_REMAINING: Duration = Duration::from_secs(2);
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum OcrFailKind {
+    /// 快速失败：启动失败/写入失败/帧协议错误/输出结束——可回退一次性进程
+    Fast,
+    /// 预算内未等到回帧——直接报超时，不回退叠加等待
+    Timeout,
+    /// 子进程回了 ERR 帧（Vision 本身识别失败）——回退同引擎无意义，直接报
+    Frame,
+}
+
+struct OcrWarmError {
+    kind: OcrFailKind,
+    message: String,
+}
+
+impl OcrWarmError {
+    fn fast(message: impl Into<String>) -> Self {
+        Self { kind: OcrFailKind::Fast, message: message.into() }
+    }
+    fn timeout(message: impl Into<String>) -> Self {
+        Self { kind: OcrFailKind::Timeout, message: message.into() }
+    }
+    fn frame(message: impl Into<String>) -> Self {
+        Self { kind: OcrFailKind::Frame, message: message.into() }
+    }
+}
+
+fn ocr_budget_deadline(start: std::time::Instant) -> std::time::Instant {
+    start + OCR_TOTAL_BUDGET
+}
+
+fn ocr_remaining(now: std::time::Instant, deadline: std::time::Instant) -> Duration {
+    deadline.saturating_duration_since(now)
+}
+
+/// 回退判定（纯函数，CI t11 钉住）：只有快速失败且剩余预算够一次性进程
+/// 冷启动时才回退；超时与 ERR 帧不回退，避免总等待叠加。
+fn ocr_should_fallback(kind: OcrFailKind, remaining: Duration) -> bool {
+    kind == OcrFailKind::Fast && remaining >= OCR_FALLBACK_MIN_REMAINING
+}
+
+/// 超时文案（纯函数）：写真实原因与实际等待秒数，不再写死「30 秒」。
+fn ocr_timeout_message(elapsed: Duration, reason: &str) -> String {
+    let secs = elapsed.as_secs().max(1);
+    format!("识别超时：本地识别进程 {secs} 秒内没有返回结果（{reason}），请重试；反复出现请把诊断日志发给开发者")
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum WarmReqKind {
+    Warmup,
+    Real,
+}
+
+struct WarmWaiter {
+    id: u64,
+    kind: WarmReqKind,
+    enqueued_at: std::time::Instant,
+    tx: std::sync::mpsc::Sender<Result<String, OcrWarmError>>,
+}
+
 struct WarmOcr {
     child: std::process::Child,
     stdin: std::process::ChildStdin,
-    rx: std::sync::mpsc::Receiver<Result<String, String>>,
+    /// 回帧分发队列（v0.1.577）：读帧线程按 FIFO 把帧交给等待者。旧实现
+    /// 全程持 WARM_OCR 锁等回帧，预热线程占锁时真请求只能干等到 deadline；
+    /// 分发队列让锁只覆盖「确保进程+入队+写请求」一小段，等回帧不持锁，
+    /// 真请求还能按阈值抢占预热。
+    waiters: std::sync::Arc<std::sync::Mutex<std::collections::VecDeque<WarmWaiter>>>,
 }
 
 struct WarmOcrState {
     proc: Option<WarmOcr>,
     warmed: bool,
+    warmup_in_flight: bool,
+    next_waiter_id: u64,
 }
 
-static WARM_OCR: Mutex<WarmOcrState> = Mutex::new(WarmOcrState { proc: None, warmed: false });
+static WARM_OCR: Mutex<WarmOcrState> = Mutex::new(WarmOcrState {
+    proc: None,
+    warmed: false,
+    warmup_in_flight: false,
+    next_waiter_id: 1,
+});
 
 fn warm_spawn() -> Result<WarmOcr, String> {
     use std::io::BufReader;
@@ -1379,23 +1509,46 @@ fn warm_spawn() -> Result<WarmOcr, String> {
         .map_err(|e| format!("无法启动常驻识别进程（{e}）"))?;
     let stdin = child.stdin.take().ok_or("常驻识别进程 stdin 不可用")?;
     let stdout = child.stdout.take().ok_or("常驻识别进程 stdout 不可用")?;
-    let (tx, rx) = std::sync::mpsc::channel::<Result<String, String>>();
+    let waiters: std::sync::Arc<std::sync::Mutex<std::collections::VecDeque<WarmWaiter>>> =
+        std::sync::Arc::new(std::sync::Mutex::new(std::collections::VecDeque::new()));
+    let reader_waiters = std::sync::Arc::clone(&waiters);
     std::thread::spawn(move || {
         let mut reader = BufReader::new(stdout);
         loop {
             match ocr_read_frame(&mut reader) {
                 Ok(Some(frame)) => {
-                    if tx.send(frame).is_err() {
-                        break;
+                    let waiter = reader_waiters.lock().ok().and_then(|mut q| q.pop_front());
+                    match waiter {
+                        Some(w) => {
+                            let mapped = match frame {
+                                Ok(text) => Ok(text),
+                                Err(msg) => Err(OcrWarmError::frame(msg)),
+                            };
+                            let _ = w.tx.send(mapped);
+                        }
+                        None => break,
                     }
                 }
-                _ => break,
+                Ok(None) => break,
+                Err(e) => {
+                    if let Ok(mut q) = reader_waiters.lock() {
+                        while let Some(w) = q.pop_front() {
+                            let _ = w.tx.send(Err(OcrWarmError::fast(format!("常驻识别进程帧错误：{e}"))));
+                        }
+                    }
+                    break;
+                }
             }
         }
-        let _ = tx.send(Err("常驻识别进程输出已结束".to_string()));
+        // 输出结束（进程退出/被杀）：剩余等待者全部按快速失败收尾
+        if let Ok(mut q) = reader_waiters.lock() {
+            while let Some(w) = q.pop_front() {
+                let _ = w.tx.send(Err(OcrWarmError::fast("常驻识别进程输出已结束")));
+            }
+        }
     });
     diag("ocr-warm-spawn", &format!("exe={}", exe.display()));
-    Ok(WarmOcr { child, stdin, rx })
+    Ok(WarmOcr { child, stdin, waiters })
 }
 
 fn warm_kill(state: &mut WarmOcrState) {
@@ -1407,96 +1560,118 @@ fn warm_kill(state: &mut WarmOcrState) {
 }
 
 /// 向常驻 OCR 进程发一个请求（路径或 __warmup__ 令牌），deadline 内等回帧。
-/// 全程持 WARM_OCR 锁串行化（预热线程与真请求不会交错帧）；锁被占时按
-/// 50ms 轮询 try_lock，deadline 到点未拿到锁直接 Err（调用方回退一次性
-/// 子进程）。任何通信失败都杀进程清状态，下次请求重新拉起。
-fn ocr_warm_request(req: &str, deadline: std::time::Instant) -> Result<String, String> {
+/// 锁只覆盖确保进程/入队/写请求，等回帧不持锁；真请求发现队首是已跑
+/// 超过阈值的预热时杀进程重拉只跑真图（理由见 OCR_WARMUP_PREEMPT_AFTER）。
+fn ocr_warm_request(req: &str, deadline: std::time::Instant, kind: WarmReqKind) -> Result<String, OcrWarmError> {
     use std::io::Write;
-    let mut guard = loop {
-        match WARM_OCR.try_lock() {
-            Ok(g) => break g,
-            Err(std::sync::TryLockError::WouldBlock) => {
-                if std::time::Instant::now() >= deadline {
-                    return Err("常驻识别进程正忙（等待超时）".to_string());
-                }
-                std::thread::sleep(Duration::from_millis(50));
+    let (tx, rx) = std::sync::mpsc::channel::<Result<String, OcrWarmError>>();
+    {
+        let mut guard = WARM_OCR
+            .lock()
+            .map_err(|_| OcrWarmError::fast("常驻识别进程状态异常"))?;
+        // 进程已退出 → 清掉重拉
+        if let Some(p) = guard.proc.as_mut() {
+            if matches!(p.child.try_wait(), Ok(Some(_)) | Err(_)) {
+                guard.proc = None;
+                guard.warmed = false;
             }
-            Err(std::sync::TryLockError::Poisoned(_)) => {
-                return Err("常驻识别进程状态异常".to_string());
+        }
+        // 真请求抢占预热：队首预热已跑过阈值就杀掉重拉
+        if kind == WarmReqKind::Real {
+            let should_preempt = match guard.proc.as_ref() {
+                Some(p) => match p.waiters.lock() {
+                    Ok(q) => q
+                        .front()
+                        .map(|w| w.kind == WarmReqKind::Warmup && w.enqueued_at.elapsed() >= OCR_WARMUP_PREEMPT_AFTER)
+                        .unwrap_or(false),
+                    Err(_) => false,
+                },
+                None => false,
+            };
+            if should_preempt {
+                diag("ocr-warm-preempt", "real-request-over-warmup");
+                warm_kill(&mut guard);
             }
         }
-    };
-    // 进程已退出 → 清掉重拉
-    if let Some(p) = guard.proc.as_mut() {
-        if matches!(p.child.try_wait(), Ok(Some(_)) | Err(_)) {
-            guard.proc = None;
-            guard.warmed = false;
+        if guard.proc.is_none() {
+            guard.proc = Some(warm_spawn().map_err(OcrWarmError::fast)?);
         }
-    }
-    if guard.proc.is_none() {
-        match warm_spawn() {
-            Ok(p) => guard.proc = Some(p),
-            Err(e) => return Err(e),
-        }
-    }
-    // 写请求 + 等回帧在借用作用域内完成、只带出结论，杀进程在借用释放后做
-    enum WarmOutcome {
-        Frame(Result<String, String>),
-        Kill(String),
-    }
-    let outcome = {
+        let waiter_id = guard.next_waiter_id;
+        guard.next_waiter_id += 1;
         let proc = guard.proc.as_mut().expect("warm proc just ensured");
-        let remain = deadline.saturating_duration_since(std::time::Instant::now());
-        if remain.is_zero() {
-            WarmOutcome::Kill("常驻识别进程响应超时".to_string())
-        } else if writeln!(proc.stdin, "{req}").and_then(|_| proc.stdin.flush()).is_err() {
-            WarmOutcome::Kill("常驻识别进程写入失败".to_string())
-        } else {
-            match proc.rx.recv_timeout(remain) {
-                Ok(frame) => WarmOutcome::Frame(frame),
-                Err(_) => WarmOutcome::Kill("常驻识别进程响应超时".to_string()),
-            }
+        // 先入队再写请求：回帧可能写完立刻到，读帧线程靠队列顺序分发
+        match proc.waiters.lock() {
+            Ok(mut q) => q.push_back(WarmWaiter {
+                id: waiter_id,
+                kind,
+                enqueued_at: std::time::Instant::now(),
+                tx,
+            }),
+            Err(_) => return Err(OcrWarmError::fast("常驻识别进程状态异常")),
         }
-    };
-    match outcome {
-        WarmOutcome::Frame(frame) => frame,
-        WarmOutcome::Kill(e) => {
+        if writeln!(proc.stdin, "{req}").and_then(|_| proc.stdin.flush()).is_err() {
+            if let Ok(mut q) = proc.waiters.lock() {
+                q.retain(|w| w.id != waiter_id);
+            }
             warm_kill(&mut guard);
-            Err(e)
+            return Err(OcrWarmError::fast("常驻识别进程写入失败"));
+        }
+    }
+    let remain = ocr_remaining(std::time::Instant::now(), deadline);
+    if remain.is_zero() {
+        if let Ok(mut guard) = WARM_OCR.lock() {
+            warm_kill(&mut guard);
+        }
+        return Err(OcrWarmError::timeout("常驻识别进程响应超时"));
+    }
+    match rx.recv_timeout(remain) {
+        Ok(result) => result,
+        Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+            // 预算到点：杀掉常驻进程，避免它继续占着队列堵下一次请求
+            if let Ok(mut guard) = WARM_OCR.lock() {
+                warm_kill(&mut guard);
+            }
+            Err(OcrWarmError::timeout("常驻识别进程响应超时"))
+        }
+        Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+            Err(OcrWarmError::fast("常驻识别进程输出已结束"))
         }
     }
 }
 
-/// 预热（start_capture 调用）：已预热过就跳过；否则后台线程发预热令牌，
-/// 子进程对内置 HELLO 图跑一次完整 vision_ocr_path。回帧（成功或失败帧）
-/// 都算引擎已 exercising 过、标记 warmed；进程级失败（超时/断连）不标记，
-/// 真请求时再试常驻或回退一次性子进程。
+/// 预热：已预热过或预热进行中就跳过；否则后台线程发预热令牌，子进程对
+/// 内置 HELLO 图跑一次完整 vision_ocr_path。成功或 ERR 帧都算引擎已
+/// exercising 过、标记 warmed；进程级失败（超时/断连/被真请求抢占）不标记。
 fn ocr_warmup_async() {
     {
-        let Ok(state) = WARM_OCR.lock() else { return };
-        if state.warmed && state.proc.is_some() {
+        let Ok(mut state) = WARM_OCR.lock() else { return };
+        if state.warmup_in_flight || (state.warmed && state.proc.is_some()) {
             return;
         }
+        state.warmup_in_flight = true;
     }
     std::thread::spawn(|| {
         let t0 = std::time::Instant::now();
-        let deadline = t0 + Duration::from_secs(20);
-        match ocr_warm_request(OCR_WARMUP_TOKEN, deadline) {
+        let deadline = t0 + OCR_WARMUP_BUDGET;
+        let result = ocr_warm_request(OCR_WARMUP_TOKEN, deadline, WarmReqKind::Warmup);
+        match result {
             Ok(_) => {
                 if let Ok(mut state) = WARM_OCR.lock() {
+                    state.warmup_in_flight = false;
                     state.warmed = true;
                 }
                 diag("ocr-warm-ready", &format!("ms={}", t0.elapsed().as_millis()));
             }
             Err(e) => {
-                // 失败帧（Err(String) 经 Ok 通道回来的是进程内错误文案）与
-                // 通信失败都记一行；前者引擎其实已跑过，标记 warmed 防反复预热
                 if let Ok(mut state) = WARM_OCR.lock() {
-                    if state.proc.is_some() {
+                    state.warmup_in_flight = false;
+                    // ERR 帧说明引擎真跑过（只是预热图识别报错），标记 warmed
+                    // 防反复预热；被抢占/超时/断连不标记，下次再试
+                    if e.kind == OcrFailKind::Frame && state.proc.is_some() {
                         state.warmed = true;
                     }
                 }
-                diag("ocr-warm-fail", &e);
+                diag("ocr-warm-fail", &e.message);
             }
         }
     });
@@ -1554,28 +1729,42 @@ fn run_ocr_server_one(req: &str) -> Result<String, String> {
     }
 }
 
-/// OCR 执行分发（v0.1.473）：优先走常驻预热子进程（--acm-ocr-server，
-/// 进程与 Vision 引擎跨次复用，见 ocr_warm_request）；常驻进程不可用/
-/// 超时/回错时回退到 468 的一次性子进程路径，结果口径与超时不变——
-/// 预热层只许加速、不许把可用性拉低。
+/// OCR 执行分发（v0.1.473 常驻优先；v0.1.577 单一总预算）：优先走常驻
+/// 预热子进程（--acm-ocr-server，进程与 Vision 引擎跨次复用）；只有常驻
+/// 快速失败（启动/写入/帧协议错误）且总预算仍有剩余时才回退一次性子
+/// 进程，且回退只用剩余预算——常驻超时或 ERR 帧直接报真实原因，不再
+/// 叠加第二个完整时限（旧链总等待可达约 60 秒）。
 fn ocr_via_subprocess(png: &std::path::Path) -> Result<String, String> {
     let t0 = std::time::Instant::now();
-    let deadline = t0 + Duration::from_secs(30);
-    match ocr_warm_request(&png.to_string_lossy(), deadline) {
+    let deadline = ocr_budget_deadline(t0);
+    diag("ocr-budget", &format!("total_ms={}", OCR_TOTAL_BUDGET.as_millis()));
+    match ocr_warm_request(&png.to_string_lossy(), deadline, WarmReqKind::Real) {
         Ok(text) => {
             diag("ocr-done", &format!("via=warm ms={}", t0.elapsed().as_millis()));
             Ok(text)
         }
         Err(e) => {
-            diag("ocr-warm-fallback", &e);
-            ocr_via_subprocess_oneshot(png)
+            let remaining = ocr_remaining(std::time::Instant::now(), deadline);
+            diag(
+                "ocr-warm-fail",
+                &format!("kind={:?} remaining_ms={} {}", e.kind, remaining.as_millis(), e.message),
+            );
+            if ocr_should_fallback(e.kind, remaining) {
+                diag("ocr-warm-fallback", &e.message);
+                ocr_via_subprocess_oneshot(png, deadline, t0)
+            } else if e.kind == OcrFailKind::Frame {
+                Err(e.message)
+            } else {
+                Err(ocr_timeout_message(t0.elapsed(), &e.message))
+            }
         }
     }
 }
 
 /// 以当前 exe 自启 OCR 子进程（--acm-ocr 隐藏模式，见 main.rs 的拦截）：
-/// 30 秒超时强杀（v0.1.465 起，旧为 25 秒）；子进程崩溃/非零退出只变成 Err，绝不影响主进程。
-fn ocr_via_subprocess_oneshot(png: &std::path::Path) -> Result<String, String> {
+/// 与常驻路径共用同一总预算 deadline（v0.1.577），到点强杀；子进程崩溃/
+/// 非零退出只变成 Err，绝不影响主进程。
+fn ocr_via_subprocess_oneshot(png: &std::path::Path, deadline: std::time::Instant, started_at: std::time::Instant) -> Result<String, String> {
     use std::io::Read;
     use std::process::{Command, Stdio};
     let exe = std::env::current_exe().map_err(|e| format!("识别失败：找不到程序本体（{e}）"))?;
@@ -1606,18 +1795,18 @@ fn ocr_via_subprocess_oneshot(png: &std::path::Path) -> Result<String, String> {
         }
         buf
     });
-    // v0.1.465：时限 25→30 秒（给 Vision 冷启动留量），且超时文案只许写真实
-    // 原因——464 实机 97×36 的小选区也挂满超时，旧文案甩锅「区域太大」是误导
-    let deadline = std::time::Instant::now() + Duration::from_secs(30);
+    // v0.1.577：与常驻路径共用同一总预算 deadline，不再自带全新 30 秒；
+    // 超时文案写实际等待秒数与真实原因（464 实机小选区也挂满超时，
+    // 旧文案甩锅「区域太大」是误导，文案口径不变、只换真实秒数）
     let status = loop {
         match child.try_wait() {
             Ok(Some(s)) => break s,
             Ok(None) => {
-                if std::time::Instant::now() > deadline {
+                if std::time::Instant::now() >= deadline {
                     let _ = child.kill();
                     let _ = child.wait();
-                    diag("ocr-fail", "subprocess-timeout-30s");
-                    return Err("识别超时：本地识别进程 30 秒内没有返回结果，请重试；反复出现请把诊断日志发给开发者".to_string());
+                    diag("ocr-fail", &format!("subprocess-timeout budget_ms={}", OCR_TOTAL_BUDGET.as_millis()));
+                    return Err(ocr_timeout_message(started_at.elapsed(), "一次性识别进程未返回"));
                 }
                 std::thread::sleep(Duration::from_millis(50));
             }
