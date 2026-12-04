@@ -496,8 +496,10 @@ pub mod ffi_probe {
         let total = super::ocr_budget_deadline(start);
         let acc_deadline = super::ocr_tier_deadline(super::OcrTier::Accurate, start, total);
         let fast_deadline = super::ocr_tier_deadline(super::OcrTier::Fast, start, total);
-        let (t1, p1) = super::ocr_parse_request(&super::ocr_warm_request_line("/tmp/a.png", super::OcrTier::Fast));
-        let (t2, p2) = super::ocr_parse_request(&super::ocr_warm_request_line("/tmp/a.png", super::OcrTier::Accurate));
+        let line_fast = super::ocr_warm_request_line("/tmp/a.png", super::OcrTier::Fast);
+        let (t1, p1) = super::ocr_parse_request(&line_fast);
+        let line_acc = super::ocr_warm_request_line("/tmp/a.png", super::OcrTier::Accurate);
+        let (t2, p2) = super::ocr_parse_request(&line_acc);
         let (t3, p3) = super::ocr_parse_request(super::ocr_warmup_token(super::OcrTier::Fast));
         super::OCR_TOTAL_BUDGET == Duration::from_secs(25)
             && acc_deadline.duration_since(start) == super::OCR_ACCURATE_LEASH
