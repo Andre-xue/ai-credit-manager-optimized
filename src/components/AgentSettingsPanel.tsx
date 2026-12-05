@@ -12,6 +12,7 @@ import {
   installStageFromLines, INSTALL_STAGE_LABEL, formatInstallElapsed, installStallHint,
   installDoneState, installNotFoundHint, INSTALL_VERIFY_GRACE_MS, claudeProtocolHint,
   bindableAccountsForAgent, bindableAccountLabel, accountBindBlockReason,
+  masterOptions, masterDispatchNote, reviewerOptions, relayAddCandidateIds, isAgentHidden,
   loginStateText, entryDisplayName, renameAccountEntry, dshEntryKeyState,
   entryDeleteConfirmText, entryDeleteNotice,
   type AgentSettings, type AgentDetectResult, type KeyBinding, type AgentDef, type AgentLedgerEntry, type AgentAccountEntry,
@@ -106,13 +107,15 @@ function QuotaArea({ view }: { view: QuotaView }) {
   )
 }
 
-export function AgentSettingsPanel({ settings, onChange, accounts, quotas, detectMap, ledger, onRedetect, vaultEntries, onPruneNow, notify, onOpenAudit }: {
+export function AgentSettingsPanel({ settings, onChange, accounts, quotas, detectMap, detectPending, ledger, onRedetect, vaultEntries, onPruneNow, notify, onOpenAudit }: {
   settings: AgentSettings
   onChange: (s: AgentSettings) => void
   accounts: Account[]
   /** v0.1.538：AppState 的额度快照（绑 Key 型剩余额度与 Key 管理同源） */
   quotas: QuotaSnapshot[]
   detectMap: Record<string, AgentDetectResult>
+  /** v0.1.583：探测未完成时审查者候选区显示检测中，不误报为空 */
+  detectPending?: boolean
   ledger: AgentLedgerEntry[]
   onRedetect: () => void
   vaultEntries: VaultEntry[]
@@ -128,6 +131,9 @@ export function AgentSettingsPanel({ settings, onChange, accounts, quotas, detec
     () => selectPruneVictims(vaultEntries, Date.now(), settings.vault.retentionDays, settings.vault.capGB * 1024 * 1024 * 1024).length,
     [vaultEntries, settings.vault.retentionDays, settings.vault.capGB],
   )
+  // v0.1.583：审查者候选与审查运行时同口径（effectiveDispatch 为 cli，隐藏者不入选）
+  const reviewerOpts = reviewerOptions(detectMap, settings.master.masterAgentId, settings.master.reviewerAgentId, settings.hiddenPlatforms)
+  const masterOpts = masterOptions(detectMap, settings.enabled, settings.hiddenPlatforms, settings.master.masterAgentId)
 
   const [acctStatus, setAcctStatus] = useState<Record<string, AgentAccountStatus>>({})
   const [guide, setGuide] = useState<Record<string, string>>({})
@@ -309,9 +315,9 @@ export function AgentSettingsPanel({ settings, onChange, accounts, quotas, detec
 
   const chainOrdered = useMemo(() => {
     const chosen = settings.relay.chain.filter(id => AGENT_REGISTRY.some(a => a.id === id))
-    const rest = AGENT_REGISTRY.filter(a => !chosen.includes(a.id)).map(a => a.id)
+    const rest = relayAddCandidateIds(chosen, settings.hiddenPlatforms)
     return { chosen, rest }
-  }, [settings.relay.chain])
+  }, [settings.relay.chain, settings.hiddenPlatforms])
 
   const moveChain = (id: string, dir: -1 | 1) => {
     const chain = [...chainOrdered.chosen]
@@ -833,6 +839,7 @@ export function AgentSettingsPanel({ settings, onChange, accounts, quotas, detec
                   <span className="aw-chain-idx">{i + 1}</span>
                   <span className="aw-chain-name">{def.name}</span>
                   <span className={`aw-tag ${def.kind === 'account' ? 'acct' : 'shell'}`}>{def.kind === 'account' ? '账号型' : '空壳型'}</span>
+                  {isAgentHidden(settings.hiddenPlatforms, id) && <span className="aw-tag">已隐藏</span>}
                   <button className="btn sm ghost" onClick={() => moveChain(id, -1)} aria-label="上移"><ArrowUp size={13} /></button>
                   <button className="btn sm ghost" onClick={() => moveChain(id, 1)} aria-label="下移"><ArrowDown size={13} /></button>
                   <button className="btn sm ghost" onClick={() => set({ relay: { ...settings.relay, chain: chainOrdered.chosen.filter(x => x !== id) } })}>移除</button>
@@ -933,14 +940,16 @@ export function AgentSettingsPanel({ settings, onChange, accounts, quotas, detec
             <label className="aw-bind"><span>主控 Agent（未写 #、未指定委派对象时，先交给它拆活）</span>
               <select value={settings.master.masterAgentId} onChange={e => set({ master: { ...settings.master, masterAgentId: e.target.value } })}>
                 <option value="">未设置（用第一个可用的，不拆活）</option>
-                {AGENT_REGISTRY.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}
+                {masterOpts.map(o => (
+                  <option key={o.id} value={o.id} disabled={o.disabled}>{o.label}</option>
+                ))}
               </select>
             </label>
             {(() => {
               const m = AGENT_REGISTRY.find(a => a.id === settings.master.masterAgentId)
               if (!m) return <div className="aw-note">未设主控时，不带 # 的任务直接派给第一个可用的 Agent，不做拆活。</div>
-              if (m.dispatch === 'open') return <div className="aw-note warn">{m.name} 是桌面应用型主控：没法自动拆活，任务会整单打开它、由你在应用内人工拆活粘贴。</div>
-              return <div className="aw-note">{m.name} 是 CLI 型主控：不带 # 的任务会先递给它拆成子任务清单，再逐个派发（拆活本身记 {m.name} 的账）。</div>
+              const note = masterDispatchNote(m, detectMap[m.id], !!settings.enabled[m.id], isAgentHidden(settings.hiddenPlatforms, m.id))
+              return <div className={note.warn ? 'aw-note warn' : 'aw-note'}>{note.text}</div>
             })()}
           </div>
           <div className="aw-agent-row">
@@ -955,11 +964,14 @@ export function AgentSettingsPanel({ settings, onChange, accounts, quotas, detec
               <label className="aw-bind"><span>审查者（另一个可真派活的 CLI 型 Agent）</span>
                 <select value={settings.master.reviewerAgentId} onChange={e => set({ master: { ...settings.master, reviewerAgentId: e.target.value } })}>
                   <option value="">未选择（审查不会启动，任务卡会如实标注）</option>
-                  {AGENT_REGISTRY.filter(a => a.dispatch === 'cli').map(a => (
-                    <option key={a.id} value={a.id} disabled={a.id === settings.master.masterAgentId}>{a.name}{a.id === settings.master.masterAgentId ? '（与主控相同，请选另一个）' : ''}</option>
+                  {reviewerOpts.map(o => (
+                    <option key={o.id} value={o.id} disabled={o.disabled}>{o.label}</option>
                   ))}
                 </select>
               </label>
+              {detectPending
+                ? <div className="aw-note">正在检测本机 Agent，审查者候选马上回填。</div>
+                : reviewerOpts.length === 0 && <div className="aw-note">当前没有可真派活的 CLI 型 Agent 可作审查者（先在 Agent 管理里安装并启用一个）。</div>}
             </div>
           )}
         </div>

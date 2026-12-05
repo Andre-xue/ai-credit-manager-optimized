@@ -61,6 +61,11 @@ describe('接力候选筛选', () => {
     expect(pick.candidateId).toBeNull()
     expect(pick.skipped).toHaveLength(1)
   })
+  it('隐藏的接棒者跳过并写明已隐藏', () => {
+    const pick = pickRelayCandidate(chain, [], AGENT_REGISTRY, availMap({ pi: ready, opencode: ready }), ['pi'])
+    expect(pick.candidateId).toBe('opencode')
+    expect(pick.skipped[0].reason).toContain('已隐藏')
+  })
   it('空链 → null 且 skipped 为空（调用方补链为空的说明）', () => {
     const pick = pickRelayCandidate([], [], AGENT_REGISTRY, availMap({}))
     expect(pick.candidateId).toBeNull()

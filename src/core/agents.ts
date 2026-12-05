@@ -809,6 +809,155 @@ export function tierLabel(tier: DispatchTier): string {
   return tier === 1 ? '无头直派' : '粘贴送达（兜底）'
 }
 
+// ---------------- 主控 / 审查者候选（v0.1.583：与运行时同一口径） ----------------
+
+export interface AgentSelectOption {
+  id: string
+  label: string
+  disabled: boolean
+}
+
+/** 隐藏口径：隐藏只是不出现在选择列表，不是停用——已启用状态、运行中任务
+ *  与任务里显式写 #Agent名 指定都不受影响（parseDelegation 不查隐藏）。 */
+export function hiddenAgentIdSet(hiddenPlatforms?: readonly string[] | null): Set<string> {
+  return new Set(hiddenPlatforms ?? [])
+}
+
+export function isAgentHidden(hiddenPlatforms: readonly string[] | undefined | null, agentId: string): boolean {
+  return hiddenAgentIdSet(hiddenPlatforms).has(agentId)
+}
+
+export function visibleAgentDefs(hiddenPlatforms?: readonly string[] | null): AgentDef[] {
+  const hidden = hiddenAgentIdSet(hiddenPlatforms)
+  return AGENT_REGISTRY.filter(d => !hidden.has(d.id))
+}
+
+/** 可进选择列表的就绪 Agent：就绪且未隐藏（派活选择器 / # 补全 / 交接共用） */
+export function selectableReadyAgents<T extends AgentDef>(readyAgents: readonly T[], hiddenPlatforms?: readonly string[] | null): T[] {
+  const hidden = hiddenAgentIdSet(hiddenPlatforms)
+  return readyAgents.filter(a => !hidden.has(a.id))
+}
+
+/** 派活卡委派对象下拉：只列未隐藏的就绪 Agent；草稿里选中的 Agent 后来被
+ *  隐藏时置灰保留回显（派活时拦下并提示改选或用 # 显式指定）。 */
+export function dispatchTargetOptions(
+  readyAgents: readonly AgentDef[],
+  hiddenPlatforms: readonly string[] | undefined | null,
+  targetAgent: string,
+): AgentSelectOption[] {
+  const options = selectableReadyAgents(readyAgents, hiddenPlatforms)
+    .map(a => ({ id: a.id, label: a.name, disabled: false }))
+  if (targetAgent && targetAgent !== 'auto' && isAgentHidden(hiddenPlatforms, targetAgent)) {
+    const def = agentDef(targetAgent)
+    if (def && !options.some(o => o.id === def.id)) {
+      options.push({ id: def.id, label: `${def.name}（已隐藏）`, disabled: true })
+    }
+  }
+  return options
+}
+
+/** 接力链「＋ 加入」候选：不在链中且未隐藏 */
+export function relayAddCandidateIds(chain: readonly string[], hiddenPlatforms?: readonly string[] | null): string[] {
+  const hidden = hiddenAgentIdSet(hiddenPlatforms)
+  return AGENT_REGISTRY.filter(a => !chain.includes(a.id) && !hidden.has(a.id)).map(a => a.id)
+}
+
+export type MasterDispatchKind = 'cli' | 'open' | 'unavailable'
+
+/** 主控当前有效方式：已隐藏/未启用/未安装时即使静态上是 CLI 型也不会生效，
+ *  其余按 effectiveDispatch——命令在就是 CLI 型可自动拆活，只有桌面应用
+ *  通道就是整单打开人工拆活。设置下拉标注与主控说明共用这一判定。 */
+export function masterDispatchKind(def: AgentDef, det: AgentDetectResult | undefined, enabled: boolean, hidden = false): MasterDispatchKind {
+  if (hidden || !enabled || !det?.installed) return 'unavailable'
+  return effectiveDispatch(def, det) ?? 'unavailable'
+}
+
+export function masterOptionLabel(def: AgentDef, det: AgentDetectResult | undefined, enabled: boolean, hidden = false): string {
+  if (hidden) return `${def.name}（已隐藏）`
+  const kind = masterDispatchKind(def, det, enabled)
+  if (kind === 'cli') return `${def.name}（CLI 型，可自动拆活）`
+  if (kind === 'open') return `${def.name}（桌面型，整单打开人工拆活）`
+  return `${def.name}（未安装或未启用）`
+}
+
+/** 主控下拉：全量注册表排除隐藏者；当前主控已被隐藏时置灰保留回显。 */
+export function masterOptions(
+  detectMap: Record<string, AgentDetectResult>,
+  enabled: Record<string, boolean | undefined>,
+  hiddenPlatforms: readonly string[] | undefined | null,
+  masterAgentId = '',
+): AgentSelectOption[] {
+  const hidden = hiddenAgentIdSet(hiddenPlatforms)
+  const options: AgentSelectOption[] = []
+  for (const def of AGENT_REGISTRY) {
+    const isHidden = hidden.has(def.id)
+    if (isHidden && def.id !== masterAgentId) continue
+    options.push({
+      id: def.id,
+      label: masterOptionLabel(def, detectMap[def.id], !!enabled[def.id], isHidden),
+      disabled: isHidden,
+    })
+  }
+  if (masterAgentId && !agentDef(masterAgentId)) {
+    options.push({ id: masterAgentId, label: '已保存的主控（当前不可用：Agent 定义不存在）', disabled: true })
+  }
+  return options
+}
+
+export function masterDispatchNote(def: AgentDef, det: AgentDetectResult | undefined, enabled: boolean, hidden = false): { text: string; warn: boolean } {
+  if (hidden) {
+    return { text: `${def.name} 已隐藏，设为主控也不会生效；到显示设置里恢复显示后即可恢复。`, warn: true }
+  }
+  const kind = masterDispatchKind(def, det, enabled)
+  if (kind === 'cli') {
+    return { text: `${def.name} 是 CLI 型主控：不带 # 的任务会先递给它拆成子任务清单，再逐个派发（拆活本身记 ${def.name} 的账）。`, warn: false }
+  }
+  if (kind === 'open') {
+    return { text: `${def.name} 是桌面应用型主控：没法自动拆活，任务会整单打开它、由你在应用内人工拆活粘贴。`, warn: true }
+  }
+  if (!enabled && det?.installed) {
+    return { text: `${def.name} 已安装但未启用，设为主控也不会生效；先在 Agent 管理里打开启用开关。`, warn: true }
+  }
+  return { text: `${def.name} 当前未安装或未启用，设为主控也不会生效；先在 Agent 管理里安装并启用。`, warn: true }
+}
+
+/** 审查者候选：与审查运行时同一口径——effectiveDispatch 为 cli 才可真派活
+ *  审查（DSH/Codex/Antigravity 命令在时同样入选）。隐藏者不入选；与主控
+ *  相同者置灰；旧存档指向现已不合格/已隐藏的 Agent 时置灰保留回显，
+ *  不静默改选。 */
+export function reviewerOptions(
+  detectMap: Record<string, AgentDetectResult>,
+  masterAgentId: string,
+  reviewerAgentId = '',
+  hiddenPlatforms: readonly string[] | undefined | null = [],
+): AgentSelectOption[] {
+  const hidden = hiddenAgentIdSet(hiddenPlatforms)
+  const options: AgentSelectOption[] = []
+  for (const def of AGENT_REGISTRY) {
+    const isCli = effectiveDispatch(def, detectMap[def.id]) === 'cli'
+    const isHidden = hidden.has(def.id)
+    const isSaved = def.id === reviewerAgentId
+    if ((!isCli || isHidden) && !isSaved) continue
+    const sameMaster = def.id === masterAgentId
+    const label = isHidden && sameMaster
+      ? `${def.name}（已隐藏，与主控相同）`
+      : isHidden
+        ? `${def.name}（已隐藏）`
+        : sameMaster && !isCli
+          ? `${def.name}（与主控相同，且当前不可用）`
+          : sameMaster
+            ? `${def.name}（与主控相同，请选另一个）`
+            : !isCli
+              ? `${def.name}（当前不可用：不是可真派活的 CLI 型 Agent）`
+              : def.name
+    options.push({ id: def.id, label, disabled: isHidden || sameMaster || !isCli })
+  }
+  if (reviewerAgentId && !agentDef(reviewerAgentId)) {
+    options.push({ id: reviewerAgentId, label: '已保存的审查者（当前不可用：Agent 定义不存在）', disabled: true })
+  }
+  return options
+}
+
 // ---------------- 可用性判定（纯函数） ----------------
 
 export type AgentAvailState = 'not-installed' | 'disabled' | 'blocked' | 'ready'

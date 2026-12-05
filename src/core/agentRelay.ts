@@ -42,12 +42,15 @@ chain: string[],
 usedAgentIds: readonly string[],
 registry: readonly AgentDef[],
 availability: (agentId: string) => AgentAvailability | null,
+hiddenAgentIds: readonly string[] = [],
 ): RelayPick {
 const skipped: RelaySkip[] = []
 const used = new Set(usedAgentIds)
+const hidden = new Set(hiddenAgentIds)
 for (const id of chain) {
 const def = registry.find(a => a.id === id)
 if (!def) { skipped.push({ agentId: id, agentName: id, reason: '接力链里的这个 Agent 已不在注册表中'}); continue}
+if (hidden.has(id)) { skipped.push({ agentId: id, agentName: def.name, reason: '已隐藏（在显示设置里恢复显示后可用）'}); continue}
 if (used.has(id)) { skipped.push({ agentId: id, agentName: def.name, reason: '已在本接力链中执行过，跳过避免来回换'}); continue}
 const avail = availability(id)
 if (!avail) { skipped.push({ agentId: id, agentName: def.name, reason: '可用性未知（尚未检测）'}); continue}

@@ -12,6 +12,7 @@ import {
   loadDispatchDraft, saveDispatchDraft, resolveDispatchDraft, nextCardWorkdirOnSettingsChange, type AgentDispatchDraft,
   loadAgentLedger, saveAgentLedger, summarizeLedger, ledgerSpentSince,
   effectiveDispatch, multiAccountCapable, pickEntryLru, resolveBotExecutor, resolveBotVerifier,
+  isAgentHidden, dispatchTargetOptions,
   parseSessionId, tierLabel, nativeEntryId,
   markAgentVerified, loginStateText, entryKeyEnvPairs, entryCredDecision, dshEntryKeyState, entryDisplayName, setEntryIdentity,
   type AgentDef, type AgentSettings, type AgentTask, type AgentTaskAttachment, type AgentLedgerEntry, type AgentDetectResult,
@@ -699,7 +700,7 @@ export function AgentWorkbench({ accounts, quotas, sessionPwd, notify, onUnlocke
       const d = agentDef(id)
       return d ? agentAvailability(d, detectMapRef.current[id], st, accountsRef.current, st.accounts) : null
     }
-    const pick = pickRelayCandidate(st.relay.chain, used, AGENT_REGISTRY, avail)
+    const pick = pickRelayCandidate(st.relay.chain, used, AGENT_REGISTRY, avail, st.hiddenPlatforms ?? [])
     if (!pick.candidateId) {
       const reasons = pick.skipped.length
         ? pick.skipped.map(s => `${s.agentName}：${s.reason}`).join('；')
@@ -759,7 +760,8 @@ export function AgentWorkbench({ accounts, quotas, sessionPwd, notify, onUnlocke
     const st = settingsRef.current
     const readyList = AGENT_REGISTRY.filter(a => {
       const d = agentDef(a.id)
-      return d && agentAvailability(d, detectMapRef.current[a.id], st, accountsRef.current, st.accounts).state === 'ready'
+      return d && !isAgentHidden(st.hiddenPlatforms, a.id)
+        && agentAvailability(d, detectMapRef.current[a.id], st, accountsRef.current, st.accounts).state === 'ready'
     })
     const subs: AgentTask[] = []
     for (const item of items) {
@@ -795,7 +797,10 @@ export function AgentWorkbench({ accounts, quotas, sessionPwd, notify, onUnlocke
     const reviewerId = task.reviewerAgentId || st.master.reviewerAgentId
     if (!reviewerId) { fail('未选择审查者（到设置 · 主控与审查里选一个）'); return }
     const rDef = agentDef(reviewerId)
-    if (!rDef || effectiveDispatch(rDef, detectMapRef.current[reviewerId]) !== 'cli') { fail('审查者不是可真派活的无头/CLI 型 Agent'); return }
+    if (!rDef) { fail('审查者不是可真派活的无头/CLI 型 Agent'); return }
+    // 全局审查者被隐藏时按不可用如实标注；本单显式指定核实者（机器人派活）不受隐藏影响
+    if (!task.reviewerAgentId && isAgentHidden(st.hiddenPlatforms, reviewerId)) { fail('审查者已隐藏（在显示设置里恢复显示后可用）', rDef.name); return }
+    if (effectiveDispatch(rDef, detectMapRef.current[reviewerId]) !== 'cli') { fail('审查者不是可真派活的无头/CLI 型 Agent'); return }
     if (reviewerId === task.agentId) { fail('审查者与执行者是同一个，已跳过', rDef.name); return }
     const avail = agentAvailability(rDef, detectMapRef.current[reviewerId], st, accountsRef.current, st.accounts)
     if (avail.state !== 'ready') { fail(`审查者不可用：${avail.reason}`, rDef.name); return }
@@ -1256,9 +1261,10 @@ export function AgentWorkbench({ accounts, quotas, sessionPwd, notify, onUnlocke
   }, [detectMap, settings, accounts])
 
   const readyAgents = useMemo(
-    () => AGENT_REGISTRY.filter(a => availOf(a.id)?.state === 'ready'),
-    [availOf],
+    () => AGENT_REGISTRY.filter(a => !isAgentHidden(settings.hiddenPlatforms, a.id) && availOf(a.id)?.state === 'ready'),
+    [availOf, settings.hiddenPlatforms],
   )
+  const targetOpts = dispatchTargetOptions(readyAgents, settings.hiddenPlatforms, targetAgent)
 
   // # 补全：输入末尾正在打 #token 时弹出可委派列表（只列已启用且可用的）
   const hashMatch = input.match(/(^|\s)#([^\s#]*)$/)
@@ -1315,7 +1321,8 @@ export function AgentWorkbench({ accounts, quotas, sessionPwd, notify, onUnlocke
     if (!latest) { notify('还没有可压缩的任务记录', 'err'); return }
     let target = agentDef(latest.agentId)
     if (!target || availOf(target.id)?.state !== 'ready') {
-      target = (settings.master.masterAgentId ? agentDef(settings.master.masterAgentId) : undefined) ?? readyAgents[0]
+      target = (settings.master.masterAgentId && !isAgentHidden(settings.hiddenPlatforms, settings.master.masterAgentId)
+        ? agentDef(settings.master.masterAgentId) : undefined) ?? readyAgents[0]
     }
     if (!target || availOf(target.id)?.state !== 'ready') { notify('没有可用的 Agent 来执行压缩', 'err'); return }
     const pack = buildRelayContextPack({
@@ -1485,6 +1492,12 @@ export function AgentWorkbench({ accounts, quotas, sessionPwd, notify, onUnlocke
     const effectiveRaw = attachmentOnlyText(rawText, hasDispatchAttachments)
     const taskText = skillPick ? buildSkillTaskText(skillPick, effectiveRaw) : effectiveRaw
     if (!taskText) { notify('先写下要派的活', 'err'); return }
+    // 派活选择器里选中的 Agent 后来被隐藏：拦下提示改选；任务里显式写 #Agent名 指定不受隐藏影响
+    if (!parsed.agentId && targetAgent !== 'auto' && isAgentHidden(settings.hiddenPlatforms, targetAgent)) {
+      const hd = agentDef(targetAgent)
+      notify(`${hd?.name ?? targetAgent} 已隐藏，请改选自动或其他 Agent；如需指定它，可在任务里写 #${hd?.name ?? targetAgent}`, 'err')
+      return
+    }
     if (hasDispatchAttachments && !desktop) { notify('附件派活仅桌面端可用', 'err'); return }
     if (hasDispatchAttachments && !workdir.trim()) { notify('添加附件需要先填写工作目录，附件会保存到工作目录的任务附件区', 'err'); return }
     // v0.1.582：派活判定用新鲜探测——缓存过期或补全未完成时先等一轮完整刷新
@@ -1493,11 +1506,12 @@ export function AgentWorkbench({ accounts, quotas, sessionPwd, notify, onUnlocke
       const d = agentDef(id)
       return d ? agentAvailability(d, fresh.detectMap[id], settingsRef.current, accountsRef.current, settingsRef.current.accounts) : null
     }
-    const readyNow = AGENT_REGISTRY.filter(a => availNow(a.id)?.state === 'ready')
+    const readyNow = AGENT_REGISTRY.filter(a => !isAgentHidden(settings.hiddenPlatforms, a.id) && availNow(a.id)?.state === 'ready')
     let agentId = parsed.agentId
     if (!agentId) {
       if (targetAgent !== 'auto') agentId = targetAgent
-      else if (settings.master.masterAgentId && availNow(settings.master.masterAgentId)?.state === 'ready') agentId = settings.master.masterAgentId
+      else if (settings.master.masterAgentId && !isAgentHidden(settings.hiddenPlatforms, settings.master.masterAgentId)
+        && availNow(settings.master.masterAgentId)?.state === 'ready') agentId = settings.master.masterAgentId
       else agentId = readyNow[0]?.id ?? null
     }
     if (!agentId) { notify('没有可委派的 Agent：先到设置 · Agent 管理启用并完成绑定', 'err'); return }
@@ -1516,6 +1530,12 @@ export function AgentWorkbench({ accounts, quotas, sessionPwd, notify, onUnlocke
       status: 'queued', output: [], createdAt: Date.now(),
       ...(pendingReview ? { forceReview: true } : {}),
       ...(skillPick ? { title: `【技能 · ${skillPick.name}】${effectiveRaw.split('\n')[0].slice(0, 48)}` } : {}),
+    }
+    // 主控被隐藏时自动回退到第一个可用并在任务卡标注（不静默换人）
+    if (!parsed.agentId && targetAgent === 'auto' && settings.master.masterAgentId
+      && isAgentHidden(settings.hiddenPlatforms, settings.master.masterAgentId) && agentId !== settings.master.masterAgentId) {
+      const masterName = agentDef(settings.master.masterAgentId)?.name ?? settings.master.masterAgentId
+      base = { ...base, note: `主控 ${masterName} 已隐藏，已回退到 ${def.name} 直接执行（未拆活）` }
     }
     // 主控拆活（二期）：没写 #、没指定委派对象、落到 CLI 型主控时，先递给主控拆成子任务清单；
     // 桌面型主控只能人工拆活，整单打开它（设置里已明示），行为与一期一致。
@@ -1651,7 +1671,8 @@ export function AgentWorkbench({ accounts, quotas, sessionPwd, notify, onUnlocke
     const fresh = await ensureFreshDetect()
     const readyNow = AGENT_REGISTRY.filter(a => {
       const d = agentDef(a.id)
-      return d && agentAvailability(d, fresh.detectMap[a.id], settingsRef.current, accountsRef.current, settingsRef.current.accounts).state === 'ready'
+      return d && !isAgentHidden(settingsRef.current.hiddenPlatforms, a.id)
+        && agentAvailability(d, fresh.detectMap[a.id], settingsRef.current, accountsRef.current, settingsRef.current.accounts).state === 'ready'
     })
     const cands: RaceCandidateInput[] = []
     for (const def of readyNow) {
@@ -1757,12 +1778,13 @@ export function AgentWorkbench({ accounts, quotas, sessionPwd, notify, onUnlocke
           entry = specifiedEntry
         } else if (entryId) {
           if (!entry) throw new Error('你选的 Agent 条目在 Mac 上找不到了，请刷新后重新选')
+          if (isAgentHidden(st.hiddenPlatforms, entry.agentId)) throw new Error(`「${entryDisplayName(entry)}」在 Mac 上已隐藏，请刷新后重新选`)
           if (!entry.enabled) throw new Error(`「${entryDisplayName(entry)}」在 Mac 上没有启用，请先在 Mac 工作台启用，或换一个`)
           const ed = agentDef(entry.agentId)
           if (!ed || (ed.dispatch !== 'cli' && !ed.headlessCli)) throw new Error(`「${entryDisplayName(entry)}」不能命令行派活，请换一个`)
         } else {
           entry = st.accounts.find(e => {
-            if (!e.enabled) return false
+            if (!e.enabled || isAgentHidden(st.hiddenPlatforms, e.agentId)) return false
             const d = agentDef(e.agentId)
             return !!d && (d.dispatch === 'cli' || d.headlessCli)
           })
@@ -1819,7 +1841,7 @@ export function AgentWorkbench({ accounts, quotas, sessionPwd, notify, onUnlocke
       agents: async () => ({
         agents: settingsRef.current.accounts
           .filter(e => {
-            if (!e.enabled) return false
+            if (!e.enabled || isAgentHidden(settingsRef.current.hiddenPlatforms, e.agentId)) return false
             const d = agentDef(e.agentId)
             return !!d && (d.dispatch === 'cli' || d.headlessCli)
           })
@@ -1979,7 +2001,7 @@ export function AgentWorkbench({ accounts, quotas, sessionPwd, notify, onUnlocke
 
       {view === 'settings' && (
         <AgentSettingsPanel
-          settings={settings} onChange={setSettings} accounts={accounts} quotas={quotas} detectMap={detectMap} ledger={ledger}
+          settings={settings} onChange={setSettings} accounts={accounts} quotas={quotas} detectMap={detectMap} detectPending={detectPending} ledger={ledger}
           onRedetect={() => void runDetect()} vaultEntries={vaultEntries}
           onPruneNow={() => { void runPrune('手动清理') }}
           notify={notify}
@@ -2100,7 +2122,7 @@ export function AgentWorkbench({ accounts, quotas, sessionPwd, notify, onUnlocke
             <div className="aw-dispatch-row">
               <select className="aw-target" value={targetAgent} onChange={e => { setTargetAgent(e.target.value); setEntryPick('auto') }} disabled={raceMode} title={raceMode ? '赛马模式：选手由实测速度自动挑' : '委派给（# 指定优先）'}>
                 <option value="auto">自动（主控/第一个可用）</option>
-                {readyAgents.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}
+                {targetOpts.map(o => <option key={o.id} value={o.id} disabled={o.disabled}>{o.label}</option>)}
               </select>
               <input className="aw-workdir" type="text" placeholder="让 Agent 干活的项目文件夹，如 /Users/andre/项目"
                 value={workdir} onChange={e => setWorkdir(e.target.value)}
