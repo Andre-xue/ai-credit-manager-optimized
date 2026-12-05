@@ -131,8 +131,8 @@ export function AgentSettingsPanel({ settings, onChange, accounts, quotas, detec
     () => selectPruneVictims(vaultEntries, Date.now(), settings.vault.retentionDays, settings.vault.capGB * 1024 * 1024 * 1024).length,
     [vaultEntries, settings.vault.retentionDays, settings.vault.capGB],
   )
-  // v0.1.583：审查者候选与审查运行时同口径（effectiveDispatch 为 cli，隐藏者不入选）
-  const reviewerOpts = reviewerOptions(detectMap, settings.master.masterAgentId, settings.master.reviewerAgentId, settings.hiddenPlatforms)
+  // v0.1.584：主控/审查者候选双开关口径（显示中 + 已启用），审查者再加 effectiveDispatch 为 cli
+  const reviewerOpts = reviewerOptions(detectMap, settings.master.masterAgentId, settings.master.reviewerAgentId, settings.hiddenPlatforms, settings.enabled)
   const masterOpts = masterOptions(detectMap, settings.enabled, settings.hiddenPlatforms, settings.master.masterAgentId)
 
   const [acctStatus, setAcctStatus] = useState<Record<string, AgentAccountStatus>>({})
@@ -315,9 +315,9 @@ export function AgentSettingsPanel({ settings, onChange, accounts, quotas, detec
 
   const chainOrdered = useMemo(() => {
     const chosen = settings.relay.chain.filter(id => AGENT_REGISTRY.some(a => a.id === id))
-    const rest = relayAddCandidateIds(chosen, settings.hiddenPlatforms)
+    const rest = relayAddCandidateIds(chosen, settings.hiddenPlatforms, settings.enabled)
     return { chosen, rest }
-  }, [settings.relay.chain, settings.hiddenPlatforms])
+  }, [settings.relay.chain, settings.hiddenPlatforms, settings.enabled])
 
   const moveChain = (id: string, dir: -1 | 1) => {
     const chain = [...chainOrdered.chosen]
@@ -791,7 +791,7 @@ export function AgentSettingsPanel({ settings, onChange, accounts, quotas, detec
         {displayOpen && (
           <div className="aw-card asp-display-panel">
             <div className="asp-display-head">显示设置 <span className="aw-note">已隐藏 {hiddenPlatforms.length} 个</span></div>
-            <p className="aw-note">隐藏只是不在这里显示，不停用平台、不删任何数据；与平台自己的启用开关互不影响。</p>
+            <p className="aw-note">这里的显示开关只管标题栏页签显不显示，不停用平台、不删任何数据。主控、审查者与派活候选要「显示中 + 已启用」两者都满足：只显示但没打开启用开关的平台不会出现在那些选择列表里。</p>
             {AGENT_REGISTRY.map(def => {
               const vis = !hiddenPlatforms.includes(def.id)
               return (
@@ -840,6 +840,7 @@ export function AgentSettingsPanel({ settings, onChange, accounts, quotas, detec
                   <span className="aw-chain-name">{def.name}</span>
                   <span className={`aw-tag ${def.kind === 'account' ? 'acct' : 'shell'}`}>{def.kind === 'account' ? '账号型' : '空壳型'}</span>
                   {isAgentHidden(settings.hiddenPlatforms, id) && <span className="aw-tag">已隐藏</span>}
+                  {!settings.enabled[id] && <span className="aw-tag">未启用</span>}
                   <button className="btn sm ghost" onClick={() => moveChain(id, -1)} aria-label="上移"><ArrowUp size={13} /></button>
                   <button className="btn sm ghost" onClick={() => moveChain(id, 1)} aria-label="下移"><ArrowDown size={13} /></button>
                   <button className="btn sm ghost" onClick={() => set({ relay: { ...settings.relay, chain: chainOrdered.chosen.filter(x => x !== id) } })}>移除</button>

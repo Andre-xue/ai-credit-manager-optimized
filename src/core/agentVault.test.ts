@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import {
-  selectPruneVictims, vaultTotals, formatBytes, mergeVaultUsage,
+  selectPruneVictims, vaultTotals, formatBytes, mergeVaultUsage, splitVaultUsage,
   shouldAttemptClone, apfsCopyOutcome, type VaultEntry, type VaultBaselineInfo,
 } from './agentVault'
 
@@ -59,6 +59,20 @@ describe('每任务占用汇总（二期）', () => {
   })
   it('空输入 → 空汇总', () => {
     expect(mergeVaultUsage([], [])).toEqual([])
+  })
+  it('零占用折叠：只逐行列真有占用的任务，零占用只计数', () => {
+    const rows = mergeVaultUsage(
+      [{ ...E('e1', 0, 10), taskId: 't-real' }],
+      [B('t-real', 0), B('t-zero-1', 0), B('t-zero-2', 0), B('t-base', 500)],
+    )
+    const { visibleRows, zeroCount } = splitVaultUsage(rows)
+    expect(visibleRows.map(r => r.taskId)).toEqual(['t-base', 't-real'])
+    expect(zeroCount).toBe(2)
+  })
+  it('全部零占用 → 无逐行、只剩计数', () => {
+    const { visibleRows, zeroCount } = splitVaultUsage(mergeVaultUsage([], [B('a', 0), B('b', 0)]))
+    expect(visibleRows).toEqual([])
+    expect(zeroCount).toBe(2)
   })
 })
 

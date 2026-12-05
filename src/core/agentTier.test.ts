@@ -52,7 +52,7 @@ describe('档位判定：命令在 = 第一档，桌面 App 在不在不影响',
   })
 })
 
-describe('主控 / 审查者候选口径（v0.1.583：与运行时同认 effectiveDispatch）', () => {
+describe('主控 / 审查者候选口径（v0.1.584：显示中 + 已启用双开关，审查者再认 effectiveDispatch）', () => {
   const map: Record<string, AgentDetectResult> = {
     dsh: det({ cliPath: '/usr/local/bin/dsh', appPath: '' }),
     antigravity: det({ cliPath: '', appPath: '/Applications/Antigravity.app' }),
@@ -60,8 +60,9 @@ describe('主控 / 审查者候选口径（v0.1.583：与运行时同认 effecti
     'workbuddy-app': det({ appPath: '/Applications/WorkBuddy.app' }),
     pi: det({ cliPath: '/bin/pi' }),
   }
+  const allEnabled = { dsh: true, antigravity: true, 'codex-desktop': true, 'workbuddy-app': true, pi: true }
   it('DSH / Codex 命令在时进审查者候选；Antigravity 只有应用时不进', () => {
-    const opts = reviewerOptions(map, 'pi', 'workbuddy-app')
+    const opts = reviewerOptions(map, 'pi', 'workbuddy-app', [], allEnabled)
     expect(opts.map(o => o.id)).toEqual(['dsh', 'codex-desktop', 'workbuddy-app', 'pi'])
     expect(opts.find(o => o.id === 'dsh')?.disabled).toBe(false)
     expect(opts.find(o => o.id === 'codex-desktop')?.disabled).toBe(false)
@@ -69,14 +70,14 @@ describe('主控 / 审查者候选口径（v0.1.583：与运行时同认 effecti
   })
   it('DSH 命令不在（只有应用）时不进审查者候选', () => {
     const appOnly = { ...map, dsh: det({ cliPath: '', appPath: '/Applications/DSH.app' }) }
-    expect(reviewerOptions(appOnly, '', '').some(o => o.id === 'dsh')).toBe(false)
+    expect(reviewerOptions(appOnly, '', '', [], allEnabled).some(o => o.id === 'dsh')).toBe(false)
   })
   it('Antigravity 命令在时进审查者候选', () => {
     const withAgy = { ...map, antigravity: det({ cliPath: '/bin/agy', appPath: '' }) }
-    expect(reviewerOptions(withAgy, '', '').find(o => o.id === 'antigravity')?.disabled).toBe(false)
+    expect(reviewerOptions(withAgy, '', '', [], allEnabled).find(o => o.id === 'antigravity')?.disabled).toBe(false)
   })
   it('与主控相同置灰；旧存档不合格审查者置灰保留回显', () => {
-    const opts = reviewerOptions(map, 'pi', 'workbuddy-app')
+    const opts = reviewerOptions(map, 'pi', 'workbuddy-app', [], allEnabled)
     const pi = opts.find(o => o.id === 'pi')!
     expect(pi.disabled).toBe(true)
     expect(pi.label).toContain('与主控相同')
@@ -85,7 +86,7 @@ describe('主控 / 审查者候选口径（v0.1.583：与运行时同认 effecti
     expect(wb.label).toContain('当前不可用')
   })
   it('旧存档审查者定义不存在时置灰保留回显', () => {
-    const opts = reviewerOptions(map, '', 'ghost-agent')
+    const opts = reviewerOptions(map, '', 'ghost-agent', [], allEnabled)
     const ghost = opts.find(o => o.id === 'ghost-agent')!
     expect(ghost.disabled).toBe(true)
     expect(ghost.label).toContain('定义不存在')
@@ -98,7 +99,7 @@ describe('主控 / 审查者候选口径（v0.1.583：与运行时同认 effecti
     expect(masters.find(o => o.id === 'dsh')).toMatchObject({ disabled: true })
     expect(masters.find(o => o.id === 'dsh')?.label).toContain('已隐藏')
     expect(masterDispatchNote(agentDef('dsh')!, map.dsh, true, true).text).toContain('已隐藏')
-    const reviewers = reviewerOptions(map, '', 'dsh', hidden)
+    const reviewers = reviewerOptions(map, '', 'dsh', hidden, enabled)
     expect(reviewers.some(o => o.id === 'pi')).toBe(false)
     expect(reviewers.find(o => o.id === 'dsh')).toMatchObject({ disabled: true })
     expect(reviewers.find(o => o.id === 'dsh')?.label).toContain('已隐藏')
@@ -106,13 +107,39 @@ describe('主控 / 审查者候选口径（v0.1.583：与运行时同认 effecti
     expect(dispatchTargetOptions(ready, hidden, 'auto').map(o => o.id)).toEqual(['codex-desktop'])
     expect(dispatchTargetOptions(ready, hidden, 'pi').find(o => o.id === 'pi')).toMatchObject({ disabled: true })
     expect(dispatchTargetOptions(ready, hidden, 'pi').find(o => o.id === 'pi')?.label).toContain('已隐藏')
-    expect(relayAddCandidateIds(['codex-desktop'], hidden)).not.toContain('dsh')
-    expect(relayAddCandidateIds(['codex-desktop'], hidden)).not.toContain('pi')
+    expect(relayAddCandidateIds(['codex-desktop'], hidden, enabled)).not.toContain('dsh')
+    expect(relayAddCandidateIds(['codex-desktop'], hidden, enabled)).not.toContain('pi')
     // 恢复显示后重新可选；显式 # 指定不受隐藏影响
     expect(masterOptions(map, enabled, [], '').find(o => o.id === 'dsh')?.disabled).toBe(false)
-    expect(reviewerOptions(map, '', '', []).find(o => o.id === 'dsh')?.disabled).toBe(false)
+    expect(reviewerOptions(map, '', '', [], enabled).find(o => o.id === 'dsh')?.disabled).toBe(false)
     expect(dispatchTargetOptions(ready, [], 'auto').map(o => o.id)).toContain('dsh')
     expect(parseDelegation('#DSH 修一下构建').agentId).toBe('dsh')
+  })
+  it('双开关共同判断：显示中未启用不进候选，已启用但隐藏不进，两者都满足才进；当前选中未启用置灰标注', () => {
+    const codexOff = { ...allEnabled, 'codex-desktop': false }
+    // Codex 显示中但启用开关关：主控/审查者/接力都不出现
+    expect(masterOptions(map, codexOff, [], '').some(o => o.id === 'codex-desktop')).toBe(false)
+    expect(reviewerOptions(map, '', '', [], codexOff).some(o => o.id === 'codex-desktop')).toBe(false)
+    expect(relayAddCandidateIds([], [], codexOff)).not.toContain('codex-desktop')
+    // 打开启用开关后出现
+    expect(masterOptions(map, allEnabled, [], '').find(o => o.id === 'codex-desktop')?.disabled).toBe(false)
+    expect(reviewerOptions(map, '', '', [], allEnabled).find(o => o.id === 'codex-desktop')?.disabled).toBe(false)
+    expect(relayAddCandidateIds([], [], allEnabled)).toContain('codex-desktop')
+    // 已启用但隐藏：同样不进
+    expect(masterOptions(map, allEnabled, ['codex-desktop'], '').some(o => o.id === 'codex-desktop')).toBe(false)
+    expect(reviewerOptions(map, '', '', ['codex-desktop'], allEnabled).some(o => o.id === 'codex-desktop')).toBe(false)
+    // 当前主控/审查者未启用：置灰保留回显并标注「未启用」，不静默改选
+    const savedMaster = masterOptions(map, codexOff, [], 'codex-desktop').find(o => o.id === 'codex-desktop')!
+    expect(savedMaster.disabled).toBe(true)
+    expect(savedMaster.label).toContain('未启用')
+    const savedReviewer = reviewerOptions(map, '', 'codex-desktop', [], codexOff).find(o => o.id === 'codex-desktop')!
+    expect(savedReviewer.disabled).toBe(true)
+    expect(savedReviewer.label).toContain('未启用')
+    expect(masterDispatchNote(agentDef('codex-desktop')!, map['codex-desktop'], false).text).toContain('未启用')
+    // 派活选择器同口径：未启用不进，草稿选中未启用置灰标注
+    const ready = [agentDef('codex-desktop')!, agentDef('dsh')!]
+    expect(dispatchTargetOptions(ready, [], 'auto', codexOff).map(o => o.id)).toEqual(['dsh'])
+    expect(dispatchTargetOptions(ready, [], 'codex-desktop', codexOff).find(o => o.id === 'codex-desktop')?.label).toContain('未启用')
   })
   it('主控标注与说明按有效方式切换：CLI 自动拆活 / 桌面人工拆活 / 未安装或未启用', () => {
     const dsh = agentDef('dsh')!
@@ -121,8 +148,8 @@ describe('主控 / 审查者候选口径（v0.1.583：与运行时同认 effecti
     const agy = agentDef('antigravity')!
     expect(masterOptionLabel(agy, map.antigravity, true)).toContain('桌面型，整单打开人工拆活')
     expect(masterDispatchNote(agy, map.antigravity, true).text).toContain('桌面应用型主控')
-    expect(masterOptionLabel(agentDef('qoder-app')!, undefined, true)).toContain('未安装或未启用')
-    expect(masterOptionLabel(agentDef('pi')!, map.pi, false)).toContain('未安装或未启用')
+    expect(masterOptionLabel(agentDef('qoder-app')!, undefined, true)).toContain('未安装')
+    expect(masterOptionLabel(agentDef('pi')!, map.pi, false)).toContain('未启用')
     expect(masterDispatchNote(agentDef('pi')!, map.pi, false).text).toContain('未启用')
   })
 })

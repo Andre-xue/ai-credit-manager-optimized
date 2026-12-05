@@ -832,34 +832,82 @@ export function visibleAgentDefs(hiddenPlatforms?: readonly string[] | null): Ag
   return AGENT_REGISTRY.filter(d => !hidden.has(d.id))
 }
 
-/** 可进选择列表的就绪 Agent：就绪且未隐藏（派活选择器 / # 补全 / 交接共用） */
-export function selectableReadyAgents<T extends AgentDef>(readyAgents: readonly T[], hiddenPlatforms?: readonly string[] | null): T[] {
-  const hidden = hiddenAgentIdSet(hiddenPlatforms)
-  return readyAgents.filter(a => !hidden.has(a.id))
+/** 选择列表双开关口径（v0.1.584 Ethan 定）：显示中（不在 hiddenPlatforms）
+ *  且启用开关开（settings.enabled 为真）才可进主控/审查者/派活/接力/
+ *  赛马/远程候选；只显示未启用同样按隐匿处理。标题栏页签只按显示开关，
+ *  不走这一判定（页签显示中才能打开卡片去开启用开关）。 */
+export function isAgentSelectable(
+  enabled: Record<string, boolean | undefined> | undefined | null,
+  hiddenPlatforms: readonly string[] | undefined | null,
+  agentId: string,
+): boolean {
+  return !!enabled?.[agentId] && !isAgentHidden(hiddenPlatforms, agentId)
 }
 
-/** 派活卡委派对象下拉：只列未隐藏的就绪 Agent；草稿里选中的 Agent 后来被
- *  隐藏时置灰保留回显（派活时拦下并提示改选或用 # 显式指定）。 */
+export function selectableAgentDefs(
+  enabled: Record<string, boolean | undefined> | undefined | null,
+  hiddenPlatforms?: readonly string[] | null,
+): AgentDef[] {
+  return AGENT_REGISTRY.filter(d => isAgentSelectable(enabled, hiddenPlatforms, d.id))
+}
+
+/** 当前选中不合格的具体原因（可叠加）：已隐藏 / 未启用 / 未安装 */
+export function agentSelectBlockReasons(
+  det: AgentDetectResult | undefined,
+  enabled: boolean,
+  hidden = false,
+): string[] {
+  const reasons: string[] = []
+  if (hidden) reasons.push('已隐藏')
+  if (!enabled) reasons.push('未启用')
+  if (!det?.installed) reasons.push('未安装')
+  return reasons
+}
+
+/** 可进选择列表的就绪 Agent：就绪且双开关都满足（派活选择器 / # 补全 / 交接共用） */
+export function selectableReadyAgents<T extends AgentDef>(
+  readyAgents: readonly T[],
+  hiddenPlatforms?: readonly string[] | null,
+  enabled?: Record<string, boolean | undefined> | null,
+): T[] {
+  return readyAgents.filter(a => enabled
+    ? isAgentSelectable(enabled, hiddenPlatforms, a.id)
+    : !isAgentHidden(hiddenPlatforms, a.id))
+}
+
+/** 派活卡委派对象下拉：只列双开关满足的就绪 Agent；草稿里选中的 Agent
+ *  后来被隐藏/停用时置灰保留回显并标注原因（派活时拦下并提示改选或用 # 显式指定）。 */
 export function dispatchTargetOptions(
   readyAgents: readonly AgentDef[],
   hiddenPlatforms: readonly string[] | undefined | null,
   targetAgent: string,
+  enabled?: Record<string, boolean | undefined> | null,
 ): AgentSelectOption[] {
-  const options = selectableReadyAgents(readyAgents, hiddenPlatforms)
+  const options = selectableReadyAgents(readyAgents, hiddenPlatforms, enabled)
     .map(a => ({ id: a.id, label: a.name, disabled: false }))
-  if (targetAgent && targetAgent !== 'auto' && isAgentHidden(hiddenPlatforms, targetAgent)) {
+  if (targetAgent && targetAgent !== 'auto') {
     const def = agentDef(targetAgent)
-    if (def && !options.some(o => o.id === def.id)) {
-      options.push({ id: def.id, label: `${def.name}（已隐藏）`, disabled: true })
+    const reasons: string[] = []
+    if (isAgentHidden(hiddenPlatforms, targetAgent)) reasons.push('已隐藏')
+    if (enabled && !enabled[targetAgent]) reasons.push('未启用')
+    if (def && reasons.length && !options.some(o => o.id === def.id)) {
+      options.push({ id: def.id, label: `${def.name}（${reasons.join('、')}）`, disabled: true })
     }
   }
   return options
 }
 
-/** 接力链「＋ 加入」候选：不在链中且未隐藏 */
-export function relayAddCandidateIds(chain: readonly string[], hiddenPlatforms?: readonly string[] | null): string[] {
-  const hidden = hiddenAgentIdSet(hiddenPlatforms)
-  return AGENT_REGISTRY.filter(a => !chain.includes(a.id) && !hidden.has(a.id)).map(a => a.id)
+/** 接力链「＋ 加入」候选：不在链中且双开关都满足 */
+export function relayAddCandidateIds(
+  chain: readonly string[],
+  hiddenPlatforms?: readonly string[] | null,
+  enabled?: Record<string, boolean | undefined> | null,
+): string[] {
+  return AGENT_REGISTRY
+    .filter(a => !chain.includes(a.id) && (enabled
+      ? isAgentSelectable(enabled, hiddenPlatforms, a.id)
+      : !isAgentHidden(hiddenPlatforms, a.id)))
+    .map(a => a.id)
 }
 
 export type MasterDispatchKind = 'cli' | 'open' | 'unavailable'
@@ -873,29 +921,30 @@ export function masterDispatchKind(def: AgentDef, det: AgentDetectResult | undef
 }
 
 export function masterOptionLabel(def: AgentDef, det: AgentDetectResult | undefined, enabled: boolean, hidden = false): string {
-  if (hidden) return `${def.name}（已隐藏）`
+  const reasons = agentSelectBlockReasons(det, enabled, hidden)
+  if (reasons.length) return `${def.name}（${reasons.join('、')}）`
   const kind = masterDispatchKind(def, det, enabled)
   if (kind === 'cli') return `${def.name}（CLI 型，可自动拆活）`
   if (kind === 'open') return `${def.name}（桌面型，整单打开人工拆活）`
-  return `${def.name}（未安装或未启用）`
+  return `${def.name}（当前不可用）`
 }
 
-/** 主控下拉：全量注册表排除隐藏者；当前主控已被隐藏时置灰保留回显。 */
+/** 主控下拉：双开关都满足且已安装者才可新选；当前主控不合格（已隐藏/
+ *  未启用/未安装）时置灰保留回显并标注具体原因，不静默改选。 */
 export function masterOptions(
   detectMap: Record<string, AgentDetectResult>,
   enabled: Record<string, boolean | undefined>,
   hiddenPlatforms: readonly string[] | undefined | null,
   masterAgentId = '',
 ): AgentSelectOption[] {
-  const hidden = hiddenAgentIdSet(hiddenPlatforms)
   const options: AgentSelectOption[] = []
   for (const def of AGENT_REGISTRY) {
-    const isHidden = hidden.has(def.id)
-    if (isHidden && def.id !== masterAgentId) continue
+    const reasons = agentSelectBlockReasons(detectMap[def.id], !!enabled[def.id], isAgentHidden(hiddenPlatforms, def.id))
+    if (reasons.length && def.id !== masterAgentId) continue
     options.push({
       id: def.id,
-      label: masterOptionLabel(def, detectMap[def.id], !!enabled[def.id], isHidden),
-      disabled: isHidden,
+      label: masterOptionLabel(def, detectMap[def.id], !!enabled[def.id], isAgentHidden(hiddenPlatforms, def.id)),
+      disabled: reasons.length > 0,
     })
   }
   if (masterAgentId && !agentDef(masterAgentId)) {
@@ -905,8 +954,13 @@ export function masterOptions(
 }
 
 export function masterDispatchNote(def: AgentDef, det: AgentDetectResult | undefined, enabled: boolean, hidden = false): { text: string; warn: boolean } {
-  if (hidden) {
-    return { text: `${def.name} 已隐藏，设为主控也不会生效；到显示设置里恢复显示后即可恢复。`, warn: true }
+  const reasons = agentSelectBlockReasons(det, enabled, hidden)
+  if (reasons.length) {
+    const fixes: string[] = []
+    if (hidden) fixes.push('到显示设置里恢复显示')
+    if (!det?.installed) fixes.push('先在 Agent 管理里安装')
+    if (!enabled) fixes.push('打开启用开关')
+    return { text: `${def.name} 当前不可用作主控（${reasons.join('、')}），设为主控也不会生效；${fixes.join('并')}后即可恢复。`, warn: true }
   }
   const kind = masterDispatchKind(def, det, enabled)
   if (kind === 'cli') {
@@ -915,42 +969,37 @@ export function masterDispatchNote(def: AgentDef, det: AgentDetectResult | undef
   if (kind === 'open') {
     return { text: `${def.name} 是桌面应用型主控：没法自动拆活，任务会整单打开它、由你在应用内人工拆活粘贴。`, warn: true }
   }
-  if (!enabled && det?.installed) {
-    return { text: `${def.name} 已安装但未启用，设为主控也不会生效；先在 Agent 管理里打开启用开关。`, warn: true }
-  }
-  return { text: `${def.name} 当前未安装或未启用，设为主控也不会生效；先在 Agent 管理里安装并启用。`, warn: true }
+  return { text: `${def.name} 当前不可用作主控；先在 Agent 管理里确认安装与启用状态。`, warn: true }
 }
 
-/** 审查者候选：与审查运行时同一口径——effectiveDispatch 为 cli 才可真派活
- *  审查（DSH/Codex/Antigravity 命令在时同样入选）。隐藏者不入选；与主控
- *  相同者置灰；旧存档指向现已不合格/已隐藏的 Agent 时置灰保留回显，
- *  不静默改选。 */
+/** 审查者候选：双开关都满足且 effectiveDispatch 为 cli 才可新选（DSH/
+ *  Codex/Antigravity 命令在时同样入选）。与主控相同者置灰；旧存档指向
+ *  现已不合格（已隐藏/未启用/未安装/非 CLI）的 Agent 时置灰保留回显
+ *  并标注具体原因，不静默改选。 */
 export function reviewerOptions(
   detectMap: Record<string, AgentDetectResult>,
   masterAgentId: string,
   reviewerAgentId = '',
   hiddenPlatforms: readonly string[] | undefined | null = [],
+  enabled: Record<string, boolean | undefined> = {},
 ): AgentSelectOption[] {
-  const hidden = hiddenAgentIdSet(hiddenPlatforms)
   const options: AgentSelectOption[] = []
   for (const def of AGENT_REGISTRY) {
     const isCli = effectiveDispatch(def, detectMap[def.id]) === 'cli'
-    const isHidden = hidden.has(def.id)
+    const reasons = agentSelectBlockReasons(detectMap[def.id], !!enabled[def.id], isAgentHidden(hiddenPlatforms, def.id))
     const isSaved = def.id === reviewerAgentId
-    if ((!isCli || isHidden) && !isSaved) continue
+    if ((reasons.length > 0 || !isCli) && !isSaved) continue
     const sameMaster = def.id === masterAgentId
-    const label = isHidden && sameMaster
-      ? `${def.name}（已隐藏，与主控相同）`
-      : isHidden
-        ? `${def.name}（已隐藏）`
-        : sameMaster && !isCli
-          ? `${def.name}（与主控相同，且当前不可用）`
-          : sameMaster
-            ? `${def.name}（与主控相同，请选另一个）`
-            : !isCli
-              ? `${def.name}（当前不可用：不是可真派活的 CLI 型 Agent）`
-              : def.name
-    options.push({ id: def.id, label, disabled: isHidden || sameMaster || !isCli })
+    const label = reasons.length
+      ? `${def.name}（${reasons.join('、')}${sameMaster ? '，与主控相同' : ''}）`
+      : sameMaster && !isCli
+        ? `${def.name}（与主控相同，且当前不可用）`
+        : sameMaster
+          ? `${def.name}（与主控相同，请选另一个）`
+          : !isCli
+            ? `${def.name}（当前不可用：不是可真派活的 CLI 型 Agent）`
+            : def.name
+    options.push({ id: def.id, label, disabled: reasons.length > 0 || sameMaster || !isCli })
   }
   if (reviewerAgentId && !agentDef(reviewerAgentId)) {
     options.push({ id: reviewerAgentId, label: '已保存的审查者（当前不可用：Agent 定义不存在）', disabled: true })

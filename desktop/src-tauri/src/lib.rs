@@ -3370,7 +3370,7 @@ fn agent_vault_delete_entries(ids: Vec<String>) -> Result<u32, String> {
     Ok(removed)
 }
 
-/// 清理规则（与前端 core/agentVault.ts 的 selectPruneVictims 同一口径）：先删过期，再按最旧删到容量内。
+/// 清理规则（版本条目与前端 core/agentVault.ts 的 selectPruneVictims 同一口径）：先删过期，再按最旧删到容量内；另回收过期与空的任务基线目录（v0.1.584）。
 #[tauri::command]
 fn agent_vault_prune(retention_days: i64, cap_bytes: u64) -> Result<u32, String> {
     let _guard = vault_lock().lock().map_err(|_| "保险箱锁定失败".to_string())?;
@@ -3392,15 +3392,39 @@ fn agent_vault_prune(retention_days: i64, cap_bytes: u64) -> Result<u32, String>
             total = total.saturating_sub(e.size);
         }
     }
-    if victims.is_empty() { return Ok(0); }
     let kept: Vec<VaultEntry> = remaining.into_iter().filter(|e| !victims.contains(&e.id)).collect();
     for id in &victims {
         let dir = agent_vault_root().join("entries").join(id);
         let _ = std::fs::remove_dir_all(&dir);
     }
-    let removed = victims.len() as u32;
-    vault_save_index(&kept)?;
-    Ok(removed)
+    // v0.1.584：任务基线目录同样回收——meta 创建时间早于保留期截止的整目录删除；
+    // 镜像为空且索引里该任务无版本条目的空目录也删除（无可还原内容，删除安全；
+    // 近 1 小时内建的空目录可能是运行中任务的基线，先留着）。
+    let kept_task_ids: std::collections::HashSet<&str> = kept.iter().map(|e| e.task_id.as_str()).collect();
+    let mut baseline_removed: u32 = 0;
+    let tasks_dir = agent_vault_root().join("tasks");
+    if let Ok(rd) = std::fs::read_dir(&tasks_dir) {
+        for ent in rd.flatten() {
+            let tdir = ent.path();
+            if !tdir.is_dir() { continue; }
+            let meta: serde_json::Value = std::fs::read_to_string(tdir.join("meta.json"))
+                .ok().and_then(|s| serde_json::from_str(&s).ok())
+                .unwrap_or(serde_json::json!({}));
+            let dir_name = ent.file_name().to_string_lossy().to_string();
+            let task_id = meta["task_id"].as_str().filter(|s| !s.is_empty()).unwrap_or(&dir_name).to_string();
+            let created_at = meta["created_at"].as_i64().unwrap_or(0);
+            let mirror = tdir.join("mirror");
+            let mirror_bytes = if mirror.is_dir() { vault_dir_bytes(&mirror) } else { 0 };
+            let expired = created_at > 0 && created_at < cutoff;
+            let empty = mirror_bytes == 0 && !kept_task_ids.contains(task_id.as_str())
+                && created_at > 0 && created_at < now - 3_600_000;
+            if expired || empty {
+                if std::fs::remove_dir_all(&tdir).is_ok() { baseline_removed += 1; }
+            }
+        }
+    }
+    if !victims.is_empty() { vault_save_index(&kept)?; }
+    Ok(victims.len() as u32 + baseline_removed)
 }
 
 #[derive(serde::Serialize)]

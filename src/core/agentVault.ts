@@ -97,6 +97,18 @@ export function mergeVaultUsage(entries: VaultEntry[], baselines: VaultBaselineI
 }
 
 /**
+ * 按任务占用显示收口（v0.1.584）：只逐行列真有占用的任务（基线镜像 >0
+ * 或有版本条目），零占用任务（没改过文件的任务留下的空基线）只计数、
+ * 由界面折叠成一行汇总，避免 0 B 行随任务数无限增长。
+ */
+export function splitVaultUsage(rows: VaultTaskUsage[]): { visibleRows: VaultTaskUsage[]; zeroCount: number } {
+  const visibleRows = rows
+    .filter(u => u.baselineBytes > 0 || u.entryCount > 0)
+    .sort((a, b) => b.totalBytes - a.totalBytes)
+  return { visibleRows, zeroCount: rows.length - visibleRows.length }
+}
+
+/**
  * APFS 克隆复制的回落判定（与 Rust vault_copy_file 同一口径，命令结果可注入便于单测）：
  * 只有 macOS 才尝试克隆（cp -c）；克隆成功记 cloned，其余一律回落普通复制记 copied。
  */
