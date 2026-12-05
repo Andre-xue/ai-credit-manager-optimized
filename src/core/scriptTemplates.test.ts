@@ -4,6 +4,8 @@ import {
   loadCustomScriptTemplates, normalizeCustomScriptTemplate, removeCustomScriptTemplate,
   resolveTemplateAgent, saveCustomScriptTemplates, upsertCustomScriptTemplate,
   validateScriptTemplateInput, type ScriptTemplate,
+  parsePlaceholders, applyPlaceholderValues, replacePlaceholderInText, unfilledPlaceholders,
+  loadRecentTemplateApps, rememberTemplateApp,
 } from './scriptTemplates'
 
 // node 环境无 localStorage：内存版 polyfill（同 checkinTabs.test.ts 的做法）
@@ -80,6 +82,33 @@ describe('scriptTemplates（v0.1.586 脚本模板）', () => {
     expect(inputAfterTemplateBadgeClose(applied.text, applied)).toBe('')
     expect(inputAfterTemplateBadgeClose('已改过的模板草稿', applied)).toBe('')
     expect(inputAfterTemplateBadgeClose('手写派活', null)).toBe('手写派活')
+  })
+
+  it('占位符解析去重保序，补全值套回原文、未填保留占位符', () => {
+    expect(parsePlaceholders('处理 {{文件夹路径}} 按 {{命名规则}} 再看 {{文件夹路径}} 和 {{  }}')).toEqual(['文件夹路径', '命名规则'])
+    expect(applyPlaceholderValues('处理 {{文件夹路径}} 按 {{命名规则}}', { '文件夹路径': '/tmp/x' }))
+      .toBe('处理 /tmp/x 按 {{命名规则}}')
+    expect(unfilledPlaceholders('处理 /tmp/x 按 {{命名规则}}')).toEqual(['命名规则'])
+    expect(unfilledPlaceholders('处理 /tmp/x')).toEqual([])
+  })
+
+  it('补全字段改动实时替换正文：填入、改值、清空放回占位符', () => {
+    const t0 = '清理 {{应用名}} 的残留'
+    const t1 = replacePlaceholderInText(t0, '应用名', '', '微信')
+    expect(t1).toBe('清理 微信 的残留')
+    const t2 = replacePlaceholderInText(t1, '应用名', '微信', 'QQ')
+    expect(t2).toBe('清理 QQ 的残留')
+    expect(replacePlaceholderInText(t2, '应用名', 'QQ', '')).toBe(t0)
+    expect(replacePlaceholderInText('手动改过的正文', '应用名', '微信', 'QQ')).toBe('手动改过的正文')
+  })
+
+  it('最近应用名本机记住：最新在前、去重、上限 5 个', () => {
+    rememberTemplateApp('微信')
+    rememberTemplateApp('QQ')
+    rememberTemplateApp('微信')
+    expect(loadRecentTemplateApps()).toEqual(['微信', 'QQ'])
+    for (const n of ['Arc', 'Spotify', 'Chrome', '腾讯会议']) rememberTemplateApp(n)
+    expect(loadRecentTemplateApps()).toEqual(['腾讯会议', 'Chrome', 'Spotify', 'Arc', '微信'])
   })
 
   it('占位符选区只取第一个，无占位符返回 null', () => {

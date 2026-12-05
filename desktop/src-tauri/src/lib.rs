@@ -4730,6 +4730,8 @@ fn local_store_path(name: &str) -> Result<std::path::PathBuf, String> {
         "agents-vault-prune-log" => "agents-vault-prune-log.json",
         "agents-draft" => "agents-draft.json",
         "agents-hidden-sessions" => "agents-hidden-sessions.json",
+        // v0.1.589：流程模板记录（步骤任务 id + 确认清单）
+        "agents-flows" => "agents-flows.json",
         // v0.1.525：桌面「保持解锁」的主密码托管副本（deviceKey 加密密文，TS 侧管理）
         "vault-keepalive" => "vault-keepalive.json",
         "prefs" => "prefs.json",
@@ -4868,6 +4870,66 @@ async fn list_media_apps() -> Result<Vec<MediaAppInfo>, String> {
         tauri::async_runtime::spawn_blocking(scan_media_apps_macos)
             .await
             .map_err(|e| format!("扫描本机软件失败：{e}"))
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        Ok(Vec::new())
+    }
+}
+
+// v0.1.589：脚本模板「应用名」占位符的已装应用选择器——列出常用应用目录下的
+// .app（名称 + 路径），去重排序；只读目录名，不读应用内容。非 macOS 返回空。
+#[derive(serde::Serialize)]
+struct InstalledAppInfo {
+    name: String,
+    path: String,
+}
+
+#[cfg(target_os = "macos")]
+fn scan_installed_apps_macos() -> Vec<InstalledAppInfo> {
+    use std::collections::BTreeMap;
+    let mut dirs = vec![
+        std::path::PathBuf::from("/Applications"),
+        std::path::PathBuf::from("/System/Applications"),
+    ];
+    if let Ok(home) = std::env::var("HOME") {
+        dirs.push(std::path::PathBuf::from(home).join("Applications"));
+    }
+    let mut found: BTreeMap<String, InstalledAppInfo> = BTreeMap::new();
+    // 顶层 + 一层子目录（如 Utilities），不进 .app 包内部
+    let mut scan_dir = |dir: &std::path::Path, collect_subdirs: bool, found: &mut BTreeMap<String, InstalledAppInfo>| -> Vec<std::path::PathBuf> {
+        let mut subdirs = Vec::new();
+        let Ok(rd) = std::fs::read_dir(dir) else { return subdirs };
+        for ent in rd.flatten() {
+            let path = ent.path();
+            if path.extension().and_then(|e| e.to_str()) == Some("app") {
+                let name = path.file_stem().and_then(|x| x.to_str()).unwrap_or("").to_string();
+                if name.is_empty() { continue }
+                let path_str = path.to_string_lossy().to_string();
+                found.entry(path_str.clone()).or_insert(InstalledAppInfo { name, path: path_str });
+            } else if collect_subdirs && path.is_dir() {
+                subdirs.push(path);
+            }
+        }
+        subdirs
+    };
+    for dir in dirs {
+        for sub in scan_dir(&dir, true, &mut found) {
+            scan_dir(&sub, false, &mut found);
+        }
+    }
+    let mut list: Vec<InstalledAppInfo> = found.into_values().collect();
+    list.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()).then_with(|| a.path.cmp(&b.path)));
+    list
+}
+
+#[tauri::command]
+async fn list_installed_apps() -> Result<Vec<InstalledAppInfo>, String> {
+    #[cfg(target_os = "macos")]
+    {
+        tauri::async_runtime::spawn_blocking(scan_installed_apps_macos)
+            .await
+            .map_err(|e| format!("扫描已装应用失败：{e}"))
     }
     #[cfg(not(target_os = "macos"))]
     {
@@ -9236,7 +9298,7 @@ pub fn run() {
         .plugin(tauri_plugin_autostart::init(tauri_plugin_autostart::MacosLauncher::LaunchAgent, Some(vec!["--autostart"])))
         .register_uri_scheme_protocol("acmplugin", |_app, request| plugin_frame_response(request))
         .setup(|app| setup_desktop_shell(app))
-        .invoke_handler(tauri::generate_handler![proxy_usage, call_provider_api, call_provider_transcribe, send_notification, open_url, open_protocol_url, open_mic_settings, open_speech_settings, biometric_available, biometric_auth, choose_save_dir, write_file_to_dir, write_binary_to_dir, sync_file_read, sync_file_write, local_store_read, local_store_write, local_store_delete, icloud_drive_dir, video_thumb, media_thumb, asset_scope_allow, gallery_scan, photos_library_dir, update_fast_install, update_fast_download, update_install_downloaded, update_close_arm, update_close_proceed, update_diag_note, update_diag_read, update_diag_dir, photos_db_assets, photos_access_probe, is_app_installed, open_local_app, detect_local_services, get_system_memory_gb, check_local_service, start_local_service, stop_local_service, is_service_app_managed, qwentts_status, qwentts_setup, qwentts_test, qwentts_synthesize, qwentts_cancel_synthesize, tts_test_direct, tts_clone_direct, tts_synthesize_direct, edge_tts_synthesize, voicestudio_test, voicestudio_list, voicestudio_clone, voicestudio_synthesize, fetch_local_models, choose_model_file, ollama_embed, stop_service_by_port, reconcile_local_service, comfyui_api, comfyui_checkpoints, show_main, mini_hide, mini_refresh_balances, quit_app, set_window_glass, autostart_is_enabled, autostart_set, silent_start_get, silent_start_set, shortcuts_apply, mini_hover, mini_interacted, icon_display_apply, gateway_set_routes, gateway_start, gateway_stop, gateway_status, remote_start, remote_stop, remote_status, remote_set_devices, remote_pair_resolve, remote_respond, remote_local_ip, screen_cast_start, screen_cast_stop, screen_cast_status, remote_screen_set_keys, remote_screen_set_control, plugin_http, plugin_http_b64, plugin_http_media, plugin_frame_put, plugin_frame_remove, plugin_process_start, plugin_process_stop, plugin_process_running, plugin_process_output, agent_detect, agent_launch_app, agent_account_probe, agent_account_create_dir, agent_account_delete_dir, agent_dsh_account_patch, agent_which, agent_agy_setup_entry, agent_agy_unlock_keychain, agent_agy_ensure_search_list, agent_list_sessions, agent_git_info, agent_worktree_add, agent_worktree_diff, agent_worktree_merge, agent_worktree_remove, agent_run_start, agent_run_poll, agent_run_stop, agent_vault_scan, agent_vault_baseline, agent_vault_poll, agent_vault_list, agent_vault_restore, agent_vault_delete_entries, agent_vault_prune, agent_vault_stats, agent_vault_delete_baseline, agent_attachment_write, agent_project_import, agent_task_result_list, open_external_path, mcp_start, mcp_write, mcp_read, mcp_stop, mcp_running, mcp_logs, list_media_apps, open_media_external, open_epic_browser, dlna::dlna_discover, dlna::dlna_play, dlna::dlna_pause, dlna::dlna_resume, dlna::dlna_stop, mail_imap::mail_imap_connect, mail_imap::mail_imap_cancel_connect, mail_imap::mail_imap_disconnect, mail_imap::mail_imap_list_folders, mail_imap::mail_imap_fetch_headers, mail_imap::mail_imap_fetch_message, mail_imap::mail_imap_fetch_structure, mail_imap::mail_imap_fetch_sections, mail_imap::mail_imap_store_flags, mail_imap::mail_imap_delete_messages, mail_imap::mail_imap_folder_counts, mail_imap::mail_imap_idle_start, mail_imap::mail_imap_idle_stop, mail_imap::mail_imap_search_all, mail_imap::mail_oauth_listen_start, mail_imap::mail_oauth_listen_result, mail_imap::mail_oauth_listen_stop, translator::translator_permissions, translator::translator_diag_note, translator::translator_request_accessibility, translator::translator_request_screen, translator::translator_open_settings, translator::translator_shortcuts_apply, translator::translator_get_selection, translator::translator_clipboard_write, translator::translator_clipboard_read, translator::translator_paste_text, translator::translator_show_pop, translator::translator_update_pop, translator::translator_show_input, translator::translator_pop_payload, translator::translator_hide_pop, translator::translator_pop_set_on_top, translator::translator_pop_geom_save, translator::translator_start_capture, translator::translator_capture_finish, translator::translator_capture_cancel, translator::agent_ax_trusted, translator::agent_app_probe, translator::agent_activate_app, translator::agent_paste_deliver])
+        .invoke_handler(tauri::generate_handler![proxy_usage, call_provider_api, call_provider_transcribe, send_notification, open_url, open_protocol_url, open_mic_settings, open_speech_settings, biometric_available, biometric_auth, choose_save_dir, write_file_to_dir, write_binary_to_dir, sync_file_read, sync_file_write, local_store_read, local_store_write, local_store_delete, icloud_drive_dir, video_thumb, media_thumb, asset_scope_allow, gallery_scan, photos_library_dir, update_fast_install, update_fast_download, update_install_downloaded, update_close_arm, update_close_proceed, update_diag_note, update_diag_read, update_diag_dir, photos_db_assets, photos_access_probe, is_app_installed, open_local_app, detect_local_services, get_system_memory_gb, check_local_service, start_local_service, stop_local_service, is_service_app_managed, qwentts_status, qwentts_setup, qwentts_test, qwentts_synthesize, qwentts_cancel_synthesize, tts_test_direct, tts_clone_direct, tts_synthesize_direct, edge_tts_synthesize, voicestudio_test, voicestudio_list, voicestudio_clone, voicestudio_synthesize, fetch_local_models, choose_model_file, ollama_embed, stop_service_by_port, reconcile_local_service, comfyui_api, comfyui_checkpoints, show_main, mini_hide, mini_refresh_balances, quit_app, set_window_glass, autostart_is_enabled, autostart_set, silent_start_get, silent_start_set, shortcuts_apply, mini_hover, mini_interacted, icon_display_apply, gateway_set_routes, gateway_start, gateway_stop, gateway_status, remote_start, remote_stop, remote_status, remote_set_devices, remote_pair_resolve, remote_respond, remote_local_ip, screen_cast_start, screen_cast_stop, screen_cast_status, remote_screen_set_keys, remote_screen_set_control, plugin_http, plugin_http_b64, plugin_http_media, plugin_frame_put, plugin_frame_remove, plugin_process_start, plugin_process_stop, plugin_process_running, plugin_process_output, agent_detect, agent_launch_app, agent_account_probe, agent_account_create_dir, agent_account_delete_dir, agent_dsh_account_patch, agent_which, agent_agy_setup_entry, agent_agy_unlock_keychain, agent_agy_ensure_search_list, agent_list_sessions, agent_git_info, agent_worktree_add, agent_worktree_diff, agent_worktree_merge, agent_worktree_remove, agent_run_start, agent_run_poll, agent_run_stop, agent_vault_scan, agent_vault_baseline, agent_vault_poll, agent_vault_list, agent_vault_restore, agent_vault_delete_entries, agent_vault_prune, agent_vault_stats, agent_vault_delete_baseline, agent_attachment_write, agent_project_import, agent_task_result_list, open_external_path, mcp_start, mcp_write, mcp_read, mcp_stop, mcp_running, mcp_logs, list_media_apps, list_installed_apps, open_media_external, open_epic_browser, dlna::dlna_discover, dlna::dlna_play, dlna::dlna_pause, dlna::dlna_resume, dlna::dlna_stop, mail_imap::mail_imap_connect, mail_imap::mail_imap_cancel_connect, mail_imap::mail_imap_disconnect, mail_imap::mail_imap_list_folders, mail_imap::mail_imap_fetch_headers, mail_imap::mail_imap_fetch_message, mail_imap::mail_imap_fetch_structure, mail_imap::mail_imap_fetch_sections, mail_imap::mail_imap_store_flags, mail_imap::mail_imap_delete_messages, mail_imap::mail_imap_folder_counts, mail_imap::mail_imap_idle_start, mail_imap::mail_imap_idle_stop, mail_imap::mail_imap_search_all, mail_imap::mail_oauth_listen_start, mail_imap::mail_oauth_listen_result, mail_imap::mail_oauth_listen_stop, translator::translator_permissions, translator::translator_diag_note, translator::translator_request_accessibility, translator::translator_request_screen, translator::translator_open_settings, translator::translator_shortcuts_apply, translator::translator_get_selection, translator::translator_clipboard_write, translator::translator_clipboard_read, translator::translator_paste_text, translator::translator_show_pop, translator::translator_update_pop, translator::translator_show_input, translator::translator_pop_payload, translator::translator_hide_pop, translator::translator_pop_set_on_top, translator::translator_pop_geom_save, translator::translator_start_capture, translator::translator_capture_finish, translator::translator_capture_cancel, translator::agent_ax_trusted, translator::agent_app_probe, translator::agent_activate_app, translator::agent_paste_deliver])
         .build(tauri::generate_context!())
         .expect("error while running tauri application");
     // macOS：主窗口隐藏到菜单栏常驻后，点击 Dock 图标只会发来 Reopen 事件；

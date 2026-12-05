@@ -7,7 +7,7 @@
 // 启动 hydrate 时文件覆盖镜像。非桌面端（网页/安卓）无文件层，行为不变。
 import { isDesktopApp } from './openExternal'
 
-export type LocalStoreName = 'agents-settings' | 'agents-tasks' | 'agents-ledger' | 'agents-vault-prune-log' | 'agents-draft' | 'agents-hidden-sessions' | 'vault-keepalive'
+export type LocalStoreName = 'agents-settings' | 'agents-tasks' | 'agents-ledger' | 'agents-vault-prune-log' | 'agents-draft' | 'agents-hidden-sessions' | 'agents-flows' | 'vault-keepalive'
 
 const STORE_KEY: Record<LocalStoreName, string> = {
   'agents-settings': 'acm.agents.settings.v1',
@@ -17,6 +17,8 @@ const STORE_KEY: Record<LocalStoreName, string> = {
   // v0.1.519：派活卡草稿（切换模块/重启不丢）与导入会话隐藏名单（仅本机）
   'agents-draft': 'acm.agents.draft.v1',
   'agents-hidden-sessions': 'acm.agents.hiddenSessions.v1',
+  // v0.1.589：流程模板记录（步骤任务 id + 确认清单，切页/重启恢复阶段）
+  'agents-flows': 'acm.agents.flows.v1',
   // v0.1.525：桌面「保持解锁」主密码托管副本（内容是 deviceKey 的 L1 密文，
   // 由 persistentUnlock 管理；绝不进云同步/备份，与其余本机存储同口径）
   'vault-keepalive': 'acm.vault.keepAliveCopy.v1',

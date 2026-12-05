@@ -28,8 +28,8 @@ import {
   agentVaultBaseline, agentVaultPoll, agentVaultList, agentVaultRestore, agentVaultDeleteEntries, agentVaultPrune,
   agentVaultStats, agentVaultDeleteBaseline, agentAccountsProbe,
   entryProbeIn, agentAgyUnlockKeychain, agentGitInfo, agentWorktreeAdd, agentWorktreeDiff,
-  agentAttachmentWrite, agentProjectImport, agentTaskResultList, agentOpenExternalPath,
-  type VaultStatsResult, type AgentAccountStatus, type AgentAccountProbeIn, type AgentTaskResultList,
+  agentAttachmentWrite, agentProjectImport, agentTaskResultList, agentOpenExternalPath, listInstalledApps,
+  type VaultStatsResult, type AgentAccountStatus, type AgentAccountProbeIn, type AgentTaskResultList, type InstalledAppInfo,
 } from '../core/agentBridge'
 import { AttachmentPicker } from './AttachmentPicker'
 import { decodeAttachmentText, fileToAttachment, formatSize, isTextAttachment, type PickedAttachment } from '../core/attachments'
@@ -83,7 +83,14 @@ import {
   BUILTIN_SCRIPT_TEMPLATES, SCRIPT_TEMPLATE_CATEGORIES, firstPlaceholderRange, heavyModeLabel, inputAfterTemplateBadgeClose,
   loadCustomScriptTemplates, removeCustomScriptTemplate, resolveTemplateAgent, saveCustomScriptTemplates,
   upsertCustomScriptTemplate, validateScriptTemplateInput, type ScriptTemplate, type ScriptTemplateHeavyMode,
+  parsePlaceholders, applyPlaceholderValues, replacePlaceholderInText, unfilledPlaceholders,
+  loadRecentTemplateApps, rememberTemplateApp,
 } from '../core/scriptTemplates'
+import {
+  UNINSTALL_FLOW_TEMPLATE, advanceUninstallFlow, buildUninstallScanPrompts, buildUninstallTrashPrompt,
+  loadUninstallFlows, saveUninstallFlows, uninstallFlowSteps,
+  type FlowChecklistGroup, type UninstallFlow,
+} from '../core/scriptFlows'
 
 type View = 'board' | 'vault' | 'settings' | 'sessions' | 'compare'
 
@@ -225,7 +232,17 @@ export function AgentWorkbench({ accounts, quotas, sessionPwd, notify, onUnlocke
   const [customTemplates, setCustomTemplates] = useState<ScriptTemplate[]>(() => loadCustomScriptTemplates())
   const [templateOpen, setTemplateOpen] = useState(false)
   const [templateNotice, setTemplateNotice] = useState('')
-  const [appliedTemplate, setAppliedTemplate] = useState<{ id: string; name: string; text: string } | null>(null)
+  const [appliedTemplate, setAppliedTemplate] = useState<{ id: string; name: string; text: string; flowKind?: 'uninstall-app' } | null>(null)
+  // v0.1.589：占位符补全（字段值实时替换正文）+ 应用选择器 + 流程模板记录
+  const [placeholderValues, setPlaceholderValues] = useState<Record<string, string>>({})
+  const [fillAlert, setFillAlert] = useState(false)
+  const [installedApps, setInstalledApps] = useState<InstalledAppInfo[]>([])
+  const [appsLoadError, setAppsLoadError] = useState('')
+  const [recentApps, setRecentApps] = useState<string[]>(() => loadRecentTemplateApps())
+  const [selectedAppPath, setSelectedAppPath] = useState('')
+  const [appPickerOpen, setAppPickerOpen] = useState(false)
+  const fillFieldRefs = useRef(new Map<string, HTMLInputElement>())
+  const [flows, setFlows] = useState<UninstallFlow[]>(() => loadUninstallFlows())
   const [templateForm, setTemplateForm] = useState<null | {
     id?: string; name: string; text: string; agentId: string; heavyMode: ScriptTemplateHeavyMode; method: string; desc: string
   }>(null)
@@ -308,6 +325,7 @@ export function AgentWorkbench({ accounts, quotas, sessionPwd, notify, onUnlocke
   }, [settings.vault.workdir])
 
   useEffect(() => { saveAgentSettings(settings) }, [settings])
+  useEffect(() => { saveUninstallFlows(flows) }, [flows])
   useEffect(() => { saveAgentTasks(tasks) }, [tasks])
   useEffect(() => { saveAgentLedger(ledger) }, [ledger])
 
@@ -332,6 +350,7 @@ export function AgentWorkbench({ accounts, quotas, sessionPwd, notify, onUnlocke
   useEffect(() => onLocalStoreHydrated(() => {
     setSettings(loadAgentSettings())
     setTasks(loadAgentTasks())
+    setFlows(loadUninstallFlows())
     setLedger(loadAgentLedger())
     setPruneLog(loadPruneLog())
     // v0.1.519（①）：文件层对账后按「草稿优先」重套派活卡六字段——首屏镜像里
@@ -1319,10 +1338,26 @@ export function AgentWorkbench({ accounts, quotas, sessionPwd, notify, onUnlocke
     masterAgentId: masterId,
     masterUnavailableReason,
   })
-  const appliedTemplateModified = !!appliedTemplate && input !== appliedTemplate.text
+  // v0.1.589：补全字段填入不算「已修改」——与套用补全值后的期望文本比对
+  const templatePlaceholders = useMemo(
+    () => (appliedTemplate ? parsePlaceholders(appliedTemplate.text) : []),
+    [appliedTemplate],
+  )
+  const appliedTemplateModified = !!appliedTemplate
+    && input !== applyPlaceholderValues(appliedTemplate.text, placeholderValues)
   useEffect(() => {
-    if (input === '') setAppliedTemplate(null)
+    if (input === '') { setAppliedTemplate(null); setPlaceholderValues({}); setSelectedAppPath('') }
   }, [input])
+  // 应用名选择器：模板带「应用名」占位符时才拉已装应用列表；失败如实回退手动输入
+  useEffect(() => {
+    if (!templatePlaceholders.includes('应用名')) return
+    if (!desktop) { setAppsLoadError('非桌面端没有已装应用列表，请手动输入应用名'); return }
+    let alive = true
+    listInstalledApps()
+      .then(apps => { if (alive) { setInstalledApps(apps); setAppsLoadError(apps.length ? '' : '没读到已装应用，可手动输入应用名') } })
+      .catch(() => { if (alive) setAppsLoadError('已装应用列表读取失败，可手动输入应用名') })
+    return () => { alive = false }
+  }, [desktop, templatePlaceholders])
   useEffect(() => () => {
     if (templateNoticeTimerRef.current) window.clearTimeout(templateNoticeTimerRef.current)
   }, [])
@@ -1332,10 +1367,25 @@ export function AgentWorkbench({ accounts, quotas, sessionPwd, notify, onUnlocke
     if (templateNoticeTimerRef.current) window.clearTimeout(templateNoticeTimerRef.current)
     templateNoticeTimerRef.current = window.setTimeout(() => setTemplateNotice(''), 2000)
   }
+  const focusFirstFillField = (names: string[]) => {
+    window.setTimeout(() => {
+      const first = names.map(n => fillFieldRefs.current.get(n)).find(Boolean)
+      if (first) { first.focus(); first.select(); return }
+      const el = dispatchInputRef.current
+      if (!el) return
+      el.focus()
+      const range = firstPlaceholderRange(el.value)
+      if (range) el.setSelectionRange(range[0], range[1])
+      else el.setSelectionRange(el.value.length, el.value.length)
+    }, 0)
+  }
   const applyScriptTemplate = (template: ScriptTemplate) => {
     const resolution = resolveTemplateAgent(template, readyAgents.map(a => a.id))
     setInput(template.text)
     setAppliedTemplate({ id: template.id, name: template.name, text: template.text })
+    setPlaceholderValues({})
+    setSelectedAppPath('')
+    setFillAlert(false)
     setTargetAgent(resolution.targetAgent)
     setEntryPick('auto')
     setHeavyMode(template.heavyMode)
@@ -1348,19 +1398,58 @@ export function AgentWorkbench({ accounts, quotas, sessionPwd, notify, onUnlocke
     showTemplateNotice(resolution.fellBack
       ? `已应用「${template.name}」· 建议 Agent ${templateAgentLabel(template.agentId)} 当前不可用，已切换到自动`
       : `已应用「${template.name}」· 已切换到 ${templateAgentLabel(resolution.targetAgent)}`)
-    window.setTimeout(() => {
-      const el = dispatchInputRef.current
-      if (!el) return
-      el.focus()
-      const range = firstPlaceholderRange(template.text)
-      if (range) el.setSelectionRange(range[0], range[1])
-      else el.setSelectionRange(template.text.length, template.text.length)
-    }, 0)
+    focusFirstFillField(parsePlaceholders(template.text))
   }
-  // v0.1.588：徽标 × 同时清徽标与模板草稿，焦点回输入框；Agent / 轻重保持已切换状态
+  // v0.1.589：流程模板套用——只填派活卡，点派活才启动流程（两步并行查询→确认门→移到废纸篓）
+  const applyUninstallFlowTemplate = () => {
+    const resolution = resolveTemplateAgent({ agentId: 'dsh' }, readyAgents.map(a => a.id))
+    setInput(UNINSTALL_FLOW_TEMPLATE.text)
+    setAppliedTemplate({ id: UNINSTALL_FLOW_TEMPLATE.id, name: UNINSTALL_FLOW_TEMPLATE.name, text: UNINSTALL_FLOW_TEMPLATE.text, flowKind: 'uninstall-app' })
+    setPlaceholderValues({})
+    setSelectedAppPath('')
+    setFillAlert(false)
+    setTargetAgent(resolution.targetAgent)
+    setEntryPick('auto')
+    setHeavyMode('light')
+    setRaceMode(false)
+    setRaceNotice(null)
+    setRaceApproval(null)
+    setTemplateOpen(false)
+    setTemplateForm(null)
+    setTemplateFormError('')
+    showTemplateNotice(resolution.fellBack
+      ? `已应用「${UNINSTALL_FLOW_TEMPLATE.name}」· 建议 Agent DSH 当前不可用，启动流程时改用其他 CLI 型 Agent`
+      : `已应用「${UNINSTALL_FLOW_TEMPLATE.name}」· 已切换到 ${templateAgentLabel(resolution.targetAgent)}`)
+    focusFirstFillField(parsePlaceholders(UNINSTALL_FLOW_TEMPLATE.text))
+  }
+  // v0.1.589：补全字段改动实时替换正文对应占位符/上次填入值
+  const onPlaceholderChange = (name: string, value: string, appPath?: string) => {
+    setInput(prev => replacePlaceholderInText(prev, name, placeholderValues[name] ?? '', value))
+    setPlaceholderValues(prev => ({ ...prev, [name]: value }))
+    if (name === '应用名') setSelectedAppPath(appPath ?? '')
+    if (fillAlert) setFillAlert(false)
+  }
+  const focusNextFillField = (name: string) => {
+    const idx = templatePlaceholders.indexOf(name)
+    const next = templatePlaceholders.slice(idx + 1).map(n => fillFieldRefs.current.get(n)).find(Boolean)
+    if (next) { next.focus(); next.select() }
+  }
+  /** 派活校验：正文仍含未填占位符时拦下，高亮补全行并定位第一个未填字段。 */
+  const blockedByPlaceholders = (): boolean => {
+    const unfilled = unfilledPlaceholders(input)
+    if (!unfilled.length) return false
+    setFillAlert(true)
+    notify(`还有占位符没填：${unfilled.join('、')}，填好再派活`, 'err')
+    focusFirstFillField(unfilled)
+    return true
+  }
+  // v0.1.588/589：徽标 × 同时清徽标、补全行与模板草稿，焦点回输入框；Agent / 轻重保持已切换状态
   const clearAppliedTemplate = () => {
     setInput(prev => inputAfterTemplateBadgeClose(prev, appliedTemplate))
     setAppliedTemplate(null)
+    setPlaceholderValues({})
+    setSelectedAppPath('')
+    setFillAlert(false)
     window.setTimeout(() => {
       const el = dispatchInputRef.current
       if (!el) return
@@ -1407,6 +1496,137 @@ export function AgentWorkbench({ accounts, quotas, sessionPwd, notify, onUnlocke
     saveCustomScriptTemplates(updated)
     if (templateForm?.id === id) setTemplateForm(null)
     notify('模板已删除')
+  }
+
+  // ---------------- v0.1.589：卸载流程 ----------------
+  const flowTaskSnapshots = useCallback((): Record<string, { status: string; note?: string; output: string[] }> => {
+    const map: Record<string, { status: string; note?: string; output: string[] }> = {}
+    for (const t of tasksRef.current) map[t.id] = { status: t.status, note: t.note, output: t.output }
+    return map
+  }, [])
+  // 流程阶段推进：两步查询都完成才进确认门；任一步失败如实停住（不静默跳过）
+  useEffect(() => {
+    setFlows(prev => {
+      let changed = false
+      const next = prev.map(f => {
+        const advanced = advanceUninstallFlow(f, flowTaskSnapshots())
+        if (advanced) { changed = true; return advanced }
+        return f
+      })
+      return changed ? next : prev
+    })
+  }, [tasks, flowTaskSnapshots])
+
+  const makeFlowTask = (def: AgentDef, text: string, title: string, approvalReason?: string | undefined): AgentTask => {
+    let task: AgentTask = {
+      id: uid(), text, title, agentId: def.id, agentName: def.name, kind: def.kind,
+      workdir: workdir.trim(), heavy: false, outsideOk: true,
+      status: approvalReason ? 'waiting-approval' : 'queued',
+      output: [], createdAt: Date.now(),
+      note: '卸载流程任务：文件保险箱只覆盖工作目录，本流程靠确认门 + 移到废纸篓兜底',
+      ...(approvalReason ? { approvalReason } : {}),
+    }
+    if (multiAccountCapable(def)) {
+      const entry = pickEntryLru(settings.accounts.filter(e => e.agentId === def.id))
+      if (entry) task = { ...task, accountEntryId: entry.id, accountEntryLabel: entryDisplayName(entry) }
+    }
+    return task
+  }
+
+  /** 流程共用的派活前置：新鲜探测后挑 CLI 型 Agent + 额度护栏（与普通派活同规）。 */
+  const flowDispatchGate = async (preferredAgentId?: string | undefined) => {
+    const fresh = await ensureFreshDetect()
+    const availNow = (id: string) => {
+      const d = agentDef(id)
+      return d ? agentAvailability(d, fresh.detectMap[id], settingsRef.current, accountsRef.current, settingsRef.current.accounts) : null
+    }
+    const cliReady = AGENT_REGISTRY.filter(a =>
+      isAgentSelectable(settings.enabled, settings.hiddenPlatforms, a.id)
+      && availNow(a.id)?.state === 'ready'
+      && effectiveDispatch(a, fresh.detectMap[a.id]) === 'cli')
+    const def = cliReady.find(a => a.id === preferredAgentId) ?? cliReady.find(a => a.id === 'dsh') ?? cliReady[0]
+    if (!def) return { error: '没有可用的 CLI 型 Agent：卸载流程需要能跑命令的 Agent，先到设置 · Agent 管理启用并完成绑定' } as const
+    const gate = quotaGate(settings, def, settings.bindings[def.id], accounts)
+    const startOfDay = new Date(); startOfDay.setHours(0, 0, 0, 0)
+    const cap = capCheck(settings, ledgerSpentSince(ledger, startOfDay.getTime()), ledgerSpentSince(ledger, sessionStartRef.current))
+    if (gate.decision !== 'approval' && cap === 'over-stop') {
+      return { error: '已达到额度护栏上限（单会话/每日），流程未启动；到设置 · 额度护栏调整上限后再试' } as const
+    }
+    return { def, approvalReason: gate.decision === 'approval' ? gate.reason : undefined } as const
+  }
+
+  const startUninstallFlow = async () => {
+    const appName = (placeholderValues['应用名'] ?? '').trim()
+    if (!appName) { setFillAlert(true); notify('先在补全行选好要卸载的应用', 'err'); focusFirstFillField(['应用名']); return }
+    const gateRes = await flowDispatchGate(targetAgent !== 'auto' ? targetAgent : undefined)
+    if ('error' in gateRes) { notify(gateRes.error ?? '流程派活前置检查失败', 'err'); return }
+    const { def, approvalReason } = gateRes
+    const prompts = buildUninstallScanPrompts(appName, selectedAppPath || undefined)
+    const filesTask = makeFlowTask(def, prompts.files, `卸载流程 · 查项目/残留文件（${appName}）`, approvalReason)
+    const settingsTask = makeFlowTask(def, prompts.settings, `卸载流程 · 查本机设置（${appName}）`, approvalReason)
+    const flow: UninstallFlow = {
+      id: `flow-${Date.now().toString(36)}-${++uidSeq}`, kind: 'uninstall-app',
+      appName, appPath: selectedAppPath || undefined, agentId: def.id, phase: 'scanning',
+      filesTaskId: filesTask.id, settingsTaskId: settingsTask.id,
+      createdAt: Date.now(), updatedAt: Date.now(),
+    }
+    setFlows(prev => [flow, ...prev])
+    setTasks(prev => [settingsTask, filesTask, ...prev])
+    setInput(''); setAppliedTemplate(null); setPlaceholderValues({}); setSelectedAppPath('')
+    notify(approvalReason
+      ? `卸载流程已建好：两路查询停在任务卡等你放行（付费账户），放行后并行开跑`
+      : `卸载流程已启动：${def.name} 两路并行查询中，查完会停在清单等你确认`)
+  }
+
+  const confirmFlowTrash = async (flow: UninstallFlow) => {
+    const checked = (flow.checklist ?? []).filter(i => i.checked)
+    if ((flow.checklist?.length ?? 0) > 0 && checked.length === 0) {
+      notify('至少勾选一项再确认；不勾选的不会被处理', 'err')
+      return
+    }
+    const gateRes = await flowDispatchGate(flow.agentId)
+    if ('error' in gateRes) { notify(gateRes.error ?? '流程派活前置检查失败', 'err'); return }
+    const { def, approvalReason } = gateRes
+    const trashTask = makeFlowTask(def, buildUninstallTrashPrompt(flow), `卸载流程 · 移到废纸篓并复扫（${flow.appName}）`, approvalReason)
+    setTasks(prev => [trashTask, ...prev])
+    setFlows(prev => prev.map(f => (f.id === flow.id
+      ? { ...f, phase: 'trashing' as const, trashTaskId: trashTask.id, confirmOpen: false, error: undefined, failedStep: undefined, updatedAt: Date.now() }
+      : f)))
+    notify(approvalReason ? '已确认清单：删除步停在任务卡等你放行（付费账户）' : '已确认清单：只处理已勾选项，移到废纸篓后复扫汇报')
+  }
+
+  const retryFlowStep = async (flow: UninstallFlow) => {
+    const step = flow.failedStep
+    if (!step) return
+    const gateRes = await flowDispatchGate(flow.agentId)
+    if ('error' in gateRes) { notify(gateRes.error ?? '流程派活前置检查失败', 'err'); return }
+    const { def, approvalReason } = gateRes
+    const prompts = buildUninstallScanPrompts(flow.appName, flow.appPath)
+    const task = step === 'trash'
+      ? makeFlowTask(def, buildUninstallTrashPrompt(flow), `卸载流程 · 移到废纸篓并复扫（${flow.appName}）`, approvalReason)
+      : makeFlowTask(def, step === 'files' ? prompts.files : prompts.settings,
+        `卸载流程 · ${step === 'files' ? '查项目/残留文件' : '查本机设置'}（${flow.appName}）`, approvalReason)
+    setTasks(prev => [task, ...prev])
+    setFlows(prev => prev.map(f => (f.id === flow.id
+      ? {
+          ...f, phase: step === 'trash' ? 'trashing' as const : 'scanning' as const,
+          error: undefined, failedStep: undefined, updatedAt: Date.now(),
+          ...(step === 'files' ? { filesTaskId: task.id } : step === 'settings' ? { settingsTaskId: task.id } : { trashTaskId: task.id }),
+        }
+      : f)))
+    notify('已重试该步')
+  }
+
+  const cancelFlow = (flow: UninstallFlow) => {
+    for (const id of [flow.filesTaskId, flow.settingsTaskId, flow.trashTaskId]) {
+      const t = id ? tasksRef.current.find(x => x.id === id) : undefined
+      if (t && t.status === 'running') void stopTask(t)
+      else if (t && (t.status === 'queued' || t.status === 'waiting-approval')) {
+        updateTask(t.id, { status: 'stopped', endedAt: Date.now(), note: '卸载流程已取消' })
+      }
+    }
+    setFlows(prev => prev.map(f => (f.id === flow.id ? { ...f, phase: 'cancelled' as const, updatedAt: Date.now() } : f)))
+    notify('卸载流程已取消，未确认的删除不会执行')
   }
 
   // # 补全：输入末尾正在打 #token 时弹出可委派列表（只列已启用且可用的）
@@ -1655,6 +1875,9 @@ export function AgentWorkbench({ accounts, quotas, sessionPwd, notify, onUnlocke
 
   const submit = async () => {
     if (dispatchBusy) return
+    if (blockedByPlaceholders()) return
+    // v0.1.589：流程模板点派活启动流程（两步并行查询），不走单任务派活
+    if (appliedTemplate?.flowKind === 'uninstall-app') { await startUninstallFlow(); return }
     const parsed = parseDelegation(input)
     if (parsed.unknownToken) { notify(`没有叫 #${parsed.unknownToken} 的 Agent，请从 # 列表里选`, 'err'); return }
     const rawText = (parsed.agentId ? parsed.taskText : input).trim()
@@ -1820,6 +2043,7 @@ export function AgentWorkbench({ accounts, quotas, sessionPwd, notify, onUnlocke
   /** v0.1.512（②）赛马发起：仅 git 仓库、显式点赛马才走；选人由实测速度挑最快的两个
    *  免费选手；免费不够两个时把付费候选摆出来等放行，绝不静默跑付费。 */
   const submitRace = async () => {
+    if (blockedByPlaceholders()) return
     const raceBlock = raceAttachmentBlock(hasDispatchAttachments, true)
     if (raceBlock) { setRaceNotice({ text: raceBlock, plain: true }); return }
     const parsed = parseDelegation(input)
@@ -2401,6 +2625,76 @@ export function AgentWorkbench({ accounts, quotas, sessionPwd, notify, onUnlocke
                 </div>
               )
             })()}
+            {appliedTemplate && templatePlaceholders.length > 0 && (
+              <div className={`aw-fill-row ${fillAlert ? 'alert' : ''}`}>
+                <span className="aw-fill-label">补全模板信息</span>
+                {templatePlaceholders.map(name => {
+                  const value = placeholderValues[name] ?? ''
+                  const filled = !!value.trim()
+                  if (name !== '应用名') {
+                    return (
+                      <label key={name} className={`aw-fill-field ${filled ? 'filled' : ''}`}>
+                        <span>{name}</span>
+                        <input
+                          ref={el => { if (el) fillFieldRefs.current.set(name, el); else fillFieldRefs.current.delete(name) }}
+                          value={value} placeholder={`填${name}`}
+                          onChange={e => onPlaceholderChange(name, e.target.value)}
+                          onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); focusNextFillField(name) } }}
+                        />
+                        {filled && <small>已填</small>}
+                      </label>
+                    )
+                  }
+                  const query = value.trim().toLowerCase()
+                  const recentShown = recentApps.filter(a => !query || a.toLowerCase().includes(query))
+                  const appsShown = installedApps.filter(a => !query || a.name.toLowerCase().includes(query)).slice(0, 30)
+                  return (
+                    <label key={name} className={`aw-fill-field aw-app-field ${filled ? 'filled' : ''}`}>
+                      <span>{name}</span>
+                      <span className="aw-app-picker">
+                        <input
+                          ref={el => { if (el) fillFieldRefs.current.set(name, el); else fillFieldRefs.current.delete(name) }}
+                          value={value} placeholder="选择或输入应用名"
+                          onChange={e => onPlaceholderChange(name, e.target.value)}
+                          onFocus={() => setAppPickerOpen(true)}
+                          onBlur={() => window.setTimeout(() => setAppPickerOpen(false), 150)}
+                          onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); focusNextFillField(name) } }}
+                        />
+                        {appPickerOpen && (recentShown.length > 0 || appsShown.length > 0) && (
+                          <span className="aw-app-dropdown">
+                            {recentShown.length > 0 && <span className="aw-app-group">最近使用</span>}
+                            {recentShown.map(appName => (
+                              <button key={`recent-${appName}`} onMouseDown={e => {
+                                e.preventDefault()
+                                const hit = installedApps.find(a => a.name === appName)
+                                onPlaceholderChange(name, appName, hit?.path ?? '')
+                                setRecentApps(rememberTemplateApp(appName))
+                                setAppPickerOpen(false)
+                              }}>
+                                <b>{appName}</b>
+                              </button>
+                            ))}
+                            {appsShown.length > 0 && <span className="aw-app-group">已装应用</span>}
+                            {appsShown.map(app => (
+                              <button key={app.path} onMouseDown={e => {
+                                e.preventDefault()
+                                onPlaceholderChange(name, app.name, app.path)
+                                setRecentApps(rememberTemplateApp(app.name))
+                                setAppPickerOpen(false)
+                              }}>
+                                <b>{app.name}</b><small>{app.path}</small>
+                              </button>
+                            ))}
+                          </span>
+                        )}
+                      </span>
+                      {filled && <small>已填</small>}
+                      {appsLoadError && <small className="aw-fill-error">{appsLoadError}</small>}
+                    </label>
+                  )
+                })}
+              </div>
+            )}
             <div className="aw-input-wrap" ref={inputWrapRef}>
               <textarea
                 ref={dispatchInputRef}
@@ -2576,6 +2870,18 @@ export function AgentWorkbench({ accounts, quotas, sessionPwd, notify, onUnlocke
                           </section>
                         )
                       })}
+                      <section className="aw-template-group">
+                        <div className="aw-template-group-head"><b>流程模板</b></div>
+                        <div className="aw-template-grid">
+                          <div className="aw-template-card">
+                            <button className="aw-template-card-main" onClick={applyUninstallFlowTemplate}>
+                              <b>{UNINSTALL_FLOW_TEMPLATE.name}</b>
+                              <span>{UNINSTALL_FLOW_TEMPLATE.desc}</span>
+                              <small>并行查询 → 确认清单 → 移到废纸篓</small>
+                            </button>
+                          </div>
+                        </div>
+                      </section>
                     </div>
                   )}
                 </div>
@@ -2704,6 +3010,89 @@ export function AgentWorkbench({ accounts, quotas, sessionPwd, notify, onUnlocke
               notify={m => notify(m, 'err')}
             />
           )}
+
+          {flows.filter(f => f.phase !== 'cancelled').slice(0, 3).map(flow => {
+            const snapshots = flowTaskSnapshots()
+            const steps = uninstallFlowSteps(flow, snapshots)
+            const trashTask = flow.trashTaskId ? tasks.find(t => t.id === flow.trashTaskId) : undefined
+            const groupLabel: Record<FlowChecklistGroup, string> = { app: '应用本体', files: '项目/残留文件', settings: '本机设置' }
+            const checkedCount = (flow.checklist ?? []).filter(i => i.checked).length
+            return (
+              <div key={flow.id} className="aw-card aw-flow">
+                <div className="aw-flow-head">
+                  <b>卸载流程 · {flow.appName}</b>
+                  <span className={`aw-flow-phase ${flow.phase}`}>
+                    {flow.phase === 'scanning' ? '并行查询中' : flow.phase === 'awaiting-confirm' ? '等你确认清单'
+                      : flow.phase === 'trashing' ? '移到废纸篓中' : flow.phase === 'done' ? '已完成' : '已停住'}
+                  </span>
+                  {flow.phase !== 'done' && (
+                    <button className="btn sm ghost" onClick={() => cancelFlow(flow)}>取消流程</button>
+                  )}
+                </div>
+                <div className="aw-flow-steps">
+                  {steps.map((s, i) => (
+                    <span key={s.id} className="aw-flow-step-wrap">
+                      {i > 0 && <span className="aw-flow-arrow">→</span>}
+                      <span className={`aw-flow-step ${s.state}`}>{s.label}</span>
+                    </span>
+                  ))}
+                </div>
+                <div className="aw-note">文件保险箱只覆盖工作目录；本流程靠确认门 + 移到废纸篓兜底，未勾选项绝不处理。</div>
+                {flow.phase === 'failed' && (
+                  <div className="aw-flow-error">
+                    <span>{flow.error || '该步未完成'}</span>
+                    <button className="btn sm primary" onClick={() => void retryFlowStep(flow)}>重试该步</button>
+                  </div>
+                )}
+                {flow.phase === 'awaiting-confirm' && !flow.confirmOpen && (
+                  <button className="btn sm primary" onClick={() => setFlows(prev => prev.map(f => (f.id === flow.id ? { ...f, confirmOpen: true } : f)))}>重新打开清单</button>
+                )}
+                {flow.phase === 'awaiting-confirm' && flow.confirmOpen && (
+                  <div className="aw-flow-checklist">
+                    {(flow.checklist?.length ?? 0) === 0 ? (
+                      <>
+                        <div className="aw-note warn">没能从查询结果里解析出结构化路径清单，下面是两步原文。确认后只会处理原文中明确标为可安全清理的路径，不确定的跳过。</div>
+                        <details className="aw-flow-raw"><summary>查项目/残留文件原文</summary><pre>{flow.rawFiles}</pre></details>
+                        <details className="aw-flow-raw"><summary>查本机设置原文</summary><pre>{flow.rawSettings}</pre></details>
+                      </>
+                    ) : (
+                      (['app', 'files', 'settings'] as FlowChecklistGroup[]).map(group => {
+                        const items = (flow.checklist ?? []).filter(i => i.group === group)
+                        if (!items.length) return null
+                        return (
+                          <div key={group} className="aw-flow-group">
+                            <b>{groupLabel[group]}</b>
+                            {items.map(item => (
+                              <label key={item.id} className={`aw-flow-item ${item.uncertain ? 'uncertain' : ''}`}>
+                                <input type="checkbox" checked={item.checked} onChange={() => setFlows(prev => prev.map(f => (f.id === flow.id
+                                  ? { ...f, checklist: (f.checklist ?? []).map(i => (i.id === item.id ? { ...i, checked: !i.checked } : i)) }
+                                  : f)))} />
+                                <span className="aw-flow-path">{item.path}</span>
+                                {item.sizeText && <span className="aw-flow-size">{item.sizeText}</span>}
+                                {item.uncertain && <span className="aw-flow-skip">归属不确定 · 默认跳过</span>}
+                              </label>
+                            ))}
+                          </div>
+                        )
+                      })
+                    )}
+                    <div className="aw-flow-actions">
+                      <button className="btn sm primary" onClick={() => void confirmFlowTrash(flow)}>
+                        确认移到废纸篓{(flow.checklist?.length ?? 0) > 0 ? `（已勾选 ${checkedCount} 项）` : ''}
+                      </button>
+                      <button className="btn sm" onClick={() => setFlows(prev => prev.map(f => (f.id === flow.id ? { ...f, confirmOpen: false } : f)))}>取消确认</button>
+                    </div>
+                  </div>
+                )}
+                {flow.phase === 'done' && trashTask && (
+                  <details className="aw-flow-raw" open>
+                    <summary>复扫汇报</summary>
+                    <pre>{trashTask.output.slice(-30).join('\n')}</pre>
+                  </details>
+                )}
+              </div>
+            )
+          })}
 
           <div className="aw-card aw-settle">
             <button className="aw-settle-summary" onClick={() => setSettleOpen(o => !o)} aria-expanded={settleOpen}>

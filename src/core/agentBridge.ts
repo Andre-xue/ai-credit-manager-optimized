@@ -29,6 +29,17 @@ export async function agentDetect(probes: AgentProbeIn[], mode: 'fast' | 'full' 
   }
 }
 
+export interface InstalledAppInfo { name: string; path: string }
+
+/** v0.1.589：已装应用列表（模板「应用名」选择器用）。非桌面/失败抛错，
+ *  调用方据此如实回退手动输入，不假装有列表。 */
+export async function listInstalledApps(): Promise<InstalledAppInfo[]> {
+  const inv = invokeFn()
+  if (!inv) throw new Error('非桌面端没有已装应用列表')
+  const r = await inv<InstalledAppInfo[]>('list_installed_apps')
+  return Array.isArray(r) ? r.filter(a => a && typeof a.name === 'string' && typeof a.path === 'string') : []
+}
+
 export async function agentLaunchApp(appNames: string[], bundleIds: string[]): Promise<boolean> {
   const inv = invokeFn()
   if (!inv) return false

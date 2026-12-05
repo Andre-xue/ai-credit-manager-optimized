@@ -223,3 +223,74 @@ export function firstPlaceholderRange(text: string): [number, number] | null {
   if (!m || m.index === undefined) return null
   return [m.index, m.index + m[0].length]
 }
+
+// ---------------- v0.1.589：占位符补全 ----------------
+
+const PLACEHOLDER_RE = /\{\{\s*([^{}]+?)\s*\}\}/g
+
+/** 解析模板正文里的占位符名（去重、保序）；空白名忽略。 */
+export function parsePlaceholders(text: string): string[] {
+  const names: string[] = []
+  for (const m of text.matchAll(PLACEHOLDER_RE)) {
+    const name = m[1].trim()
+    if (name && !names.includes(name)) names.push(name)
+  }
+  return names
+}
+
+/** 把已填值套回模板原文：有值的占位符替换成值，没填的保留 {{名}}。 */
+export function applyPlaceholderValues(templateText: string, values: Record<string, string>): string {
+  return templateText.replace(PLACEHOLDER_RE, (whole, rawName: string) => {
+    const v = values[rawName.trim()]
+    return v && v.trim() ? v : whole
+  })
+}
+
+/**
+ * 补全字段改动时同步正文：正文里还有 {{名}} 就替换它；已经填过值就替换上次填入的
+ * 那一处；字段清空则把占位符放回去。用户手动删掉该段时无处可换，原样返回。
+ */
+export function replacePlaceholderInText(
+  currentText: string,
+  name: string,
+  previousValue: string,
+  nextValue: string,
+): string {
+  const token = `{{${name}}}`
+  const replacement = nextValue.trim() ? nextValue : token
+  if (currentText.includes(token)) return currentText.split(token).join(replacement)
+  if (previousValue && currentText.includes(previousValue)) {
+    const idx = currentText.indexOf(previousValue)
+    return currentText.slice(0, idx) + replacement + currentText.slice(idx + previousValue.length)
+  }
+  return currentText
+}
+
+/** 正文里还没填的占位符名（派活校验用；含手动写进正文的 {{...}}）。 */
+export function unfilledPlaceholders(text: string): string[] {
+  return parsePlaceholders(text)
+}
+
+export const RECENT_TEMPLATE_APPS_KEY = 'acm.agent.recentTemplateApps.v1'
+export const RECENT_TEMPLATE_APPS_MAX = 5
+
+/** 最近选过的应用名（本机记住，最新在前，上限 5 个）。 */
+export function loadRecentTemplateApps(): string[] {
+  try {
+    const raw = localStorage.getItem(RECENT_TEMPLATE_APPS_KEY)
+    if (!raw) return []
+    const parsed = JSON.parse(raw) as unknown
+    if (!Array.isArray(parsed)) return []
+    return parsed.filter((v): v is string => typeof v === 'string' && !!v.trim()).slice(0, RECENT_TEMPLATE_APPS_MAX)
+  } catch {
+    return []
+  }
+}
+
+export function rememberTemplateApp(name: string): string[] {
+  const trimmed = name.trim()
+  if (!trimmed) return loadRecentTemplateApps()
+  const next = [trimmed, ...loadRecentTemplateApps().filter(v => v !== trimmed)].slice(0, RECENT_TEMPLATE_APPS_MAX)
+  try { localStorage.setItem(RECENT_TEMPLATE_APPS_KEY, JSON.stringify(next)) } catch { /* 本机存储失败不阻断补全 */ }
+  return next
+}
