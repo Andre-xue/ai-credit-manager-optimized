@@ -84,7 +84,7 @@ import {
 import { saveAccountModels, accountModelsOf, manualModelsOf } from '../core/accountModels'
 import {
   clampModelPopGeom, defaultModelPopGeom, loadModelPopGeom, saveModelPopGeom, clearModelPopGeom,
-  loadModelPopPrefs, saveModelPopPrefs, POP_MIN_W, type ModelPopGeom,
+  loadModelPopPrefs, saveModelPopPrefs, type ModelPopGeom,
 } from '../core/modelPopGeom'
 import { popEchoSegments, popEchoPlatformName, popEchoReasoningLabel } from '../core/popEcho'
 import { loadModelSelection, saveModelSelection } from '../core/modelSelection'
@@ -2526,16 +2526,9 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
   const popGeomEff = clampModelPopGeom(popGeom ?? defaultModelPopGeom(window.innerWidth, window.innerHeight), window.innerWidth, window.innerHeight)
   const modelPop = modelOpen ? (
     <div className="ai-model-pop"
-      style={popModelCollapsed || popPlatCollapsed
-        // 任一列折叠（v0.1.542 修 541 录屏实证两处）：
-        // ①宽度不再按列宽算窄（旧 276/330 装不下头部：搜索框 min-content
-        //   202 + 推理分段 178 > 内容区 250，推理被挤出右框线、标签条截断），
-        //   统一给 POP_MIN_W（头部两行完整装得下的最小宽度）；
-        // ②高度按内容自适应（头部+列表自然高度），以记忆高度封顶——
-        //   旧版折叠后仍占着展开态的大高度、列表下方一大片空白。
-        // 展开时回到记忆几何（popGeomEff），折叠不改写记忆尺寸。
-        ? { left: popGeomEff.x, top: popGeomEff.y, width: POP_MIN_W, height: 'auto', maxHeight: popGeomEff.h }
-        : { left: popGeomEff.x, top: popGeomEff.y, width: popGeomEff.w, height: popGeomEff.h }}>
+      // 折叠只改变窗内布局形式，不改变弹窗外框尺寸（2026-12-05 Ethan 录屏定案）：
+      // 平台列/模型列收成窄轨后，另一列在原宽高内展开填满；展开/折叠都不改写记忆几何。
+      style={{ left: popGeomEff.x, top: popGeomEff.y, width: popGeomEff.w, height: popGeomEff.h }}>
       <div className="ai-model-pop-head" onPointerDown={onPopHeadPointerDown} onDoubleClick={resetPopGeom}>
         <span className="ai-model-pop-title"><GripHorizontal size={14} /> {t('选择模型')}</span>
         <span className="ai-model-pop-head-btns">
@@ -2551,7 +2544,7 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
           : <div className="ai-model-search-spacer" />}
         {reasoningSeg}
       </div>
-      <div className="ai-model-pop-body">
+      <div className={`ai-model-pop-body${popPlatCollapsed ? ' plat-collapsed' : ''}${popModelCollapsed ? ' model-collapsed' : ''}`}>
         {popPlatCollapsed ? (
           <button className="ai-model-pop-strip" title={t('展开平台列表')} onClick={() => setPopPlatCollapsed(false)}>
             <ChevronRight size={13} /><span className="ai-model-pop-strip-text">{t('平台')}</span>
