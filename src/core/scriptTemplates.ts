@@ -208,6 +208,15 @@ export function heavyModeLabel(mode: ScriptTemplateHeavyMode): string {
   return mode === 'heavy' ? '重活' : mode === 'light' ? '轻活' : '自动轻重'
 }
 
+/** v0.1.588：点模板徽标 × 是撤掉这份模板草稿——徽标与输入内容一起清；
+ *  Agent / 轻重由调用方保持不动，不静默改回。无已应用模板时不误清手写内容。 */
+export function inputAfterTemplateBadgeClose(
+  currentInput: string,
+  appliedTemplate: { text: string } | null,
+): string {
+  return appliedTemplate ? '' : currentInput
+}
+
 /** 找第一个 {{...}} 占位符的选区，应用模板后把光标落到那里等用户填。 */
 export function firstPlaceholderRange(text: string): [number, number] | null {
   const m = text.match(/\{\{[^{}]+\}\}/)

@@ -80,7 +80,7 @@ import { enginesFor } from '../data/engines'
 import { PROVIDER_MAP } from '../data/providers'
 import { AgentSettingsPanel } from './AgentSettingsPanel'
 import {
-  BUILTIN_SCRIPT_TEMPLATES, SCRIPT_TEMPLATE_CATEGORIES, firstPlaceholderRange, heavyModeLabel,
+  BUILTIN_SCRIPT_TEMPLATES, SCRIPT_TEMPLATE_CATEGORIES, firstPlaceholderRange, heavyModeLabel, inputAfterTemplateBadgeClose,
   loadCustomScriptTemplates, removeCustomScriptTemplate, resolveTemplateAgent, saveCustomScriptTemplates,
   upsertCustomScriptTemplate, validateScriptTemplateInput, type ScriptTemplate, type ScriptTemplateHeavyMode,
 } from '../core/scriptTemplates'
@@ -1357,6 +1357,17 @@ export function AgentWorkbench({ accounts, quotas, sessionPwd, notify, onUnlocke
       else el.setSelectionRange(template.text.length, template.text.length)
     }, 0)
   }
+  // v0.1.588：徽标 × 同时清徽标与模板草稿，焦点回输入框；Agent / 轻重保持已切换状态
+  const clearAppliedTemplate = () => {
+    setInput(prev => inputAfterTemplateBadgeClose(prev, appliedTemplate))
+    setAppliedTemplate(null)
+    window.setTimeout(() => {
+      const el = dispatchInputRef.current
+      if (!el) return
+      el.focus()
+      el.setSelectionRange(0, 0)
+    }, 0)
+  }
   const openNewTemplateForm = () => {
     setTemplateFormError('')
     setTemplateForm({ name: '', text: input, agentId: targetAgent, heavyMode, method: '直接执行', desc: '' })
@@ -2406,7 +2417,7 @@ export function AgentWorkbench({ accounts, quotas, sessionPwd, notify, onUnlocke
               {appliedTemplate && (
                 <span className="aw-template-badge">
                   模板：{appliedTemplate.name}{appliedTemplateModified ? ' · 已修改' : ''}
-                  <button aria-label="清除模板标记" onClick={() => setAppliedTemplate(null)}>×</button>
+                  <button aria-label="清除模板和输入内容" title="清除模板和输入内容" onClick={clearAppliedTemplate}>×</button>
                 </span>
               )}
               <button className="aw-input-expand" onClick={() => setExpandOpen(true)}><Maximize2 size={12} /> 展开</button>

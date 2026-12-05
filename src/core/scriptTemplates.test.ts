@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach } from 'vitest'
 import {
-  BUILTIN_SCRIPT_TEMPLATES, CUSTOM_SCRIPT_TEMPLATES_KEY, firstPlaceholderRange, heavyModeLabel,
+  BUILTIN_SCRIPT_TEMPLATES, CUSTOM_SCRIPT_TEMPLATES_KEY, firstPlaceholderRange, heavyModeLabel, inputAfterTemplateBadgeClose,
   loadCustomScriptTemplates, normalizeCustomScriptTemplate, removeCustomScriptTemplate,
   resolveTemplateAgent, saveCustomScriptTemplates, upsertCustomScriptTemplate,
   validateScriptTemplateInput, type ScriptTemplate,
@@ -73,6 +73,13 @@ describe('scriptTemplates（v0.1.586 脚本模板）', () => {
     expect(resolveTemplateAgent({ agentId: 'dsh' }, ['dsh', 'antigravity'])).toEqual({ targetAgent: 'dsh', fellBack: false })
     expect(resolveTemplateAgent({ agentId: 'codex-desktop' }, ['dsh'])).toEqual({ targetAgent: 'auto', fellBack: true })
     expect(resolveTemplateAgent({ agentId: 'auto' }, [])).toEqual({ targetAgent: 'auto', fellBack: false })
+  })
+
+  it('点模板徽标 ×：已应用模板时清空输入内容，无模板时不误清手写内容', () => {
+    const applied = { text: '请检查 {{应用或目录}} 的缓存与残留文件' }
+    expect(inputAfterTemplateBadgeClose(applied.text, applied)).toBe('')
+    expect(inputAfterTemplateBadgeClose('已改过的模板草稿', applied)).toBe('')
+    expect(inputAfterTemplateBadgeClose('手写派活', null)).toBe('手写派活')
   })
 
   it('占位符选区只取第一个，无占位符返回 null', () => {
