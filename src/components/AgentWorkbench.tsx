@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import {
   Bot, Play, Square, Copy, Trash2, ShieldAlert, FolderLock, Settings2, LayoutList,
   CheckCircle2, XCircle, Clock3, Hourglass, Hand, ExternalLink, Repeat, ClipboardCheck,
-  History, Trophy, Swords, FolderOpen, Paperclip, FolderPlus, FileText, Image as ImageIcon, Music, Video,
+  History, Trophy, Swords, FolderOpen, Paperclip, FolderPlus, FileText, Image as ImageIcon, Music, Video, Maximize2,
 } from 'lucide-react'
 import type { Account } from '../core/types'
 import {
@@ -213,6 +213,7 @@ export function AgentWorkbench({ accounts, quotas, sessionPwd, notify, onUnlocke
   const [pendingProject, setPendingProject] = useState<{ kind: 'folder' | 'zip'; sourcePath: string; name: string } | null>(null)
   const [attachPickerOpen, setAttachPickerOpen] = useState(false)
   const [dispatchBusy, setDispatchBusy] = useState(false)
+  const [expandOpen, setExpandOpen] = useState(false)
   const [projectMenuOpen, setProjectMenuOpen] = useState(false)
   const [resultMap, setResultMap] = useState<Record<string, AgentTaskResultList>>({})
   const [changesOpen, setChangesOpen] = useState<Record<string, boolean>>({})
@@ -1325,6 +1326,7 @@ export function AgentWorkbench({ accounts, quotas, sessionPwd, notify, onUnlocke
   // 上方空间不足就改向下弹，高度按可用空间封顶、面板内滚动
   const pickerVisible = pickerList.length > 0 || pickerEntries.length > 0 || pickerCommands.length > 0 || pickerSkills.length > 0
   const inputWrapRef = useRef<HTMLDivElement>(null)
+  const dispatchInputRef = useRef<HTMLTextAreaElement>(null)
   const [pickerDir, setPickerDir] = useState<{ down: boolean; maxH: number }>({ down: false, maxH: 320 })
   useEffect(() => {
     if (!pickerVisible || !inputWrapRef.current) return
@@ -1338,6 +1340,25 @@ export function AgentWorkbench({ accounts, quotas, sessionPwd, notify, onUnlocke
     else if (spaceBelow > spaceAbove) setPickerDir({ down: true, maxH: Math.max(140, Math.min(CAP, spaceBelow)) })
     else setPickerDir({ down: false, maxH: Math.max(140, spaceAbove) })
   }, [pickerVisible, input])
+  // v0.1.585：派活输入框随内容自动增高（3 行起步、上限 min(320px, 40vh)、超限框内滚动），不用原生拉伸柄
+  useEffect(() => {
+    const adjust = () => {
+      const el = dispatchInputRef.current
+      if (!el) return
+      el.style.height = 'auto'
+      const cap = Math.min(320, window.innerHeight * 0.4)
+      el.style.height = `${Math.min(Math.max(el.scrollHeight + 2, 87), cap)}px`
+    }
+    adjust()
+    window.addEventListener('resize', adjust)
+    return () => window.removeEventListener('resize', adjust)
+  }, [input])
+  useEffect(() => {
+    if (!expandOpen) return
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setExpandOpen(false) }
+    document.addEventListener('keydown', onKey)
+    return () => document.removeEventListener('keydown', onKey)
+  }, [expandOpen])
   // v0.1.511（⑧）：用量浮层点外部关闭
   const usageBarRef = useRef<HTMLDivElement>(null)
   useEffect(() => {
@@ -2273,6 +2294,7 @@ export function AgentWorkbench({ accounts, quotas, sessionPwd, notify, onUnlocke
             })()}
             <div className="aw-input-wrap" ref={inputWrapRef}>
               <textarea
+                ref={dispatchInputRef}
                 className="aw-input" rows={3} value={input}
                 placeholder="写下要派的活，打 # 可指定 Agent（如：#Pi 把 src 里的日志改成英文）"
                 onChange={e => setInput(e.target.value)}
@@ -2283,6 +2305,40 @@ export function AgentWorkbench({ accounts, quotas, sessionPwd, notify, onUnlocke
                   if (files.length) { e.preventDefault(); void addDispatchFiles(files) }
                 }}
               />
+              <button className="aw-input-expand" onClick={() => setExpandOpen(true)}><Maximize2 size={12} /> 展开</button>
+              {expandOpen && (
+                <div className="aw-modal-backdrop" onClick={() => setExpandOpen(false)}>
+                  <div className="aw-modal aw-input-modal" onClick={e => e.stopPropagation()}>
+                    <div className="aw-input-modal-head">
+                      <h3>展开编辑</h3>
+                      <span className="aw-note">Cmd/Ctrl+Enter 直接派活</span>
+                    </div>
+                    <div className="aw-note aw-input-modal-info">
+                      {dispatchPreview ? dispatchPreview.text : detectPending ? '正在检测本机 Agent…' : '暂无可确认的派活目标'}
+                      {` · 附件/项目 ${pendingAttachments.length + (pendingProject ? 1 : 0)} 项`}
+                    </div>
+                    <textarea
+                      className="aw-input aw-input-expanded" value={input} autoFocus
+                      placeholder="写下要派的活，打 # 可指定 Agent（如：#Pi 把 src 里的日志改成英文）"
+                      onChange={e => setInput(e.target.value)}
+                      onKeyDown={e => {
+                        if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
+                          setExpandOpen(false)
+                          void (raceMode ? submitRace() : submit())
+                        }
+                      }}
+                      onPaste={e => {
+                        if (!desktop) return
+                        const files = Array.from(e.clipboardData.files)
+                        if (files.length) { e.preventDefault(); void addDispatchFiles(files) }
+                      }}
+                    />
+                    <div className="aw-modal-actions">
+                      <button className="btn primary" onClick={() => setExpandOpen(false)}>完成</button>
+                    </div>
+                  </div>
+                </div>
+              )}
               {pickerVisible && (
                 <div className={`aw-picker ${pickerDir.down ? 'down' : ''}`} style={{ maxHeight: pickerDir.maxH }}>
                   {(pickerList.length > 0 || pickerEntries.length > 0) && <div className="aw-picker-group">委派 Agent</div>}

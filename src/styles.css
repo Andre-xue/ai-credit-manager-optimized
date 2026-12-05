@@ -3626,9 +3626,21 @@ html.trs-pop-dark, html.trs-pop-dark body, html.trs-pop-dark #root { background:
 .aw-workdir { flex: 1; min-width: 220px; }
 .aw-input-wrap { position: relative; }
 .aw-input {
-  width: 100%; padding: 10px 12px; border: 1px solid var(--border-strong); border-radius: var(--radius-sm);
-  background: var(--panel); color: var(--text); font-size: 13.5px; line-height: 1.6; resize: vertical; font-family: inherit;
+  width: 100%; padding: 10px 84px 10px 12px; border: 1px solid var(--border-strong); border-radius: var(--radius-sm);
+  background: var(--panel); color: var(--text); font-size: 13.5px; line-height: 1.6; resize: none; font-family: inherit;
+  min-height: 87px; max-height: min(320px, 40vh); overflow-y: auto;
 }
+.aw-input:focus, .aw-input:focus-visible { outline: none; border-color: var(--primary); box-shadow: 0 0 0 3px var(--primary-soft); }
+.aw-input-expand {
+  position: absolute; top: 8px; right: 8px; z-index: 5; display: inline-flex; align-items: center; gap: 4px;
+  border: 1px solid var(--border); background: var(--panel-2); color: var(--text-2); border-radius: 999px;
+  padding: 3px 9px; font-size: 12px; cursor: pointer;
+}
+.aw-input-expand:hover { color: var(--primary); border-color: var(--primary); }
+.aw-input-modal { width: min(760px, 92vw); }
+.aw-input-modal-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.aw-input-modal-info { margin: 4px 0 10px; }
+.aw-input-expanded { height: 55vh; min-height: 55vh; max-height: none; padding-right: 12px; }
 .aw-picker {
   position: absolute; left: 0; bottom: calc(100% + 6px); z-index: 30; min-width: 260px;
   background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius-sm); box-shadow: var(--shadow-lg);
