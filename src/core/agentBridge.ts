@@ -19,11 +19,11 @@ export interface AgentProbeIn {
   cliNames: string[]
 }
 
-export async function agentDetect(probes: AgentProbeIn[]): Promise<AgentDetectResult[]> {
+export async function agentDetect(probes: AgentProbeIn[], mode: 'fast' | 'full' = 'full'): Promise<AgentDetectResult[]> {
   const inv = invokeFn()
   if (!inv) return probes.map(p => ({ id: p.id, installed: false, via: '', path: '' }))
   try {
-    return await inv<AgentDetectResult[]>('agent_detect', { probes })
+    return await inv<AgentDetectResult[]>('agent_detect', { probes, mode })
   } catch {
     return probes.map(p => ({ id: p.id, installed: false, via: '', path: '' }))
   }

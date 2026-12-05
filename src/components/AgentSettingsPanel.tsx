@@ -11,6 +11,7 @@ import {
   detectHasCli, detectHasApp, nativeEntryId, fillLoginGuide, buildInstallCommand, loginCommandFor,
   installStageFromLines, INSTALL_STAGE_LABEL, formatInstallElapsed, installStallHint,
   installDoneState, installNotFoundHint, INSTALL_VERIFY_GRACE_MS, claudeProtocolHint,
+  bindableAccountsForAgent, bindableAccountLabel, accountBindBlockReason,
   loginStateText, entryDisplayName, renameAccountEntry, dshEntryKeyState,
   entryDeleteConfirmText, entryDeleteNotice,
   type AgentSettings, type AgentDetectResult, type KeyBinding, type AgentDef, type AgentLedgerEntry, type AgentAccountEntry,
@@ -21,7 +22,6 @@ import {
   type AgentAccountStatus, type AgentAccountProbeIn,
 } from '../core/agentBridge'
 import { selectPruneVictims, vaultTotals, formatBytes, formatDuration, type VaultEntry } from '../core/agentVault'
-import { PROVIDER_MAP } from '../data/providers'
 import { JellyToggle } from './agentUi'
 
 type Cat = 'agents' | 'relay' | 'quota' | 'vault' | 'master' | 'remote'
@@ -123,7 +123,6 @@ export function AgentSettingsPanel({ settings, onChange, accounts, quotas, detec
 }) {
   const [cat, setCat] = useState<Cat>('agents')
   const set = (patch: Partial<AgentSettings>) => onChange({ ...settings, ...patch })
-  const keyAccounts = useMemo(() => accounts.filter(a => !!a.encryptedKey), [accounts])
   const vaultStats = useMemo(() => vaultTotals(vaultEntries), [vaultEntries])
   const prunePreview = useMemo(
     () => selectPruneVictims(vaultEntries, Date.now(), settings.vault.retentionDays, settings.vault.capGB * 1024 * 1024 * 1024).length,
@@ -405,7 +404,11 @@ export function AgentSettingsPanel({ settings, onChange, accounts, quotas, detec
     // 实证 = 已验证）；条目卡内直接绑 Key 管理的 DeepSeek 账户
     const isDsh = def.id === 'dsh'
     const dshState = isDsh ? dshEntryKeyState(e, ledger.some(l => l.agentEntryId === e.id && l.status === 'done')) : null
-    const deepseekAccounts = keyAccounts.filter(a => a.providerId === 'deepseek')
+    // v0.1.582：供 Key 绑定只列合格账户（有 Key/已启用/文本类），与空壳型同口径
+    const deepseekAccounts = bindableAccountsForAgent(def, accounts).filter(a => a.providerId === 'deepseek')
+    const dshBinding = e.keyBinding
+    const boundDshAccount = dshBinding?.kind === 'account' ? accounts.find(a => a.id === dshBinding.accountId) : undefined
+    const boundDshInvalid = boundDshAccount && !deepseekAccounts.some(a => a.id === boundDshAccount.id) ? boundDshAccount : undefined
     return (
       <div key={e.id} className="asp-entry-row asp-acct-card">
         <div className="asp-acct-top">
@@ -468,9 +471,14 @@ export function AgentSettingsPanel({ settings, onChange, accounts, quotas, detec
                   onChange({ ...settings, accounts: settings.accounts.map(x => (x.id === e.id ? { ...x, keyBinding } : x)) })
                 }}>
                 <option value="">未绑定</option>
+                {boundDshInvalid && (
+                  <option value={`account:${boundDshInvalid.id}`} disabled>
+                    {bindableAccountLabel(boundDshInvalid, accounts)}（不可用：{accountBindBlockReason(def, boundDshInvalid)}）
+                  </option>
+                )}
                 {deepseekAccounts.map(a => (
                   <option key={a.id} value={`account:${a.id}`}>
-                    {a.label || PROVIDER_MAP[a.providerId]?.name || a.providerId}（DeepSeek）
+                    {bindableAccountLabel(a, deepseekAccounts)}
                   </option>
                 ))}
               </select>
@@ -571,6 +579,12 @@ export function AgentSettingsPanel({ settings, onChange, accounts, quotas, detec
     const tier = installed ? dispatchTier(def, det) : null
     const multi = multiAccountCapable(def)
     const entries = settings.accounts.filter(e => e.agentId === def.id)
+    // v0.1.582：供 Key 绑定下拉只列合格账户；旧存档绑了不合格账户时置灰保留回显
+    const bindableAccounts = bindableAccountsForAgent(def, accounts)
+    const boundAccount = settings.bindings[def.id]?.kind === 'account'
+      ? accounts.find(a => a.id === (settings.bindings[def.id] as { accountId: string }).accountId)
+      : undefined
+    const boundInvalid = boundAccount && !bindableAccounts.some(a => a.id === boundAccount.id) ? boundAccount : undefined
     return (
       <div className="aw-agent-row asp-detail">
         <div className="asp-p-head">
@@ -629,9 +643,14 @@ export function AgentSettingsPanel({ settings, onChange, accounts, quotas, detec
                       {!def.anthropicOnly && <option value="free">免费路线（自动）</option>}
                       {def.anthropicOnly && settings.bindings[def.id]?.kind === 'free' && <option value="free" disabled>免费路线（Claude Code 不可用）</option>}
                       {def.selfLogin && <option value="self">使用自身登录（如订阅账号）</option>}
-                      {keyAccounts.map(a => (
+                      {boundInvalid && (
+                        <option value={`account:${boundInvalid.id}`} disabled>
+                          {bindableAccountLabel(boundInvalid, accounts)}（不可用：{accountBindBlockReason(def, boundInvalid)}）
+                        </option>
+                      )}
+                      {bindableAccounts.map(a => (
                         <option key={a.id} value={`account:${a.id}`}>
-                          {a.label || PROVIDER_MAP[a.providerId]?.name || a.providerId}（{PROVIDER_MAP[a.providerId]?.shortName ?? a.providerId}）
+                          {bindableAccountLabel(a, bindableAccounts)}
                         </option>
                       ))}
                     </select>
@@ -650,7 +669,7 @@ export function AgentSettingsPanel({ settings, onChange, accounts, quotas, detec
                   )}
                   {def.anthropicOnly && (() => {
                     const b = settings.bindings[def.id]
-                    const acct = b?.kind === 'account' ? keyAccounts.find(a => a.id === b.accountId) : undefined
+                    const acct = b?.kind === 'account' ? accounts.find(a => a.id === b.accountId) : undefined
                     const hint = claudeProtocolHint(def, b, acct)
                     return hint ? <div className="aw-note">{hint}</div> : null
                   })()}

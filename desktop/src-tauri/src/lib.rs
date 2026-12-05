@@ -751,8 +751,8 @@ fn agent_cli_name_ok(name: &str) -> bool {
         && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-' || c == '_')
 }
 
-/// 解析 CLI 到绝对路径：先查常见 bin 目录，再退回登录 shell 的 which（GUI 进程 PATH 不全）。
-fn agent_resolve_cli(name: &str) -> Option<std::path::PathBuf> {
+/// 快速解析 CLI：只查已知 bin 目录（v0.1.582 首屏探测用，不起 shell）。
+fn agent_resolve_cli_fast(name: &str) -> Option<std::path::PathBuf> {
     if !agent_cli_name_ok(name) { return None; }
     if name.contains('/') {
         let p = std::path::PathBuf::from(name);
@@ -762,32 +762,52 @@ fn agent_resolve_cli(name: &str) -> Option<std::path::PathBuf> {
         let cand = d.join(name);
         if cand.is_file() { return Some(cand); }
     }
+    None
+}
+
+/// 登录 shell 批量 which（v0.1.582）：一次 shell 调用查全部未命中名字，
+/// 避免未安装 Agent 越多、逐个起 shell 越慢。名字已过 agent_cli_name_ok。
+fn agent_shell_which_batch(names: &[String]) -> std::collections::HashMap<String, std::path::PathBuf> {
+    let mut out_map = std::collections::HashMap::new();
+    let valid: Vec<&String> = names.iter().filter(|n| agent_cli_name_ok(n) && !n.contains('/')).collect();
+    if valid.is_empty() { return out_map; }
     #[cfg(unix)]
     {
         let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".to_string());
-        if let Ok(out) = std::process::Command::new(&shell)
-            .args(["-lc", &format!("which {}", name)])
-            .output()
-        {
+        let list = valid.iter().map(|n| n.as_str()).collect::<Vec<_>>().join(" ");
+        let script = format!(
+            "for n in {}; do p=$(command -v \"$n\" 2>/dev/null || true); printf '%s\\t%s\\n' \"$n\" \"$p\"; done",
+            list
+        );
+        if let Ok(out) = std::process::Command::new(&shell).args(["-lc", &script]).output() {
             if out.status.success() {
-                let p = String::from_utf8_lossy(&out.stdout).lines().next().unwrap_or("").trim().to_string();
-                if !p.is_empty() {
-                    let pb = std::path::PathBuf::from(&p);
-                    if pb.is_file() { return Some(pb); }
+                for line in String::from_utf8_lossy(&out.stdout).lines() {
+                    if let Some((name, path)) = line.split_once('\t') {
+                        let pb = std::path::PathBuf::from(path.trim());
+                        if pb.is_file() { out_map.insert(name.to_string(), pb); }
+                    }
                 }
             }
         }
     }
     #[cfg(windows)]
     {
-        if let Ok(out) = std::process::Command::new("where").arg(name).output() {
-            if out.status.success() {
-                let p = String::from_utf8_lossy(&out.stdout).lines().next().unwrap_or("").trim().to_string();
-                if !p.is_empty() { return Some(std::path::PathBuf::from(p)); }
+        for name in valid {
+            if let Ok(out) = std::process::Command::new("where").arg(name).output() {
+                if out.status.success() {
+                    let p = String::from_utf8_lossy(&out.stdout).lines().next().unwrap_or("").trim().to_string();
+                    if !p.is_empty() { out_map.insert(name.clone(), std::path::PathBuf::from(p)); }
+                }
             }
         }
     }
-    None
+    out_map
+}
+
+/// 解析 CLI 到绝对路径：先查常见 bin 目录，再退回登录 shell 的 which（GUI 进程 PATH 不全）。
+fn agent_resolve_cli(name: &str) -> Option<std::path::PathBuf> {
+    if let Some(p) = agent_resolve_cli_fast(name) { return Some(p); }
+    agent_shell_which_batch(&[name.to_string()]).remove(name)
 }
 
 fn agent_app_path(name: &str) -> Option<std::path::PathBuf> {
@@ -810,51 +830,126 @@ fn agent_app_path(name: &str) -> Option<std::path::PathBuf> {
     None
 }
 
+fn agent_detect_finish(mut out: AgentDetectOut) -> AgentDetectOut {
+    out.installed = !out.app_path.is_empty() || !out.cli_path.is_empty();
+    if !out.cli_path.is_empty() {
+        out.via = "cli".to_string();
+        out.path = out.cli_path.clone();
+    } else if !out.app_path.is_empty() {
+        out.via = "app".to_string();
+        out.path = out.app_path.clone();
+    } else {
+        out.via = String::new();
+        out.path = String::new();
+    }
+    out
+}
+
+/// 快速探测（v0.1.582）：只查应用目录与 CLI 目录存在性，不起 shell/mdfind、不取版本行。
+fn agent_detect_one_fast(p: &AgentProbeIn) -> AgentDetectOut {
+    let mut app_path = String::new();
+    for name in &p.app_names {
+        if let Some(path) = agent_app_path(name) {
+            app_path = path.to_string_lossy().to_string();
+            break;
+        }
+    }
+    let mut cli_path = String::new();
+    for name in &p.cli_names {
+        if let Some(path) = agent_resolve_cli_fast(name) {
+            cli_path = path.to_string_lossy().to_string();
+            break;
+        }
+    }
+    agent_detect_finish(AgentDetectOut {
+        id: p.id.clone(), installed: false, via: String::new(), path: String::new(),
+        app_path, cli_path, cli_version: String::new(),
+    })
+}
+
+fn agent_mdfind_app(bundle_ids: &[String]) -> String {
+    #[cfg(target_os = "macos")]
+    for bid in bundle_ids {
+        if bid.is_empty() || !bid.chars().all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-') { continue }
+        if let Ok(out) = std::process::Command::new("mdfind")
+            .arg(format!("kMDItemCFBundleIdentifier == '{}'", bid)).output()
+        {
+            let found = String::from_utf8_lossy(&out.stdout).lines().next().unwrap_or("").trim().to_string();
+            if !found.is_empty() { return found; }
+        }
+    }
+    let _ = bundle_ids;
+    String::new()
+}
+
 #[tauri::command]
-fn agent_detect(probes: Vec<AgentProbeIn>) -> Vec<AgentDetectOut> {
-    probes.iter().map(|p| {
-        // v0.1.509：应用与命令双通道都查（档位 = 命令在走第一档无头直派、只有应用走第三档粘贴兜底）
-        let mut app_path = String::new();
-        for name in &p.app_names {
-            if let Some(path) = agent_app_path(name) {
-                app_path = path.to_string_lossy().to_string();
-                break;
+fn agent_detect(probes: Vec<AgentProbeIn>, mode: Option<String>) -> Vec<AgentDetectOut> {
+    let full = mode.as_deref() != Some("fast");
+    // 快速层并行：每个 Agent 只做目录存在性检查，线程数与注册表同量级。
+    let mut outs: Vec<AgentDetectOut> = std::thread::scope(|scope| {
+        let handles: Vec<_> = probes.iter().map(|p| scope.spawn(move || agent_detect_one_fast(p))).collect();
+        handles.into_iter().map(|h| h.join().unwrap_or_else(|_| AgentDetectOut {
+            id: String::new(), installed: false, via: String::new(), path: String::new(),
+            app_path: String::new(), cli_path: String::new(), cli_version: String::new(),
+        })).collect()
+    });
+    // 线程异常兜底时 id 可能为空，按探针顺序补回（正常路径不会走到）。
+    for (i, out) in outs.iter_mut().enumerate() {
+        if out.id.is_empty() { out.id = probes[i].id.clone(); }
+    }
+    if !full { return outs; }
+
+    // 完整层一：CLI 未命中的名字一次性批量 shell which。
+    let mut missing_names: Vec<String> = Vec::new();
+    for (i, p) in probes.iter().enumerate() {
+        if outs[i].cli_path.is_empty() {
+            for name in &p.cli_names {
+                if !missing_names.contains(name) { missing_names.push(name.clone()); }
             }
         }
-        if app_path.is_empty() {
-            #[cfg(target_os = "macos")]
-            for bid in &p.bundle_ids {
-                if bid.is_empty() || !bid.chars().all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-') { continue }
-                if let Ok(out) = std::process::Command::new("mdfind")
-                    .arg(format!("kMDItemCFBundleIdentifier == '{}'", bid)).output()
-                {
-                    let found = String::from_utf8_lossy(&out.stdout).lines().next().unwrap_or("").trim().to_string();
-                    if !found.is_empty() {
-                        app_path = found;
-                        break;
-                    }
+    }
+    if !missing_names.is_empty() {
+        let found = agent_shell_which_batch(&missing_names);
+        for (i, p) in probes.iter().enumerate() {
+            if !outs[i].cli_path.is_empty() { continue; }
+            for name in &p.cli_names {
+                if let Some(path) = found.get(name) {
+                    outs[i].cli_path = path.to_string_lossy().to_string();
+                    break;
                 }
             }
         }
-        let mut cli_path = String::new();
-        let mut cli_version = String::new();
-        for name in &p.cli_names {
-            if let Some(path) = agent_resolve_cli(name) {
-                cli_version = agent_cli_version(&path, name);
-                cli_path = path.to_string_lossy().to_string();
-                break;
-            }
+    }
+
+    // 完整层二：应用未命中的并行 mdfind 兜底。
+    let app_misses: Vec<usize> = outs.iter().enumerate()
+        .filter(|(_, o)| o.app_path.is_empty())
+        .map(|(i, _)| i)
+        .collect();
+    if !app_misses.is_empty() {
+        let found: Vec<(usize, String)> = std::thread::scope(|scope| {
+            let handles: Vec<_> = app_misses.iter().map(|&i| {
+                let bundle_ids = &probes[i].bundle_ids;
+                scope.spawn(move || (i, agent_mdfind_app(bundle_ids)))
+            }).collect();
+            handles.into_iter().filter_map(|h| h.join().ok()).collect()
+        });
+        for (i, path) in found {
+            if !path.is_empty() { outs[i].app_path = path; }
         }
-        let installed = !app_path.is_empty() || !cli_path.is_empty();
-        let (via, path) = if !cli_path.is_empty() {
-            ("cli".to_string(), cli_path.clone())
-        } else if !app_path.is_empty() {
-            ("app".to_string(), app_path.clone())
-        } else {
-            (String::new(), String::new())
-        };
-        AgentDetectOut { id: p.id.clone(), installed, via, path, app_path, cli_path, cli_version }
-    }).collect()
+    }
+
+    // 完整层三：版本行只在完整探测取（仅 dsh/codex/agy，函数内已收口）。
+    for (i, p) in probes.iter().enumerate() {
+        if outs[i].cli_path.is_empty() { continue; }
+        let path = std::path::PathBuf::from(&outs[i].cli_path);
+        for name in &p.cli_names {
+            let v = agent_cli_version(&path, name);
+            if !v.is_empty() { outs[i].cli_version = v; break; }
+        }
+    }
+
+    outs.into_iter().map(agent_detect_finish).collect()
 }
 
 /// 子进程 PATH（v0.1.511 ③⑥）：补全目录之外，再把已解析命令的所在目录置于最前——

@@ -1,9 +1,11 @@
 // Agent 工作台（v0.1.507 一期）：注册表 / 设置（仅本机）/ 派活纯逻辑 / 账本。
 // 硬规则：账号登录型用自身账号、免 Key、不记细账；空壳型由魔方供 Key（环境变量注入）、
 // 用量打 Agent 归因；额度护栏默认只走免费路线，借付费账户必须人工放行，绝不静默扣费。
-import type { Account } from './types'
+import { isLocalProvider, type Account } from './types'
 import { PROVIDER_MAP } from '../data/providers'
 import { readLocalStore, writeLocalStore } from './localStore'
+import { isAccountEnabled } from './keyFilters'
+import { categoryForModel, categoryFromNote, isChatCategory, isVoiceConfigAccount, VOICE_CONFIG_CATEGORY } from './modelCategories'
 
 export type AgentKind = 'account' | 'shell'
 export type AgentDispatch = 'cli' | 'open'
@@ -862,6 +864,10 @@ export function agentAvailability(
     const acct = accounts.find(a => a.id === binding.accountId)
     if (!acct) return { state: 'blocked', reason: '绑定的账户已不存在，请重新绑定' }
     if (!acct.encryptedKey) return { state: 'blocked', reason: '绑定的账户没有保存 Key，请重新绑定' }
+    // v0.1.582：旧存档绑了不合格账户（语音配置/停用/非文本/Claude Code
+    // 协议无证据）——可用性层报 blocked 并说明原因，不静默改绑
+    const blockReason = accountBindBlockReason(def, acct)
+    if (blockReason) return { state: 'blocked', reason: `绑定的账户不可用：${blockReason}，请重新绑定` }
   }
   return { state: 'ready', reason: binding.kind === 'free' ? '免费路线（自动）' : binding.kind === 'self' ? '使用自身登录' : '已绑定账户' }
 }
@@ -899,6 +905,52 @@ export function capCheck(settings: AgentSettings, spentToday: number, spentSessi
 /** 免费路线端点：与 App 内置免费通道同一上游（OpenCode Zen 公共网关，免 Key 模型） */
 export const FREE_ROUTE_BASE_URL = 'https://opencode.ai/zen/v1'
 
+/** 账户平台是否有明确 Anthropic 协议支持证据（v0.1.582）：Anthropic 官方
+ *  或 provider 目录标了 anthropicApiBaseUrl 的平台；目录没证据一律不算，
+ *  不许把只能 OpenAI 协议的账户摆进 Claude Code 下拉误导绑定 */
+export function providerSupportsAnthropicProtocol(account: Pick<Account, 'providerId'>): boolean {
+  return account.providerId === 'anthropic' || !!PROVIDER_MAP[account.providerId]?.anthropicApiBaseUrl
+}
+
+/** 账户为何不能绑给该 Agent（v0.1.582 供 Key 绑定口径）：null = 可绑。
+ *  只收有 Key、已启用、非本地、非语音配置的文本类账户（通用/文本文字/
+ *  文本视图/外接）；Claude Code 再收紧到 Anthropic 协议有明确证据者 */
+export function accountBindBlockReason(def: AgentDef, account: Account): string | null {
+  if (!account.encryptedKey) return '账户还没有保存 Key'
+  if (!isAccountEnabled(account)) return '账户已停用'
+  if (isLocalProvider(account.providerId)) return '本地模型账户不走供 Key 绑定'
+  if (account.providerId === 'voice-config' || account.voiceProvider || isVoiceConfigAccount(account.providerId, account.note) || categoryForModel(account.note) === VOICE_CONFIG_CATEGORY) {
+    return '语音配置账户不能给 Agent 供 Key'
+  }
+  if (!isChatCategory(categoryFromNote(account.note))) return '账户类型不是文本类，不能给 Agent 供 Key'
+  if (def.anthropicOnly && !providerSupportsAnthropicProtocol(account)) {
+    return 'Claude Code 只认 Anthropic 协议，该平台在目录里没有 Anthropic 协议支持证据'
+  }
+  return null
+}
+
+/** 可绑给该 Agent 的账户（v0.1.582）：供 Key 绑定下拉与可用性判定共用 */
+export function bindableAccountsForAgent(def: AgentDef, accounts: Account[]): Account[] {
+  return accounts.filter(a => accountBindBlockReason(def, a) === null)
+}
+
+/** 绑定下拉文案（v0.1.582 去重）：「账户名 · 平台名 · 类型」；仍重名时
+ *  追加 Key 指纹后四位或序号，不许出现多行一模一样无法区分 */
+export function bindableAccountLabel(account: Account, accounts: Account[]): string {
+  const provider = PROVIDER_MAP[account.providerId]
+  const name = account.label || provider?.name || account.providerId
+  const platform = provider?.shortName ?? provider?.name ?? account.providerId
+  const base = `${name} · ${platform} · ${categoryFromNote(account.note)}`
+  const dupes = accounts.filter(a => {
+    const p = PROVIDER_MAP[a.providerId]
+    return `${a.label || p?.name || a.providerId} · ${p?.shortName ?? p?.name ?? a.providerId} · ${categoryFromNote(a.note)}` === base
+  })
+  if (dupes.length <= 1) return base
+  const fp = account.keyFingerprint?.slice(-4)
+  if (fp && dupes.filter(a => a.keyFingerprint?.slice(-4) === fp).length === 1) return `${base} · ${fp}`
+  return `${base} #${dupes.findIndex(a => a.id === account.id) + 1}`
+}
+
 /** Claude Code 协议提示（v0.1.580）：绑定区展示与派活失败文案共用口径 */
 export function claudeProtocolHint(def: AgentDef, binding: KeyBinding | undefined, account: Account | undefined): string {
   if (!def.anthropicOnly) return ''
@@ -907,6 +959,7 @@ export function claudeProtocolHint(def: AgentDef, binding: KeyBinding | undefine
     if (!account) return ''
     if (account.providerId === 'anthropic') return 'Anthropic 账户可直接用于 Claude Code'
     const name = account.label || PROVIDER_MAP[account.providerId]?.name || account.providerId
+    if (providerSupportsAnthropicProtocol(account)) return `已绑定的「${name}」在目录里标注支持 Anthropic 协议入口，可用于 Claude Code`
     return `已绑定的「${name}」需其端点支持 Anthropic 协议（/v1/messages）才能给 Claude Code 用；只支持 OpenAI 协议的端点会派活失败`
   }
   return 'Claude Code 只认 Anthropic 协议：绑定 Anthropic 账户可直接用，其他平台需其端点支持 Anthropic 协议'
@@ -937,9 +990,12 @@ export function buildShellEnv(
   } else {
     env.OPENAI_API_KEY = plainKey
     if (base) env.OPENAI_BASE_URL = base
-    // 兼容 Anthropic 协议的 CLI（Claude Code 等）：同账户 Key 走 Anthropic 变量再给一份
+    // 兼容 Anthropic 协议的 CLI（Claude Code 等）：同账户 Key 走 Anthropic 变量再给一份；
+    // 目录标了 Anthropic 入口的平台用该入口（v0.1.582），没标的维持原端点口径
     env.ANTHROPIC_API_KEY = plainKey
-    if (base) env.ANTHROPIC_BASE_URL = base.replace(/\/v1$/, '')
+    const anthropicBase = PROVIDER_MAP[account.providerId]?.anthropicApiBaseUrl
+    if (anthropicBase) env.ANTHROPIC_BASE_URL = anthropicBase.replace(/\/+$/, '')
+    else if (base) env.ANTHROPIC_BASE_URL = base.replace(/\/v1$/, '')
     if (account.providerId === 'kim' || account.providerId === 'moonshot') env.MOONSHOT_API_KEY = plainKey
     if (modelId) env.OPENAI_MODEL = modelId
   }

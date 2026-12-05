@@ -42,6 +42,10 @@ export interface ProviderDefinition {
   checkinUrl?: string
   /** 官方 API base_url（自动填充到账户的链接地址） */
   apiBaseUrl?: string
+  /** Anthropic 协议入口 base_url（v0.1.582）：仅目录里有明确证据支持
+   *  Anthropic 协议（/v1/messages）的平台才填；Claude Code 供 Key 绑定
+   *  下拉以此为准，没填的平台不出现在 Claude Code 下拉里 */
+  anthropicApiBaseUrl?: string
   /** 官方创建/管理 API Key 的页面（仅跳转，由本人操作） */
   apiKeyUrl?: string
   /** 官方确有「每日签到领积分」机制（不是免费层/试用/充值页）。未标记则不进签到页 */

@@ -49,6 +49,10 @@ import { runDelivery, deliveryPresentation, deliveryChipLabel, createBridgeDeliv
 import { WORKSHOP_SKILLS, buildSkillTaskText, type WorkshopSkill } from '../core/workshopSkills'
 import { buildUsageView, buildModelChoices } from '../core/agentUsageView'
 import { entryQuotaView, quotaHint, loadQuotaCache } from '../core/agentQuota'
+import {
+  claimSessionPrune, getAgentWorkbenchCache, getDetectInFlight, isAgentDetectFresh, mergeDetectResults,
+  setAgentWorkbenchCache, setDetectInFlight, shouldRefreshDetectBeforeDispatch, type AgentWorkbenchCache,
+} from '../core/agentWorkbenchCache'
 import type { QuotaSnapshot } from '../core/types'
 import { loadProbeStore } from '../core/probeCenter'
 import { onLocalStoreHydrated } from '../core/localStore'
@@ -146,14 +150,17 @@ export function AgentWorkbench({ accounts, quotas, sessionPwd, notify, onUnlocke
   const [settings, setSettings] = useState<AgentSettings>(() => loadAgentSettings())
   // v0.1.538：账号型额度探测结果的本机缓存（与设置卡共用同一份口径，只存百分比）
   const [quotaCache] = useState(loadQuotaCache)
-  const [detectMap, setDetectMap] = useState<Record<string, AgentDetectResult>>({})
+  // v0.1.582：首屏先用会话缓存渲染，探测后台回填；重挂载不再从空状态等探测
+  const [initialCache] = useState<AgentWorkbenchCache>(() => getAgentWorkbenchCache())
+  const [detectMap, setDetectMap] = useState<Record<string, AgentDetectResult>>(initialCache.detectMap)
   const [tasks, setTasks] = useState<AgentTask[]>(() => loadAgentTasks())
   const [ledger, setLedger] = useState<AgentLedgerEntry[]>(() => loadAgentLedger())
-  const [vaultEntries, setVaultEntries] = useState<VaultEntry[]>([])
-  const [vaultStats, setVaultStats] = useState<VaultStatsResult>({ totalBytes: 0, baselines: [] })
+  const [vaultEntries, setVaultEntries] = useState<VaultEntry[]>(initialCache.vaultEntries)
+  const [vaultStats, setVaultStats] = useState<VaultStatsResult>(initialCache.vaultStats)
   const [pruneLog, setPruneLog] = useState<VaultPruneLog | null>(() => loadPruneLog())
   const [cleanConfirmId, setCleanConfirmId] = useState<string | null>(null)
-  const [accountStatus, setAccountStatus] = useState<Record<string, AgentAccountStatus>>({})
+  const [accountStatus, setAccountStatus] = useState<Record<string, AgentAccountStatus>>(initialCache.accountStatus)
+  const [detectPending, setDetectPending] = useState(() => desktop && !isAgentDetectFresh(initialCache.fullDetectAt, Date.now()))
   // v0.1.519（①）：派活卡草稿快照（挂载时读一次；恢复口径见 resolveDispatchDraft）
   const [initialDraft] = useState<AgentDispatchDraft>(() =>
     resolveDispatchDraft(loadDispatchDraft(), loadAgentSettings().vault.workdir))
@@ -309,6 +316,7 @@ export function AgentWorkbench({ accounts, quotas, sessionPwd, notify, onUnlocke
     const [list, stats] = await Promise.all([agentVaultList(), agentVaultStats()])
     setVaultEntries(list)
     setVaultStats(stats)
+    setAgentWorkbenchCache({ vaultEntries: list, vaultStats: stats, vaultAt: Date.now() })
   }, [])
 
   /** 执行清理并把结果记一行（视图里展示最近一次清理记录） */
@@ -324,14 +332,7 @@ export function AgentWorkbench({ accounts, quotas, sessionPwd, notify, onUnlocke
     return removed
   }, [refreshVault])
 
-  const runDetect = useCallback(async () => {
-    if (!desktop) return
-    const results = await agentDetect(AGENT_REGISTRY.map(a => ({
-      id: a.id, appNames: a.appNames, bundleIds: a.bundleIds, cliNames: a.cliNames,
-    })))
-    const map: Record<string, AgentDetectResult> = {}
-    for (const r of results) map[r.id] = r
-    setDetectMap(map)
+  const refreshAccountStatus = useCallback(async () => {
     // 多账户条目登录态探测（只查凭据文件/状态目录在不在）；无条目的单账户 Agent 用合成原生条目探测
     const probes: AgentAccountProbeIn[] = []
     for (const e of settingsRef.current.accounts) {
@@ -344,19 +345,87 @@ export function AgentWorkbench({ accounts, quotas, sessionPwd, notify, onUnlocke
         if (p) probes.push(p)
       }
     }
-    if (probes.length) {
-      const statuses = await agentAccountsProbe(probes)
-      const smap: Record<string, AgentAccountStatus> = {}
-      for (const st of statuses) smap[st.entryId] = st
-      setAccountStatus(smap)
+    if (!probes.length) return getAgentWorkbenchCache()
+    const statuses = await agentAccountsProbe(probes)
+    const smap: Record<string, AgentAccountStatus> = {}
+    for (const st of statuses) smap[st.entryId] = st
+    accountStatusRef.current = smap
+    setAccountStatus(smap)
+    return setAgentWorkbenchCache({ accountStatus: smap })
+  }, [])
+
+  const applyDetect = useCallback((results: AgentDetectResult[], mode: 'fast' | 'full') => {
+    const merged = mergeDetectResults(detectMapRef.current, results, mode)
+    detectMapRef.current = merged
+    setDetectMap(merged)
+    return setAgentWorkbenchCache({
+      detectMap: merged,
+      detectAt: Date.now(),
+      ...(mode === 'full' ? { fullDetectAt: Date.now() } : {}),
+    })
+  }, [])
+
+  /** 把模块缓存同步回当前实例（重挂载后复用在途探测时，旧实例的 setState 已失效） */
+  const syncDetectFromCache = useCallback(() => {
+    const c = getAgentWorkbenchCache()
+    detectMapRef.current = c.detectMap
+    setDetectMap(c.detectMap)
+    accountStatusRef.current = c.accountStatus
+    setAccountStatus(c.accountStatus)
+    setDetectPending(false)
+    return c
+  }, [])
+
+  const runDetect = useCallback(async (): Promise<AgentWorkbenchCache> => {
+    if (!desktop) return getAgentWorkbenchCache()
+    const existing = getDetectInFlight()
+    if (existing) {
+      await existing
+      return syncDetectFromCache()
     }
-  }, [desktop])
+    const probes = AGENT_REGISTRY.map(a => ({
+      id: a.id, appNames: a.appNames, bundleIds: a.bundleIds, cliNames: a.cliNames,
+    }))
+    const run = (async () => {
+      setDetectPending(true)
+      try {
+        // 先快速探测回填首屏，再完整补全（shell which/mdfind/版本行都在完整层）
+        applyDetect(await agentDetect(probes, 'fast'), 'fast')
+        applyDetect(await agentDetect(probes, 'full'), 'full')
+        return await refreshAccountStatus()
+      } finally {
+        setDetectPending(false)
+      }
+    })()
+    setDetectInFlight(run)
+    try { return await run } finally {
+      if (getDetectInFlight() === run) setDetectInFlight(null)
+    }
+  }, [desktop, applyDetect, refreshAccountStatus, syncDetectFromCache])
+
+  /** 派活前新鲜度闸门：完整探测超过 60 秒或尚未完成时，先等一轮刷新再判定。 */
+  const ensureFreshDetect = useCallback(async (): Promise<AgentWorkbenchCache> => {
+    if (!desktop) return getAgentWorkbenchCache()
+    if (!shouldRefreshDetectBeforeDispatch(getAgentWorkbenchCache(), Date.now())) {
+      return getAgentWorkbenchCache()
+    }
+    return runDetect()
+  }, [desktop, runDetect])
 
   useEffect(() => {
     if (!desktop) return
-    void runDetect()
+    // 首屏已用缓存渲染；缓存新鲜时不重跑探测，过期才后台分级刷新；
+    // 上一轮探测还在途时复用它（完成后把缓存同步回本实例）
+    if (!isAgentDetectFresh(getAgentWorkbenchCache().fullDetectAt, Date.now()) || getDetectInFlight()) {
+      void runDetect()
+    }
     void refreshVault()
-    void runPrune('启动自动清理')
+    // 保险箱清理与打开页面无关：每会话最多一次，延后到空闲时执行
+    if (claimSessionPrune()) {
+      const idle = window as unknown as { requestIdleCallback?: (cb: () => void) => number }
+      if (idle.requestIdleCallback) idle.requestIdleCallback(() => { void runPrune('启动自动清理') })
+      else window.setTimeout(() => { void runPrune('启动自动清理') }, 1500)
+    }
   }, [desktop, runDetect, refreshVault, runPrune])
 
   // 运行中任务的耗时刷新
@@ -960,7 +1029,9 @@ export function AgentWorkbench({ accounts, quotas, sessionPwd, notify, onUnlocke
     const st = settingsRef.current
     try {
       if (!def) { updateTask(task.id, { status: 'failed', note: 'Agent 定义丢失' }); return }
-      const det = detectMapRef.current[task.agentId]
+      // v0.1.582：开跑前若探测缓存过期/未补全，先等一轮完整探测（533 现查口径不回退）
+      const fresh = await ensureFreshDetect()
+      const det = fresh.detectMap[task.agentId] ?? detectMapRef.current[task.agentId]
       const eff = effectiveDispatch(def, det) ?? def.dispatch
       updateTask(task.id, { status: 'running', startedAt: Date.now(), note: undefined, dispatch: eff, tier: eff === 'cli' ? 1 : 3 })
       if (eff === 'open') {
@@ -1061,7 +1132,7 @@ export function AgentWorkbench({ accounts, quotas, sessionPwd, notify, onUnlocke
     } finally {
       startingRef.current.delete(task.id)
     }
-  }, [updateTask, buildRunEnv, deliverToApp, resolveEntryCred, touchEntryUsed, buildDshEntryEnv, ensureEntryUnlocked])
+  }, [updateTask, buildRunEnv, deliverToApp, resolveEntryCred, touchEntryUsed, buildDshEntryEnv, ensureEntryUnlocked, ensureFreshDetect])
 
   // 调度：排队任务按并行上限 + 重活锁启动
   useEffect(() => {
@@ -1416,15 +1487,22 @@ export function AgentWorkbench({ accounts, quotas, sessionPwd, notify, onUnlocke
     if (!taskText) { notify('先写下要派的活', 'err'); return }
     if (hasDispatchAttachments && !desktop) { notify('附件派活仅桌面端可用', 'err'); return }
     if (hasDispatchAttachments && !workdir.trim()) { notify('添加附件需要先填写工作目录，附件会保存到工作目录的任务附件区', 'err'); return }
+    // v0.1.582：派活判定用新鲜探测——缓存过期或补全未完成时先等一轮完整刷新
+    const fresh = await ensureFreshDetect()
+    const availNow = (id: string) => {
+      const d = agentDef(id)
+      return d ? agentAvailability(d, fresh.detectMap[id], settingsRef.current, accountsRef.current, settingsRef.current.accounts) : null
+    }
+    const readyNow = AGENT_REGISTRY.filter(a => availNow(a.id)?.state === 'ready')
     let agentId = parsed.agentId
     if (!agentId) {
       if (targetAgent !== 'auto') agentId = targetAgent
-      else if (settings.master.masterAgentId && availOf(settings.master.masterAgentId)?.state === 'ready') agentId = settings.master.masterAgentId
-      else agentId = readyAgents[0]?.id ?? null
+      else if (settings.master.masterAgentId && availNow(settings.master.masterAgentId)?.state === 'ready') agentId = settings.master.masterAgentId
+      else agentId = readyNow[0]?.id ?? null
     }
     if (!agentId) { notify('没有可委派的 Agent：先到设置 · Agent 管理启用并完成绑定', 'err'); return }
     const def = agentDef(agentId)!
-    const avail = availOf(agentId)
+    const avail = availNow(agentId)
     if (avail?.state !== 'ready') { notify(`${def.name} 现在不可委派：${avail?.reason ?? '未就绪'}`, 'err'); return }
     if (noVaultCoverage && !outsideOk) {
       notify(settings.vault.enabled ? '未填工作目录：本次任务没有文件保险箱覆盖，请先勾选风险确认' : '文件保险箱已关闭：请先勾选风险确认（改动不可还原）', 'err')
@@ -1451,10 +1529,10 @@ export function AgentWorkbench({ accounts, quotas, sessionPwd, notify, onUnlocke
     }
     const viaMaster = !parsed.agentId && targetAgent === 'auto'
       && !!settings.master.masterAgentId && agentId === settings.master.masterAgentId
-    if (viaMaster && effectiveDispatch(def, detectMap[agentId]) === 'cli') {
+    if (viaMaster && effectiveDispatch(def, fresh.detectMap[agentId]) === 'cli') {
       base = {
         ...base,
-        text: buildMasterPrompt(taskText, readyAgents.map(a => a.name)),
+        text: buildMasterPrompt(taskText, readyNow.map(a => a.name)),
         title: taskText.split('\n')[0].slice(0, 60),
         planFor: taskText,
         heavy: false,
@@ -1474,7 +1552,7 @@ export function AgentWorkbench({ accounts, quotas, sessionPwd, notify, onUnlocke
         const finalText = buildAgentAttachmentPrompt({ userText: taskText, taskId, attachments: prepared.attachments, extracted: prepared.extracted })
         base = {
           ...base,
-          text: viaMaster ? buildMasterPrompt(finalText, readyAgents.map(a => a.name)) : finalText,
+          text: viaMaster ? buildMasterPrompt(finalText, readyNow.map(a => a.name)) : finalText,
           planFor: viaMaster ? finalText : base.planFor,
           title: base.title ?? (rawText ? rawText.split('\n')[0].slice(0, 60) : `附件任务（${prepared.attachments.length} 项）`),
           attachments: prepared.attachments,
@@ -1569,9 +1647,15 @@ export function AgentWorkbench({ accounts, quotas, sessionPwd, notify, onUnlocke
       return
     }
     // 选手池：已就绪且能无头派活的 Agent、条目级展开；费用类别如实标注
+    // v0.1.582：赛马选人同样先过新鲜度闸门，不用过期缓存选人
+    const fresh = await ensureFreshDetect()
+    const readyNow = AGENT_REGISTRY.filter(a => {
+      const d = agentDef(a.id)
+      return d && agentAvailability(d, fresh.detectMap[a.id], settingsRef.current, accountsRef.current, settingsRef.current.accounts).state === 'ready'
+    })
     const cands: RaceCandidateInput[] = []
-    for (const def of readyAgents) {
-      if (effectiveDispatch(def, detectMap[def.id]) !== 'cli') continue
+    for (const def of readyNow) {
+      if (effectiveDispatch(def, fresh.detectMap[def.id]) !== 'cli') continue
       const binding = settings.bindings[def.id]
       const paid = def.kind === 'shell' && binding?.kind === 'account'
       const acct = paid && binding?.kind === 'account' ? accounts.find(a => a.id === binding.accountId) : undefined
@@ -2217,7 +2301,10 @@ export function AgentWorkbench({ accounts, quotas, sessionPwd, notify, onUnlocke
                 </div>
               </div>
             )}
-            {readyAgents.length === 0 && (
+            {detectPending && (
+              <div className="aw-note">正在检测本机 Agent，派活卡可先填写，状态马上回填。</div>
+            )}
+            {readyAgents.length === 0 && !detectPending && (
               <div className="aw-note warn">当前没有可委派的 Agent：到「设置 · Agent 管理」启用已安装的 Agent（空壳型还需绑定 Key / 免费路线 / 自身登录）。</div>
             )}
             <div className="aw-usagebar" ref={usageBarRef}>
