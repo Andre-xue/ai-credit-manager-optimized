@@ -1165,9 +1165,9 @@ function App() {
   // 立即全量拉一遍可查余额平台的官方余额并落快照，同时重置自动巡检计时。
   const [globalRefreshing, setGlobalRefreshing] = useState(false)
   const globalRefreshRef = useRef(false)
-  const doGlobalRefresh = async () => {
-    if (globalRefreshRef.current) return
-    if (!sessionPwd) { notify(t('请先解锁保险箱后再刷新（余额需要解密 Key 才能查询）')); return }
+  const doGlobalRefresh = async (): Promise<{ supported: number; updated: number; failed: number } | null> => {
+    if (globalRefreshRef.current) return null
+    if (!sessionPwd) { notify(t('请先解锁保险箱后再刷新（余额需要解密 Key 才能查询）')); return null }
     globalRefreshRef.current = true
     setGlobalRefreshing(true)
     try {
@@ -1177,11 +1177,37 @@ function App() {
       if (res.supported === 0) notify(t('没有可自动刷新余额的账户（仅 DeepSeek、Kimi、硅基流动、OpenRouter、Inferbase 支持）'))
       else if (res.failed === 0) notify(t('已刷新全部余额：{n} 个账户已更新', { n: res.updated }))
       else notify(t('刷新完成：{ok} 个已更新，{fail} 个失败', { ok: res.updated, fail: res.failed }))
+      return res
     } finally {
       globalRefreshRef.current = false
       setGlobalRefreshing(false)
     }
   }
+
+  // ---- 菜单栏迷你窗「刷新余额」（v0.1.587）：迷你窗没有保险箱会话，经 Tauri 事件
+  // 请主窗口代刷；结果写回本机键，迷你窗靠 storage 事件读到并如实回显（含未解锁） ----
+  const doGlobalRefreshRef = useRef(doGlobalRefresh)
+  doGlobalRefreshRef.current = doGlobalRefresh
+  useEffect(() => {
+    if (!('__TAURI_INTERNALS__' in window)) return
+    let unlisten: (() => void) | undefined
+    void (async () => {
+      const { listen } = await import('@tauri-apps/api/event')
+      unlisten = await listen('acm-refresh-balances', () => {
+        const writeResult = (ok: boolean, message: string) => {
+          try { localStorage.setItem('acm.mini.refreshResult.v1', JSON.stringify({ at: Date.now(), ok, message })) } catch { /* ignore */ }
+        }
+        if (!sessionPwdRef.current) { writeResult(false, '保险箱未解锁，请打开主窗口解锁后再刷新'); return }
+        void doGlobalRefreshRef.current().then(res => {
+          if (!res) { writeResult(false, '刷新未执行，请打开主窗口重试'); return }
+          if (res.supported === 0) writeResult(false, '没有可自动刷新余额的账户')
+          else if (res.failed === 0) writeResult(true, `已刷新 ${res.updated} 个账户`)
+          else writeResult(res.updated > 0, `已更新 ${res.updated} 个，${res.failed} 个失败`)
+        }).catch(() => writeResult(false, '刷新失败，请打开主窗口重试'))
+      })
+    })()
+    return () => { unlisten?.() }
+  }, [])
 
   // ---- 系统通知提醒引擎：启动时 + 每 15 分钟评估一次，去重后发送 ----
   const notifyPrefs = notifyPrefsOf(state.settings)
