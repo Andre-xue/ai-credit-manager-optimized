@@ -3640,7 +3640,7 @@ html.trs-pop-dark, html.trs-pop-dark body, html.trs-pop-dark #root { background:
 .aw-input-modal { width: min(760px, 92vw); }
 .aw-input-modal-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .aw-input-modal-info { margin: 4px 0 10px; }
-.aw-input-expanded { height: 55vh; min-height: 55vh; max-height: none; padding-right: 12px; }
+.aw-input-expanded { height: 60vh; min-height: 60vh; max-height: none; padding-right: 12px; }
 .aw-picker {
   position: absolute; left: 0; bottom: calc(100% + 6px); z-index: 30; min-width: 260px;
   background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius-sm); box-shadow: var(--shadow-lg);
