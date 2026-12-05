@@ -297,6 +297,57 @@ export async function agentVaultDeleteBaseline(taskId: string): Promise<number> 
   try { return (await inv<number | null>('agent_vault_delete_baseline', { taskId })) ?? 0 } catch { return 0 }
 }
 
+// ---------------- 派活附件与项目交付（v0.1.581） ----------------
+
+export interface AgentAttachmentWriteResult { path: string; relativePath: string; size: number }
+
+export async function agentAttachmentWrite(
+  taskId: string, workdir: string, filename: string, contentBase64: string,
+): Promise<AgentAttachmentWriteResult> {
+  const inv = invokeFn()
+  if (!inv) throw new Error('仅桌面端可用')
+  return inv<AgentAttachmentWriteResult>('agent_attachment_write', { taskId, workdir, filename, contentBase64 })
+}
+
+export interface AgentProjectImportResult {
+  path: string
+  relativePath: string
+  sourceName: string
+  fileCount: number
+  totalBytes: number
+  skipped: number
+}
+
+export async function agentProjectImport(
+  taskId: string, workdir: string, sourcePath: string, sourceKind: 'folder' | 'zip',
+): Promise<AgentProjectImportResult> {
+  const inv = invokeFn()
+  if (!inv) throw new Error('仅桌面端可用')
+  return inv<AgentProjectImportResult>('agent_project_import', { taskId, workdir, sourcePath, sourceKind })
+}
+
+export interface AgentTaskResultFile { relativePath: string; path: string; size: number }
+export interface AgentTaskResultList {
+  dir: string
+  relativeDir: string
+  total: number
+  totalBytes: number
+  files: AgentTaskResultFile[]
+}
+
+export async function agentTaskResultList(taskId: string, workdir: string): Promise<AgentTaskResultList> {
+  const inv = invokeFn()
+  if (!inv) return { dir: '', relativeDir: '', total: 0, totalBytes: 0, files: [] }
+  return inv<AgentTaskResultList>('agent_task_result_list', { taskId, workdir })
+}
+
+/** 用系统默认应用打开本机文件/文件夹（结果目录与结果文件共用） */
+export async function agentOpenExternalPath(path: string): Promise<boolean> {
+  const inv = invokeFn()
+  if (!inv || !path) return false
+  try { await inv('open_external_path', { path }); return true } catch { return false }
+}
+
 // ---------------- Antigravity HOME 型条目（v0.1.512 ④） ----------------
 
 /** 建 Antigravity 隔离条目：HOME 目录 + 预建钥匙串；返回条目目录绝对路径。

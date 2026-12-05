@@ -1070,6 +1070,26 @@ export interface AgentDeliveryState {
   at: number
 }
 
+/** v0.1.581：派活附件元数据（只存路径与说明，不存 base64；文件本体在工作目录附件区） */
+export type AgentTaskAttachmentKind = 'file' | 'image' | 'audio' | 'video' | 'document' | 'text' | 'project' | 'frame' | 'other'
+
+export interface AgentTaskAttachment {
+  name: string
+  /** 工作目录内相对路径（项目为目录） */
+  relativePath: string
+  /** 本机绝对路径（打开/定位用） */
+  path: string
+  size: number
+  mime: string
+  kind: AgentTaskAttachmentKind
+  /** 解析/转写/抽帧等处理说明；失败时写明真实原因 */
+  note?: string
+  /** 项目导入统计 */
+  fileCount?: number
+  totalBytes?: number
+  skipped?: number
+}
+
 export interface AgentTask {
   id: string
   text: string
@@ -1138,6 +1158,10 @@ export interface AgentTask {
   botTaskId?: string
   /** v0.1.576：本单指定的核实者（机器人派活指定，覆盖全局 reviewerAgentId，不改全局设置） */
   reviewerAgentId?: string
+  /** v0.1.581：派活附件（普通文件/项目副本/视频帧）；任务文本里已有清单与交付约定 */
+  attachments?: AgentTaskAttachment[]
+  /** v0.1.581：结果目录（工作目录内相对路径，如 AI-Cube-Result/<taskId>） */
+  resultDir?: string
 }
 
 export const AGENT_TASKS_KEY = 'acm.agents.tasks.v1'

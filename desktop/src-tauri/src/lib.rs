@@ -2842,6 +2842,283 @@ fn agent_vault_baseline(task_id: String, agent_id: String, agent_name: String, t
     Ok(VaultScanOut { files: map.len() as u32, bytes, skipped })
 }
 
+// ---------------- Agent 派活附件与项目交付（v0.1.581） ----------------
+
+const AGENT_ATTACHMENT_MAX_BYTES: usize = 8 * 1024 * 1024;
+const AGENT_PROJECT_MAX_BYTES: u64 = 200 * 1024 * 1024;
+const AGENT_PROJECT_MAX_FILES: u32 = 5000;
+const AGENT_RESULT_LIST_CAP: usize = 200;
+
+fn agent_task_id_ok(task_id: &str) -> bool {
+    !task_id.is_empty() && task_id.len() <= 128
+        && task_id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+}
+
+fn agent_workdir_path(workdir: &str) -> Result<std::path::PathBuf, String> {
+    let dir = std::path::PathBuf::from(workdir);
+    if !dir.is_dir() { return Err("工作目录不存在，请先填写有效工作目录".into()); }
+    dir.canonicalize().map_err(|e| format!("工作目录不可用：{}", e))
+}
+
+fn agent_attachment_root(workdir: &std::path::Path, task_id: &str) -> Result<std::path::PathBuf, String> {
+    if !agent_task_id_ok(task_id) { return Err("任务编号不合法".into()); }
+    Ok(workdir.join(".ai-cube").join("attachments").join(task_id))
+}
+
+fn agent_result_dir_path(workdir: &std::path::Path, task_id: &str) -> Result<std::path::PathBuf, String> {
+    if !agent_task_id_ok(task_id) { return Err("任务编号不合法".into()); }
+    Ok(workdir.join("AI-Cube-Result").join(task_id))
+}
+
+fn ensure_agent_task_dirs(workdir: &std::path::Path, task_id: &str) -> Result<(std::path::PathBuf, std::path::PathBuf), String> {
+    let root = agent_attachment_root(workdir, task_id)?;
+    let result = agent_result_dir_path(workdir, task_id)?;
+    std::fs::create_dir_all(&root).map_err(|e| format!("创建附件目录失败：{}", e))?;
+    std::fs::create_dir_all(&result).map_err(|e| format!("创建结果目录失败：{}", e))?;
+    Ok((root, result))
+}
+
+fn agent_unique_file_path(dir: &std::path::Path, filename: &str) -> Result<std::path::PathBuf, String> {
+    let safe = safe_filename(filename)?;
+    let first = dir.join(&safe);
+    if !first.exists() { return Ok(first); }
+    let p = std::path::Path::new(&safe);
+    let stem = p.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "附件".to_string());
+    let ext = p.extension().map(|s| format!(".{}", s.to_string_lossy())).unwrap_or_default();
+    for i in 1..1000 {
+        let cand = dir.join(format!("{}-{}{}", stem, i, ext));
+        if !cand.exists() { return Ok(cand); }
+    }
+    Err("附件重名过多，无法保存".into())
+}
+
+fn agent_relative_path(workdir: &std::path::Path, path: &std::path::Path) -> String {
+    path.strip_prefix(workdir).unwrap_or(path).to_string_lossy().replace('\\', "/")
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct AgentAttachmentWriteOut { path: String, relative_path: String, size: u64 }
+
+#[tauri::command]
+fn agent_attachment_write(task_id: String, workdir: String, filename: String, content_base64: String) -> Result<AgentAttachmentWriteOut, String> {
+    use std::io::Write;
+    let bytes = base64_decode(&content_base64)?;
+    if bytes.len() > AGENT_ATTACHMENT_MAX_BYTES {
+        return Err(format!("附件超过 8MB（{:.1}MB），已拒绝保存", bytes.len() as f64 / 1048576.0));
+    }
+    let wd = agent_workdir_path(&workdir)?;
+    let (root, _) = ensure_agent_task_dirs(&wd, &task_id)?;
+    let path = agent_unique_file_path(&root, &filename)?;
+    let mut f = std::fs::File::create(&path).map_err(|e| format!("创建附件失败：{}", e))?;
+    f.write_all(&bytes).map_err(|e| format!("写入附件失败：{}", e))?;
+    Ok(AgentAttachmentWriteOut {
+        relative_path: agent_relative_path(&wd, &path),
+        path: path.to_string_lossy().to_string(),
+        size: bytes.len() as u64,
+    })
+}
+
+fn agent_safe_join(base: &std::path::Path, rel: &std::path::Path) -> Result<std::path::PathBuf, String> {
+    if rel.as_os_str().is_empty() { return Err("项目内路径为空".into()); }
+    let raw = rel.to_string_lossy();
+    if raw.contains('\\') || raw.contains('\0') { return Err("项目内路径不合法".into()); }
+    let mut out = base.to_path_buf();
+    for comp in rel.components() {
+        match comp {
+            std::path::Component::Normal(part) => out.push(part),
+            _ => return Err("项目内路径越界，已拒绝导入".into()),
+        }
+    }
+    if !out.starts_with(base) { return Err("项目内路径越界，已拒绝导入".into()); }
+    Ok(out)
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct AgentProjectImportOut {
+    path: String,
+    relative_path: String,
+    source_name: String,
+    file_count: u32,
+    total_bytes: u64,
+    skipped: u32,
+}
+
+fn agent_project_dest(workdir: &std::path::Path, task_id: &str) -> Result<std::path::PathBuf, String> {
+    let (root, _) = ensure_agent_task_dirs(workdir, task_id)?;
+    let dest = root.join("project");
+    if dest.exists() {
+        if !dest.starts_with(&root) { return Err("项目目标目录不合法".into()); }
+        std::fs::remove_dir_all(&dest).map_err(|e| format!("清理旧项目副本失败：{}", e))?;
+    }
+    std::fs::create_dir_all(&dest).map_err(|e| format!("创建项目副本目录失败：{}", e))?;
+    Ok(dest)
+}
+
+fn agent_import_project_folder(source: &std::path::Path, dest: &std::path::Path) -> Result<(u32, u64, u32), String> {
+    let mut file_count: u32 = 0;
+    let mut total_bytes: u64 = 0;
+    let mut skipped: u32 = 0;
+    let mut stack: Vec<std::path::PathBuf> = vec![source.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        let rd = std::fs::read_dir(&dir).map_err(|e| format!("读取项目目录失败：{}", e))?;
+        for ent in rd {
+            let ent = ent.map_err(|e| format!("读取项目目录失败：{}", e))?;
+            let path = ent.path();
+            let meta = std::fs::symlink_metadata(&path).map_err(|e| format!("读取项目文件失败：{}", e))?;
+            let ft = meta.file_type();
+            if ft.is_symlink() { skipped += 1; continue; }
+            let rel = path.strip_prefix(source).map_err(|_| "项目内路径越界，已拒绝导入".to_string())?;
+            if ft.is_dir() {
+                let name = ent.file_name().to_string_lossy().to_string();
+                if VAULT_SKIP_DIRS.contains(&name.as_str()) || name == ".ai-cube" || name == "AI-Cube-Result" {
+                    skipped += 1;
+                    continue;
+                }
+                let out = agent_safe_join(dest, rel)?;
+                std::fs::create_dir_all(&out).map_err(|e| format!("创建项目子目录失败：{}", e))?;
+                stack.push(path);
+                continue;
+            }
+            if !ft.is_file() { skipped += 1; continue; }
+            file_count += 1;
+            if file_count > AGENT_PROJECT_MAX_FILES {
+                return Err(format!("项目文件数超过 {} 个，已中止导入", AGENT_PROJECT_MAX_FILES));
+            }
+            total_bytes = total_bytes.saturating_add(meta.len());
+            if total_bytes > AGENT_PROJECT_MAX_BYTES {
+                return Err("项目总大小超过 200MB，已中止导入".into());
+            }
+            let out = agent_safe_join(dest, rel)?;
+            if let Some(parent) = out.parent() {
+                std::fs::create_dir_all(parent).map_err(|e| format!("创建项目子目录失败：{}", e))?;
+            }
+            std::fs::copy(&path, &out).map_err(|e| format!("复制项目文件失败：{}", e))?;
+        }
+    }
+    Ok((file_count, total_bytes, skipped))
+}
+
+fn agent_import_project_zip(source: &std::path::Path, dest: &std::path::Path) -> Result<(u32, u64, u32), String> {
+    use std::io::Read;
+    let file = std::fs::File::open(source).map_err(|e| format!("打开项目 zip 失败：{}", e))?;
+    let mut archive = zip::ZipArchive::new(file).map_err(|e| format!("项目 zip 无法读取：{}", e))?;
+    let mut file_count: u32 = 0;
+    let mut total_bytes: u64 = 0;
+    let mut skipped: u32 = 0;
+    for i in 0..archive.len() {
+        let mut entry = archive.by_index(i).map_err(|e| format!("读取项目 zip 条目失败：{}", e))?;
+        let enclosed = entry.enclosed_name().ok_or_else(|| "项目 zip 内路径越界，已拒绝导入".to_string())?;
+        let out = agent_safe_join(dest, &enclosed)?;
+        if entry.is_dir() {
+            std::fs::create_dir_all(&out).map_err(|e| format!("创建项目子目录失败：{}", e))?;
+            continue;
+        }
+        if let Some(mode) = entry.unix_mode() {
+            if mode & 0o170000 == 0o120000 { skipped += 1; continue; }
+        }
+        file_count += 1;
+        if file_count > AGENT_PROJECT_MAX_FILES {
+            return Err(format!("项目文件数超过 {} 个，已中止导入", AGENT_PROJECT_MAX_FILES));
+        }
+        if entry.size() > AGENT_PROJECT_MAX_BYTES || total_bytes.saturating_add(entry.size()) > AGENT_PROJECT_MAX_BYTES {
+            return Err("项目总大小超过 200MB，已中止导入".into());
+        }
+        if let Some(parent) = out.parent() {
+            std::fs::create_dir_all(parent).map_err(|e| format!("创建项目子目录失败：{}", e))?;
+        }
+        let mut outfile = std::fs::File::create(&out).map_err(|e| format!("创建项目文件失败：{}", e))?;
+        let mut limited = (&mut entry).take(AGENT_PROJECT_MAX_BYTES + 1);
+        let written = std::io::copy(&mut limited, &mut outfile).map_err(|e| format!("解压项目文件失败：{}", e))?;
+        total_bytes = total_bytes.saturating_add(written);
+        if total_bytes > AGENT_PROJECT_MAX_BYTES {
+            return Err("项目总大小超过 200MB，已中止导入".into());
+        }
+    }
+    Ok((file_count, total_bytes, skipped))
+}
+
+#[tauri::command]
+fn agent_project_import(task_id: String, workdir: String, source_path: String, source_kind: String) -> Result<AgentProjectImportOut, String> {
+    let wd = agent_workdir_path(&workdir)?;
+    let dest = agent_project_dest(&wd, &task_id)?;
+    let source = std::path::PathBuf::from(&source_path);
+    let source_name = source.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "项目".to_string());
+    let (file_count, total_bytes, skipped) = if source_kind == "zip" {
+        if !source.is_file() { return Err("项目 zip 文件不存在".into()); }
+        agent_import_project_zip(&source, &dest)?
+    } else if source_kind == "folder" {
+        let src = source.canonicalize().map_err(|e| format!("项目文件夹不可用：{}", e))?;
+        if !src.is_dir() { return Err("项目文件夹不存在".into()); }
+        if dest.starts_with(&src) && src == wd {
+            // 源就是工作目录时靠跳过 .ai-cube / AI-Cube-Result 防递归；其余情况 dest 位于 src 内也同样跳过这两类目录。
+        }
+        agent_import_project_folder(&src, &dest)?
+    } else {
+        return Err("项目来源类型不合法".into());
+    };
+    Ok(AgentProjectImportOut {
+        relative_path: agent_relative_path(&wd, &dest),
+        path: dest.to_string_lossy().to_string(),
+        source_name,
+        file_count,
+        total_bytes,
+        skipped,
+    })
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct AgentTaskResultFile { relative_path: String, path: String, size: u64 }
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct AgentTaskResultListOut {
+    dir: String,
+    relative_dir: String,
+    total: u32,
+    total_bytes: u64,
+    files: Vec<AgentTaskResultFile>,
+}
+
+#[tauri::command]
+fn agent_task_result_list(task_id: String, workdir: String) -> Result<AgentTaskResultListOut, String> {
+    let wd = agent_workdir_path(&workdir)?;
+    let (_, dir) = ensure_agent_task_dirs(&wd, &task_id)?;
+    let mut files: Vec<AgentTaskResultFile> = Vec::new();
+    let mut total: u32 = 0;
+    let mut total_bytes: u64 = 0;
+    let mut stack: Vec<std::path::PathBuf> = vec![dir.clone()];
+    while let Some(d) = stack.pop() {
+        let rd = match std::fs::read_dir(&d) { Ok(r) => r, Err(_) => continue };
+        for ent in rd.flatten() {
+            let path = ent.path();
+            let meta = match std::fs::symlink_metadata(&path) { Ok(m) => m, Err(_) => continue };
+            let ft = meta.file_type();
+            if ft.is_symlink() { continue; }
+            if ft.is_dir() { stack.push(path); continue; }
+            if !ft.is_file() { continue; }
+            total += 1;
+            total_bytes = total_bytes.saturating_add(meta.len());
+            files.push(AgentTaskResultFile {
+                relative_path: agent_relative_path(&dir, &path),
+                path: path.to_string_lossy().to_string(),
+                size: meta.len(),
+            });
+        }
+    }
+    files.sort_by(|a, b| a.relative_path.cmp(&b.relative_path));
+    files.truncate(AGENT_RESULT_LIST_CAP);
+    Ok(AgentTaskResultListOut {
+        relative_dir: agent_relative_path(&wd, &dir),
+        dir: dir.to_string_lossy().to_string(),
+        total,
+        total_bytes,
+        files,
+    })
+}
+
 #[derive(serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 struct VaultPollOut { backed_up: u32, entries: Vec<VaultEntry> }
@@ -8831,7 +9108,7 @@ pub fn run() {
         .plugin(tauri_plugin_autostart::init(tauri_plugin_autostart::MacosLauncher::LaunchAgent, Some(vec!["--autostart"])))
         .register_uri_scheme_protocol("acmplugin", |_app, request| plugin_frame_response(request))
         .setup(|app| setup_desktop_shell(app))
-        .invoke_handler(tauri::generate_handler![proxy_usage, call_provider_api, call_provider_transcribe, send_notification, open_url, open_protocol_url, open_mic_settings, open_speech_settings, biometric_available, biometric_auth, choose_save_dir, write_file_to_dir, write_binary_to_dir, sync_file_read, sync_file_write, local_store_read, local_store_write, local_store_delete, icloud_drive_dir, video_thumb, media_thumb, asset_scope_allow, gallery_scan, photos_library_dir, update_fast_install, update_fast_download, update_install_downloaded, update_close_arm, update_close_proceed, update_diag_note, update_diag_read, update_diag_dir, photos_db_assets, photos_access_probe, is_app_installed, open_local_app, detect_local_services, get_system_memory_gb, check_local_service, start_local_service, stop_local_service, is_service_app_managed, qwentts_status, qwentts_setup, qwentts_test, qwentts_synthesize, qwentts_cancel_synthesize, tts_test_direct, tts_clone_direct, tts_synthesize_direct, edge_tts_synthesize, voicestudio_test, voicestudio_list, voicestudio_clone, voicestudio_synthesize, fetch_local_models, choose_model_file, ollama_embed, stop_service_by_port, reconcile_local_service, comfyui_api, comfyui_checkpoints, show_main, mini_hide, quit_app, set_window_glass, autostart_is_enabled, autostart_set, silent_start_get, silent_start_set, shortcuts_apply, mini_hover, mini_interacted, icon_display_apply, gateway_set_routes, gateway_start, gateway_stop, gateway_status, remote_start, remote_stop, remote_status, remote_set_devices, remote_pair_resolve, remote_respond, remote_local_ip, screen_cast_start, screen_cast_stop, screen_cast_status, remote_screen_set_keys, remote_screen_set_control, plugin_http, plugin_http_b64, plugin_http_media, plugin_frame_put, plugin_frame_remove, plugin_process_start, plugin_process_stop, plugin_process_running, plugin_process_output, agent_detect, agent_launch_app, agent_account_probe, agent_account_create_dir, agent_account_delete_dir, agent_dsh_account_patch, agent_which, agent_agy_setup_entry, agent_agy_unlock_keychain, agent_agy_ensure_search_list, agent_list_sessions, agent_git_info, agent_worktree_add, agent_worktree_diff, agent_worktree_merge, agent_worktree_remove, agent_run_start, agent_run_poll, agent_run_stop, agent_vault_scan, agent_vault_baseline, agent_vault_poll, agent_vault_list, agent_vault_restore, agent_vault_delete_entries, agent_vault_prune, agent_vault_stats, agent_vault_delete_baseline, open_external_path, mcp_start, mcp_write, mcp_read, mcp_stop, mcp_running, mcp_logs, list_media_apps, open_media_external, open_epic_browser, dlna::dlna_discover, dlna::dlna_play, dlna::dlna_pause, dlna::dlna_resume, dlna::dlna_stop, mail_imap::mail_imap_connect, mail_imap::mail_imap_cancel_connect, mail_imap::mail_imap_disconnect, mail_imap::mail_imap_list_folders, mail_imap::mail_imap_fetch_headers, mail_imap::mail_imap_fetch_message, mail_imap::mail_imap_fetch_structure, mail_imap::mail_imap_fetch_sections, mail_imap::mail_imap_store_flags, mail_imap::mail_imap_delete_messages, mail_imap::mail_imap_folder_counts, mail_imap::mail_imap_idle_start, mail_imap::mail_imap_idle_stop, mail_imap::mail_imap_search_all, mail_imap::mail_oauth_listen_start, mail_imap::mail_oauth_listen_result, mail_imap::mail_oauth_listen_stop, translator::translator_permissions, translator::translator_diag_note, translator::translator_request_accessibility, translator::translator_request_screen, translator::translator_open_settings, translator::translator_shortcuts_apply, translator::translator_get_selection, translator::translator_clipboard_write, translator::translator_clipboard_read, translator::translator_paste_text, translator::translator_show_pop, translator::translator_update_pop, translator::translator_show_input, translator::translator_pop_payload, translator::translator_hide_pop, translator::translator_pop_set_on_top, translator::translator_pop_geom_save, translator::translator_start_capture, translator::translator_capture_finish, translator::translator_capture_cancel, translator::agent_ax_trusted, translator::agent_app_probe, translator::agent_activate_app, translator::agent_paste_deliver])
+        .invoke_handler(tauri::generate_handler![proxy_usage, call_provider_api, call_provider_transcribe, send_notification, open_url, open_protocol_url, open_mic_settings, open_speech_settings, biometric_available, biometric_auth, choose_save_dir, write_file_to_dir, write_binary_to_dir, sync_file_read, sync_file_write, local_store_read, local_store_write, local_store_delete, icloud_drive_dir, video_thumb, media_thumb, asset_scope_allow, gallery_scan, photos_library_dir, update_fast_install, update_fast_download, update_install_downloaded, update_close_arm, update_close_proceed, update_diag_note, update_diag_read, update_diag_dir, photos_db_assets, photos_access_probe, is_app_installed, open_local_app, detect_local_services, get_system_memory_gb, check_local_service, start_local_service, stop_local_service, is_service_app_managed, qwentts_status, qwentts_setup, qwentts_test, qwentts_synthesize, qwentts_cancel_synthesize, tts_test_direct, tts_clone_direct, tts_synthesize_direct, edge_tts_synthesize, voicestudio_test, voicestudio_list, voicestudio_clone, voicestudio_synthesize, fetch_local_models, choose_model_file, ollama_embed, stop_service_by_port, reconcile_local_service, comfyui_api, comfyui_checkpoints, show_main, mini_hide, quit_app, set_window_glass, autostart_is_enabled, autostart_set, silent_start_get, silent_start_set, shortcuts_apply, mini_hover, mini_interacted, icon_display_apply, gateway_set_routes, gateway_start, gateway_stop, gateway_status, remote_start, remote_stop, remote_status, remote_set_devices, remote_pair_resolve, remote_respond, remote_local_ip, screen_cast_start, screen_cast_stop, screen_cast_status, remote_screen_set_keys, remote_screen_set_control, plugin_http, plugin_http_b64, plugin_http_media, plugin_frame_put, plugin_frame_remove, plugin_process_start, plugin_process_stop, plugin_process_running, plugin_process_output, agent_detect, agent_launch_app, agent_account_probe, agent_account_create_dir, agent_account_delete_dir, agent_dsh_account_patch, agent_which, agent_agy_setup_entry, agent_agy_unlock_keychain, agent_agy_ensure_search_list, agent_list_sessions, agent_git_info, agent_worktree_add, agent_worktree_diff, agent_worktree_merge, agent_worktree_remove, agent_run_start, agent_run_poll, agent_run_stop, agent_vault_scan, agent_vault_baseline, agent_vault_poll, agent_vault_list, agent_vault_restore, agent_vault_delete_entries, agent_vault_prune, agent_vault_stats, agent_vault_delete_baseline, agent_attachment_write, agent_project_import, agent_task_result_list, open_external_path, mcp_start, mcp_write, mcp_read, mcp_stop, mcp_running, mcp_logs, list_media_apps, open_media_external, open_epic_browser, dlna::dlna_discover, dlna::dlna_play, dlna::dlna_pause, dlna::dlna_resume, dlna::dlna_stop, mail_imap::mail_imap_connect, mail_imap::mail_imap_cancel_connect, mail_imap::mail_imap_disconnect, mail_imap::mail_imap_list_folders, mail_imap::mail_imap_fetch_headers, mail_imap::mail_imap_fetch_message, mail_imap::mail_imap_fetch_structure, mail_imap::mail_imap_fetch_sections, mail_imap::mail_imap_store_flags, mail_imap::mail_imap_delete_messages, mail_imap::mail_imap_folder_counts, mail_imap::mail_imap_idle_start, mail_imap::mail_imap_idle_stop, mail_imap::mail_imap_search_all, mail_imap::mail_oauth_listen_start, mail_imap::mail_oauth_listen_result, mail_imap::mail_oauth_listen_stop, translator::translator_permissions, translator::translator_diag_note, translator::translator_request_accessibility, translator::translator_request_screen, translator::translator_open_settings, translator::translator_shortcuts_apply, translator::translator_get_selection, translator::translator_clipboard_write, translator::translator_clipboard_read, translator::translator_paste_text, translator::translator_show_pop, translator::translator_update_pop, translator::translator_show_input, translator::translator_pop_payload, translator::translator_hide_pop, translator::translator_pop_set_on_top, translator::translator_pop_geom_save, translator::translator_start_capture, translator::translator_capture_finish, translator::translator_capture_cancel, translator::agent_ax_trusted, translator::agent_app_probe, translator::agent_activate_app, translator::agent_paste_deliver])
         .build(tauri::generate_context!())
         .expect("error while running tauri application");
     // macOS：主窗口隐藏到菜单栏常驻后，点击 Dock 图标只会发来 Reopen 事件；
@@ -9189,5 +9466,35 @@ mod agent_vault_tests {
         std::fs::write(dir.join("x/y/b.bin"), vec![0u8; 23]).unwrap();
         assert_eq!(vault_dir_bytes(&dir), 123);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod agent_attachment_tests {
+    use super::*;
+
+    #[test]
+    fn task_id_and_filename_validation() {
+        assert!(agent_task_id_ok("task-123_abc"));
+        assert!(!agent_task_id_ok(""));
+        assert!(!agent_task_id_ok("../task"));
+        assert!(!agent_task_id_ok("task/id"));
+        assert!(safe_filename("报告.pdf").is_ok());
+        assert!(safe_filename("../报告.pdf").is_err());
+        assert!(safe_filename("a/b.pdf").is_err());
+        assert!(safe_filename("a\\b.pdf").is_err());
+    }
+
+    #[test]
+    fn project_safe_join_rejects_traversal() {
+        let base = std::path::Path::new("/tmp/acm-project");
+        assert_eq!(
+            agent_safe_join(base, std::path::Path::new("src/main.rs")).unwrap(),
+            base.join("src").join("main.rs")
+        );
+        assert!(agent_safe_join(base, std::path::Path::new("../secret.txt")).is_err());
+        assert!(agent_safe_join(base, std::path::Path::new("/etc/passwd")).is_err());
+        assert!(agent_safe_join(base, std::path::Path::new("a\\..\\secret.txt")).is_err());
+        assert!(agent_safe_join(base, std::path::Path::new("")).is_err());
     }
 }

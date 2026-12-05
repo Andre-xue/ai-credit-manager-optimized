@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import {
   Bot, Play, Square, Copy, Trash2, ShieldAlert, FolderLock, Settings2, LayoutList,
   CheckCircle2, XCircle, Clock3, Hourglass, Hand, ExternalLink, Repeat, ClipboardCheck,
-  History, Trophy, Swords, FolderOpen,
+  History, Trophy, Swords, FolderOpen, Paperclip, FolderPlus, FileText, Image as ImageIcon, Music, Video,
 } from 'lucide-react'
 import type { Account } from '../core/types'
 import {
@@ -14,7 +14,7 @@ import {
   effectiveDispatch, multiAccountCapable, pickEntryLru, resolveBotExecutor, resolveBotVerifier,
   parseSessionId, tierLabel, nativeEntryId,
   markAgentVerified, loginStateText, entryKeyEnvPairs, entryCredDecision, dshEntryKeyState, entryDisplayName, setEntryIdentity,
-  type AgentDef, type AgentSettings, type AgentTask, type AgentLedgerEntry, type AgentDetectResult,
+  type AgentDef, type AgentSettings, type AgentTask, type AgentTaskAttachment, type AgentLedgerEntry, type AgentDetectResult,
   type AgentAccountEntry,
 } from '../core/agents'
 import {
@@ -26,8 +26,17 @@ import {
   agentVaultBaseline, agentVaultPoll, agentVaultList, agentVaultRestore, agentVaultDeleteEntries, agentVaultPrune,
   agentVaultStats, agentVaultDeleteBaseline, agentAccountsProbe,
   entryProbeIn, agentAgyUnlockKeychain, agentGitInfo, agentWorktreeAdd, agentWorktreeDiff,
-  type VaultStatsResult, type AgentAccountStatus, type AgentAccountProbeIn,
+  agentAttachmentWrite, agentProjectImport, agentTaskResultList, agentOpenExternalPath,
+  type VaultStatsResult, type AgentAccountStatus, type AgentAccountProbeIn, type AgentTaskResultList,
 } from '../core/agentBridge'
+import { AttachmentPicker } from './AttachmentPicker'
+import { decodeAttachmentText, fileToAttachment, formatSize, isTextAttachment, type PickedAttachment } from '../core/attachments'
+import { parseBinaryDocument } from '../core/documentParse'
+import { extractVideoFrames, transcribeAudioAttachment } from '../core/mediaUnderstand'
+import {
+  AGENT_ATTACHMENT_MAX_BYTES, AGENT_ATTACHMENT_MAX_FILES, attachmentKindFor, attachmentKindLabel, attachmentOnlyText,
+  buildAgentAttachmentPrompt, raceAttachmentBlock, type AgentExtractedBlock,
+} from '../core/agentTaskAttachments'
 import {
   pickRaceCandidates, raceSpeed, raceFreeShare, last7DaysTrend,
   type RaceCandidateInput,
@@ -95,6 +104,27 @@ interface ReviewRun {
 let uidSeq = 0
 const uid = () => `task-${Date.now()}-${++uidSeq}`
 
+function AttachmentKindIcon({ kind }: { kind: AgentTaskAttachment['kind'] }) {
+  if (kind === 'image' || kind === 'frame') return <ImageIcon size={13} />
+  if (kind === 'audio') return <Music size={13} />
+  if (kind === 'video') return <Video size={13} />
+  if (kind === 'project') return <FolderPlus size={13} />
+  if (kind === 'document' || kind === 'text') return <FileText size={13} />
+  return <Paperclip size={13} />
+}
+
+function pendingAttachmentStatus(a: PickedAttachment): string {
+  const kind = attachmentKindFor(a.name, a.mime)
+  const ext = a.name.split('.').pop()?.toLowerCase() ?? ''
+  if (kind === 'image') return '图片'
+  if (kind === 'audio') return '待转写'
+  if (kind === 'video') return '待抽帧'
+  if (ext === 'doc') return '未解析格式'
+  if (kind === 'text' || ext === 'pdf' || ext === 'docx' || isTextAttachment(a)) return '待解析正文'
+  if (kind === 'document') return '未解析格式'
+  return '文件'
+}
+
 export function AgentWorkbench({ accounts, quotas, sessionPwd, notify, onUnlocked, onAutoUnlocked, onAudit, onOpenAudit }: {
   accounts: Account[]
   /** v0.1.538：AppState 额度快照（账户卡/派活选择器的剩余额度与 Key 管理同源） */
@@ -150,6 +180,14 @@ export function AgentWorkbench({ accounts, quotas, sessionPwd, notify, onUnlocke
   const [workdir, setWorkdir] = useState(initialDraft.workdir)
   const [heavyMode, setHeavyMode] = useState<'auto' | 'heavy' | 'light'>(initialDraft.heavyMode)
   const [outsideOk, setOutsideOk] = useState(initialDraft.outsideOk)
+  // v0.1.581：派活附件（普通文件 + 项目文件夹/zip）；提交时先落盘再建任务
+  const [pendingAttachments, setPendingAttachments] = useState<PickedAttachment[]>([])
+  const [pendingProject, setPendingProject] = useState<{ kind: 'folder' | 'zip'; sourcePath: string; name: string } | null>(null)
+  const [attachPickerOpen, setAttachPickerOpen] = useState(false)
+  const [dispatchBusy, setDispatchBusy] = useState(false)
+  const [projectMenuOpen, setProjectMenuOpen] = useState(false)
+  const [resultMap, setResultMap] = useState<Record<string, AgentTaskResultList>>({})
+  const [changesOpen, setChangesOpen] = useState<Record<string, boolean>>({})
   const [, setNowTick] = useState(0)
   // v0.1.518：派活取 Key 时的原地解锁框（密码输入/错误提示/校验中）
   const [unlockPromptOpen, setUnlockPromptOpen] = useState(false)
@@ -185,6 +223,7 @@ export function AgentWorkbench({ accounts, quotas, sessionPwd, notify, onUnlocke
   const stoppedRef = useRef(new Set<string>())
   const baselinedRef = useRef(new Set<string>())
   const vaultPolledAtRef = useRef(new Map<string, number>())
+  const resultFetchedRef = useRef(new Set<string>())
   const sessionStartRef = useRef(Date.now())
 
   // v0.1.519（①）：原先有个 [targetAgent] effect 在换目标时把 entryPick 重置为
@@ -226,6 +265,22 @@ export function AgentWorkbench({ accounts, quotas, sessionPwd, notify, onUnlocke
   useEffect(() => { saveAgentSettings(settings) }, [settings])
   useEffect(() => { saveAgentTasks(tasks) }, [tasks])
   useEffect(() => { saveAgentLedger(ledger) }, [ledger])
+
+  // v0.1.581：带附件任务结束后读取结果目录，任务卡展示交付文件
+  useEffect(() => {
+    if (!desktop) return
+    const terminal = new Set(['done', 'failed', 'stopped', 'unresolved'])
+    for (const task of tasks) {
+      if (!task.attachments?.length || !task.workdir || !terminal.has(task.status)) continue
+      const resultTaskId = task.resultDir?.split('/').pop() || task.id
+      const key = `${task.id}:${resultTaskId}:${task.endedAt ?? 0}`
+      if (resultFetchedRef.current.has(key)) continue
+      resultFetchedRef.current.add(key)
+      void agentTaskResultList(resultTaskId, task.workdir)
+        .then(list => setResultMap(prev => ({ ...prev, [task.id]: list })))
+        .catch(() => setResultMap(prev => ({ ...prev, [task.id]: { dir: '', relativeDir: task.resultDir ?? '', total: 0, totalBytes: 0, files: [] } })))
+    }
+  }, [desktop, tasks])
 
   // v0.1.510：文件层对账完成后重读三份数据 + 清理记录——首屏先用 localStorage
   // 镜像渲染，文件（事实源）到达后纠正，更新重置存储时靠这一步恢复开关/任务/账本
@@ -528,6 +583,7 @@ export function AgentWorkbench({ accounts, quotas, sessionPwd, notify, onUnlocke
       id: uid(), text: buildRelayContextPack(packInput), title: relayTitle(packInput),
       agentId: candDef.id, agentName: candDef.name, kind: candDef.kind,
       workdir: orig.workdir, heavy: orig.heavy, outsideOk: orig.outsideOk,
+      attachments: root.attachments, resultDir: root.resultDir,
       status: 'queued', output: [], createdAt: Date.now(),
       relayFromId: orig.id, relayReason: reasonLabel,
       accountEntryId: succEntryId, accountEntryLabel: succEntryLabel,
@@ -623,6 +679,7 @@ export function AgentWorkbench({ accounts, quotas, sessionPwd, notify, onUnlocke
       const fallback = prepareDerivedTask({
         id: uid(), text: goal, title: task.title, agentId: task.agentId, agentName: task.agentName, kind: task.kind,
         workdir: task.workdir, heavy: isHeavyTask(goal), outsideOk: task.outsideOk,
+        attachments: task.attachments, resultDir: task.resultDir,
         status: 'queued', output: [], createdAt: Date.now(),
       })
       setTasks(prev => [fallback, ...prev.map(t => (t.id === task.id
@@ -639,12 +696,16 @@ export function AgentWorkbench({ accounts, quotas, sessionPwd, notify, onUnlocke
     for (const item of items) {
       let execDef = resolvePlanAgent(item, readyList)
       if (!execDef) execDef = readyList.find(a => a.id === task.agentId) ?? readyList[0] ?? null
+      const subText = task.attachments?.length
+        ? buildAgentAttachmentPrompt({ userText: item.task, taskId: task.resultDir?.split('/').pop() || task.id, attachments: task.attachments })
+        : item.task
       const base: AgentTask = {
-        id: uid(), text: item.task, title: item.title,
+        id: uid(), text: subText, title: item.title,
         agentId: execDef?.id ?? task.agentId, agentName: execDef?.name ?? task.agentName,
         kind: execDef?.kind ?? task.kind,
         workdir: item.workdir || task.workdir, heavy: item.heavy ?? isHeavyTask(item.task),
-        outsideOk: task.outsideOk, status: 'queued', output: [], createdAt: Date.now(),
+        outsideOk: task.outsideOk, attachments: task.attachments, resultDir: task.resultDir,
+        status: 'queued', output: [], createdAt: Date.now(),
         planGroupId: task.id,
       }
       subs.push(execDef ? prepareDerivedTask(base) : { ...base, status: 'unresolved', note: '没有可用的执行者（主控建议的与已启用的 Agent 都不可用）' })
@@ -1204,12 +1265,157 @@ export function AgentWorkbench({ accounts, quotas, sessionPwd, notify, onUnlocke
     notify('已派「压缩上下文」任务')
   }
 
-  const submit = () => {
+  const hasDispatchAttachments = pendingAttachments.length > 0 || !!pendingProject
+
+  const addPickedAttachments = useCallback((items: PickedAttachment[]) => {
+    if (!items.length) return
+    setPendingAttachments(prev => {
+      const room = Math.max(0, AGENT_ATTACHMENT_MAX_FILES - prev.length)
+      const accepted = items.slice(0, room)
+      const skipped = items.length - accepted.length
+      if (skipped > 0) notify(`附件最多 ${AGENT_ATTACHMENT_MAX_FILES} 个，已跳过 ${skipped} 个`, 'err')
+      return [...prev, ...accepted]
+    })
+  }, [notify])
+
+  const addDispatchFiles = useCallback(async (files: File[]) => {
+    if (!files.length) return
+    const picked: PickedAttachment[] = []
+    for (const file of files) {
+      if (file.size > AGENT_ATTACHMENT_MAX_BYTES) {
+        notify(`「${file.name}」超过 8MB，已跳过`, 'err')
+        continue
+      }
+      try { picked.push(await fileToAttachment(file)) } catch { notify(`「${file.name}」读取失败，已跳过`, 'err') }
+    }
+    addPickedAttachments(picked)
+  }, [addPickedAttachments, notify])
+
+  const pickProjectFolder = useCallback(async () => {
+    if (!desktop) { notify('项目上传仅桌面端可用', 'err'); return }
+    try {
+      const { open } = await import('@tauri-apps/plugin-dialog')
+      const picked = await open({ directory: true, multiple: false, title: '选择要上传的项目文件夹' })
+      if (typeof picked === 'string' && picked) {
+        setPendingProject({ kind: 'folder', sourcePath: picked, name: picked.split(/[\\/]/).pop() || picked })
+      }
+    } catch (e) { notify(`选择项目文件夹失败：${e instanceof Error ? e.message : String(e)}`, 'err') }
+  }, [desktop, notify])
+
+  const pickProjectZip = useCallback(async () => {
+    if (!desktop) { notify('项目上传仅桌面端可用', 'err'); return }
+    try {
+      const { open } = await import('@tauri-apps/plugin-dialog')
+      const picked = await open({ directory: false, multiple: false, title: '选择项目 zip 包', filters: [{ name: 'Zip', extensions: ['zip'] }] })
+      if (typeof picked === 'string' && picked) {
+        setPendingProject({ kind: 'zip', sourcePath: picked, name: picked.split(/[\\/]/).pop() || picked })
+      }
+    } catch (e) { notify(`选择项目 zip 失败：${e instanceof Error ? e.message : String(e)}`, 'err') }
+  }, [desktop, notify])
+
+  const resolveTranscribeKey = useCallback(async (acct: Account): Promise<string | null> => {
+    const pwd = sessionPwdRef.current
+    if (!pwd || !acct.encryptedKey) return null
+    try { return await decryptSecret(acct.encryptedKey, pwd) } catch { return null }
+  }, [])
+
+  const prepareDispatchAttachments = useCallback(async (taskId: string, wd: string): Promise<{ attachments: AgentTaskAttachment[]; extracted: AgentExtractedBlock[] }> => {
+    const metas: AgentTaskAttachment[] = []
+    const extracted: AgentExtractedBlock[] = []
+    for (const att of pendingAttachments) {
+      const written = await agentAttachmentWrite(taskId, wd, att.name, att.base64)
+      const kind = attachmentKindFor(att.name, att.mime)
+      const meta: AgentTaskAttachment = {
+        name: att.name, relativePath: written.relativePath, path: written.path,
+        size: written.size, mime: att.mime, kind,
+      }
+      const ext = att.name.split('.').pop()?.toLowerCase() ?? ''
+      if (kind === 'text' || isTextAttachment(att)) {
+        const text = decodeAttachmentText(att)
+        meta.note = text ? '已解析正文' : '无可读正文'
+        extracted.push(text ? { name: att.name, text } : { name: att.name, note: '（文本附件无可读内容）' })
+      } else if (ext === 'pdf' || ext === 'docx') {
+        try {
+          const bin = atob(att.base64)
+          const bytes = new Uint8Array(bin.length)
+          for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i)
+          const parsed = await parseBinaryDocument(att.name, bytes.buffer as ArrayBuffer)
+          meta.note = ext === 'pdf' && parsed.pages ? `已解析正文（${parsed.pages} 页）` : '已解析正文'
+          extracted.push({ name: att.name, text: parsed.text })
+        } catch (e) {
+          extracted.push({ name: att.name, note: `（${ext.toUpperCase()} 解析失败：${e instanceof Error ? e.message : String(e)}；完整文件在附件区）` })
+        }
+      } else if (ext === 'doc') {
+        meta.note = '旧版 .doc 未解析，只提供文件路径'
+        extracted.push({ name: att.name, note: '（旧版 .doc 未解析，AI 只能看到文件路径）' })
+      } else if (kind === 'audio') {
+        const r = await transcribeAudioAttachment(att, { accounts, resolveKey: resolveTranscribeKey })
+        if (r.kind === 'ok') {
+          meta.note = `已转写（${r.via}）`
+          extracted.push({ name: att.name, text: r.text })
+        } else if (r.kind === 'unavailable') {
+          meta.note = '待转写：没有可用的转写账户'
+          extracted.push({ name: att.name, note: '（音频未转写：没有可用的转写账户；完整文件在附件区）' })
+        } else {
+          meta.note = `转写失败：${r.error}`
+          extracted.push({ name: att.name, note: `（音频转写失败：${r.error}；完整文件在附件区）` })
+        }
+      } else if (kind === 'video') {
+        try {
+          const r = await extractVideoFrames(att)
+          const framePaths: string[] = []
+          const base = att.name.replace(/\.[^.]+$/, '') || 'video'
+          for (let i = 0; i < r.frames.length; i++) {
+            const b64 = r.frames[i].split(',')[1] ?? ''
+            if (!b64) continue
+            const fw = await agentAttachmentWrite(taskId, wd, `${base}-frame-${i + 1}.jpg`, b64)
+            framePaths.push(fw.relativePath)
+            metas.push({ name: `${base}-frame-${i + 1}.jpg`, relativePath: fw.relativePath, path: fw.path, size: fw.size, mime: 'image/jpeg', kind: 'frame', note: `视频「${att.name}」抽帧` })
+          }
+          meta.note = framePaths.length ? `已抽 ${framePaths.length} 帧` : '抽帧失败：未取到帧'
+          extracted.push({ name: att.name, note: framePaths.length ? `（已抽帧为图片：${framePaths.join('、')}；完整视频在附件区）` : '（视频抽帧失败：未取到帧；完整文件在附件区）' })
+        } catch (e) {
+          const reason = e instanceof Error ? e.message : String(e)
+          meta.note = `抽帧失败：${reason}`
+          extracted.push({ name: att.name, note: `（视频抽帧失败：${reason}；完整文件在附件区）` })
+        }
+      } else if (kind === 'image') {
+        meta.note = '图片文件已落盘，请按相对路径查看'
+      } else if (kind === 'document') {
+        meta.note = '该文档格式未解析，只提供文件路径'
+        extracted.push({ name: att.name, note: '（该文档格式未解析，AI 只能看到文件路径）' })
+      }
+      metas.push(meta)
+    }
+    if (pendingProject) {
+      const imported = await agentProjectImport(taskId, wd, pendingProject.sourcePath, pendingProject.kind)
+      metas.push({
+        name: imported.sourceName || pendingProject.name,
+        relativePath: imported.relativePath,
+        path: imported.path,
+        size: imported.totalBytes,
+        mime: pendingProject.kind === 'zip' ? 'application/zip' : 'inode/directory',
+        kind: 'project',
+        fileCount: imported.fileCount,
+        totalBytes: imported.totalBytes,
+        skipped: imported.skipped,
+        note: `项目副本已导入：${imported.fileCount} 个文件，共 ${formatSize(imported.totalBytes)}${imported.skipped ? `，跳过 ${imported.skipped} 项（符号链接/重目录等）` : ''}；请先浏览目录结构再修改`,
+      })
+      extracted.push({ name: imported.sourceName || pendingProject.name, note: `（项目副本位于 ${imported.relativePath}，共 ${imported.fileCount} 个文件；请先读取目录结构与关键文件）` })
+    }
+    return { attachments: metas, extracted }
+  }, [accounts, pendingAttachments, pendingProject, resolveTranscribeKey])
+
+  const submit = async () => {
+    if (dispatchBusy) return
     const parsed = parseDelegation(input)
     if (parsed.unknownToken) { notify(`没有叫 #${parsed.unknownToken} 的 Agent，请从 # 列表里选`, 'err'); return }
     const rawText = (parsed.agentId ? parsed.taskText : input).trim()
-    const taskText = skillPick ? buildSkillTaskText(skillPick, rawText) : rawText
+    const effectiveRaw = attachmentOnlyText(rawText, hasDispatchAttachments)
+    const taskText = skillPick ? buildSkillTaskText(skillPick, effectiveRaw) : effectiveRaw
     if (!taskText) { notify('先写下要派的活', 'err'); return }
+    if (hasDispatchAttachments && !desktop) { notify('附件派活仅桌面端可用', 'err'); return }
+    if (hasDispatchAttachments && !workdir.trim()) { notify('添加附件需要先填写工作目录，附件会保存到工作目录的任务附件区', 'err'); return }
     let agentId = parsed.agentId
     if (!agentId) {
       if (targetAgent !== 'auto') agentId = targetAgent
@@ -1225,12 +1431,13 @@ export function AgentWorkbench({ accounts, quotas, sessionPwd, notify, onUnlocke
       return
     }
     const heavy = isHeavyTask(taskText, heavyMode === 'auto' ? undefined : heavyMode === 'heavy')
+    const taskId = uid()
     let base: AgentTask = {
-      id: uid(), text: taskText, agentId, agentName: def.name, kind: def.kind,
+      id: taskId, text: taskText, agentId, agentName: def.name, kind: def.kind,
       workdir: workdir.trim(), heavy, outsideOk: noVaultCoverage ? outsideOk : false,
       status: 'queued', output: [], createdAt: Date.now(),
       ...(pendingReview ? { forceReview: true } : {}),
-      ...(skillPick ? { title: `【技能 · ${skillPick.name}】${rawText.split('\n')[0].slice(0, 48)}` } : {}),
+      ...(skillPick ? { title: `【技能 · ${skillPick.name}】${effectiveRaw.split('\n')[0].slice(0, 48)}` } : {}),
     }
     // 主控拆活（二期）：没写 #、没指定委派对象、落到 CLI 型主控时，先递给主控拆成子任务清单；
     // 桌面型主控只能人工拆活，整单打开它（设置里已明示），行为与一期一致。
@@ -1253,21 +1460,43 @@ export function AgentWorkbench({ accounts, quotas, sessionPwd, notify, onUnlocke
         heavy: false,
       }
     }
-    // 额度护栏：付费账户先停住等放行
+    // 上限检查（按已记账本金额）：附件落盘前先拦，避免护栏停住时白写文件；
+    // 付费放行口径不变——需放行的任务仍先落盘再进 waiting-approval。
     const gate = quotaGate(settings, def, settings.bindings[agentId], accounts)
+    const startOfDay = new Date(); startOfDay.setHours(0, 0, 0, 0)
+    const cap = capCheck(settings, ledgerSpentSince(ledger, startOfDay.getTime()), ledgerSpentSince(ledger, sessionStartRef.current))
+    if (gate.decision !== 'approval' && cap === 'over-stop') { notify('已达到额度护栏上限（单会话/每日），本次派活已停住；到设置 · 额度护栏调整上限后再派', 'err'); return }
+    // v0.1.581：附件必须在进入 waiting-approval/queued 前落盘；任务记录只存元数据
+    if (hasDispatchAttachments) {
+      setDispatchBusy(true)
+      try {
+        const prepared = await prepareDispatchAttachments(taskId, workdir.trim())
+        const finalText = buildAgentAttachmentPrompt({ userText: taskText, taskId, attachments: prepared.attachments, extracted: prepared.extracted })
+        base = {
+          ...base,
+          text: viaMaster ? buildMasterPrompt(finalText, readyAgents.map(a => a.name)) : finalText,
+          planFor: viaMaster ? finalText : base.planFor,
+          title: base.title ?? (rawText ? rawText.split('\n')[0].slice(0, 60) : `附件任务（${prepared.attachments.length} 项）`),
+          attachments: prepared.attachments,
+          resultDir: `AI-Cube-Result/${taskId}`,
+        }
+      } catch (e) {
+        notify(`附件准备失败：${e instanceof Error ? e.message : String(e)}`, 'err')
+        return
+      } finally {
+        setDispatchBusy(false)
+      }
+    }
+    // 额度护栏：付费账户先停住等放行
     if (gate.decision === 'approval') {
       setTasks(prev => [{ ...base, status: 'waiting-approval', approvalReason: gate.reason }, ...prev])
-      setInput(''); setSkillPick(null); setPendingReview(false)
+      setInput(''); setSkillPick(null); setPendingReview(false); setPendingAttachments([]); setPendingProject(null)
       notify('已停住：这次派活要花付费账户的钱，请在任务卡上放行')
       return
     }
-    // 上限检查（按已记账本金额）
-    const startOfDay = new Date(); startOfDay.setHours(0, 0, 0, 0)
-    const cap = capCheck(settings, ledgerSpentSince(ledger, startOfDay.getTime()), ledgerSpentSince(ledger, sessionStartRef.current))
-    if (cap === 'over-stop') { notify('已达到额度护栏上限（单会话/每日），本次派活已停住；到设置 · 额度护栏调整上限后再派', 'err'); return }
     if (cap === 'over-notify') notify('提醒：Agent 花费已超过你设的上限，本次仍继续派活')
     setTasks(prev => [base, ...prev])
-    setInput(''); setSkillPick(null); setPendingReview(false)
+    setInput(''); setSkillPick(null); setPendingReview(false); setPendingAttachments([]); setPendingProject(null)
   }
 
   /** v0.1.512（①）：导入会话续跑——生成带原会话 id 的任务，派活时走各家 resume 形式 */
@@ -1315,6 +1544,8 @@ export function AgentWorkbench({ accounts, quotas, sessionPwd, notify, onUnlocke
   /** v0.1.512（②）赛马发起：仅 git 仓库、显式点赛马才走；选人由实测速度挑最快的两个
    *  免费选手；免费不够两个时把付费候选摆出来等放行，绝不静默跑付费。 */
   const submitRace = async () => {
+    const raceBlock = raceAttachmentBlock(hasDispatchAttachments, true)
+    if (raceBlock) { setRaceNotice({ text: raceBlock, plain: true }); return }
     const parsed = parseDelegation(input)
     if (parsed.unknownToken) { notify(`没有叫 #${parsed.unknownToken} 的 Agent，请从 # 列表里选`, 'err'); return }
     if (parsed.agentId) {
@@ -1775,7 +2006,13 @@ export function AgentWorkbench({ accounts, quotas, sessionPwd, notify, onUnlocke
           {!settings.vault.enabled && (
             <div className="aw-risk"><ShieldAlert size={15} /> 文件保险箱已关闭：Agent 以最大权限自动执行，文件改动<b>不可还原</b>。建议到设置 · 权限与保险箱重新打开。</div>
           )}
-          <div className="aw-card aw-dispatch">
+          <div className="aw-card aw-dispatch"
+            onDragOver={e => { if (desktop) e.preventDefault() }}
+            onDrop={e => {
+              if (!desktop) return
+              const files = Array.from(e.dataTransfer.files)
+              if (files.length) { e.preventDefault(); void addDispatchFiles(files) }
+            }}>
             <div className="aw-dispatch-row">
               <select className="aw-target" value={targetAgent} onChange={e => { setTargetAgent(e.target.value); setEntryPick('auto') }} disabled={raceMode} title={raceMode ? '赛马模式：选手由实测速度自动挑' : '委派给（# 指定优先）'}>
                 <option value="auto">自动（主控/第一个可用）</option>
@@ -1851,7 +2088,12 @@ export function AgentWorkbench({ accounts, quotas, sessionPwd, notify, onUnlocke
                 className="aw-input" rows={3} value={input}
                 placeholder="写下要派的活，打 # 可指定 Agent（如：#Pi 把 src 里的日志改成英文）"
                 onChange={e => setInput(e.target.value)}
-                onKeyDown={e => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) submit() }}
+                onKeyDown={e => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) void submit() }}
+                onPaste={e => {
+                  if (!desktop) return
+                  const files = Array.from(e.clipboardData.files)
+                  if (files.length) { e.preventDefault(); void addDispatchFiles(files) }
+                }}
               />
               {pickerVisible && (
                 <div className={`aw-picker ${pickerDir.down ? 'down' : ''}`} style={{ maxHeight: pickerDir.maxH }}>
@@ -1890,6 +2132,39 @@ export function AgentWorkbench({ accounts, quotas, sessionPwd, notify, onUnlocke
                 {pendingReview && <span className="aw-pick-chip">下一件任务将强制交叉审查<button onClick={() => setPendingReview(false)}>×</button></span>}
               </div>
             )}
+            {desktop && (
+              <div className="aw-attach-box">
+                <div className="aw-attach-row">
+                  <button className="btn sm" onClick={() => setAttachPickerOpen(true)} disabled={dispatchBusy}><Paperclip size={13} /> 添加附件</button>
+                  <span className="aw-project-wrap">
+                    <button className="btn sm" onClick={() => setProjectMenuOpen(o => !o)} disabled={dispatchBusy}><FolderPlus size={13} /> 添加项目</button>
+                    {projectMenuOpen && (
+                      <span className="aw-project-menu">
+                        <button onClick={() => { setProjectMenuOpen(false); void pickProjectFolder() }}>项目文件夹</button>
+                        <button onClick={() => { setProjectMenuOpen(false); void pickProjectZip() }}>项目 zip 包</button>
+                      </span>
+                    )}
+                  </span>
+                  {pendingAttachments.map((a, i) => (
+                    <span className="aw-attach-chip" key={`${a.name}-${i}`}>
+                      {a.mime.startsWith('image/') ? <img src={a.dataUrl} alt="" /> : <AttachmentKindIcon kind={attachmentKindFor(a.name, a.mime)} />}
+                      <span className="aw-attach-name">{a.name}</span>
+                      <span className="aw-attach-size">{pendingAttachmentStatus(a)} · {formatSize(a.size)}</span>
+                      <button aria-label={`移除 ${a.name}`} onClick={() => setPendingAttachments(prev => prev.filter((_, x) => x !== i))}>×</button>
+                    </span>
+                  ))}
+                  {pendingProject && (
+                    <span className="aw-attach-chip project">
+                      <FolderPlus size={13} />
+                      <span className="aw-attach-name">{pendingProject.name}</span>
+                      <span className="aw-attach-size">{pendingProject.kind === 'zip' ? '项目 zip · 派活时解压' : '项目文件夹 · 派活时复制'}</span>
+                      <button aria-label="移除项目" onClick={() => setPendingProject(null)}>×</button>
+                    </span>
+                  )}
+                </div>
+                <div className="aw-note">附件和项目会复制到任务区，Agent 改副本，原项目不直接修改。可拖拽/粘贴文件；最多 {AGENT_ATTACHMENT_MAX_FILES} 个，单个 8MB。</div>
+              </div>
+            )}
             <div className="aw-dispatch-foot">
               {noVaultCoverage ? (
                 <label className="aw-ack">
@@ -1904,11 +2179,15 @@ export function AgentWorkbench({ accounts, quotas, sessionPwd, notify, onUnlocke
               <span className="aw-dispatch-actions">
                 <span className="aw-seg" role="group" aria-label="派活方式">
                   <button className={!raceMode ? 'on' : ''} onClick={() => { setRaceMode(false); setRaceNotice(null); setRaceApproval(null) }}>普通派活</button>
-                  <button className={raceMode ? 'on' : ''} onClick={() => setRaceMode(true)}><Swords size={12} /> 赛马</button>
+                  <button className={raceMode ? 'on' : ''} onClick={() => {
+                    setRaceMode(true)
+                    const block = raceAttachmentBlock(hasDispatchAttachments, true)
+                    if (block) setRaceNotice({ text: block, plain: true })
+                  }}><Swords size={12} /> 赛马</button>
                 </span>
                 {raceMode
                   ? <button className="btn primary" onClick={() => void submitRace()}><Swords size={14} /> 开始赛马</button>
-                  : <button className="btn primary" onClick={submit}><Play size={14} /> 派活</button>}
+                  : <button className="btn primary" onClick={() => void submit()} disabled={dispatchBusy}><Play size={14} /> {dispatchBusy ? '正在准备附件…' : '派活'}</button>}
               </span>
             </div>
             {raceMode && !raceApproval && (
@@ -1918,7 +2197,7 @@ export function AgentWorkbench({ accounts, quotas, sessionPwd, notify, onUnlocke
               <div className="aw-note warn">
                 {raceNotice.text}
                 {raceNotice.plain && (
-                  <button className="btn sm" style={{ marginLeft: 8 }} onClick={() => { setRaceMode(false); setRaceNotice(null); submit() }}>改用普通派活</button>
+                  <button className="btn sm" style={{ marginLeft: 8 }} onClick={() => { setRaceMode(false); setRaceNotice(null); void submit() }}>改用普通派活</button>
                 )}
                 <button className="btn sm ghost" onClick={() => setRaceNotice(null)}>知道了</button>
               </div>
@@ -1961,6 +2240,14 @@ export function AgentWorkbench({ accounts, quotas, sessionPwd, notify, onUnlocke
               )}
             </div>
           </div>
+
+          {attachPickerOpen && (
+            <AttachmentPicker
+              onConfirm={items => { addPickedAttachments(items); setAttachPickerOpen(false) }}
+              onClose={() => setAttachPickerOpen(false)}
+              notify={m => notify(m, 'err')}
+            />
+          )}
 
           <div className="aw-card aw-settle">
             <div className="aw-card-head"><span>结算卡（本机账本）</span><span className="aw-note">共 {summary.totalTasks} 个任务</span></div>
@@ -2141,6 +2428,74 @@ export function AgentWorkbench({ accounts, quotas, sessionPwd, notify, onUnlocke
                     return <div className="aw-note">已接力 → {dst?.agentName ?? '接棒者'}（在任务板上续跑）</div>
                   })()}
                   {task.workdir && <div className="aw-note">工作目录：{task.workdir}</div>}
+                  {task.attachments && task.attachments.length > 0 && (
+                    <div className="aw-task-attachments">
+                      <div className="aw-task-attachments-head">附件 {task.attachments.length} 项{task.resultDir ? ` · 结果目录：${task.resultDir}` : ''}</div>
+                      {task.attachments.map((a, i) => (
+                        <div className="aw-task-attachment" key={`${a.relativePath}-${i}`}>
+                          <AttachmentKindIcon kind={a.kind} />
+                          <span className="aw-task-attachment-name">{a.name}</span>
+                          <span className="aw-note">{attachmentKindLabel(a.kind)} · {a.kind === 'project' ? `${a.fileCount ?? 0} 个文件 · ${formatSize(a.totalBytes ?? a.size)}` : formatSize(a.size)} · {a.relativePath}{a.note ? ` · ${a.note}` : ''}</span>
+                        </div>
+                      ))}
+                      {['done', 'failed', 'stopped', 'unresolved'].includes(task.status) && (() => {
+                        const result = resultMap[task.id]
+                        const resultTaskId = task.resultDir?.split('/').pop() || task.id
+                        const changedEntries = vaultEntries.filter(e => e.taskId === task.id || e.taskId === resultTaskId)
+                        const showChanges = !!changesOpen[task.id]
+                        return (
+                          <div className="aw-task-results">
+                            <div className="aw-task-results-head">
+                              <span>结果文件</span>
+                              <span className="aw-task-results-actions">
+                                <button className="btn sm" onClick={() => void agentOpenExternalPath(result?.dir || '')} disabled={!result?.dir}><FolderOpen size={13} /> 打开结果文件夹</button>
+                                <button className="btn sm" onClick={() => { setChangesOpen(prev => ({ ...prev, [task.id]: !prev[task.id] })); void refreshVault() }}>查看改动</button>
+                                <button className="btn sm ghost" onClick={() => {
+                                  void agentTaskResultList(resultTaskId, task.workdir)
+                                    .then(list => setResultMap(prev => ({ ...prev, [task.id]: list })))
+                                    .catch(e => notify(`读取结果目录失败：${e instanceof Error ? e.message : String(e)}`, 'err'))
+                                }}>刷新结果</button>
+                              </span>
+                            </div>
+                            {!result && <div className="aw-note">正在读取结果目录…</div>}
+                            {result && result.total === 0 && <div className="aw-note">未在结果目录发现交付文件；仍可看任务输出与保险箱改动记录。</div>}
+                            {result && result.total > 0 && (
+                              <>
+                                <div className="aw-note">共 {result.total} 个文件，合计 {formatSize(result.totalBytes)}{result.files.length < result.total ? `（仅显示前 ${result.files.length} 个）` : ''}</div>
+                                {result.files.map(f => (
+                                  <div className="aw-task-result-file" key={f.path}>
+                                    <FileText size={13} />
+                                    <span className="aw-task-result-name">{f.relativePath}</span>
+                                    <span className="aw-note">{formatSize(f.size)}</span>
+                                    <button className="btn sm ghost" onClick={() => void agentOpenExternalPath(f.path)}>打开</button>
+                                  </div>
+                                ))}
+                              </>
+                            )}
+                            {showChanges && (
+                              <div className="aw-task-changes">
+                                {changedEntries.length === 0 && <div className="aw-note">文件保险箱里暂无该任务的改动记录。</div>}
+                                {changedEntries.map(e => (
+                                  <div className="aw-task-result-file" key={e.id}>
+                                    <FileText size={13} />
+                                    <span className="aw-task-result-name">{e.originalPath}</span>
+                                    <span className="aw-note">{formatBytes(e.size)} · {e.kind === 'pre-restore' ? '还原前备份' : '上一版'}</span>
+                                    <button className="btn sm ghost" onClick={async () => {
+                                      try {
+                                        await agentVaultRestore(e.id)
+                                        notify(`已还原：${e.originalPath}（还原前的当前版也已备份）`)
+                                        void refreshVault()
+                                      } catch (err) { notify(`还原失败：${err instanceof Error ? err.message : String(err)}`, 'err') }
+                                    }}>一键还原</button>
+                                  </div>
+                                ))}
+                              </div>
+                            )}
+                          </div>
+                        )
+                      })()}
+                    </div>
+                  )}
                   {task.approvalReason && task.status === 'waiting-approval' && (
                     <div className="aw-approval">
                       <div><Hand size={14} /> {task.approvalReason}</div>
