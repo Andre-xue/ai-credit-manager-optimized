@@ -3,6 +3,7 @@ import {
   Bot, Play, Square, Copy, Trash2, ShieldAlert, FolderLock, Settings2, LayoutList,
   CheckCircle2, XCircle, Clock3, Hourglass, Hand, ExternalLink, Repeat, ClipboardCheck,
   History, Trophy, Swords, FolderOpen, Paperclip, FolderPlus, FileText, Image as ImageIcon, Music, Video, Maximize2,
+  LayoutTemplate, Pencil, Plus,
 } from 'lucide-react'
 import type { Account } from '../core/types'
 import {
@@ -78,6 +79,11 @@ import { resolveVaultPassword, tryKeychainAutoUnlock, VAULT_KEY_CANCELLED_ERROR 
 import { enginesFor } from '../data/engines'
 import { PROVIDER_MAP } from '../data/providers'
 import { AgentSettingsPanel } from './AgentSettingsPanel'
+import {
+  BUILTIN_SCRIPT_TEMPLATES, SCRIPT_TEMPLATE_CATEGORIES, firstPlaceholderRange, heavyModeLabel,
+  loadCustomScriptTemplates, removeCustomScriptTemplate, resolveTemplateAgent, saveCustomScriptTemplates,
+  upsertCustomScriptTemplate, validateScriptTemplateInput, type ScriptTemplate, type ScriptTemplateHeavyMode,
+} from '../core/scriptTemplates'
 
 type View = 'board' | 'vault' | 'settings' | 'sessions' | 'compare'
 
@@ -215,6 +221,16 @@ export function AgentWorkbench({ accounts, quotas, sessionPwd, notify, onUnlocke
   const [dispatchBusy, setDispatchBusy] = useState(false)
   const [expandOpen, setExpandOpen] = useState(false)
   const [projectMenuOpen, setProjectMenuOpen] = useState(false)
+  // v0.1.586：脚本模板（预置 + 自定义）；应用只填派活卡，不自动派活
+  const [customTemplates, setCustomTemplates] = useState<ScriptTemplate[]>(() => loadCustomScriptTemplates())
+  const [templateOpen, setTemplateOpen] = useState(false)
+  const [templateNotice, setTemplateNotice] = useState('')
+  const [appliedTemplate, setAppliedTemplate] = useState<{ id: string; name: string; text: string } | null>(null)
+  const [templateForm, setTemplateForm] = useState<null | {
+    id?: string; name: string; text: string; agentId: string; heavyMode: ScriptTemplateHeavyMode; method: string; desc: string
+  }>(null)
+  const [templateFormError, setTemplateFormError] = useState('')
+  const templateNoticeTimerRef = useRef<number | null>(null)
   const [resultMap, setResultMap] = useState<Record<string, AgentTaskResultList>>({})
   const [changesOpen, setChangesOpen] = useState<Record<string, boolean>>({})
   const [, setNowTick] = useState(0)
@@ -1303,6 +1319,84 @@ export function AgentWorkbench({ accounts, quotas, sessionPwd, notify, onUnlocke
     masterAgentId: masterId,
     masterUnavailableReason,
   })
+  const appliedTemplateModified = !!appliedTemplate && input !== appliedTemplate.text
+  useEffect(() => {
+    if (input === '') setAppliedTemplate(null)
+  }, [input])
+  useEffect(() => () => {
+    if (templateNoticeTimerRef.current) window.clearTimeout(templateNoticeTimerRef.current)
+  }, [])
+  const templateAgentLabel = (agentId: string) => (agentId === 'auto' ? '自动' : agentDef(agentId)?.name ?? agentId)
+  const showTemplateNotice = (text: string) => {
+    setTemplateNotice(text)
+    if (templateNoticeTimerRef.current) window.clearTimeout(templateNoticeTimerRef.current)
+    templateNoticeTimerRef.current = window.setTimeout(() => setTemplateNotice(''), 2000)
+  }
+  const applyScriptTemplate = (template: ScriptTemplate) => {
+    const resolution = resolveTemplateAgent(template, readyAgents.map(a => a.id))
+    setInput(template.text)
+    setAppliedTemplate({ id: template.id, name: template.name, text: template.text })
+    setTargetAgent(resolution.targetAgent)
+    setEntryPick('auto')
+    setHeavyMode(template.heavyMode)
+    setRaceMode(false)
+    setRaceNotice(null)
+    setRaceApproval(null)
+    setTemplateOpen(false)
+    setTemplateForm(null)
+    setTemplateFormError('')
+    showTemplateNotice(resolution.fellBack
+      ? `已应用「${template.name}」· 建议 Agent ${templateAgentLabel(template.agentId)} 当前不可用，已切换到自动`
+      : `已应用「${template.name}」· 已切换到 ${templateAgentLabel(resolution.targetAgent)}`)
+    window.setTimeout(() => {
+      const el = dispatchInputRef.current
+      if (!el) return
+      el.focus()
+      const range = firstPlaceholderRange(template.text)
+      if (range) el.setSelectionRange(range[0], range[1])
+      else el.setSelectionRange(template.text.length, template.text.length)
+    }, 0)
+  }
+  const openNewTemplateForm = () => {
+    setTemplateFormError('')
+    setTemplateForm({ name: '', text: input, agentId: targetAgent, heavyMode, method: '直接执行', desc: '' })
+  }
+  const openEditTemplateForm = (template: ScriptTemplate) => {
+    setTemplateFormError('')
+    setTemplateForm({
+      id: template.id, name: template.name, text: template.text, agentId: template.agentId,
+      heavyMode: template.heavyMode, method: template.method, desc: template.desc,
+    })
+  }
+  const saveTemplateForm = () => {
+    if (!templateForm) return
+    const error = validateScriptTemplateInput(templateForm)
+    if (error) { setTemplateFormError(error); return }
+    const next: ScriptTemplate = {
+      id: templateForm.id ?? `custom-${Date.now().toString(36)}`,
+      name: templateForm.name.trim(),
+      desc: templateForm.desc.trim() || templateForm.method.trim() || '自定义模板',
+      category: '我的模板',
+      text: templateForm.text.trim(),
+      agentId: templateForm.agentId,
+      heavyMode: templateForm.heavyMode,
+      method: templateForm.method.trim() || '直接执行',
+      custom: true,
+    }
+    const updated = upsertCustomScriptTemplate(customTemplates, next)
+    setCustomTemplates(updated)
+    saveCustomScriptTemplates(updated)
+    setTemplateForm(null)
+    setTemplateFormError('')
+    notify(templateForm.id ? '模板已更新' : '模板已保存')
+  }
+  const deleteCustomTemplate = (id: string) => {
+    const updated = removeCustomScriptTemplate(customTemplates, id)
+    setCustomTemplates(updated)
+    saveCustomScriptTemplates(updated)
+    if (templateForm?.id === id) setTemplateForm(null)
+    notify('模板已删除')
+  }
 
   // # 补全：输入末尾正在打 #token 时弹出可委派列表（只列已启用且可用的）
   const hashMatch = input.match(/(^|\s)#([^\s#]*)$/)
@@ -1661,13 +1755,13 @@ export function AgentWorkbench({ accounts, quotas, sessionPwd, notify, onUnlocke
     // 额度护栏：付费账户先停住等放行
     if (gate.decision === 'approval') {
       setTasks(prev => [{ ...base, status: 'waiting-approval', approvalReason: gate.reason }, ...prev])
-      setInput(''); setSkillPick(null); setPendingReview(false); setPendingAttachments([]); setPendingProject(null)
+      setInput(''); setAppliedTemplate(null); setSkillPick(null); setPendingReview(false); setPendingAttachments([]); setPendingProject(null)
       notify('已停住：这次派活要花付费账户的钱，请在任务卡上放行')
       return
     }
     if (cap === 'over-notify') notify('提醒：Agent 花费已超过你设的上限，本次仍继续派活')
     setTasks(prev => [base, ...prev])
-    setInput(''); setSkillPick(null); setPendingReview(false); setPendingAttachments([]); setPendingProject(null)
+    setInput(''); setAppliedTemplate(null); setSkillPick(null); setPendingReview(false); setPendingAttachments([]); setPendingProject(null)
   }
 
   /** v0.1.512（①）：导入会话续跑——生成带原会话 id 的任务，派活时走各家 resume 形式 */
@@ -1707,7 +1801,7 @@ export function AgentWorkbench({ accounts, quotas, sessionPwd, notify, onUnlocke
       }
     })
     setTasks(prev => [...made, ...prev])
-    setInput(''); setSkillPick(null); setPendingReview(false)
+    setInput(''); setAppliedTemplate(null); setSkillPick(null); setPendingReview(false)
     setRaceApproval(null); setRaceNotice(null)
     notify(`赛马开始：${made[0].agentName} vs ${made[1].agentName}，两版完成后先互相审查、再并排对比`)
   }
@@ -2251,7 +2345,11 @@ export function AgentWorkbench({ accounts, quotas, sessionPwd, notify, onUnlocke
                 <option value="heavy">这是重活（构建/测试/打包）</option>
                 <option value="light">这是轻活</option>
               </select>
+              <button className="btn sm aw-template-open" onClick={() => { setTemplateOpen(true); setTemplateForm(null); setTemplateFormError('') }} disabled={dispatchBusy}>
+                <LayoutTemplate size={13} /> 脚本模板
+              </button>
             </div>
+            {templateNotice && <div className="aw-template-notice" role="status">{templateNotice}</div>}
             {!raceMode && dispatchPreview && <div className="aw-note aw-target-preview">{dispatchPreview.text}</div>}
             {(() => {
               const selDef = targetAgent !== 'auto' ? agentDef(targetAgent) : undefined
@@ -2295,7 +2393,7 @@ export function AgentWorkbench({ accounts, quotas, sessionPwd, notify, onUnlocke
             <div className="aw-input-wrap" ref={inputWrapRef}>
               <textarea
                 ref={dispatchInputRef}
-                className="aw-input" rows={3} value={input}
+                className={`aw-input ${appliedTemplate ? 'has-template-badge' : ''}`} rows={3} value={input}
                 placeholder="写下要派的活，打 # 可指定 Agent（如：#Pi 把 src 里的日志改成英文）"
                 onChange={e => setInput(e.target.value)}
                 onKeyDown={e => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) void submit() }}
@@ -2305,6 +2403,12 @@ export function AgentWorkbench({ accounts, quotas, sessionPwd, notify, onUnlocke
                   if (files.length) { e.preventDefault(); void addDispatchFiles(files) }
                 }}
               />
+              {appliedTemplate && (
+                <span className="aw-template-badge">
+                  模板：{appliedTemplate.name}{appliedTemplateModified ? ' · 已修改' : ''}
+                  <button aria-label="清除模板标记" onClick={() => setAppliedTemplate(null)}>×</button>
+                </span>
+              )}
               <button className="aw-input-expand" onClick={() => setExpandOpen(true)}><Maximize2 size={12} /> 展开</button>
               {expandOpen && (
                 <div className="aw-modal-backdrop" onClick={() => setExpandOpen(false)}>
@@ -2374,6 +2478,96 @@ export function AgentWorkbench({ accounts, quotas, sessionPwd, notify, onUnlocke
               <div className="aw-pick-chips">
                 {skillPick && <span className="aw-pick-chip">工坊技能 · {skillPick.name}<button onClick={() => setSkillPick(null)}>×</button></span>}
                 {pendingReview && <span className="aw-pick-chip">下一件任务将强制交叉审查<button onClick={() => setPendingReview(false)}>×</button></span>}
+              </div>
+            )}
+            {templateOpen && (
+              <div className="aw-modal-backdrop" onClick={() => { setTemplateOpen(false); setTemplateForm(null) }}>
+                <div className="aw-modal aw-template-modal" onClick={e => e.stopPropagation()}>
+                  <div className="aw-template-head">
+                    <div>
+                      <h3>脚本模板</h3>
+                      <div className="aw-note">点模板只填派活卡并切换 Agent / 轻重，不会自动派活。</div>
+                    </div>
+                    <button className="btn sm ghost" onClick={() => { setTemplateOpen(false); setTemplateForm(null) }}>关闭</button>
+                  </div>
+                  {templateForm ? (
+                    <div className="aw-template-form">
+                      <label>
+                        <span>模板名</span>
+                        <input value={templateForm.name} onChange={e => setTemplateForm({ ...templateForm, name: e.target.value })} placeholder="如：整理截图" />
+                      </label>
+                      <label className="aw-template-form-wide">
+                        <span>模板内容</span>
+                        <textarea value={templateForm.text} onChange={e => setTemplateForm({ ...templateForm, text: e.target.value })} placeholder="写模板文本，可用 {{占位符}} 留给应用后填写" rows={5} />
+                      </label>
+                      <label>
+                        <span>建议 Agent</span>
+                        <select value={templateForm.agentId} onChange={e => setTemplateForm({ ...templateForm, agentId: e.target.value })}>
+                          <option value="auto">自动</option>
+                          {AGENT_REGISTRY.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}
+                        </select>
+                      </label>
+                      <label>
+                        <span>轻重</span>
+                        <select value={templateForm.heavyMode} onChange={e => setTemplateForm({ ...templateForm, heavyMode: e.target.value as ScriptTemplateHeavyMode })}>
+                          <option value="auto">自动轻重</option>
+                          <option value="light">轻活</option>
+                          <option value="heavy">重活</option>
+                        </select>
+                      </label>
+                      <label>
+                        <span>处理方式</span>
+                        <input value={templateForm.method} onChange={e => setTemplateForm({ ...templateForm, method: e.target.value })} placeholder="如：先预览再执行" />
+                      </label>
+                      <label>
+                        <span>说明（可选）</span>
+                        <input value={templateForm.desc} onChange={e => setTemplateForm({ ...templateForm, desc: e.target.value })} placeholder="卡片上的一句话说明" />
+                      </label>
+                      {templateFormError && <div className="aw-template-error">{templateFormError}</div>}
+                      <div className="aw-modal-actions">
+                        <button className="btn sm" onClick={() => { setTemplateForm(null); setTemplateFormError('') }}>取消</button>
+                        <button className="btn sm primary" onClick={saveTemplateForm}>{templateForm.id ? '保存修改' : '保存模板'}</button>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="aw-template-groups">
+                      {SCRIPT_TEMPLATE_CATEGORIES.map(category => {
+                        const items = category === '我的模板' ? customTemplates : BUILTIN_SCRIPT_TEMPLATES.filter(t => t.category === category)
+                        return (
+                          <section key={category} className="aw-template-group">
+                            <div className="aw-template-group-head">
+                              <b>{category}</b>
+                              {category === '我的模板' && (
+                                <button className="btn sm" onClick={openNewTemplateForm}><Plus size={12} /> 新增模板</button>
+                              )}
+                            </div>
+                            {items.length === 0 ? (
+                              <div className="aw-note">还没有自定义模板，点“新增模板”把常用派活存下来。</div>
+                            ) : (
+                              <div className="aw-template-grid">
+                                {items.map(template => (
+                                  <div key={template.id} className="aw-template-card">
+                                    <button className="aw-template-card-main" onClick={() => applyScriptTemplate(template)}>
+                                      <b>{template.name}</b>
+                                      <span>{template.desc || template.method}</span>
+                                      <small>{templateAgentLabel(template.agentId)} · {heavyModeLabel(template.heavyMode)} · {template.method}</small>
+                                    </button>
+                                    {template.custom && (
+                                      <span className="aw-template-card-actions">
+                                        <button aria-label={`编辑 ${template.name}`} onClick={() => openEditTemplateForm(template)}><Pencil size={12} /></button>
+                                        <button aria-label={`删除 ${template.name}`} onClick={() => deleteCustomTemplate(template.id)}><Trash2 size={12} /></button>
+                                      </span>
+                                    )}
+                                  </div>
+                                ))}
+                              </div>
+                            )}
+                          </section>
+                        )
+                      })}
+                    </div>
+                  )}
+                </div>
               </div>
             )}
             {desktop && (

@@ -3636,6 +3636,19 @@ html.trs-pop-dark, html.trs-pop-dark body, html.trs-pop-dark #root { background:
   min-height: 87px; max-height: min(320px, 40vh); overflow-y: auto;
 }
 .aw-input:focus, .aw-input:focus-visible { outline: none; border-color: var(--primary); box-shadow: 0 0 0 3px var(--primary-soft); }
+/* v0.1.586：脚本模板入口 / 已应用提示 / 输入框内模板徽标 */
+.aw-template-open { align-self: center; }
+.aw-template-notice {
+  border: 1px solid var(--border); background: var(--primary-soft); color: var(--text);
+  border-radius: var(--radius-sm); padding: 7px 10px; font-size: 12.5px;
+}
+.aw-input.has-template-badge { padding-top: 38px; }
+.aw-template-badge {
+  position: absolute; top: 8px; left: 8px; z-index: 5; display: inline-flex; align-items: center; gap: 5px;
+  max-width: calc(100% - 112px); border: 1px solid var(--border); background: var(--primary-soft); color: var(--text);
+  border-radius: 999px; padding: 3px 6px 3px 9px; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.aw-template-badge button { border: none; background: none; color: inherit; cursor: pointer; font-size: 13px; line-height: 1; padding: 1px 3px; }
 .aw-input-expand {
   position: absolute; top: 8px; right: 8px; z-index: 5; display: inline-flex; align-items: center; gap: 4px;
   border: 1px solid var(--border); background: var(--panel-2); color: var(--text-2); border-radius: 999px;
@@ -3929,6 +3942,38 @@ html.trs-pop-dark, html.trs-pop-dark body, html.trs-pop-dark #root { background:
 .aw-modal-opt { display: flex; gap: 8px; align-items: center; padding: 6px 8px; border: 1px solid var(--border); border-radius: 8px; margin-bottom: 6px; cursor: pointer; font-size: 13px; }
 .aw-modal-select { width: 100%; padding: 7px 9px; border-radius: 8px; border: 1px solid var(--border); background: var(--panel); color: var(--text); }
 .aw-modal-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
+/* v0.1.586：脚本模板弹窗（横向小卡片 + 自定义表单） */
+.aw-template-modal { width: min(900px, 94vw); }
+.aw-template-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
+.aw-template-groups { display: flex; flex-direction: column; gap: 16px; }
+.aw-template-group-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 8px; font-size: 13px; }
+.aw-template-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 8px; }
+.aw-template-card { position: relative; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--panel-2); }
+.aw-template-card:hover { border-color: var(--primary); }
+.aw-template-card-main {
+  display: flex; flex-direction: column; gap: 4px; width: 100%; min-height: 92px; text-align: left;
+  border: none; background: none; color: var(--text); padding: 10px 34px 10px 10px; cursor: pointer; font: inherit;
+}
+.aw-template-card-main b { font-size: 13px; line-height: 1.35; }
+.aw-template-card-main span { color: var(--text-2); font-size: 12px; line-height: 1.45; }
+.aw-template-card-main small { color: var(--text-3); font-size: 11.5px; line-height: 1.4; }
+.aw-template-card-actions { position: absolute; top: 6px; right: 6px; display: inline-flex; gap: 2px; }
+.aw-template-card-actions button { border: none; background: none; color: var(--text-3); cursor: pointer; padding: 3px; border-radius: 6px; }
+.aw-template-card-actions button:hover { color: var(--primary); background: var(--panel); }
+.aw-template-form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.aw-template-form label { display: flex; flex-direction: column; gap: 5px; font-size: 12px; font-weight: 600; color: var(--text-2); }
+.aw-template-form-wide { grid-column: 1 / -1; }
+.aw-template-form input, .aw-template-form select, .aw-template-form textarea {
+  border: 1px solid var(--border-strong); border-radius: var(--radius-sm); background: var(--panel); color: var(--text);
+  padding: 8px 10px; font-size: 13px; font-family: inherit;
+}
+.aw-template-form textarea { resize: vertical; line-height: 1.55; }
+.aw-template-error { grid-column: 1 / -1; color: var(--red); font-size: 12.5px; }
+.aw-template-form .aw-modal-actions { grid-column: 1 / -1; margin-top: 4px; }
+@media (max-width: 640px) {
+  .aw-template-form { grid-template-columns: 1fr; }
+  .aw-template-grid { grid-template-columns: 1fr; }
+}
 
 /* v0.1.511（⑦）：Agent 管理平台横向卡片（预览定版）——全局横条 + 三列网格 + 汇总条 */
 .asp-global-bar { display: flex; align-items: flex-start; gap: 12px; }
