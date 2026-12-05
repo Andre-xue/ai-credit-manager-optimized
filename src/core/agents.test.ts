@@ -321,7 +321,7 @@ describe('用量解析与账本汇总', () => {
   })
   it('汇总：账号型只计任务数不计金额；空壳型按账户汇总', () => {
     const entries: AgentLedgerEntry[] = [
-      { id: '1', taskId: 't1', agentId: 'dsh', agentName: 'DSH', kind: 'account', startedAt: 100, endedAt: 200, durationMs: 1000, status: 'manual', costYuan: null },
+      { id: '1', taskId: 't1', agentId: 'dsh', agentName: 'dsh', kind: 'account', startedAt: 100, endedAt: 200, durationMs: 1000, status: 'manual', costYuan: null },
       { id: '2', taskId: 't2', agentId: 'pi', agentName: 'Pi', kind: 'shell', accountId: 'a1', accountLabel: '账户-a1', startedAt: 100, endedAt: 300, durationMs: 2000, status: 'done', costYuan: 0.5 },
       { id: '3', taskId: 't3', agentId: 'pi', agentName: 'Pi', kind: 'shell', accountId: 'a1', accountLabel: '账户-a1', startedAt: 100, endedAt: 300, durationMs: 500, status: 'done', costYuan: null },
     ]
@@ -329,6 +329,7 @@ describe('用量解析与账本汇总', () => {
     expect(s.totalTasks).toBe(3)
     expect(s.totalCostYuan).toBeCloseTo(0.5)
     expect(s.accountKindAgents).toEqual([{ agentId: 'dsh', agentName: 'DSH', tasks: 1, durationMs: 1000 }])
+    expect(s.byAgent.find(a => a.agentId === 'dsh')?.agentName).toBe('DSH')
     expect(s.byAccount).toEqual([{ accountId: 'a1', accountLabel: '账户-a1', tasks: 2, costYuan: 0.5, costUsd: 0, tokens: 0 }])
     expect(ledgerSpentSince(entries, 50)).toBeCloseTo(0.5)
     expect(ledgerSpentSince(entries, 1000)).toBe(0)

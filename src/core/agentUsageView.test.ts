@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { buildModelChoices, buildUsageView } from './agentUsageView'
+import { buildModelChoices, buildUsageView, usageBarItems } from './agentUsageView'
 import type { AgentLedgerEntry } from './agents'
 import type { ProbeStore } from './probeCenter'
 
@@ -41,6 +41,19 @@ describe('buildUsageView（C：只复用账本与探测中心现成数据）', (
     }
     const v = buildUsageView([], probe)
     expect(v.ttftMs).toBe(200)
+  })
+})
+
+describe('usageBarItems（v0.1.585：用量条只列有数据的指标）', () => {
+  it('缓存/上下文无数据时不占位；输出速度与费用保留并标注账本累计', () => {
+    const v = buildUsageView([
+      le({ costUsd: 0.5, outputTokens: 2000, durationMs: 10_000 }),
+    ], null)
+    expect(usageBarItems(v)).toEqual(['账本累计', '输出速度 200 tok/s', '费用 $0.50'])
+    expect(usageBarItems(v).join(' ')).not.toContain('暂无数据')
+  })
+  it('全部无速度数据时只剩账本累计与费用', () => {
+    expect(usageBarItems(buildUsageView([], null))).toEqual(['账本累计', '费用 $0.00'])
   })
 })
 

@@ -12,7 +12,7 @@ import {
   loadDispatchDraft, saveDispatchDraft, resolveDispatchDraft, nextCardWorkdirOnSettingsChange, type AgentDispatchDraft,
   loadAgentLedger, saveAgentLedger, summarizeLedger, ledgerSpentSince,
   effectiveDispatch, multiAccountCapable, pickEntryLru, resolveBotExecutor, resolveBotVerifier,
-  isAgentHidden, isAgentSelectable, agentSelectBlockReasons, dispatchTargetOptions,
+  isAgentHidden, isAgentSelectable, agentSelectBlockReasons, dispatchTargetOptions, resolveDispatchTargetPreview, taskBoardGroup,
   parseSessionId, tierLabel, nativeEntryId,
   markAgentVerified, loginStateText, entryKeyEnvPairs, entryCredDecision, dshEntryKeyState, entryDisplayName, setEntryIdentity,
   type AgentDef, type AgentSettings, type AgentTask, type AgentTaskAttachment, type AgentLedgerEntry, type AgentDetectResult,
@@ -48,7 +48,7 @@ import { MarkdownInline, MarkdownText } from './MarkdownText'
 import { parseCliOutput, parseCliIdentity, cleanRawTailForDisplay } from '../core/agentOutput'
 import { runDelivery, deliveryPresentation, deliveryChipLabel, createBridgeDeliveryProvider } from '../core/agentDelivery'
 import { WORKSHOP_SKILLS, buildSkillTaskText, type WorkshopSkill } from '../core/workshopSkills'
-import { buildUsageView, buildModelChoices } from '../core/agentUsageView'
+import { buildUsageView, buildModelChoices, usageBarItems } from '../core/agentUsageView'
 import { entryQuotaView, quotaHint, loadQuotaCache } from '../core/agentQuota'
 import {
   claimSessionPrune, getAgentWorkbenchCache, getDetectInFlight, isAgentDetectFresh, mergeDetectResults,
@@ -92,6 +92,22 @@ const STATUS_META: Record<AgentTask['status'], { label: string; cls: string }> =
   failed: { label: '失败', cls: 'fail' },
   stopped: { label: '已停止', cls: 'stop' },
   unresolved: { label: '待处理', cls: 'unres' },
+}
+
+type TaskBoardFilter = 'all' | 'running' | 'pending' | 'completed'
+
+const SETTLE_OPEN_KEY = 'acm.agents.settleOpen.v1'
+const TASK_FILTER_KEY = 'acm.agents.taskFilter.v1'
+
+function loadSettleOpen(): boolean {
+  try { return localStorage.getItem(SETTLE_OPEN_KEY) === '1' } catch { return false }
+}
+
+function loadTaskBoardFilter(): TaskBoardFilter {
+  try {
+    const v = localStorage.getItem(TASK_FILTER_KEY)
+    return v === 'running' || v === 'pending' || v === 'completed' ? v : 'all'
+  } catch { return 'all' }
 }
 
 interface ReviewRun {
@@ -174,6 +190,9 @@ export function AgentWorkbench({ accounts, quotas, sessionPwd, notify, onUnlocke
   const [hovKey, setHovKey] = useState('')
   const [hovModelId, setHovModelId] = useState('')
   const [usageOpen, setUsageOpen] = useState(false)
+  const [settleOpen, setSettleOpen] = useState(loadSettleOpen)
+  const [taskFilter, setTaskFilter] = useState<TaskBoardFilter>(loadTaskBoardFilter)
+  const [completedExpanded, setCompletedExpanded] = useState(false)
   const usage = useMemo(() => buildUsageView(ledger, loadProbeStore()), [ledger])
   // v0.1.512（②）：赛马模式与付费放行面板、对比层定位
   const [raceMode, setRaceMode] = useState(false)
@@ -1268,6 +1287,21 @@ export function AgentWorkbench({ accounts, quotas, sessionPwd, notify, onUnlocke
     [availOf, settings.enabled, settings.hiddenPlatforms],
   )
   const targetOpts = dispatchTargetOptions(readyAgents, settings.hiddenPlatforms, targetAgent, settings.enabled)
+  const parsedDispatch = parseDelegation(input)
+  const masterId = settings.master.masterAgentId
+  const masterUnavailableReason = masterId && !readyAgents.some(a => a.id === masterId)
+    ? (agentSelectBlockReasons(detectMap[masterId], !!settings.enabled[masterId], isAgentHidden(settings.hiddenPlatforms, masterId)).join('、')
+      || availOf(masterId)?.reason || '未就绪')
+    : undefined
+  const dispatchPreview = detectPending ? null : resolveDispatchTargetPreview({
+    targetAgent,
+    parsedAgentId: parsedDispatch.agentId,
+    parsedAgentReady: parsedDispatch.agentId ? availOf(parsedDispatch.agentId)?.state === 'ready' : false,
+    readyAgents,
+    detectMap,
+    masterAgentId: masterId,
+    masterUnavailableReason,
+  })
 
   // # 补全：输入末尾正在打 #token 时弹出可委派列表（只列已启用且可用的）
   const hashMatch = input.match(/(^|\s)#([^\s#]*)$/)
@@ -1314,6 +1348,12 @@ export function AgentWorkbench({ accounts, quotas, sessionPwd, notify, onUnlocke
     document.addEventListener('mousedown', onDown)
     return () => document.removeEventListener('mousedown', onDown)
   }, [usageOpen])
+  useEffect(() => {
+    try { localStorage.setItem(SETTLE_OPEN_KEY, settleOpen ? '1' : '0') } catch { /* 本机偏好写失败不影响使用 */ }
+  }, [settleOpen])
+  useEffect(() => {
+    try { localStorage.setItem(TASK_FILTER_KEY, taskFilter) } catch { /* 本机偏好写失败不影响使用 */ }
+  }, [taskFilter])
   const openHandover = (task: AgentTask) => { setHovKey(''); setHovModelId(''); setHandoverFor(task) }
 
   const noVaultCoverage = !settings.vault.enabled || !workdir.trim()
@@ -1935,7 +1975,29 @@ export function AgentWorkbench({ accounts, quotas, sessionPwd, notify, onUnlocke
   }
 
   const summary = useMemo(() => summarizeLedger(ledger), [ledger])
+  const settleShare = useMemo(() => raceFreeShare(ledger), [ledger])
+  const settleTrend = useMemo(() => last7DaysTrend(ledger, Date.now()), [ledger])
+  const settleMaxCount = Math.max(1, ...settleTrend.map(d => d.count))
+  const settleCells = [
+    { value: summary.totalTokens ? summary.totalTokens.toLocaleString() : '—', label: '已上报 tokens' },
+    ...(summary.totalCostUsd ? [{ value: `$${summary.totalCostUsd.toFixed(4)}`, label: 'CLI 上报金额（美元原值）' }] : []),
+    ...(summary.totalCostYuan ? [{ value: `¥${summary.totalCostYuan.toFixed(2)}`, label: '魔方记账金额' }] : []),
+  ]
+  const settleMoneyNotes = [
+    ...(!summary.totalCostUsd ? ['CLI 上报金额暂无数据'] : []),
+    ...(!summary.totalCostYuan ? ['魔方记账金额暂无数据'] : []),
+  ]
   const runningCount = tasks.filter(t => t.status === 'running').length
+  const taskGroupCounts = useMemo(() => {
+    const counts = { all: tasks.length, running: 0, pending: 0, completed: 0 }
+    for (const t of tasks) counts[taskBoardGroup(t.status)]++
+    return counts
+  }, [tasks])
+  const activeBoardTasks = tasks.filter(t => taskBoardGroup(t.status) !== 'completed')
+  const completedBoardTasks = tasks.filter(t => taskBoardGroup(t.status) === 'completed')
+  const filteredBoardTasks = taskFilter === 'all'
+    ? activeBoardTasks
+    : tasks.filter(t => taskBoardGroup(t.status) === taskFilter)
 
   if (!desktop) {
     // v0.1.543：安卓端走远程模式（连家里 Mac 派活/看结果/放行）；Web 端不做远程
@@ -2169,6 +2231,7 @@ export function AgentWorkbench({ accounts, quotas, sessionPwd, notify, onUnlocke
                 <option value="light">这是轻活</option>
               </select>
             </div>
+            {!raceMode && dispatchPreview && <div className="aw-note aw-target-preview">{dispatchPreview.text}</div>}
             {(() => {
               const selDef = targetAgent !== 'auto' ? agentDef(targetAgent) : undefined
               if (!selDef || !multiAccountCapable(selDef)) return null
@@ -2287,20 +2350,27 @@ export function AgentWorkbench({ accounts, quotas, sessionPwd, notify, onUnlocke
                     </span>
                   )}
                 </div>
-                <div className="aw-note">附件和项目会复制到任务区，Agent 改副本，原项目不直接修改。可拖拽/粘贴文件；最多 {AGENT_ATTACHMENT_MAX_FILES} 个，单个 8MB。</div>
               </div>
             )}
             <div className="aw-dispatch-foot">
-              {noVaultCoverage ? (
-                <label className="aw-ack">
-                  <input type="checkbox" checked={outsideOk} onChange={e => setOutsideOk(e.target.checked)} />
-                  {settings.vault.enabled
-                    ? '我知道：未填工作目录，本次任务没有保险箱覆盖，Agent 可能写入任何位置'
-                    : '我知道：保险箱已关闭，本次任务的文件改动不可还原'}
-                </label>
-              ) : (
-                <span className="aw-note">保险箱已覆盖工作目录：开跑前存基线，改动可还原。目录外写入不在覆盖内。</span>
-              )}
+              <span className="aw-dispatch-note-line">
+                {noVaultCoverage ? (
+                  <>
+                    <label className="aw-ack">
+                      <input type="checkbox" checked={outsideOk} onChange={e => setOutsideOk(e.target.checked)} />
+                      {settings.vault.enabled
+                        ? '我知道：未填工作目录，本次任务没有保险箱覆盖，Agent 可能写入任何位置'
+                        : '我知道：保险箱已关闭，本次任务的文件改动不可还原'}
+                    </label>
+                    {desktop && <span className="aw-note">附件和项目会复制到任务区，Agent 改副本，原项目不直接修改（可拖拽/粘贴，最多 {AGENT_ATTACHMENT_MAX_FILES} 个，单个 8MB）。</span>}
+                  </>
+                ) : (
+                  <span className="aw-note">
+                    {desktop ? `附件和项目会复制到任务区，Agent 改副本，原项目不直接修改（可拖拽/粘贴，最多 ${AGENT_ATTACHMENT_MAX_FILES} 个，单个 8MB）；` : ''}
+                    保险箱已覆盖工作目录：开跑前存基线，改动可还原；目录外写入不在覆盖内。
+                  </span>
+                )}
+              </span>
               <span className="aw-dispatch-actions">
                 <span className="aw-seg" role="group" aria-label="派活方式">
                   <button className={!raceMode ? 'on' : ''} onClick={() => { setRaceMode(false); setRaceNotice(null); setRaceApproval(null) }}>普通派活</button>
@@ -2350,10 +2420,7 @@ export function AgentWorkbench({ accounts, quotas, sessionPwd, notify, onUnlocke
             )}
             <div className="aw-usagebar" ref={usageBarRef}>
               <button className="aw-usage-main" onClick={() => setUsageOpen(o => !o)}>
-                <span>缓存命中率 {usage.cacheHitPct == null ? '—（暂无数据）' : `${usage.cacheHitPct.toFixed(1)}%`}</span>
-                <span>输出速度 {usage.lastTps == null ? '—（暂无数据）' : `${usage.lastTps.toFixed(0)} tok/s`}</span>
-                <span>费用 ${usage.costUsd.toFixed(2)}{usage.costYuan ? ` / ¥${usage.costYuan.toFixed(2)}` : ''}</span>
-                <span>上下文已用 {usage.contextPct == null ? '—（暂无数据）' : `${usage.contextPct.toFixed(0)}%`}</span>
+                {usageBarItems(usage).map(item => <span key={item}>{item}</span>)}
                 <span className="aw-usage-toggle">{usageOpen ? '收起用量' : '用量详情'}</span>
               </button>
               {usageOpen && (
@@ -2378,38 +2445,35 @@ export function AgentWorkbench({ accounts, quotas, sessionPwd, notify, onUnlocke
           )}
 
           <div className="aw-card aw-settle">
-            <div className="aw-card-head"><span>结算卡（本机账本）</span><span className="aw-note">共 {summary.totalTasks} 个任务</span></div>
-            <div className="aw-settle-grid">
-              <div><b>{summary.totalTasks}</b><span>总任务</span></div>
-              <div><b>{summary.totalTokens ? summary.totalTokens.toLocaleString() : '—'}</b><span>已上报 tokens</span></div>
-              <div><b>{summary.totalCostUsd ? `$${summary.totalCostUsd.toFixed(4)}` : '—'}</b><span>CLI 上报金额（美元原值）</span></div>
-              <div><b>{summary.totalCostYuan ? `¥${summary.totalCostYuan.toFixed(2)}` : '—'}</b><span>魔方记账金额</span></div>
-            </div>
-            {(() => {
-              // v0.1.512（③）：免费额度占比条 + 近 7 日任务量迷你趋势（数据只来自账本，无数据显空态）
-              const share = raceFreeShare(ledger)
-              const trend = last7DaysTrend(ledger, Date.now())
-              const maxCount = Math.max(1, ...trend.map(d => d.count))
-              return (
+            <button className="aw-settle-summary" onClick={() => setSettleOpen(o => !o)} aria-expanded={settleOpen}>
+              <span>结算卡（本机账本）· {summary.totalTasks} 个任务 · {summary.totalTokens.toLocaleString()} tokens · 免费路线 {settleShare.pct == null ? '暂无数据' : `${settleShare.pct}%`}</span>
+              <span className="aw-settle-toggle">{settleOpen ? '收起' : '展开'}</span>
+            </button>
+            {settleOpen && (
+              <>
+                <div className={`aw-settle-grid cols-${settleCells.length}`}>
+                  {settleCells.map(cell => <div key={cell.label}><b>{cell.value}</b><span>{cell.label}</span></div>)}
+                </div>
+                {settleMoneyNotes.length > 0 && <div className="aw-note aw-settle-money-note">{settleMoneyNotes.join('；')}</div>}
                 <div className="aw-settle-dash">
                   <div className="aw-ratio">
                     <div className="aw-ratio-head">
                       <span>免费路线占比（按任务数）</span>
-                      <span className="aw-note">{share.pct == null ? '暂无数据' : `${share.freeTasks} / ${share.totalTasks} 个任务 · ${share.pct}%`}</span>
+                      <span className="aw-note">{settleShare.pct == null ? '暂无数据' : `${settleShare.freeTasks} / ${settleShare.totalTasks} 个任务 · ${settleShare.pct}%`}</span>
                     </div>
-                    <div className="aw-progress"><div style={{ width: `${share.pct ?? 0}%` }} /></div>
+                    <div className="aw-progress"><div style={{ width: `${settleShare.pct ?? 0}%` }} /></div>
                     <div className="aw-note">账号型自有额度 + 免费路线/自身登录绑定的任务算免费路线；绑付费账户的任务不算。</div>
                   </div>
                   <div className="aw-trend">
                     <div className="aw-ratio-head"><span>近 7 日任务量</span></div>
-                    {share.totalTasks === 0
+                    {settleShare.totalTasks === 0
                       ? <div className="aw-note">近 7 日暂无任务记录</div>
                       : (
                         <div className="aw-trend-bars">
-                          {trend.map(d => (
+                          {settleTrend.map(d => (
                             <div key={d.label} className="aw-trend-col" title={`${d.label}：${d.count} 个任务`}>
-                              <span className="aw-trend-num">{d.count || ''}</span>
-                              <div className="aw-trend-bar" style={{ height: `${Math.max(4, Math.round((d.count / maxCount) * 36))}px` }} />
+                              <span className="aw-trend-num">{d.count}</span>
+                              {d.count > 0 && <div className="aw-trend-bar" style={{ height: `${Math.max(4, Math.round((d.count / settleMaxCount) * 36))}px` }} />}
                               <span className="aw-trend-label">{d.label}</span>
                             </div>
                           ))}
@@ -2417,8 +2481,6 @@ export function AgentWorkbench({ accounts, quotas, sessionPwd, notify, onUnlocke
                       )}
                   </div>
                 </div>
-              )
-            })()}
             {summary.byAgent.length > 0 && (
               <div className="aw-settle-list">
                 {summary.byAgent.map(a => (
@@ -2451,10 +2513,24 @@ export function AgentWorkbench({ accounts, quotas, sessionPwd, notify, onUnlocke
                 ))}
               </div>
             )}
+              </>
+            )}
           </div>
 
           <div className="aw-tasks">
             {tasks.length === 0 && <div className="aw-card aw-note">还没有任务。在上方写下要派的活，点「派活」。</div>}
+            {tasks.length > 0 && (
+              <div className="aw-task-filter" role="group" aria-label="任务状态筛选">
+                {([
+                  ['all', `全部 ${taskGroupCounts.all}`],
+                  ['running', `运行中 ${taskGroupCounts.running}`],
+                  ['pending', `待处理 ${taskGroupCounts.pending}`],
+                  ['completed', `已完成 ${taskGroupCounts.completed}`],
+                ] as Array<[TaskBoardFilter, string]>).map(([value, label]) => (
+                  <button key={value} className={taskFilter === value ? 'on' : ''} onClick={() => setTaskFilter(value)}>{label}</button>
+                ))}
+              </div>
+            )}
             {handoverFor && (() => {
               const orig = handoverFor
               const options: Array<{ key: string; label: string; agentId: string; entryId?: string }> = []
@@ -2508,7 +2584,8 @@ export function AgentWorkbench({ accounts, quotas, sessionPwd, notify, onUnlocke
                 </div>
               )
             })()}
-            {tasks.map(task => {
+            {(() => {
+              const renderTask = (task: AgentTask) => {
               const meta = STATUS_META[task.status]
               const elapsed = task.startedAt ? (task.endedAt ?? Date.now()) - task.startedAt : 0
               return (
@@ -2738,7 +2815,20 @@ export function AgentWorkbench({ accounts, quotas, sessionPwd, notify, onUnlocke
                   </div>
                 </div>
               )
-            })}
+              }
+              return (
+                <>
+                  {filteredBoardTasks.map(renderTask)}
+                  {taskFilter === 'all' && completedBoardTasks.length > 0 && (
+                    <button className="aw-completed-fold" onClick={() => setCompletedExpanded(o => !o)} aria-expanded={completedExpanded}>
+                      <span>已完成 {completedBoardTasks.length} 个</span>
+                      <span>{completedExpanded ? '收起' : '展开'}</span>
+                    </button>
+                  )}
+                  {taskFilter === 'all' && completedExpanded && completedBoardTasks.map(renderTask)}
+                </>
+              )
+            })()}
           </div>
         </>
       )}

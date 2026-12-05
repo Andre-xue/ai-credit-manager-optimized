@@ -9,7 +9,7 @@ import {
   installDoneState, installNotFoundHint, INSTALL_VERIFY_GRACE_MS,
   entryKeyEnvPairs, dshEntryKeyState,
   reviewerOptions, masterOptionLabel, masterDispatchNote, masterOptions,
-  dispatchTargetOptions, relayAddCandidateIds, parseDelegation,
+  dispatchTargetOptions, relayAddCandidateIds, parseDelegation, resolveDispatchTargetPreview, taskBoardGroup,
   defaultAgentSettings, type AgentDetectResult, type AgentAccountEntry,
 } from './agents'
 import { entryProbeIn } from './agentBridge'
@@ -151,6 +151,51 @@ describe('主控 / 审查者候选口径（v0.1.584：显示中 + 已启用双�
     expect(masterOptionLabel(agentDef('qoder-app')!, undefined, true)).toContain('未安装')
     expect(masterOptionLabel(agentDef('pi')!, map.pi, false)).toContain('未启用')
     expect(masterDispatchNote(agentDef('pi')!, map.pi, false).text).toContain('未启用')
+  })
+})
+
+describe('任务板目标解析与状态归类（v0.1.585）', () => {
+  const map: Record<string, AgentDetectResult> = {
+    dsh: det({ cliPath: '/usr/local/bin/dsh', appPath: '' }),
+    antigravity: det({ cliPath: '', appPath: '/Applications/Antigravity.app' }),
+    pi: det({ cliPath: '/bin/pi' }),
+  }
+  const ready = [agentDef('pi')!, agentDef('dsh')!, agentDef('antigravity')!]
+
+  it('自动：CLI 型主控标注可自动拆活；桌面型主控标注整单打开人工拆活', () => {
+    expect(resolveDispatchTargetPreview({ targetAgent: 'auto', readyAgents: ready, detectMap: map, masterAgentId: 'dsh' })?.text)
+      .toBe('自动 → DSH（主控 · 无头直派，可自动拆活）')
+    expect(resolveDispatchTargetPreview({ targetAgent: 'auto', readyAgents: ready, detectMap: map, masterAgentId: 'antigravity' })?.text)
+      .toBe('自动 → Antigravity（主控 · 桌面型整单打开人工拆活）')
+  })
+
+  it('自动：主控不可用时回退第一个就绪者并写明原因；无就绪者不编造目标', () => {
+    const p = resolveDispatchTargetPreview({
+      targetAgent: 'auto', readyAgents: ready, detectMap: map,
+      masterAgentId: 'codex-desktop', masterUnavailableReason: '未启用',
+    })
+    expect(p?.agentId).toBe('pi')
+    expect(p?.text).toContain('主控 Codex 当前不可用（未启用）')
+    expect(resolveDispatchTargetPreview({ targetAgent: 'auto', readyAgents: [], detectMap: map, masterAgentId: 'dsh' })).toBeNull()
+  })
+
+  it('手动指定与 # 指定优先：只认就绪目标并标注实际方式', () => {
+    expect(resolveDispatchTargetPreview({ targetAgent: 'antigravity', readyAgents: ready, detectMap: map })?.text)
+      .toBe('目标 → Antigravity（桌面型整单打开）')
+    expect(resolveDispatchTargetPreview({ targetAgent: 'auto', parsedAgentId: 'dsh', parsedAgentReady: true, readyAgents: ready, detectMap: map, masterAgentId: 'antigravity' })?.text)
+      .toBe('#指定 → DSH（无头直派）')
+    expect(resolveDispatchTargetPreview({ targetAgent: 'codex-desktop', readyAgents: ready, detectMap: map })).toBeNull()
+    expect(resolveDispatchTargetPreview({ targetAgent: 'auto', parsedAgentId: 'dsh', parsedAgentReady: false, readyAgents: ready, detectMap: map })).toBeNull()
+  })
+
+  it('taskBoardGroup 覆盖全部任务状态', () => {
+    expect(taskBoardGroup('running')).toBe('running')
+    for (const s of ['queued', 'queued-heavy', 'waiting-approval', 'waiting-relay', 'manual', 'failed', 'unresolved'] as const) {
+      expect(taskBoardGroup(s)).toBe('pending')
+    }
+    for (const s of ['done', 'stopped', 'cancelled'] as const) {
+      expect(taskBoardGroup(s)).toBe('completed')
+    }
   })
 })
 

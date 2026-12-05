@@ -897,6 +897,100 @@ export function dispatchTargetOptions(
   return options
 }
 
+export interface DispatchTargetPreview {
+  agentId: string
+  agentName: string
+  text: string
+  dispatch: AgentDispatch
+  viaMaster: boolean
+}
+
+function dispatchModeLabel(dispatch: AgentDispatch): string {
+  return dispatch === 'cli' ? '无头直派' : '桌面型整单打开'
+}
+
+/** 派活卡目标解析预览：与 submit 的落点口径一致（# 指定优先；自动先主控、
+ *  主控不可用回退第一个就绪者；手动指定只认就绪者）。无可确认目标时返回
+ *  null，界面保留既有警告，不编造目标。主控为 CLI 型时自动拆活、桌面型
+ *  时整单打开人工拆活，文案如实区分。 */
+export function resolveDispatchTargetPreview(input: {
+  targetAgent: string
+  parsedAgentId?: string | null
+  parsedAgentReady?: boolean
+  readyAgents: readonly AgentDef[]
+  detectMap: Record<string, AgentDetectResult>
+  masterAgentId?: string
+  masterUnavailableReason?: string
+}): DispatchTargetPreview | null {
+  const modeOf = (def: AgentDef): AgentDispatch | null => effectiveDispatch(def, input.detectMap[def.id])
+  if (input.parsedAgentId) {
+    const def = agentDef(input.parsedAgentId)
+    if (!def || !input.parsedAgentReady) return null
+    const dispatch = modeOf(def)
+    if (!dispatch) return null
+    return {
+      agentId: def.id,
+      agentName: def.name,
+      dispatch,
+      viaMaster: false,
+      text: `#指定 → ${def.name}（${dispatchModeLabel(dispatch)}）`,
+    }
+  }
+  if (input.targetAgent !== 'auto') {
+    const def = input.readyAgents.find(a => a.id === input.targetAgent)
+    if (!def) return null
+    const dispatch = modeOf(def)
+    if (!dispatch) return null
+    return {
+      agentId: def.id,
+      agentName: def.name,
+      dispatch,
+      viaMaster: false,
+      text: `目标 → ${def.name}（${dispatchModeLabel(dispatch)}）`,
+    }
+  }
+  const masterId = input.masterAgentId ?? ''
+  const master = masterId ? input.readyAgents.find(a => a.id === masterId) : undefined
+  if (master) {
+    const dispatch = modeOf(master)
+    if (!dispatch) return null
+    return {
+      agentId: master.id,
+      agentName: master.name,
+      dispatch,
+      viaMaster: true,
+      text: dispatch === 'cli'
+        ? `自动 → ${master.name}（主控 · 无头直派，可自动拆活）`
+        : `自动 → ${master.name}（主控 · 桌面型整单打开人工拆活）`,
+    }
+  }
+  const first = input.readyAgents[0]
+  if (!first) return null
+  const dispatch = modeOf(first)
+  if (!dispatch) return null
+  const masterName = masterId ? agentDef(masterId)?.name : undefined
+  const fallback = masterName && input.masterUnavailableReason
+    ? `；主控 ${masterName} 当前不可用（${input.masterUnavailableReason}），已回退直接执行`
+    : ''
+  return {
+    agentId: first.id,
+    agentName: first.name,
+    dispatch,
+    viaMaster: false,
+    text: `自动 → ${first.name}（${dispatchModeLabel(dispatch)}${fallback}）`,
+  }
+}
+
+export type TaskBoardGroup = 'running' | 'pending' | 'completed'
+
+/** 任务板状态归类：running 为运行中；done 与已停止/取消为已完成；
+ *  其余排队、待放行、失败、待处理等都归待处理。 */
+export function taskBoardGroup(status: AgentTaskStatus | 'cancelled'): TaskBoardGroup {
+  if (status === 'running') return 'running'
+  if (status === 'done' || status === 'stopped' || status === 'cancelled') return 'completed'
+  return 'pending'
+}
+
 /** 接力链「＋ 加入」候选：不在链中且双开关都满足 */
 export function relayAddCandidateIds(
   chain: readonly string[],
@@ -1508,14 +1602,14 @@ export function summarizeLedger(entries: AgentLedgerEntry[]): LedgerSummary {
   let totalTokens = 0
   for (const e of entries) {
     const toks = (e.inputTokens ?? 0) + (e.outputTokens ?? 0)
-    const a = byAgentMap.get(e.agentId) ?? { agentId: e.agentId, agentName: e.agentName, kind: e.kind, tasks: 0, durationMs: 0, costYuan: 0, costUsd: 0, tokens: 0 }
+    const a = byAgentMap.get(e.agentId) ?? { agentId: e.agentId, agentName: agentDef(e.agentId)?.name ?? e.agentName, kind: e.kind, tasks: 0, durationMs: 0, costYuan: 0, costUsd: 0, tokens: 0 }
     a.tasks++; a.durationMs += e.durationMs; a.costYuan += e.costYuan ?? 0; a.costUsd += e.costUsd ?? 0; a.tokens += toks
     byAgentMap.set(e.agentId, a)
     totalCostYuan += e.costYuan ?? 0
     totalCostUsd += e.costUsd ?? 0
     totalTokens += toks
     if (e.kind === 'account') {
-      const k = acctKindMap.get(e.agentId) ?? { agentId: e.agentId, agentName: e.agentName, tasks: 0, durationMs: 0 }
+      const k = acctKindMap.get(e.agentId) ?? { agentId: e.agentId, agentName: agentDef(e.agentId)?.name ?? e.agentName, tasks: 0, durationMs: 0 }
       k.tasks++; k.durationMs += e.durationMs
       acctKindMap.set(e.agentId, k)
     } else if (e.accountId) {

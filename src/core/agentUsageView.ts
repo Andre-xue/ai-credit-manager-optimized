@@ -68,6 +68,17 @@ export function buildUsageView(ledger: readonly AgentLedgerEntry[], probe: Probe
   }
 }
 
+/** 用量条只列有数据的指标；无数据源的缓存命中率/上下文占用不占位，
+ *  其诚实说明保留在用量详情浮层。费用为账本累计数值，始终列出。 */
+export function usageBarItems(usage: UsageView): string[] {
+  const items = ['账本累计']
+  if (usage.cacheHitPct != null) items.push(`缓存命中率 ${usage.cacheHitPct.toFixed(1)}%`)
+  if (usage.lastTps != null) items.push(`输出速度 ${usage.lastTps.toFixed(0)} tok/s`)
+  items.push(`费用 $${usage.costUsd.toFixed(2)}${usage.costYuan ? ` / ¥${usage.costYuan.toFixed(2)}` : ''}`)
+  if (usage.contextPct != null) items.push(`上下文已用 ${usage.contextPct.toFixed(0)}%`)
+  return items
+}
+
 export interface ModelChoice { id: string; label: string; platformName: string; status: 'ok' | 'bad' | 'untested' }
 
 /** v0.1.509（D④）：交接弹窗的模型目录——直接复用 504 探测中心的目标表：
