@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Account } from './types'
-import { callChat, callImage, callVideo, callLocalImage, callLocalVideo, queryVideoTask, fetchLocalMediaModels, filterMediaModels, normalizeReasoningEffort, usesFixedSampling, extractModelId } from './providerCall'
+import { callChat, callChatWithTools, callImage, callVideo, callLocalImage, callLocalVideo, queryVideoTask, fetchLocalMediaModels, filterMediaModels, normalizeReasoningEffort, usesFixedSampling, isGpt6Model, isGpt56Terra, extractModelId } from './providerCall'
 
 const acct = (providerId: string): Account => ({
   id: 'a1', providerId, label: 'test', mode: 'api',
@@ -85,6 +85,61 @@ describe('自有模型请求参数兼容', () => {
     expect(body.thinking).toEqual({ type: 'enabled' })
     expect(body.temperature).toBeUndefined()
     expect(body.reasoning_effort).toBe('max')
+  })
+
+  it('GPT-6.2 Sol 不传 temperature、推理等级走 low/high/max（minimal 改 low）', async () => {
+    expect(isGpt6Model('gpt-6.2-sol')).toBe(true)
+    expect(isGpt6Model('gpt-6-luna:free')).toBe(false)
+    expect(isGpt56Terra('gpt-5.6-terra')).toBe(true)
+    const openai = acct('openai')
+    expect(usesFixedSampling(openai, 'gpt-6.2-sol')).toBe(true)
+    expect(usesFixedSampling(openai, 'gpt-5.6-terra')).toBe(true)
+    expect(usesFixedSampling(openai, 'gpt-4.1')).toBe(false)
+    expect(normalizeReasoningEffort(openai, 'gpt-6.2-sol', 'minimal')).toBe('low')
+    expect(normalizeReasoningEffort(openai, 'gpt-6.2-sol', 'medium')).toBe('high')
+    expect(normalizeReasoningEffort(openai, 'gpt-6.2-sol', 'high')).toBe('max')
+    expect(normalizeReasoningEffort(openai, 'gpt-6.2-sol', 'low')).toBe('low')
+    // 未传档位不保底 low（与始终思考模型不同）
+    expect(normalizeReasoningEffort(openai, 'gpt-6.2-sol', undefined)).toBeUndefined()
+    expect(normalizeReasoningEffort(openai, 'gpt-5.6-terra', 'minimal')).toBe('low')
+    const fetchMock = vi.fn().mockResolvedValue(okResponse())
+    vi.stubGlobal('fetch', fetchMock)
+    const r = await callChat(openai, 'key', [{ role: 'user', content: 'hi' }], 'gpt-6.2-sol', 'minimal')
+    expect(r.ok).toBe(true)
+    const body = JSON.parse(fetchMock.mock.calls[0][1].body)
+    expect(body.temperature).toBeUndefined()
+    expect(body.reasoning_effort).toBe('low')
+  })
+
+  it('GPT-6.2 Sol 推理参数被拒时剥离 reasoning_effort 再试一次（模拟）', async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce({ ok: false, text: async () => '{"error":{"message":"reasoning_effort is not supported for this model"}}' })
+      .mockResolvedValueOnce(okResponse('ok'))
+    vi.stubGlobal('fetch', fetchMock)
+    const r = await callChat(acct('openai'), 'key', [{ role: 'user', content: 'hi' }], 'gpt-6.2-sol', 'medium')
+    expect(r.ok).toBe(true)
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    const firstBody = JSON.parse(fetchMock.mock.calls[0][1].body)
+    expect(firstBody.reasoning_effort).toBe('high')
+    expect(firstBody.temperature).toBeUndefined()
+    const lastBody = JSON.parse(fetchMock.mock.calls[1][1].body)
+    expect(lastBody.reasoning_effort).toBeUndefined()
+    expect(lastBody.temperature).toBeUndefined()
+  })
+
+  it('GPT-6.2 Sol 带工具调用时不发请求、不静默降级，如实报工具不可用', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(okResponse())
+    vi.stubGlobal('fetch', fetchMock)
+    const tools = [{ type: 'function', function: { name: 'web_fetch', description: '抓网页', parameters: { type: 'object', properties: {} } } }]
+    const r = await callChatWithTools(acct('openai'), 'key', [{ role: 'user', content: 'hi' }], tools, 'gpt-6.2-sol')
+    expect(r.ok).toBe(false)
+    expect(r.error).toMatch(/Responses API|工具不可用/)
+    expect(fetchMock).not.toHaveBeenCalled()
+    // 非 GPT-6.x 模型带工具仍走旧路径
+    const r2 = await callChatWithTools(acct('openai'), 'key', [{ role: 'user', content: 'hi' }], tools, 'gpt-4.1')
+    expect(r2.ok).toBe(true)
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body).tools).toBeDefined()
   })
 
   it('DeepSeek 415 时重试去掉 reasoning_effort 与 thinking 用最简请求体', async () => {

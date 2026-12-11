@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { defaultReasoningLevel, globalReasoningEffort, toReasoningEffort, isChatProbeCandidate, effectiveEnginesFor, enginesFor } from './engines'
+import { defaultReasoningLevel, globalReasoningEffort, toReasoningEffort, isChatProbeCandidate, effectiveEnginesFor, enginesFor, migrateRetiredEngineId } from './engines'
 
 describe('有效引擎清单口径（v0.1.531）：实时 > 已拉取缓存 > 内置预置', () => {
   it('有实时拉取结果时用实时（来源 remote），不用缓存/预置', () => {
@@ -34,6 +34,33 @@ describe('聊天探测候选判定（v0.1.464）', () => {
     for (const id of ['deepseek-v3', 'gpt-5', 'qwen3-vl-32b-instruct', 'qwen3-omni-flash', 'kimi-k3.1-pro']) {
       expect(isChatProbeCandidate(id), id).toBe(true)
     }
+  })
+})
+
+describe('OpenAI 模型接班替换（v0.1.590）', () => {
+  it('o3 / o4-mini 已从预置移除，改由 gpt-6.2-sol / gpt-5.6-terra 接班', () => {
+    const openai = enginesFor('openai')
+    const ids = openai.map(e => e.id)
+    expect(ids).not.toContain('o3')
+    expect(ids).not.toContain('o4-mini')
+    const sol = openai.find(e => e.id === 'gpt-6.2-sol')!
+    expect(sol.multiplier).toBe(1.50)
+    expect(sol.reasoning).toBe(true)
+    const terra = openai.find(e => e.id === 'gpt-5.6-terra')!
+    expect(terra.multiplier).toBe(2.00)
+    expect(terra.reasoning).toBe(true)
+  })
+  it('gpt-4.1 仍是旗舰；gpt-4o / 4o-mini / 4.1 / 4.1-mini 只标 2027-01-14 下线、不换', () => {
+    const openai = enginesFor('openai')
+    expect(openai.find(e => e.id === 'gpt-4.1')?.flagship).toBe(true)
+    for (const id of ['gpt-4o', 'gpt-4o-mini', 'gpt-4.1', 'gpt-4.1-mini']) {
+      expect(openai.find(e => e.id === id)?.sunset).toBe('2027-01-14')
+    }
+  })
+  it('已下线引擎 id 按接班映射迁移，其他 id 原样返回', () => {
+    expect(migrateRetiredEngineId('o3')).toBe('gpt-6.2-sol')
+    expect(migrateRetiredEngineId('o4-mini')).toBe('gpt-5.6-terra')
+    expect(migrateRetiredEngineId('gpt-4.1')).toBe('gpt-4.1')
   })
 })
 

@@ -97,6 +97,7 @@ import { needsBinaryParse, parseBinaryDocument } from '../core/documentParse'
 import { AttachmentPicker } from './AttachmentPicker'
 import {
   enginesFor, effectiveEnginesFor, isChatProbeCandidate, REASONING_LEVELS, REASONING_DESC, toReasoningEffort, defaultReasoningLevel,
+  migrateRetiredEngineId,
   type ReasoningLevel, type Engine, type EngineListSource,
 } from '../data/engines'
 
@@ -1133,6 +1134,20 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
   // 同一裸键只提示一次。
   const cloudVanishRef = useRef('')
   useEffect(() => {
+    // v0.1.590：存档还选着已下线的 o3 / o4-mini（选项键形如 own:<账户id>:o3）时，
+    // 按接班映射改选 gpt-6.2-sol / gpt-5.6-terra，明示告知、不许静默换到分类首个。
+    if (model && allOptions.length > 0 && !allOptions.some(o => o.key === model)) {
+      const m = model.match(/^(own:[^:]+:)(o3|o4-mini)$/)
+      if (m) {
+        const migrated = `${m[1]}${migrateRetiredEngineId(m[2])}`
+        if (allOptions.some(o => o.key === migrated) && cloudVanishRef.current !== model) {
+          cloudVanishRef.current = model
+          setModel(migrated)
+          notify(t('之前选中的云端模型已下线，已为你改选当前分类的可用模型'))
+          return
+        }
+      }
+    }
     // 兜底：当前分类不在展示列表（如旧存档停在生图型），或当前模型已不在选项里，先清掉再重选
     if (!AI_CATEGORIES.includes(category) || (model && allOptions.length > 0 && !allOptions.some(o => o.key === model))) {
       if (model && allOptions.length > 0 && !allOptions.some(o => o.key === model)
@@ -1146,7 +1161,15 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
     }
     if (model || allOptions.length === 0) return
     const saved = loadModel()
-    if (saved && allOptions.some(o => o.key === saved)) { setModel(saved); return }
+    // v0.1.590：存档键也是已下线旧模型时同样按接班映射迁移（见上方 model 态分支）
+    const savedMigrated = saved?.replace(/^(own:[^:]+:)(o3|o4-mini)$/, (_m, p: string, id: string) => `${p}${migrateRetiredEngineId(id)}`)
+    if (savedMigrated && allOptions.some(o => o.key === savedMigrated)) {
+      if (saved && savedMigrated !== saved && cloudVanishRef.current !== saved) {
+        cloudVanishRef.current = saved
+        notify(t('之前选中的云端模型已下线，已为你改选当前分类的可用模型'))
+      }
+      setModel(savedMigrated); return
+    }
     // 默认从当前分类选；当前分类为空则切到第一个有模型的分类
     const inCategory = allOptions.filter(o => o.category === category)
     if (inCategory.length) { setModel(inCategory[0].key); return }
@@ -2019,6 +2042,7 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
             {e.tag && <em className={`engine-tag ${e.tag === '夜间折扣' ? 'discount' : e.tag === '订阅优先' ? 'sub' : ''}`}>{t(e.tag)}</em>}
           </span>
           <span className="engine-id">{e.id}</span>
+          {e.sunset && <span className="engine-billing-note">{e.sunset} 下线</span>}
           <span className="engine-billing-note">{untestedPartner ? t('未测试（自动测试可能扣按量费）') : t(momaModelBillingNote(e.id))}</span>
         </span>
         <span className="engine-multi">{e.multiplier.toFixed(2)}x</span>
@@ -3303,6 +3327,7 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
                           {e.tag && <em className={`engine-tag ${e.tag === '夜间折扣' ? 'discount' : e.tag === '订阅优先' ? 'sub' : ''}`}>{t(e.tag)}</em>}
                         </span>
                         <span className="engine-id">{e.id}</span>
+                        {e.sunset && <span className="engine-billing-note">{e.sunset} 下线</span>}
                         {currentAccount.providerId === MOMA_PROVIDER_ID && (
                           <span className="engine-billing-note">{t(momaModelBillingNote(e.id))}</span>
                         )}

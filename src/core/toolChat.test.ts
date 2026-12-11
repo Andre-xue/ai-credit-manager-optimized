@@ -71,6 +71,15 @@ describe('runToolChatLoop', () => {
     expect(out.text).toBe('普通回答')
   })
 
+  it('GPT-6.x 工具不可用时抛错、不静默降级成纯聊天（v0.1.590）', async () => {
+    const callFn = vi.fn().mockResolvedValue({ ok: false, text: '', error: '该模型（gpt-6.2-sol）的工具调用需走 Responses API，当前版本尚未接入，工具不可用' })
+    await expect(runToolChatLoop({
+      account: fakeAccount, apiKey: 'k', messages: [{ role: 'user', content: 'hi' }],
+      collected, callFn: callFn as never, callToolFn: vi.fn() as never,
+    })).rejects.toThrow(/Responses API|工具不可用/)
+    expect(callFn).toHaveBeenCalledTimes(1)
+  })
+
   it('没有工具时直接抛错（调用方应先检查）', async () => {
     await expect(runToolChatLoop({
       account: fakeAccount, apiKey: 'k', messages: [], collected: { defs: [], routes: new Map() },

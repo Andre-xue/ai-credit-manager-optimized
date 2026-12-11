@@ -19,6 +19,8 @@ export interface Engine {
   subscription?: boolean
   /** 是否为该平台当前旗舰（默认优先选中） */
   flagship?: boolean
+  /** 官方下线日期（YYYY-MM-DD），仅作提示、不影响可用性 */
+  sunset?: string
 }
 
 /** 按 providerId 索引的引擎目录；未收录的平台返回空数组，UI 提示手动输入引擎名 */
@@ -83,14 +85,17 @@ export const ENGINE_CATALOG: Record<string, Engine[]> = {
     { id: 'deepseek-flash', name: 'DeepSeek V4.1 Flash', multiplier: 0.15, tag: '高性价比', flagship: true },
     { id: 'deepseek-v4-pro', name: 'DeepSeek V4 Pro', multiplier: 0.66, reasoning: true },
   ],
-  // OpenAI
+  // OpenAI（v0.1.590：o3 已于 2026-12-11 下线、o4-mini 已于 2026-10-23 下线，
+  // 预置改由接班模型替换；gpt-4o / 4o-mini / 4.1 / 4.1-mini 定于 2027-01-14 下线，
+  // 目前仍可用，只标下线日期、不换。gpt-4.1 仍是旗舰，到 2027-01-14 再交接。）
   openai: [
-    { id: 'gpt-4o-mini', name: 'GPT-4o mini', multiplier: 0.15, tag: '高性价比' },
-    { id: 'gpt-4.1-mini', name: 'GPT-4.1 mini', multiplier: 0.20 },
-    { id: 'gpt-4o', name: 'GPT-4o', multiplier: 0.75 },
-    { id: 'gpt-4.1', name: 'GPT-4.1', multiplier: 0.90, flagship: true },
-    { id: 'o4-mini', name: 'o4-mini', multiplier: 0.60, reasoning: true },
-    { id: 'o3', name: 'o3', multiplier: 1.50, reasoning: true },
+    { id: 'gpt-4o-mini', name: 'GPT-4o mini', multiplier: 0.15, tag: '高性价比', sunset: '2027-01-14' },
+    { id: 'gpt-4.1-mini', name: 'GPT-4.1 mini', multiplier: 0.20, sunset: '2027-01-14' },
+    { id: 'gpt-4o', name: 'GPT-4o', multiplier: 0.75, sunset: '2027-01-14' },
+    { id: 'gpt-4.1', name: 'GPT-4.1', multiplier: 0.90, flagship: true, sunset: '2027-01-14' },
+    // gpt-5.6-terra 倍率 2.00（Ethan 2026-12-12 定，新价 $2/$12；旧 o4-mini 的 0.60 低估已废弃）
+    { id: 'gpt-5.6-terra', name: 'GPT-5.6 Terra', multiplier: 2.00, reasoning: true, tag: '新模型' },
+    { id: 'gpt-6.2-sol', name: 'GPT-6.2 Sol', multiplier: 1.50, reasoning: true, tag: '新模型' },
   ],
   // 智谱 GLM（当前主线 5.3 系列，2026-11-29 按 docs.bigmodel.cn 模型文档核对：
   // glm-5.3 为现行旗舰、glm-5.3-flash/flashx 均为官方在列的 Model Code）
@@ -161,6 +166,19 @@ export const ENGINE_CATALOG: Record<string, Engine[]> = {
     { id: 'mistral-medium', name: 'Mistral Medium', multiplier: 0.40 },
     { id: 'mistral-large', name: 'Mistral Large', multiplier: 0.85, reasoning: true },
   ],
+}
+
+/**
+ * 已下线引擎的接班映射（v0.1.590）：存档里还选着旧模型 id 时按此迁移，
+ * 而不是回落到分类首个模型。未收录的 id 原样返回。
+ */
+export const RETIRED_ENGINE_MIGRATION: Record<string, string> = {
+  'o3': 'gpt-6.2-sol',
+  'o4-mini': 'gpt-5.6-terra',
+}
+
+export function migrateRetiredEngineId(id: string): string {
+  return RETIRED_ENGINE_MIGRATION[id] ?? id
 }
 
 /** 取某平台的引擎（按倍率升序）。未收录返回空 */

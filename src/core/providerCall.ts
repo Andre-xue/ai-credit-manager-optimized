@@ -192,6 +192,29 @@ export function usesFixedSampling(account: Account, modelId: string): boolean {
   return account.providerId === 'kim'
     || /(^|[-_/])(kimi|moonshot)([-_/]|$)/.test(id)
     || /(^|[-_/])k3(\.1)?([-_/]|$)/.test(id)
+    // GPT-6.x / GPT-5.6 Terra：不传 temperature（见下方 isGpt6Model / isGpt56Terra 注释）
+    || isGpt6Model(modelId) || isGpt56Terra(modelId)
+}
+
+/**
+ * GPT-6.x 模型（v0.1.590）：OpenAI GPT-6.2 Sol 等，id 形如 gpt-6.<x>。
+ * 注意 gpt-6-luna:free（One AI 免费路由）不在此列——它不是 OpenAI 的 GPT-6，
+ * 不套用本节兼容口径。
+ * 参数限制依据第三方迁移指南（dev.to 2026-12-06），未以 OpenAI 官方原文核实：
+ * 不接受 temperature，推理强度只认 low / high / max（minimal 无效）。
+ */
+export function isGpt6Model(modelId: string): boolean {
+  return /^gpt-6\./i.test(modelId.trim())
+}
+
+/**
+ * GPT-5.6 Terra（v0.1.590）：是否同样拒 temperature / minimal，公开资料未写明。
+ * 预防性与 GPT-6.x 同口径处理——不传 temperature 本就是服务端默认值，
+ * minimal→low 也是合法档位；若服务端实际接受这两项，行为等同默认，不会出错。
+ * 有真 Key 后需实测确认，不要把本口径当官方事实写进发布说明。
+ */
+export function isGpt56Terra(modelId: string): boolean {
+  return /^gpt-5\.6-terra$/i.test(modelId.trim())
 }
 
 /**
@@ -210,6 +233,17 @@ export function normalizeReasoningEffort(
   const isLowHighMax = isK3
     || pid.includes('glm') || /\bglm([-_/]|$)/.test(id)
     || pid.includes('deepseek') || /\bdeepseek([-_/]|$)/.test(id)
+  // GPT-6.x / GPT-5.6 Terra（v0.1.590）：只认 low / high / max；未传则不传——
+  // 与始终思考模型不同，这里不保底 low（不传即服务端默认推理强度）。
+  if (isGpt6Model(modelId) || isGpt56Terra(modelId)) {
+    if (!effort) return undefined
+    switch (effort) {
+      case 'minimal': return 'low'
+      case 'medium': return 'high'
+      case 'high': return 'max'
+      default: return effort
+    }
+  }
   if (!effort) {
     // 始终思考模型不支持"关闭思考"：不传参数会被平台当作关闭而报 code 1210，
     // 因此对这类模型保底传最低档 low；普通模型（OpenAI 等）保持不传。
@@ -574,6 +608,11 @@ export async function callChatWithTools(
   try {
     const url = chatUrl(account)
     const model = engineId || account.label
+    // GPT-6.x 工具调用必须走 Responses API（魔方全仓只走 Chat Completions，未接入）：
+    // 不发请求、不静默降级成纯聊天，如实报工具不可用（tools 为空的收尾轮次不受影响）。
+    if (tools.length && isGpt6Model(model)) {
+      return { ok: false, text: '', error: '该模型（gpt-6.2-sol）的工具调用需走 Responses API，当前版本尚未接入，工具不可用；请关闭工具调用开关后用纯对话，或改用支持工具调用的模型' }
+    }
     const build = (withTools: boolean): Record<string, unknown> => {
       const body: Record<string, unknown> = { model, messages, stream: false }
       const pid = (account.providerId || '').toLowerCase()
