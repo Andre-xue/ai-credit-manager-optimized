@@ -7426,7 +7426,6 @@ fn gateway_start(port: u16, token: String) -> Result<String, String> {
         let mut g = gateway_inner().lock().map_err(|_| "网关状态锁定失败".to_string())?;
         g.running = true;
     }
-    let stop_udp = stop.clone();
     std::thread::spawn(move || {
         while !stop.load(std::sync::atomic::Ordering::SeqCst) {
             match listener.accept() {
@@ -7584,6 +7583,10 @@ fn remote_start(app: tauri::AppHandle, port: u16) -> Result<String, String> {
             }
         }
     });
+    let stop_udp = {
+        let g = remote_inner().lock().map_err(|_| "远程服务状态锁定失败".to_string())?;
+        g.stop.clone()
+    };
     std::thread::spawn(move || desktop_discovery_responder(port, stop_udp));
     Ok(format!("远程访问已开启：端口 {}", port))
 }
@@ -7854,7 +7857,6 @@ fn remote_handle_conn(mut stream: std::net::TcpStream) {
                 screen_device_id = v.trim().to_string();
             } else if k.trim().eq_ignore_ascii_case("x-device-token") {
                 screen_device_token = v.trim().to_string();
-            }
             } else if k.trim().eq_ignore_ascii_case("x-client-nonce") {
                 desktop_client_nonce = v.trim().to_string();
             } else if k.trim().eq_ignore_ascii_case("x-server-nonce") {
@@ -7863,6 +7865,7 @@ fn remote_handle_conn(mut stream: std::net::TcpStream) {
                 desktop_proof_hdr = v.trim().to_string();
             } else if k.trim().eq_ignore_ascii_case("x-view-only") {
                 desktop_view_only = v.trim() == "1";
+            }
         }
     }
     if content_length > 4_194_304 {
