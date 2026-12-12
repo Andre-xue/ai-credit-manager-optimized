@@ -21,6 +21,7 @@ import { tokenRouterGate } from '../core/tokenrouter'
 import { hasPoolAccounts } from '../core/wbPool'
 import type { AppState } from '../core/types'
 import { t } from '../core/i18n'
+import { LiquidGlassLayer } from './LiquidGlassLayer'
 
 /**
  * 菜单栏迷你窗（桌面端专用，独立窗口 #/mini，v0.1.587 横向标签版）：
@@ -255,8 +256,10 @@ export function MiniView() {
     </button>
   )
 
+  const miniLiquid = state.settings.uiStyle === 'liquid'
   return (
     <div
+      className={miniLiquid ? 'mini-liquid' : undefined}
       onMouseEnter={() => void invoke?.('mini_hover', { inside: true })}
       onMouseLeave={() => void invoke?.('mini_hover', { inside: false })}
       onPointerDownCapture={() => void invoke?.('mini_interacted')}
@@ -269,7 +272,8 @@ export function MiniView() {
         <button onClick={hide} title={t('收起')} style={{ ...btn, padding: '2px 8px', fontSize: 13 }}>×</button>
       </div>
 
-      <div role="tablist" style={{ display: 'flex', gap: 4, background: c.card, border: `1px solid ${c.border}`, borderRadius: 12, padding: 4 }}>
+      {miniLiquid && <LiquidGlassLayer />}
+      <div role="tablist" data-lg={miniLiquid || undefined} style={{ display: 'flex', gap: 4, background: c.card, border: `1px solid ${c.border}`, borderRadius: 12, padding: 4 }}>
         {tabs.map(tb => (
           <button key={tb.id} role="tab" aria-selected={tab === tb.id} onClick={() => setTab(tb.id)}
             style={{ flex: 1, position: 'relative', border: 'none', borderRadius: 9, padding: '6px 2px', fontSize: 12.5, cursor: 'pointer', background: tab === tb.id ? (warm ? '#b85c09' : '#6d28d9') : 'transparent', color: tab === tb.id ? '#fff' : c.sub, fontWeight: tab === tb.id ? 600 : 400 }}>

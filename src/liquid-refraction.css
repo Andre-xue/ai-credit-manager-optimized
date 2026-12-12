@@ -1,0 +1,142 @@
+/* ============================================================
+   v0.1.591：液态玻璃真折射升级（CSS 侧）
+   WebGL2 折射边缘/动态高光/弹簧膨胀由 LiquidGlassLayer 绘制；
+   本文件补控件本体的玻璃质感与动效：主按钮玻璃紫、标签透镜、
+   手机底栏真玻璃、输入框聚焦膨胀、弹窗展开。经典风格不受影响。
+   无 WebGL2 时 html.lg-fallback：本层质感仍在，边缘回落毛玻璃描边。
+   ============================================================ */
+
+/* 主按钮：玻璃紫（紫色只用于主按钮与选中态） */
+.app-shell.liquid-ui .btn.primary {
+  background: linear-gradient(160deg, rgba(139, 92, 246, .88), rgba(109, 40, 217, .92));
+  -webkit-backdrop-filter: blur(14px) saturate(160%);
+  backdrop-filter: blur(14px) saturate(160%);
+  border: 1px solid rgba(255, 255, 255, .45);
+  box-shadow: 0 8px 24px rgba(109, 40, 217, .32), inset 0 1px 0 rgba(255, 255, 255, .55);
+  transition: transform .18s cubic-bezier(.34, 1.56, .64, 1), box-shadow .18s ease;
+}
+.app-shell.liquid-ui .btn.primary:hover { transform: translateY(-1px) scale(1.015); }
+.app-shell.liquid-ui .btn.primary:active { transform: scale(.97); }
+
+/* 横向标签：选中透镜（滑动感由 seg-btn 过渡 + WebGL 边缘共同呈现） */
+.app-shell.liquid-ui .seg-control { border-radius: 999px; padding: 3px; }
+.app-shell.liquid-ui .seg-btn {
+  border-radius: 999px;
+  transition: background .25s cubic-bezier(.34, 1.4, .64, 1), color .2s ease, transform .25s cubic-bezier(.34, 1.4, .64, 1);
+}
+.app-shell.liquid-ui .seg-btn.active { transform: scale(1.04); }
+
+/* 开关：玻璃轨道 + 高光圆钮（果冻动画保留） */
+.app-shell.liquid-ui .jelly-toggle {
+  background: rgba(255, 255, 255, .42);
+  -webkit-backdrop-filter: blur(10px) saturate(150%);
+  backdrop-filter: blur(10px) saturate(150%);
+  border: 1px solid rgba(255, 255, 255, .55);
+  box-shadow: inset 0 1px 3px rgba(80, 70, 180, .14), inset 0 1px 0 rgba(255, 255, 255, .7);
+}
+.app-shell.liquid-ui .jelly-toggle.is-on {
+  background: linear-gradient(160deg, rgba(52, 211, 153, .85), rgba(5, 150, 105, .9));
+  border-color: rgba(255, 255, 255, .5);
+}
+.app-shell.liquid-ui .jelly-dot {
+  background: radial-gradient(circle at 32% 28%, #ffffff 0%, rgba(255, 255, 255, .92) 55%, rgba(226, 232, 255, .95) 100%);
+  box-shadow: 0 2px 8px rgba(50, 40, 140, .22), inset 0 1px 0 #fff;
+}
+
+/* 输入框：聚焦轻微膨胀 + 紫色选中环 */
+.app-shell.liquid-ui .input,
+.app-shell.liquid-ui .select,
+.app-shell.liquid-ui textarea.input {
+  border-radius: 14px;
+  transition: transform .2s cubic-bezier(.34, 1.4, .64, 1), box-shadow .2s ease, border-color .2s ease;
+}
+.app-shell.liquid-ui .input:focus,
+.app-shell.liquid-ui .select:focus,
+.app-shell.liquid-ui textarea.input:focus {
+  transform: scale(1.008);
+  border-color: rgba(139, 92, 246, .55);
+  box-shadow: 0 0 0 3px rgba(139, 92, 246, .18), inset 0 1px 0 rgba(255, 255, 255, .8);
+  outline: none;
+}
+
+/* 弹窗/菜单：从触发点展开感（缩放+淡入，弹簧曲线） */
+.app-shell.liquid-ui .modal,
+.app-shell.liquid-ui .set-modal {
+  border-radius: 24px;
+  animation: lg-pop .32s cubic-bezier(.34, 1.45, .64, 1);
+}
+.app-shell.liquid-ui .ai-model-menu,
+.app-shell.liquid-ui .cmdk-panel {
+  border-radius: 20px;
+  animation: lg-pop .26s cubic-bezier(.34, 1.45, .64, 1);
+}
+@keyframes lg-pop {
+  from { opacity: 0; transform: scale(.94) translateY(6px); }
+  to { opacity: 1; transform: scale(1) translateY(0); }
+}
+
+/* 手机底栏：浮动真玻璃胶囊，选中态紫色透镜 */
+.app-shell.phone-shell.liquid-ui .bottom-nav {
+  background: rgba(255, 255, 255, .5) !important;
+  -webkit-backdrop-filter: blur(24px) saturate(170%);
+  backdrop-filter: blur(24px) saturate(170%);
+  border: 1px solid rgba(255, 255, 255, .6);
+  border-radius: 26px;
+  box-shadow: 0 16px 40px rgba(80, 70, 180, .16), inset 0 1px 0 rgba(255, 255, 255, .85);
+}
+.app-shell.phone-shell.liquid-ui .bottom-nav-item { border-radius: 18px; transition: background .25s ease, color .2s ease, transform .25s cubic-bezier(.34, 1.4, .64, 1); }
+.app-shell.phone-shell.liquid-ui .bottom-nav-item.active {
+  background: rgba(139, 92, 246, .16);
+  color: #6d28d9;
+  transform: scale(1.05);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .8);
+}
+
+/* 侧边栏选中项：透镜滑动感 */
+.app-shell.liquid-ui .nav-item { border-radius: 14px; transition: background .22s ease, transform .22s cubic-bezier(.34, 1.4, .64, 1); }
+.app-shell.liquid-ui .nav-item.active { transform: scale(1.02); }
+
+/* 深色适配 */
+:root[data-theme="dark"] .app-shell.liquid-ui .jelly-toggle {
+  background: rgba(30, 32, 46, .5);
+  border-color: rgba(255, 255, 255, .14);
+}
+:root[data-theme="dark"] .app-shell.liquid-ui .jelly-toggle.is-on {
+  background: linear-gradient(160deg, rgba(52, 211, 153, .8), rgba(5, 150, 105, .88));
+}
+:root[data-theme="dark"] .app-shell.phone-shell.liquid-ui .bottom-nav {
+  background: rgba(24, 26, 38, .55) !important;
+  border-color: rgba(255, 255, 255, .14);
+  box-shadow: 0 16px 40px rgba(0, 0, 0, .4), inset 0 1px 0 rgba(255, 255, 255, .1);
+}
+:root[data-theme="dark"] .app-shell.phone-shell.liquid-ui .bottom-nav-item.active {
+  background: rgba(167, 139, 250, .2);
+  color: #c4b5fd;
+}
+:root[data-theme="dark"] .app-shell.liquid-ui .btn.primary {
+  background: linear-gradient(160deg, rgba(167, 139, 250, .9), rgba(124, 58, 237, .94));
+}
+
+/* 迷你窗（独立窗口，根节点带 .mini-liquid）：标签玻璃化 */
+.mini-liquid [data-lg] {
+  -webkit-backdrop-filter: blur(14px) saturate(160%);
+  backdrop-filter: blur(14px) saturate(160%);
+  transition: transform .25s cubic-bezier(.34, 1.4, .64, 1);
+}
+
+/* reduced-motion：弹簧与膨胀全部静止 */
+@media (prefers-reduced-motion: reduce) {
+  .app-shell.liquid-ui .btn.primary,
+  .app-shell.liquid-ui .seg-btn,
+  .app-shell.liquid-ui .input,
+  .app-shell.liquid-ui .nav-item,
+  .app-shell.phone-shell.liquid-ui .bottom-nav-item { transition: none; }
+  .app-shell.liquid-ui .modal,
+  .app-shell.liquid-ui .set-modal,
+  .app-shell.liquid-ui .ai-model-menu,
+  .app-shell.liquid-ui .cmdk-panel { animation: none; }
+  .app-shell.liquid-ui .btn.primary:hover,
+  .app-shell.liquid-ui .seg-btn.active,
+  .app-shell.liquid-ui .nav-item.active,
+  .app-shell.phone-shell.liquid-ui .bottom-nav-item.active { transform: none; }
+}
