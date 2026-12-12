@@ -158,7 +158,7 @@ class ScreenRemotePlugin : Plugin() {
             session?.stop()
             val s = ScreenSession(
                 addr = addr, port = port, deviceId = deviceId, token = token,
-                key = key, controlAllowed = control,
+                key = key, controlAllowedInit = control,
                 streamWidth = width, streamHeight = height,
                 onState = { state, message ->
                     try {

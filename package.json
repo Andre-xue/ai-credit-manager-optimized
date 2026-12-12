@@ -1,7 +1,7 @@
 {
   "name": "ai-credit-manager",
   "private": true,
-  "version": "0.1.617",
+  "version": "0.1.618",
   "type": "module",
   "description": "AI 魔方 - 本地优先的 AI 资源管家 + 本机 Agent 工作台，管理账户、额度、用量与 API Key，并调度本机 Agent 执行任务",
   "scripts": {
