@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, memo, lazy, Suspense, Fragment } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, lazy, Suspense, Fragment } from 'react'
 import { createPortal } from 'react-dom'
 import { sidebarMenuItems, sidebarUpdateHasDot, SETTINGS_AUDIT_TARGET, SETTINGS_ACCOUNT_TARGET, HELP_FEEDBACK_URL, type SettingsNavTarget } from './core/sidebarMenu'
 import { SESSIONS_EVENT, TOGGLE_HISTORY_EVENT, loadSessionList, loadArchivedList, setSessionArchived, clearSessionsData, requestOpenSession, requestNewSession, updateSessionTitle, deleteStoredSession } from './core/chatSessions'
@@ -38,17 +38,12 @@ import {
 import type { LocalServiceKey, MemoryTier } from './core/types'
 import { PROVIDERS, PROVIDER_MAP, CATEGORY_LABEL, CATEGORY_ORDER } from './data/providers'
 import {
-  loadState, saveStateDebounced, flushState, uid, updateAccount, removeAccount, upsertQuota, latestQuota, toggleCheckin,
+  loadState, saveStateDebounced, flushState, uid, updateAccount, removeAccount, upsertQuota, latestQuota,
   importState, mergeState, addUsageEvent, updateSettings, clearAllData,
 } from './core/store'
 import { HoldToConfirm } from './components/HoldToConfirm'
 import { TranslatorHost } from './components/TranslatorHost'
 import { acceleratorFromEvent, isValidAccelerator } from './core/hotkey'
-import {
-  AGENT_TOOLS, CHECKIN_TOOLS, CATEGORY_TAGS, PLATFORM_TAGS,
-  type AgentTool,
-} from './data/agentTools'
-import { currentCatalog, fetchCatalog, getUnseenTools, markCatalogSeen } from './core/agentCatalog'
 import { checkPriceUpdates, loadPriceAlerts, savePriceAlerts, lastPriceCheckAt, type PriceChange } from './core/priceWatch'
 import { detectSpendAnomalies } from './core/anomaly'
 import { buildMonthlyReport, prevMonthKey } from './core/monthlyReport'
@@ -80,7 +75,7 @@ import {
   type ExportFormat, type ServiceEntry, exportByFormat, detectCsvKind, isJsonImport,
   parseAccountsCsv, parseQuotasCsv, isServiceList, parseServiceList, noteCategory,
 } from './core/io'
-import { openExternal, openTool, isDesktopApp, isNativeApp, isAppInstalled, biometricAvailable, biometricAuth, biometricLabel } from './core/openExternal'
+import { openExternal, isDesktopApp, isNativeApp, biometricAvailable, biometricAuth, biometricLabel } from './core/openExternal'
 import { createNavHistory, navNavigate, navBack, closeTopOverlay, useOverlayRegistration, type NavHistoryState } from './core/navBack'
 import { UpdateModal } from './components/UpdateModal'
 import { UpdateReadyPrompt } from './components/UpdateReadyPrompt'
@@ -434,7 +429,6 @@ function App() {
   }, [])
   // v0.1.331：工坊工具直达信号（看板瓷砖等外部入口 → 打开工坊并直达工具页）
   const [wsSignal, setWsSignal] = useState<{ tool: string; n: number } | null>(null)
-  const [checkinNonce, setCheckinNonce] = useState(0)
   const openWorkshopTool = (tool: string) => { setWsSignal({ tool, n: Date.now() }); openTab('workshop') }
   useEffect(() => {
     try { localStorage.setItem('acm.sidebar.visible', sidebarVisible ? '1' : '0') } catch { /* 忽略 */ }
@@ -442,19 +436,6 @@ function App() {
   const [onboardingOff, setOnboardingOff] = useState(() => {
     try { return localStorage.getItem('acm.onboarding.dismissed') === '1' } catch { return false }
   })
-  const [catalogNews, setCatalogNews] = useState<AgentTool[]>([])
-  // 启动时拉取工具目录，发现用户没见过的新工具则提醒（导航红点 + 目录页横幅）
-  useEffect(() => {
-    let alive = true
-    void fetchCatalog(false).then(r => {
-      if (alive && r.ok && r.snapshot) setCatalogNews(getUnseenTools(r.snapshot.tools))
-    })
-    return () => { alive = false }
-  }, [])
-  const ackCatalogNews = useCallback(() => {
-    markCatalogSeen(currentCatalog().tools)
-    setCatalogNews([])
-  }, [])
   const [addOpen, setAddOpen] = useState(false)
   // 智能粘贴：粘贴 Key 识别平台后，带着 Key 直接打开对应平台的添加账户表单
   const [pasteOpen, setPasteOpen] = useState(false)
@@ -832,17 +813,11 @@ function App() {
     return { account, provider, quota, usagePercent: percent, daysUntilReset: days, forecast }
   }), [state])
 
-  const pendingCheckins = CHECKIN_TOOLS.filter((t) =>
-    !state.checkins.some((c) => c.providerId === t.id && c.date === todayISO() && c.done),
-  )
-
-  // 真签到中心待签数（v0.1.552）：手机端角标/看板卡用它，不用上面工具大全的
-  // pendingCheckins。来源与签到页同一口径（countPendingCheckins 逐来源查实时
-  // 状态数 claimable），仅手机端计算；桌面端角标维持工具大全口径不动。
+  // 真签到中心待签数：角标/看板卡同口径（countPendingCheckins 逐来源查实时
+  // 状态数 claimable）。v0.1.609 工具大全整页删除后桌面手机统一此口径。
   const [realPendingCheckins, setRealPendingCheckins] = useState(0)
   const realPendingBusyRef = useRef(false)
   useEffect(() => {
-    if (!isPhone) return
     let alive = true
     const refresh = () => {
       if (realPendingBusyRef.current) return
@@ -863,9 +838,8 @@ function App() {
       window.removeEventListener('storage', onStorage)
       window.removeEventListener('acm-checkin-done', refresh)
     }
-  }, [isPhone, sessionPwd, tab])
-  /** 角标/看板卡展示的待签数：手机 = 真签到中心口径，桌面 = 工具大全口径（现状） */
-  const checkinBadgeCount = isPhone ? realPendingCheckins : pendingCheckins.length
+  }, [sessionPwd, tab])
+  const checkinBadgeCount = realPendingCheckins
 
   // ---- v0.1.564：手机端软键盘弹起时隐藏底部导航（录屏实证：打字时底栏骑在
   // 键盘上方夹住输入框）。检测走 core/keyboardVisibility 的双信号（聚焦 +
@@ -1220,7 +1194,7 @@ function App() {
       const events = buildReminders({
         now: new Date(),
         prefs: notifyPrefs,
-        pendingCheckins: pendingCheckins.map((t) => t.name),
+        pendingCheckins: [],
         expiring: views
           .filter((v) => v.daysUntilReset != null && v.daysUntilReset >= 0 && v.daysUntilReset <= state.settings.alertDays)
           .map((v) => ({ accountId: v.account.id, name: v.account.label || v.provider?.name || '账户', days: v.daysUntilReset as number })),
@@ -1294,7 +1268,7 @@ function App() {
   const tabs: Array<{ id: Tab; label: string; icon: typeof LayoutDashboard }> = [
     { id: 'ai', label: 'AI 助手', icon: Sparkles },
     { id: 'dashboard', label: '额度看板', icon: LayoutDashboard },
-    { id: 'checkin', label: 'AI 工具大全', icon: CalendarCheck2 },
+    { id: 'checkin', label: '每日签到', icon: CalendarCheck2 },
     { id: 'keys', label: 'API Key 管理', icon: KeyRound },
     { id: 'usage', label: '用量与费用', icon: BarChart3 },
     { id: 'calendar', label: '额度日历', icon: CalendarDays },
@@ -1316,7 +1290,7 @@ function App() {
   // 移动端底部导航：只保留 5 个高频入口，AI 置于正中，其余从抽屉进入（原 10 个太挤）
   const bottomTabs: Tab[] = ['dashboard', 'workshop', 'ai', 'keys', 'settings']
   const shortLabel: Record<Tab, string> = {
-    ai: 'AI', dashboard: '看板', checkin: '工具', 'chat-translate': '对话翻译',     'local-image': '本地图像', 'local-video': '本地视频',
+    ai: 'AI', dashboard: '看板', checkin: '签到', 'chat-translate': '对话翻译',     'local-image': '本地图像', 'local-video': '本地视频',
     keys: '密钥', usage: '用量', calendar: '日历', report: '报告', voice: '语音', settings: '设置', plugins: '插件', workshop: '工坊', agents: 'Agent', more: '更多',
   }
 
@@ -1343,14 +1317,7 @@ function App() {
       keywords: `${a.providerId} ${a.note ?? ''}`,
       run: () => openTab('keys'),
     }))
-    let tools: PaletteItem[] = []
-    try {
-      tools = currentCatalog().tools.map(tool => ({
-        id: `tool-${tool.id}`, group: t('AI 工具'), title: tool.name, hint: tool.nameEn,
-        keywords: `${tool.id} ${tool.nameEn} ${tool.category}`, run: () => openTab('checkin'),
-      }))
-    } catch { /* 工具目录不可用时跳过 */ }
-    return [...pages, ...actions, ...accounts, ...tools]
+    return [...pages, ...actions, ...accounts]
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [state.accounts])
 
@@ -1438,14 +1405,13 @@ function App() {
                 {!groupClosed && visibleIds.map((id) => {
                   const tabDef = tabs.find((x) => x.id === id)!
                   const Icon = tabDef.icon
-                  const badge = id === 'dashboard' && runningOut.length > 0 ? runningOut.length : id === 'checkin' && pendingCheckins.length > 0 ? pendingCheckins.length : null
+                  const badge = id === 'dashboard' && runningOut.length > 0 ? runningOut.length : id === 'checkin' && checkinBadgeCount > 0 ? checkinBadgeCount : null
                   return (
                     <Fragment key={tabDef.id}>
                       <button className={`nav-item ${tab === tabDef.id ? 'active' : ''}`}
                         onClick={() => openTab(tabDef.id)} title={t(tabDef.label)}>
                         <span className="nav-item-icon"><Icon size={17} /></span>
                         <span className="nav-item-label">{t(tabDef.label)}</span>
-                        {id === 'checkin' && catalogNews.length > 0 ? <span className="nav-new-dot" title={t('目录新增 {n} 款工具', { n: catalogNews.length })} /> : null}
                         {badge ? <span className="badge nav-badge">{badge}</span> : null}
                       </button>
                       {id === 'ai' && sidebarVisible && (
@@ -1701,24 +1667,13 @@ function App() {
 
           </>}
 
-          {/* v0.1.552：手机端签到格直达真签到中心（CheckinTool），工具大全只留桌面。
-              549 曾把签到格接到本 tab，而本 tab 渲染的是工具大全（AgentToolsView），
-              真签到中心只挂在工坊里、工坊手机端已删，导致手机上无入口——本版纠正。 */}
-          {tab === 'checkin' && (isPhone ? (
+          {/* v0.1.609：AI 工具大全整页删除，checkin 页签桌面手机统一真签到中心 */}
+          {tab === 'checkin' && (
             <div className="phone-checkin">
-              <div style={{ marginBottom: 10 }}><button className="btn sm ghost" onClick={() => openTab('more')}><ArrowLeft size={14} /> 返回更多</button></div>
-              <CheckinTool sessionPwd={sessionPwd} onUnlock={unlockSession} notify={notify} />
+              {isPhone && <div style={{ marginBottom: 10 }}><button className="btn sm ghost" onClick={() => openTab('more')}><ArrowLeft size={14} /> 返回更多</button></div>}
+              <CheckinTool sessionPwd={sessionPwd} onUnlock={unlockSession} notify={notify} onBack={isPhone ? undefined : () => openTab('workshop')} onOpenPool={() => openWorkshopTool('accountpool')} />
             </div>
-          ) : (
-            <AgentToolsView
-              key={checkinNonce}
-              onRefresh={() => setCheckinNonce(n => n + 1)}
-              onBack={() => openTab('workshop')}
-              checkins={state.checkins} notify={notify}
-              onToggle={(pid, aid) => setState(s => toggleCheckin(s, pid, aid))}
-              catalogNews={catalogNews} onCatalogNewsAck={ackCatalogNews}
-            />
-          ))}
+          )}
 
 
           {tab === 'chat-translate' && <ChatTranslateView accounts={state.accounts} notify={notify} settings={state.settings} serviceController={isPhone ? undefined : serviceController} onBack={() => openWorkshopTool('translate')} />}
@@ -2253,97 +2208,6 @@ function OutLink({ url, label, className = 'btn sm ghost', title, notify, style 
 }
 
 /** 智能打开工具：桌面端默认优先唤醒本机客户端；forceWeb 时强制打开官网（用于「官方下载」） */
-function ToolLink({ tool, label, className = 'btn sm ghost', title, notify, icon: Icon = ExternalLink, forceWeb = false }: {
-  tool: AgentTool; label: React.ReactNode; className?: string; title?: string;
-  notify: (m: string) => void; icon?: typeof ExternalLink; forceWeb?: boolean
-}) {
-  const url = tool.checkinUrl ?? tool.downloadUrl
-  return (
-    <button className={className} style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }} title={title ?? t('{name} 官方站点', { name: tool.name })}
-      onClick={async () => {
-        if (forceWeb) {
-          const ok = await openExternal(tool.downloadUrl)
-          if (!ok) notify(t('打开失败，请手动访问：{url}', { url: tool.downloadUrl }))
-          return
-        }
-        const { opened, via } = await openTool(tool.localApp, url)
-        if (!opened) notify(t('打开失败，请手动访问官方站点：{url}', { url }))
-        else if (via === 'local') notify(t('已唤醒本机「{name}」客户端', { name: tool.name }))
-        else if (!isDesktopApp()) notify(t('已在新标签页打开官方页面，请本人操作'))
-      }}>
-      {label} <Icon size={12} />
-    </button>
-  )
-}
-
-/** 工具卡片（模块级 memo：搜索/筛选时避免整墙卸载重挂载） */
-const AgentToolCard = memo(function AgentToolCard({ t: tool, done, hasLocal, notify, onToggle }: {
-  t: AgentTool; done: boolean; hasLocal: boolean; notify: (m: string) => void; onToggle: (id: string) => void
-}) {
-  return (
-    <article className="agent-card">
-      <div className="agent-card-top">
-        <div className="agent-logo" style={{ background: `${tool.color}14` }}>
-          <img src={tool.icon} alt={t('{name} 官方图标', { name: tool.name })} width={36} height={36} loading="lazy"
-            onError={e => { (e.currentTarget as HTMLImageElement).style.display = 'none' }} />
-        </div>
-        <div className="agent-card-title">
-          <div className="agent-name">{tool.name}</div>
-          <div className="agent-name-en">{tool.nameEn}</div>
-        </div>
-        {tool.canCheckin && <span className={`tag ${done ? 'green' : 'amber'}`} style={{ flex: 'none' }}>
-          {done ? <><Check size={11} /> {t('已签到')}</> : t('可签到')}
-        </span>}
-      </div>
-      <div className="agent-card-badges">
-        <span className="agent-chip" style={{ color: tool.color, background: `${tool.color}12` }}>{t(tool.category)}</span>
-        <span className="agent-chip muted">{tool.region === 'cn' ? t('国内') : t('海外')}</span>
-        {hasLocal && <span className="agent-chip local"><Monitor size={10} /> {t('本机已装')}</span>}
-      </div>
-      <p className="agent-desc" title={tool.desc}>{tool.desc}</p>
-      <div className="agent-card-meta">
-        <span className="agent-usage" title={t('按公开月访问量/月活估算，由高到低排序')}><TrendingUp size={12} /> {tool.usageLabel}</span>
-        <span className="agent-platforms">{tool.platforms.map(p => <i key={p} title={p}>{p === '浏览器插件' ? t('插件') : p}</i>)}</span>
-      </div>
-      <div className={`agent-tip ${tool.canCheckin ? 'checkin' : 'benefit'}`}
-        title={tool.canCheckin ? tool.checkinTip : tool.benefitTip}>
-        <span className="agent-tip-label">{tool.canCheckin ? t('签到规则') : t('福利说明')}</span>
-        {tool.canCheckin ? tool.checkinTip : tool.benefitTip}
-      </div>
-      <div className="agent-card-actions">
-        <ToolLink tool={tool} label={hasLocal ? t('直达客户端') : t('官方网站')} className={`btn sm ${hasLocal ? 'primary' : 'ghost'}`}
-          title={hasLocal ? t('唤醒本机 {name} 客户端（未安装则打开官网）', { name: tool.name }) : t('打开 {name} 官方站点', { name: tool.name })} notify={notify} />
-        {/* 官方下载直达：始终打开官网下载页，不唤醒本地客户端 */}
-        <ToolLink tool={tool} label={t('官方下载')} className="btn sm ghost" icon={Download} forceWeb
-          title={t('打开 {name} 官方下载/主页', { name: tool.name })} notify={notify} />
-        {tool.canCheckin && <button className="btn sm" onClick={() => onToggle(tool.id)} title={done ? t('标记为未签到') : t('标记今日已签到')}>
-          {done ? t('撤销标记') : t('标记完成')}
-        </button>}
-      </div>
-    </article>
-  )
-})
-
-/** 分页工具条 */
-function AgentPager({ page, pages, onChange }: { page: number; pages: number; onChange: (p: number) => void }) {
-  if (pages <= 1) return null
-  const nums = Array.from({ length: pages }, (_, i) => i + 1).filter(n =>
-    n === 1 || n === pages || Math.abs(n - page) <= 1)
-  return (
-    <div className="agent-pager">
-      <button disabled={page <= 1} onClick={() => onChange(page - 1)}>{t('上一页')}</button>
-      {nums.map((n, i) => (
-        <span key={n}>
-          {i > 0 && n - nums[i - 1] > 1 && <em>…</em>}
-          <button className={n === page ? 'active' : ''} onClick={() => onChange(n)}>{n}</button>
-        </span>
-      ))}
-      <button disabled={page >= pages} onClick={() => onChange(page + 1)}>{t('下一页')}</button>
-      <span className="agent-pager-info">{page} / {pages}</span>
-    </div>
-  )
-}
-
 function DashboardView({ views, onAdd, onRemove, onRemoveMany, onEditQuota, notify, onRefresh, refreshing, isPhone }: {
   views: AccountView[]; onAdd: () => void; onRemove: (id: string) => void; onRemoveMany: (ids: string[]) => void; onEditQuota: (id: string) => void;
   notify: (m: string) => void; onRefresh: () => void; refreshing: boolean; isPhone?: boolean
@@ -2602,267 +2466,6 @@ function DashboardView({ views, onAdd, onRemove, onRemoveMany, onEditQuota, noti
 }
 
 /** AI 工具目录：地区 → 签到 → 功能 → 平台 多级筛选 + 使用量排序 + 每页 3 项分页 */
-function AgentToolsView({ checkins, notify, onToggle, catalogNews, onCatalogNewsAck, onBack, onRefresh }: {
-  checkins: AppState['checkins']; notify: (m: string) => void;
-  onToggle: (pid: string, aid?: string) => void
-  catalogNews?: AgentTool[]; onCatalogNewsAck?: () => void
-  /** v0.1.331：大全已并入工坊，页面顶部提供返回工坊入口 */
-  onBack?: () => void
-  onRefresh?: () => void
-}) {
-  const today = todayISO()
-  const initial = useMemo(() => currentCatalog(), [])
-  const [tools, setTools] = useState<AgentTool[]>(initial.tools)
-  const [updatedAt, setUpdatedAt] = useState<string | null>(initial.updatedAt)
-  const [syncing, setSyncing] = useState(false)
-  // 筛选改为多选集合（空集 = 全部）：四组默认收起为按钮，点开下拉多选（v0.1.249）
-  const [regionSel, setRegionSel] = useState<Set<string>>(new Set())
-  const [signSel, setSignSel] = useState<Set<string>>(new Set())
-  const [catSel, setCatSel] = useState<Set<string>>(new Set())
-  const [platSel, setPlatSel] = useState<Set<string>>(new Set())
-  const [filterOpen, setFilterOpen] = useState<'region' | 'sign' | 'cat' | 'plat' | null>(null)
-  const filterBarRef = useRef<HTMLDivElement>(null)
-  useEffect(() => {
-    if (!filterOpen) return
-    const onDown = (e: MouseEvent) => {
-      if (filterBarRef.current && !filterBarRef.current.contains(e.target as Node)) setFilterOpen(null)
-    }
-    document.addEventListener('mousedown', onDown)
-    return () => document.removeEventListener('mousedown', onDown)
-  }, [filterOpen])
-  const toggleSel = (sel: Set<string>, setter: (s: Set<string>) => void, v: string) => {
-    const n = new Set(sel)
-    if (n.has(v)) n.delete(v); else n.add(v)
-    setter(n)
-    setPage(1)
-  }
-  const [keyword, setKeyword] = useState('')
-  const [page, setPage] = useState(1)
-  const [installed, setInstalled] = useState<Set<string>>(new Set())
-  const PAGE_SIZE = 3
-
-  // 实时抓取：挂载后后台拉取最新目录（15 分钟内有缓存则不重复），成功则覆盖内置快照
-  useEffect(() => {
-    let alive = true
-    void fetchCatalog(false).then(r => {
-      if (alive && r.ok && r.snapshot) {
-        setTools(r.snapshot.tools)
-        setUpdatedAt(r.snapshot.updatedAt)
-      }
-    })
-    return () => { alive = false }
-  }, [])
-
-  const refreshCatalog = async () => {
-    setSyncing(true)
-    try {
-      const r = await fetchCatalog(true)
-      if (r.ok && r.snapshot) {
-        setTools(r.snapshot.tools)
-        setUpdatedAt(r.snapshot.updatedAt)
-        notify(t('目录已更新 · {n} 款工具', { n: r.snapshot.tools.length }))
-      } else notify(t('更新失败（{err}），当前显示本地数据', { err: r.error ?? t('网络不可用') }))
-    } finally { setSyncing(false) }
-  }
-
-  // 桌面端：启动时并行检测本机已安装的客户端
-  useEffect(() => {
-    if (!isDesktopApp()) return
-    let alive = true
-    const withLocal = AGENT_TOOLS.filter(t => t.localApp)
-    Promise.all(withLocal.map(async t => {
-      const ok = await isAppInstalled(t.localApp!.bundleIds, t.localApp!.exeNames)
-      return ok && alive ? t.id : null
-    })).then(ids => {
-      if (alive) setInstalled(new Set(ids.filter(Boolean) as string[]))
-    }).catch(() => { /* 检测失败保持未安装状态 */ })
-    return () => { alive = false }
-  }, [])
-
-  const doneIds = useMemo(() => new Set(
-    checkins.filter(c => c.date === today && c.done).map(c => c.providerId),
-  ), [checkins, today])
-  const doneCount = tools.filter(t => t.canCheckin && doneIds.has(t.id)).length
-
-  // ---- 签到助手（引导模式）：把待签到排成队列，逐个打开页面→点「已签到」自动推进 ----
-  const [guideQueue, setGuideQueue] = useState<string[] | null>(null)
-  const [guideSkipped, setGuideSkipped] = useState<string[]>([])
-  const pendingTools = useMemo(
-    () => tools.filter(t => t.canCheckin && !doneIds.has(t.id)).sort((a, b) => b.usage - a.usage),
-    [tools, doneIds],
-  )
-  const guideCurrent = guideQueue
-    ? tools.find(t => t.id === guideQueue.find(id => !doneIds.has(id) && !guideSkipped.includes(id)))
-    : undefined
-  const guideDone = guideQueue ? guideQueue.filter(id => doneIds.has(id)).length : 0
-  const startGuide = () => {
-    if (!pendingTools.length) { notify(t('今日待签到已全部完成')); return }
-    setGuideSkipped([])
-    setGuideQueue(pendingTools.map(t => t.id))
-  }
-  // 一键全部打开待签到页（桌面/Web）：逐个错峰打开，签完回工具页点卡片上的签到按钮登记
-  const openAllCheckins = () => {
-    const urls = pendingTools.map(x => x.checkinUrl ?? x.downloadUrl).filter((u): u is string => !!u)
-    if (!urls.length) { notify(t('待签到工具暂无可打开的签到页')); return }
-    urls.forEach((u, i) => { window.setTimeout(() => { void openExternal(u) }, i * 350) })
-    notify(t('正在打开 {n} 个签到页面，挨个领取即可（浏览器若拦截多标签，请允许弹窗后重试）', { n: urls.length }))
-  }
-  const endGuide = () => { setGuideQueue(null); setGuideSkipped([]) }
-  const q = keyword.trim().toLowerCase()
-
-  // 多级筛选：地区 → 签到 → 功能 → 平台 → 关键词；再按使用量由高到低排序
-  const filtered = useMemo(() => tools.filter(t =>
-    (regionSel.size === 0 || regionSel.has(t.region)) &&
-    (signSel.size === 0 || signSel.has(t.canCheckin ? 'yes' : 'no')) &&
-    (catSel.size === 0 || catSel.has(t.category)) &&
-    (platSel.size === 0 || t.platforms.some(p => platSel.has(p))) &&
-    (!q || t.name.toLowerCase().includes(q) || t.nameEn.toLowerCase().includes(q) || t.desc.toLowerCase().includes(q)),
-  ).sort((a, b) => b.usage - a.usage), [tools, regionSel, signSel, catSel, platSel, q])
-
-  const pages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE))
-  const safePage = Math.min(page, pages)
-  const pageItems = filtered.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE)
-
-  // 任一筛选变化时回到第一页
-  const setKeywordP = (v: string) => { setKeyword(v); setPage(1) }
-  const filterGroups = [
-    { key: 'region' as const, label: '地区', sel: regionSel, setter: setRegionSel, options: [{ v: 'cn', label: '🇨🇳 国内' }, { v: 'global', label: '🌍 海外' }] },
-    { key: 'sign' as const, label: '签到', sel: signSel, setter: setSignSel, options: [{ v: 'yes', label: '可签到' }, { v: 'no', label: '不可签到' }] },
-    { key: 'cat' as const, label: '功能', sel: catSel, setter: setCatSel, options: CATEGORY_TAGS.map(c => ({ v: c, label: c })) },
-    { key: 'plat' as const, label: '平台', sel: platSel, setter: setPlatSel, options: PLATFORM_TAGS.map(p => ({ v: p, label: p })) },
-  ]
-  const anyFilter = regionSel.size + signSel.size + catSel.size + platSel.size > 0
-  const clearAllFilters = () => { setRegionSel(new Set()); setSignSel(new Set()); setCatSel(new Set()); setPlatSel(new Set()); setPage(1) }
-
-  const handleToggle = useCallback((id: string) => onToggle(id), [onToggle])
-  const updatedLabel = updatedAt
-    ? new Date(updatedAt).toLocaleString(locale(), { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })
-    : t('内置数据')
-
-  return (
-    <div className="agent-tools">
-      {(onBack || onRefresh) && <div style={{ display: 'flex', gap: 6, marginBottom: 10 }}>
-        {onBack && <button className="btn sm ghost" onClick={onBack}><ArrowLeft size={14} /> 返回工坊</button>}
-        {onRefresh && <button className="btn sm ghost" title="刷新本页" onClick={onRefresh}><RefreshCw size={14} /></button>}
-      </div>}
-      {catalogNews && catalogNews.length > 0 && <div className="catalog-news-bar">
-        <Sparkles size={15} />
-        <span>{t('目录上新：{names}{more}，去看看有没有免费额度可领。', { names: catalogNews.slice(0, 3).map(x => x.name).join('、'), more: catalogNews.length > 3 ? t(' 等 {n} 款新工具', { n: catalogNews.length }) : '' })}</span>
-        <button onClick={onCatalogNewsAck}>{t('知道了')}</button>
-      </div>}
-      <div className="checkin-guide">
-        {!guideQueue ? (
-          <div className="cg-row">
-            <div className="cg-info">
-              <div className="cg-title"><CalendarCheck2 size={16} /> {t('今日签到助手')}</div>
-              <div className="cg-sub">{pendingTools.length > 0
-                ? t('还有 {n} 个工具待签到：逐个打开签到页，你点完领取，这边自动跳下一个', { n: pendingTools.length })
-                : t('今日可签到的工具已全部完成 🎉')}</div>
-            </div>
-            {pendingTools.length > 0 && <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-              <button className="btn primary" onClick={startGuide}>{t('开始签到（{n}）', { n: pendingTools.length })}</button>
-              {!isNativeApp() && <button className="btn" onClick={openAllCheckins} title={t('把今天待签到的页面一次全部打开，挨个领取')}><ExternalLink size={14} /> {t('全部打开')}</button>}
-            </div>}
-          </div>
-        ) : guideCurrent ? (
-          <div className="cg-active">
-            <div className="cg-progress-row">
-              <span className="cg-progress-label">{t('进度 {done}/{total}', { done: guideDone + guideSkipped.length, total: guideQueue.length })}</span>
-              <div className="cg-bar"><i style={{ width: `${((guideDone + guideSkipped.length) / guideQueue.length) * 100}%` }} /></div>
-              <button className="btn sm ghost" onClick={endGuide}>{t('结束')}</button>
-            </div>
-            <div className="cg-current">
-              <span className="cg-tool-ic" style={{ background: guideCurrent.color }}>{guideCurrent.name.slice(0, 1)}</span>
-              <div className="cg-tool-info">
-                <b>{guideCurrent.name}</b>
-                <span>{guideCurrent.checkinTip ?? guideCurrent.desc}</span>
-              </div>
-            </div>
-            <div className="cg-actions">
-              <button className="btn" onClick={() => { void openExternal(guideCurrent.checkinUrl ?? guideCurrent.downloadUrl) }}><ExternalLink size={14} /> {t('打开签到页')}</button>
-              <button className="btn primary" onClick={() => handleToggle(guideCurrent.id)}><Check size={14} /> {t('我已签到')}</button>
-              <button className="btn ghost" onClick={() => setGuideSkipped(sk => [...sk, guideCurrent.id])}>{t('跳过')}</button>
-            </div>
-          </div>
-        ) : (
-          <div className="cg-row">
-            <div className="cg-info">
-              <div className="cg-title">{t('🎉 本轮签到完成')}</div>
-              <div className="cg-sub">{t('完成 {done} 个{skipped}，明天再来领新额度。', { done: guideDone, skipped: guideSkipped.length ? t('，跳过 {n} 个', { n: guideSkipped.length }) : '' })}</div>
-            </div>
-            <button className="btn" onClick={endGuide}>{t('关闭')}</button>
-          </div>
-        )}
-      </div>
-      <div className="agent-toolbar">
-        <div className="agent-search">
-          <Search size={15} />
-          <input value={keyword} onChange={e => setKeywordP(e.target.value)} placeholder={t('搜索工具名称 / 英文名 / 简介')} />
-          {keyword && <button className="icon-btn" onClick={() => setKeywordP('')} title={t('清除')}><X size={13} /></button>}
-        </div>
-        <div className="agent-toolbar-meta">
-          <span className="agent-quick-stat" title={t('已收录工具总数')}><b>{tools.length}</b> {t('款')}</span>
-          <span className="agent-quick-stat checkin" title={t('今日已签到 / 可签到')}><b>{doneCount}</b>/{tools.filter(x => x.canCheckin).length} {t('已签')}</span>
-        </div>
-        <button className="btn sm" onClick={() => void refreshCatalog()} disabled={syncing} title={t('从数据源抓取最新使用量与签到规则')}>
-          <RefreshCw size={13} className={syncing ? 'spin' : ''} /> {syncing ? t('更新中') : t('更新数据')}
-        </button>
-        <span className="agent-sync-time" title={t('目录数据最后更新时间')}>{t('更新于 {label}', { label: updatedAt ? updatedLabel : t('内置数据') })}</span>
-      </div>
-
-      {/* 筛选：四组默认收起为一颗按钮，点开下拉多选（与 AI 助手工具菜单同样的呈现方式） */}
-      <div className="agent-filter-bar" ref={filterBarRef}>
-        {filterGroups.map(g => (
-          <button key={g.key} className={`agent-filter-chip ${g.sel.size ? 'active' : ''} ${filterOpen === g.key ? 'open' : ''}`}
-            onClick={() => setFilterOpen(filterOpen === g.key ? null : g.key)}>
-            {t(g.label)}
-            {g.sel.size > 0 && <span className="agent-filter-count">{g.sel.size}</span>}
-            <ChevronDown size={13} style={filterOpen === g.key ? { transform: 'rotate(180deg)' } : undefined} />
-          </button>
-        ))}
-        {anyFilter && <button className="agent-filter-clear" onClick={clearAllFilters}>{t('清除筛选')}</button>}
-        {filterOpen && (() => {
-          const g = filterGroups.find(x => x.key === filterOpen)!
-          return (
-            <div className="agent-filter-menu">
-              <div className="agent-filter-menu-head">
-                <span>{t('{label} · 可多选（不选 = 全部）', { label: t(g.label) })}</span>
-                {g.sel.size > 0 && <button onClick={() => { g.setter(new Set()); setPage(1) }}>{t('清除本组')}</button>}
-              </div>
-              <div className="agent-filter-options">
-                {g.options.map(o => (
-                  <button key={o.v} className={`agent-filter-btn ${g.sel.has(o.v) ? 'active' : ''}`} onClick={() => toggleSel(g.sel, g.setter, o.v)}>
-                    {t(o.label)}{g.sel.has(o.v) && <Check size={13} style={{ marginLeft: 4 }} />}
-                  </button>
-                ))}
-              </div>
-            </div>
-          )
-        })()}
-      </div>
-
-      <div className="agent-result-head">
-        <span>{t('共 {n} 款 · 按使用量由高到低', { n: filtered.length })}</span>
-        <span>{t('每页 {n} 项', { n: PAGE_SIZE })}</span>
-      </div>
-
-      {pageItems.length > 0 ? (
-        <>
-          <div className="agent-grid">{pageItems.map(t => (
-            <AgentToolCard key={t.id} t={t} done={doneIds.has(t.id)} hasLocal={installed.has(t.id)}
-              notify={notify} onToggle={handleToggle} />
-          ))}</div>
-          <AgentPager page={safePage} pages={pages} onChange={setPage} />
-        </>
-      ) : (
-        <div className="agent-empty" style={{ padding: 56 }}>{t('当前分类下暂无工具，换个筛选条件试试')}</div>
-      )}
-    </div>
-  )
-}
-
-/** 「额度」下拉（v0.1.479 替代分组额度胶囊排）：按钮显示当前选中分组与剩余 ¥，
- * 菜单逐项列各分组的账户数与剩余额度；选中即按该分组筛选（与「分组」下拉共用同一状态） */
 function QuotaFilterDropdown({ value, stats, onChange }: { value: string; stats: KeyQuotaStats; onChange: (v: string) => void }) {
   const [open, setOpen] = useState(false)
   const ref = useRef<HTMLDivElement>(null)

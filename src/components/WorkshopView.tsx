@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import {
   FolderCog, FileText, Languages, PenLine, Image as ImageIcon, Images, SearchCheck, Search, Table2, Mic,
-  ArrowLeft, Copy, Loader2, Upload, Hammer, ChevronRight, LayoutGrid, Star,
+  ArrowLeft, Copy, Loader2, Upload, Hammer, ChevronRight, Users, Star,
 } from 'lucide-react'
 import { workshopSkillMeta } from '../core/workshopSkills'
 import type { Account } from '../core/types'
@@ -17,6 +17,7 @@ import { needsBinaryParse, parseBinaryDocument } from '../core/documentParse'
 import { FileManagerView } from './FileManagerView'
 import { GalleryView } from './GalleryView'
 import { CheckinTool } from './CheckinTool'
+import { AccountPoolTool } from './AccountPoolTool'
 import { FreeGamesTool } from './FreeGamesTool'
 import { SteamDealsTool } from './SteamDealsTool'
 import { WatchTool } from './WatchTool'
@@ -31,7 +32,7 @@ import type { AppSettings } from '../core/types'
 import type { ServiceController } from '../core/useServiceController'
 import { RefreshCw, Film, MessagesSquare, Download, CalendarCheck, Gamepad2, Tv, BadgePercent, Mail, Globe } from 'lucide-react'
 
-type ToolId = 'hub' | 'files' | 'summary' | 'polish' | 'webcheck' | 'table' | 'translate' | 'image' | 'video' | 'docqa' | 'gallery' | 'dailycheckin' | 'freegames' | 'watch' | 'steamdeals' | 'mail' | 'translator'
+type ToolId = 'hub' | 'files' | 'summary' | 'polish' | 'webcheck' | 'table' | 'translate' | 'image' | 'video' | 'docqa' | 'gallery' | 'dailycheckin' | 'accountpool' | 'freegames' | 'watch' | 'steamdeals' | 'mail' | 'translator'
 
 /** 工具页共用：加载可选对话路线（免费模型 + 自有账户） */
 export function useRouteData(accounts: Account[]) {
@@ -482,7 +483,10 @@ export function WorkshopView({ accounts, sessionPwd, notify, onOpenTab, settings
 
   if (tool === 'files') return <FileManagerView accounts={accounts} sessionPwd={sessionPwd} notify={notify} onBack={back} />
   if (tool === 'gallery') return <GalleryView accounts={accounts} sessionPwd={sessionPwd} notify={notify} onBack={back} />
-  if (tool === 'dailycheckin') return <CheckinTool sessionPwd={sessionPwd} onUnlock={onUnlock ?? (() => {})} notify={notify} onBack={back} />
+  if (tool === 'dailycheckin') return <CheckinTool sessionPwd={sessionPwd} onUnlock={onUnlock ?? (() => {})} notify={notify} onBack={back} onOpenPool={() => setTool('accountpool')} />
+  // v0.1.609：AI 账户池页（国内/国外两排，WorkBuddy 池管理整体迁入；
+  // 每日签到页只留签到本身，工具大全整页已删）
+  if (tool === 'accountpool') return <AccountPoolTool sessionPwd={sessionPwd} onUnlock={onUnlock ?? (() => {})} notify={notify} onBack={back} onOpenAgents={() => onOpenTab('agents')} />
   if (tool === 'freegames') return <FreeGamesTool sessionPwd={sessionPwd} onUnlock={onUnlock ?? (() => {})} notify={notify} onBack={back} />
   if (tool === 'steamdeals') return <SteamDealsTool notify={notify} onBack={back} />
   if (tool === 'watch') return <WatchTool accounts={accounts} sessionPwd={sessionPwd} onUnlock={onUnlock ?? (() => {})} notify={notify} onBack={back} />
@@ -552,7 +556,7 @@ export function WorkshopView({ accounts, sessionPwd, notify, onOpenTab, settings
         { id: 'watch', ...workshopSkillMeta('watch'), tag: '看剧追剧', grad: 'g6', icon: <Tv size={21} />, action: () => setTool('watch'), isNew: true },
         ...(isDesktopApp() ? [{ id: 'mail', ...workshopSkillMeta('mail'), tag: '统一收件箱', grad: 'g5', icon: <Mail size={21} />, action: () => setTool('mail'), isNew: true }] : []),
         ...(isDesktopApp() ? [{ id: 'translator', ...workshopSkillMeta('translator'), tag: '划词截图', grad: 'g2', icon: <Globe size={21} />, action: () => setTool('translator'), isNew: true }] : []),
-        { id: 'catalog', ...workshopSkillMeta('catalog'), tag: '导航目录', grad: 'g4', icon: <LayoutGrid size={21} />, action: () => onOpenTab('checkin') },
+        { id: 'accountpool', ...workshopSkillMeta('accountpool'), tag: '账号池', grad: 'g4', icon: <Users size={21} />, action: () => setTool('accountpool'), isNew: true },
       ],
     },
   ]
