@@ -7,7 +7,7 @@ import { readSessionPrefs, saveSessionPrefs, type RemoteSessionPrefs } from '../
 
 /**
  * 随身桌面连接后会话面板（v0.1.613，照 Ethan 录屏）：横屏画面区 + 悬浮按钮
- * 展开工具面板。画面与键鼠本体在官方 CrossDesk 客户端/Web 客户端真实连接；
+ * 展开工具面板。画面与键鼠走魔方内部加密通道真实连接；
  * 本面板管会话偏好（显示器/画面/开关）、剪贴板文本双向中转、文件选择、
  * 网络状态与断开确认，偏好只存本机。
  */
@@ -54,7 +54,7 @@ export function RemoteSessionPanel({ address, notify, onDisconnect }: {
           <Monitor size={30} />
           <div style={{ marginTop: 8, fontSize: 14, fontWeight: 600 }}>已连接 {address}</div>
           <div style={{ fontSize: 12, color: '#9aa1ad', marginTop: 4, lineHeight: 1.6 }}>
-            桌面画面在 CrossDesk 客户端/Web 客户端窗口中（横屏观看）；<br />
+            桌面画面在上方内部会话中（横屏观看）；<br />
             本面板管会话设置，偏好只存本机。
           </div>
         </div>
@@ -88,7 +88,7 @@ export function RemoteSessionPanel({ address, notify, onDisconnect }: {
                 <button className="btn sm" onClick={() => onDisconnect(true)}>锁屏并断开</button>
                 <button className="btn sm ghost" onClick={() => setConfirm(false)}>取消</button>
               </div>
-              <div style={{ fontSize: 11.5, color: 'var(--text-3)', marginTop: 6 }}>锁屏在 CrossDesk 客户端内执行，断开后请在客户端确认已锁屏。</div>
+              <div style={{ fontSize: 11.5, color: 'var(--text-3)', marginTop: 6 }}>断开后请在远端确认已锁屏。</div>
             </div>
           )}
 
@@ -97,7 +97,7 @@ export function RemoteSessionPanel({ address, notify, onDisconnect }: {
             {toggle('absoluteMouse', '绝对鼠标', <MousePointer2 size={17} />)}
             {toggle('autoRotate', '自动旋转', <RotateCw size={17} />)}
             {toolBtn('发送文件', <FileUp size={17} />, () => fileRef.current?.click())}
-            {toolBtn('键盘', <Keyboard size={17} />, () => notify('键盘在 CrossDesk 客户端窗口内调出'))}
+            {toolBtn('键盘', <Keyboard size={17} />, () => notify('键盘在上方内部画面工具条里调出'))}
             {toggle('gameMode', '游戏模式', <Gamepad2 size={17} />)}
             {toggle('sound', '声音', <Volume2 size={17} />)}
             {toolBtn('网络状态', <Network size={17} />, () => setSub(sub === 'network' ? 'none' : 'network'), sub === 'network')}
@@ -112,7 +112,7 @@ export function RemoteSessionPanel({ address, notify, onDisconnect }: {
           <input ref={fileRef} type="file" multiple style={{ display: 'none' }} onChange={e => {
             const files = [...(e.target.files ?? [])]
             e.target.value = ''
-            if (files.length) notify(`已选 ${files.length} 个文件（${files.map(f => f.name).join('、')}），在 CrossDesk 客户端文件传输里发送`)
+            if (files.length) notify(`已选 ${files.length} 个文件（${files.map(f => f.name).join('、')}），文件传输通道下一版接入内部会话`)
           }} />
 
           {sub === 'display' && (
@@ -149,10 +149,10 @@ export function RemoteSessionPanel({ address, notify, onDisconnect }: {
           )}
           {sub === 'network' && (
             <div style={{ marginTop: 12, display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(130px, 1fr))', gap: 8, fontSize: 12.5 }}>
-              {[['发送码率', '客户端内显示'], ['接收码率', '客户端内显示'], ['丢包', '客户端内显示'],
+              {[['发送码率', '内部会话显示'], ['接收码率', '内部会话显示'], ['丢包', '内部会话显示'],
                 ['帧率', `${prefs.captureFps} FPS（设置）`], ['分辨率', prefs.resolution],
-                ['RTT', '客户端内显示'], ['连接方式', 'P2P 优先 / TURN 中继'],
-                ['加密', 'SRTP'], ['编解码', 'H.265/H.264/AV1']].map(([k, v]) => (
+                ['RTT', '内部会话显示'], ['连接方式', '局域网/Tailscale 直连'],
+                ['加密', 'ECDH + AES-GCM'], ['编解码', 'H.264']].map(([k, v]) => (
                 <div key={k} style={{ border: '1px solid var(--border)', borderRadius: 10, padding: '8px 10px' }}>
                   <div style={{ color: 'var(--text-3)', fontSize: 11 }}>{k}</div>
                   <div style={{ fontWeight: 600, marginTop: 2 }}>{v}</div>
@@ -172,7 +172,7 @@ export function RemoteSessionPanel({ address, notify, onDisconnect }: {
                 }}>读取本机剪贴板</button>
                 <button className="btn sm primary" onClick={() => {
                   void navigator.clipboard.writeText(clipText).catch(() => {})
-                  notify('文本已复制，切到 CrossDesk 客户端粘贴即同步到远端')
+                  notify('文本已复制到本机剪贴板，剪贴板同步下一版接入')
                 }}>发送到远端（复制）</button>
               </div>
             </div>
