@@ -114,6 +114,7 @@ const LocalImageView = lazy(() => import('./components/LocalImageView').then(m =
 const LocalVideoView = lazy(() => import('./components/LocalVideoView').then(m => ({ default: m.LocalVideoView })))
 const WorkshopView = lazy(() => import('./components/WorkshopView').then(m => ({ default: m.WorkshopView })))
 const PointsAutoTool = lazy(() => import('./components/PointsAutoTool').then(m => ({ default: m.PointsAutoTool })))
+const RemoteDesktopTool = lazy(() => import('./components/RemoteDesktopTool').then(m => ({ default: m.RemoteDesktopTool })))
 const AgentWorkbench = lazy(() => import('./components/AgentWorkbench').then(m => ({ default: m.AgentWorkbench })))
 const AIView = lazy(() => import('./components/AIView').then(m => ({ default: m.AIView })))
 const VoiceSettings = lazy(() => import('./components/VoiceSettings').then(m => ({ default: m.VoiceSettings })))
@@ -141,7 +142,7 @@ type CsvImportPreview =
   | { kind: 'quotas'; quotas: ReturnType<typeof parseQuotasCsv> }
   | { kind: 'usage'; events: UsageEventInput[] }
 
-type Tab = 'ai' | 'dashboard' | 'checkin' | 'chat-translate' | 'local-image' | 'local-video' | 'keys' | 'usage' | 'calendar' | 'report' | 'voice' | 'settings' | 'plugins' | 'workshop' | 'agents' | 'more'
+type Tab = 'ai' | 'dashboard' | 'checkin' | 'remotedesktop' | 'chat-translate' | 'local-image' | 'local-video' | 'keys' | 'usage' | 'calendar' | 'report' | 'voice' | 'settings' | 'plugins' | 'workshop' | 'agents' | 'more'
 
 const UNIT_LABEL: Record<CreditUnit, string> = {
   credit: '积分', token: 'Tokens', request: '次', currency: '元', day: '天',
@@ -1292,7 +1293,7 @@ function App() {
   // 移动端底部导航：只保留 5 个高频入口，AI 置于正中，其余从抽屉进入（原 10 个太挤）
   const bottomTabs: Tab[] = ['dashboard', 'workshop', 'ai', 'keys', 'settings']
   const shortLabel: Record<Tab, string> = {
-    ai: 'AI', dashboard: '看板', checkin: '签到', 'chat-translate': '对话翻译',     'local-image': '本地图像', 'local-video': '本地视频',
+    ai: 'AI', dashboard: '看板', checkin: '积分', remotedesktop: '桌面', 'chat-translate': '对话翻译',     'local-image': '本地图像', 'local-video': '本地视频',
     keys: '密钥', usage: '用量', calendar: '日历', report: '报告', voice: '语音', settings: '设置', plugins: '插件', workshop: '工坊', agents: 'Agent', more: '更多',
   }
 
@@ -1677,6 +1678,12 @@ function App() {
             </div>
           )}
 
+
+          {tab === 'remotedesktop' && (
+            <div className="phone-checkin">
+              <RemoteDesktopTool notify={notify} onBack={() => openTab(isPhone ? 'more' : 'workshop')} />
+            </div>
+          )}
 
           {tab === 'chat-translate' && <ChatTranslateView accounts={state.accounts} notify={notify} settings={state.settings} serviceController={isPhone ? undefined : serviceController} onBack={() => openWorkshopTool('translate')} />}
 
