@@ -225,3 +225,66 @@
   border-color: rgba(255, 255, 255, .2) !important;
   box-shadow: 0 18px 44px rgba(0, 0, 0, .5), inset 0 1.5px 0 rgba(255, 255, 255, .16);
 }
+
+/* ============================================================
+   v0.1.593：修 Ethan 录屏实证的 592 崩坏
+   ① 大面（侧边栏/弹窗/模型弹窗）退出 WebGL rim，改 CSS 玻璃描边+
+      内高光，不再出现浮在最上层的巨大白色描边框；
+   ② 拖动期间（html.lg-dragging）关大面积 backdrop-filter，WKWebView
+      拖动重绘不再涂抹残影，松手恢复；
+   ③ 液态模式切页动画缩短，消除新旧页面重叠透印。
+   ============================================================ */
+.app-shell.liquid-ui .sidebar {
+  box-shadow: inset -1px 0 0 rgba(255, 255, 255, .55), inset 0 1px 0 rgba(255, 255, 255, .65), 12px 0 36px rgba(80, 70, 180, .10);
+}
+.app-shell.liquid-ui .modal,
+.app-shell.liquid-ui .set-modal {
+  border: 1px solid rgba(255, 255, 255, .8);
+  box-shadow: 0 28px 90px rgba(50, 40, 140, .26), inset 0 1.5px 0 rgba(255, 255, 255, .95), inset 0 0 0 1px rgba(255, 255, 255, .25), inset 0 -18px 36px rgba(129, 140, 248, .10);
+}
+/* 设置弹窗左导航：不再是大块白板，透出弹窗玻璃底，选中项玻璃胶囊 */
+.app-shell.liquid-ui .set-modal .set-tabs { background: transparent !important; border-right: 1px solid rgba(255, 255, 255, .45); }
+.app-shell.liquid-ui .set-modal .set-tabs button { border-radius: 12px; }
+.app-shell.liquid-ui .set-modal .set-tabs button:hover { background: rgba(255, 255, 255, .38); }
+.app-shell.liquid-ui .set-modal .set-tabs button.active {
+  background: linear-gradient(165deg, rgba(255, 255, 255, .85), rgba(255, 255, 255, .52));
+  box-shadow: 0 6px 18px rgba(80, 70, 180, .18), inset 0 1.5px 0 #fff;
+  color: var(--text);
+}
+:root[data-theme="dark"] .app-shell.liquid-ui .set-modal .set-tabs { border-right-color: rgba(255, 255, 255, .12); }
+:root[data-theme="dark"] .app-shell.liquid-ui .set-modal .set-tabs button.active {
+  background: linear-gradient(165deg, rgba(99, 102, 241, .45), rgba(64, 68, 92, .5));
+  color: #fff;
+}
+/* 模型选择弹窗：玻璃化（592 时几乎纯白不透明，与玻璃风不一致） */
+.app-shell.liquid-ui .ai-model-pop {
+  background: rgba(255, 255, 255, .58);
+  -webkit-backdrop-filter: blur(28px) saturate(195%);
+  backdrop-filter: blur(28px) saturate(195%);
+  border: 1px solid rgba(255, 255, 255, .8);
+  border-radius: 22px;
+  box-shadow: 0 28px 80px rgba(50, 40, 140, .28), inset 0 1.5px 0 rgba(255, 255, 255, .95), inset 0 -18px 36px rgba(129, 140, 248, .10);
+}
+:root[data-theme="dark"] .app-shell.liquid-ui .ai-model-pop {
+  background: rgba(28, 30, 44, .66);
+  border-color: rgba(255, 255, 255, .16);
+  box-shadow: 0 28px 80px rgba(0, 0, 0, .55), inset 0 1.5px 0 rgba(255, 255, 255, .14);
+}
+/* 拖动中：关 backdrop 模糊（残影涂抹主因），面底色临时加实保可读 */
+html.lg-dragging .app-shell.liquid-ui *,
+html.lg-dragging .app-shell.liquid-ui *::before,
+html.lg-dragging .app-shell.liquid-ui *::after {
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}
+html.lg-dragging .app-shell.liquid-ui .ai-model-pop { background: rgba(248, 249, 255, .94); will-change: left, top; }
+:root[data-theme="dark"] html.lg-dragging .app-shell.liquid-ui .ai-model-pop,
+html[data-theme="dark"].lg-dragging .app-shell.liquid-ui .ai-model-pop { background: rgba(30, 32, 46, .96); }
+/* 切页重叠透印：液态下入场动画缩短、无延迟，旧页不与新页叠印 */
+.app-shell.liquid-ui .me-stack > *,
+.app-shell.liquid-ui .me-panel-in,
+.app-shell.liquid-ui .ws-card,
+.app-shell.liquid-ui .set-content { animation-duration: .14s !important; animation-delay: 0s !important; }
+.app-shell.liquid-ui.phone-shell .content > * { animation-duration: .16s !important; animation-delay: 0s !important; }
+/* 设置左导航按钮被基础样式 flex:1 在纵向撑满成白板，液态下定高 */
+.app-shell.liquid-ui .set-modal .set-tabs button { flex: 0 0 auto; }

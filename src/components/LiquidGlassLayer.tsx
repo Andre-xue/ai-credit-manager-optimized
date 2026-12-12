@@ -81,9 +81,16 @@ void main(){
 
 interface Surface extends GlassRect { el: Element }
 
-function collectSurfaces(): Surface[] {
+const MODAL_BACKDROP_SELECTOR = '.set-modal-backdrop, .modal-backdrop, .overlay, .aw-modal-backdrop, .mail-modal-backdrop'
+
+function collectSurfaces(): { surfaces: Surface[]; modalOpen: boolean } {
+  // v0.1.593：弹窗打开时只画弹窗内小控件——592 画布 z=9999 压过遮罩，
+  // 被遮住的控件 rim 还漂浮在弹窗之上（Ethan 录屏实证）。
+  const backdrops = document.querySelectorAll(MODAL_BACKDROP_SELECTOR)
+  const topModal = backdrops.length ? backdrops[backdrops.length - 1] : null
   const out: Surface[] = []
   document.querySelectorAll(GLASS_SELECTOR).forEach((el) => {
+    if (topModal && !topModal.contains(el)) return
     const rect = el.getBoundingClientRect()
     if (rect.width <= 2 || rect.height <= 2) return
     if (rect.bottom < 0 || rect.right < 0 || rect.top > window.innerHeight || rect.left > window.innerWidth) return
@@ -96,9 +103,9 @@ function collectSurfaces(): Surface[] {
       priority: glassPriority(el.className && typeof el.className === 'string' ? el.className : '', el.hasAttribute('data-lg')),
     })
   })
-  const picked = selectSurfaces(out)
+  const picked = selectSurfaces(out, MAX_GLASS_SURFACES, { w: window.innerWidth, h: window.innerHeight })
   const pickedSet = new Set(picked)
-  return out.filter((s) => pickedSet.has(s))
+  return { surfaces: out.filter((s) => pickedSet.has(s)), modalOpen: topModal != null }
 }
 
 /**
@@ -205,6 +212,9 @@ export function LiquidGlassLayer() {
     let surfaces: Surface[] = []
     let surfacesDirty = true
     let lastCollect = -1000
+    let pointerDown = false
+    let downPos = { x: 0, y: 0 }
+    let dragging = false
 
     const resize = () => {
       canvas.width = Math.round(window.innerWidth * dpr)
@@ -222,7 +232,20 @@ export function LiquidGlassLayer() {
       const spring = springStep(swellPos, swellVel, swellTarget, dt, 260, 22, reduced.matches)
       swellPos = spring.pos
       swellVel = spring.vel
-      if (surfacesDirty && ts - lastCollect > 80) { surfaces = collectSurfaces(); syncSegLenses(); surfacesDirty = false; lastCollect = ts }
+      // 指针按下/拖动期间每帧收集（取消 80ms 节流），rim 跟得上控件位移，
+      // 不再拖出多层错位副本（592 模型弹窗拖动残影根因之一）
+      const collectGap = pointerDown ? 0 : 80
+      // 弹窗入场动画（lg-pop .36s）期间控件位置在变、DOM 却不变异：
+      // 唤醒窗口内持续标脏重采，动画落定后 rim 与控件对位，不留错位描边
+      if (ts < wakeUntil) surfacesDirty = true
+      if (surfacesDirty && ts - lastCollect > collectGap) {
+        const got = collectSurfaces()
+        surfaces = got.surfaces
+        // 画布常态 z=60：高于主区、低于模型弹窗(120)/遮罩(70~1200)；
+        // 弹窗打开时只画弹窗内控件，临时抬到遮罩之上对位绘制
+        canvas.style.zIndex = got.modalOpen ? '1300' : '60'
+        syncSegLenses(); surfacesDirty = false; lastCollect = ts
+      }
       const rects = new Float32Array(MAX_GLASS_SURFACES * 4)
       const radii = new Float32Array(MAX_GLASS_SURFACES)
       surfaces.forEach((s, i) => {
@@ -256,17 +279,43 @@ export function LiquidGlassLayer() {
       if (!running) { running = true; raf = requestAnimationFrame(draw) }
     }
 
-    const onPointerMove = (e: PointerEvent) => { pointer = { x: e.clientX, y: e.clientY }; wake(120) }
+    const onPointerMove = (e: PointerEvent) => {
+      pointer = { x: e.clientX, y: e.clientY }
+      if (pointerDown && !dragging && Math.hypot(e.clientX - downPos.x, e.clientY - downPos.y) > 4) {
+        // 进入拖动：停画 rim + 关大面积 backdrop-filter（html.lg-dragging，
+        // 见 liquid-refraction.css），WKWebView 拖动重绘不再涂抹残影
+        dragging = true
+        document.documentElement.classList.add('lg-dragging')
+        canvas.style.opacity = '0'
+      }
+      wake(120)
+    }
     const onPointerDown = (e: PointerEvent) => {
       pointer = { x: e.clientX, y: e.clientY }
+      pointerDown = true
+      downPos = { x: e.clientX, y: e.clientY }
       if ((e.target as Element | null)?.closest?.(GLASS_SELECTOR)) swellTarget = 1
       wake(300)
     }
-    const onPointerUp = () => { swellTarget = 0; wake(300) }
+    const onPointerUp = () => {
+      swellTarget = 0
+      pointerDown = false
+      if (dragging) {
+        dragging = false
+        document.documentElement.classList.remove('lg-dragging')
+        canvas.style.opacity = '1'
+      }
+      wake(300)
+    }
     const onScroll = () => wake(120)
     const onResize = () => { resize(); wake(200) }
-    const onFocus = () => wake(200)
-    const observer = new MutationObserver(() => wake(160))
+    const onFocus = () => wake(420)
+    const observer = new MutationObserver(() => {
+      wake(560)
+      // 入场动画落定后再采一次，rim 与控件最终位置对位
+      window.setTimeout(() => wake(240), 420)
+      window.setTimeout(() => wake(240), 760)
+    })
     observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'data-theme'] })
 
     window.addEventListener('pointermove', onPointerMove, { passive: true })
@@ -275,10 +324,13 @@ export function LiquidGlassLayer() {
     window.addEventListener('scroll', onScroll, { passive: true, capture: true })
     window.addEventListener('resize', onResize)
     window.addEventListener('focusin', onFocus)
+    const onAnimEnd = () => wake(240)
+    window.addEventListener('animationend', onAnimEnd, true)
     wake(400)
 
     return () => {
       cancelAnimationFrame(raf)
+      document.documentElement.classList.remove('lg-dragging')
       removeSegLenses()
       observer.disconnect()
       window.removeEventListener('pointermove', onPointerMove)
@@ -287,6 +339,7 @@ export function LiquidGlassLayer() {
       window.removeEventListener('scroll', onScroll, { capture: true })
       window.removeEventListener('resize', onResize)
       window.removeEventListener('focusin', onFocus)
+      window.removeEventListener('animationend', onAnimEnd, true)
       gl.getExtension('WEBGL_lose_context')?.loseContext()
     }
   }, [])
@@ -296,7 +349,7 @@ export function LiquidGlassLayer() {
       ref={canvasRef}
       aria-hidden="true"
       style={{
-        position: 'fixed', inset: 0, zIndex: 9999,
+        position: 'fixed', inset: 0, zIndex: 60,
         pointerEvents: 'none',
       }}
     />

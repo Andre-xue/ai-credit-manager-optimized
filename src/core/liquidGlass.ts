@@ -7,18 +7,15 @@
  * 本模块只放可单测的纯函数，渲染在 components/LiquidGlassLayer.tsx。
  */
 
-/** 真玻璃只上这些控件：侧边栏、横向标签、开关、主按钮、弹窗/菜单、
- *  输入框、手机底栏、迷你窗标签。密数据区（表格/任务/额度列表）不进，
- *  保留可读毛玻璃，控制 WebGL 面数量（M1 8GB 性能与可读性）。 */
+/** 真玻璃只上小控件：横向标签、开关、主按钮、输入框、手机底栏、
+ *  迷你窗标签。v0.1.593：sidebar/modal/set-modal/ai-model-menu/cmdk-panel
+ *  等大面退出 WebGL 选择器——592 给大矩形画 12px 亮 rim，设置弹窗打开时
+ *  变成浮在最上层的巨大白色描边框（Ethan 录屏实证）；大面改走 CSS 玻璃
+ *  描边+高光。密数据区同样不进。 */
 export const GLASS_SELECTOR = [
-  '.liquid-ui .sidebar',
   '.liquid-ui .seg-control',
   '.liquid-ui .jelly-toggle',
   '.liquid-ui .btn.primary',
-  '.liquid-ui .modal',
-  '.liquid-ui .set-modal',
-  '.liquid-ui .ai-model-menu',
-  '.liquid-ui .cmdk-panel',
   '.liquid-ui .bottom-nav',
   '.liquid-ui .input:focus',
   '[data-lg]',
@@ -29,18 +26,29 @@ export const MAX_GLASS_SURFACES = 48
 
 /** 优先级：弹窗/菜单 > 底栏/侧边栏 > 标签/开关/按钮/输入框。数值小优先。 */
 export function glassPriority(className: string, hasDataLg: boolean): number {
-  if (/\b(modal|set-modal|ai-model-menu|cmdk-panel)\b/.test(className)) return 0
-  if (/\b(bottom-nav|sidebar)\b/.test(className)) return 1
+  if (/\bbottom-nav\b/.test(className)) return 1
   if (hasDataLg) return 1
   return 2
+}
+
+/**
+ * 大面判定（v0.1.593）：宽或高超过视口 45% 且短边不薄（>72px）的面不画
+ * rim——大矩形的亮描边就是录屏里的「巨框」。长薄条（手机底栏、横向
+ * 标签条）短边薄，仍可画。 */
+export function isOversizedSurface(w: number, h: number, vw: number, vh: number): boolean {
+  if (Math.min(w, h) <= 72) return false
+  return w > vw * 0.45 || h > vh * 0.45
 }
 
 export interface GlassRect { x: number; y: number; w: number; h: number; r: number; priority: number }
 
 /** 过滤不可见/零尺寸面，按优先级排序并截断到上限。 */
-export function selectSurfaces(rects: GlassRect[], max = MAX_GLASS_SURFACES): GlassRect[] {
+export function selectSurfaces(
+  rects: GlassRect[], max = MAX_GLASS_SURFACES,
+  viewport: { w: number; h: number } = { w: 1440, h: 900 },
+): GlassRect[] {
   return rects
-    .filter((s) => s.w > 2 && s.h > 2)
+    .filter((s) => s.w > 2 && s.h > 2 && !isOversizedSurface(s.w, s.h, viewport.w, viewport.h))
     .sort((a, b) => a.priority - b.priority)
     .slice(0, max)
 }
