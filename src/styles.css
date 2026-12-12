@@ -4262,3 +4262,15 @@ html.pop-dragging .ai-model-pop {
 .ai-reasoning-menu { position:absolute; right:0; top:calc(100% + 4px); z-index:130; display:flex; flex-direction:column; background:var(--panel); border:1px solid var(--border); border-radius:10px; padding:4px; box-shadow:0 10px 30px rgba(15,18,30,.18); min-width:96px; }
 .ai-reasoning-item { text-align:left; padding:6px 10px; border:0; background:transparent; border-radius:7px; cursor:pointer; color:var(--text); font-size:12px; }
 .ai-reasoning-item.active { background:var(--primary-soft); color:var(--primary); font-weight:600; }
+
+/* v0.1.605：弹窗内容溢出根治——弹窗裁剪、主体单滚动区收纳全部内容 */
+.ai-model-pop { overflow:hidden; }
+.ai-model-pop-body-full { flex-direction:column; }
+.ai-model-pop-main-scroll { flex:1; min-height:0; overflow-y:auto; overscroll-behavior:contain; }
+.ai-model-pop-main-scroll .ai-model-scroll { max-height:none; overflow:visible; }
+.ai-free-addable-toggle { width:100%; border:0; background:transparent; cursor:pointer; font:inherit; text-align:left; align-items:center; }
+.ai-model-sheet { overflow:hidden; }
+.ai-model-sheet-body { flex:1; }
+.ai-model-pop-plats-rows { flex:none; display:flex; flex-direction:column; }
+.ai-model-pop-plats-rows .ai-model-pop-plats-row { padding:5px 0 2px; }
+.ai-model-pop-plats-rows .ai-plat-caps-label { flex:none; width:30px; }

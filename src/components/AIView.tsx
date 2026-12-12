@@ -46,7 +46,7 @@ import { buildDataDigest } from '../core/dataDigest'
 import { SESSIONS_EVENT, OPEN_SESSION_EVENT, NEW_SESSION_EVENT, requestToggleHistory, consumePendingSessionActions, loadSessionList, requestOpenSession, requestNewSession, deleteStoredSession } from '../core/chatSessions'
 import { callByCategory, fetchProviderModels, callLocalChat, fetchLocalAssistantModels, callChat, callChatWithImage } from '../core/providerCall'
 import { fetchUpstreamFreeCatalog, chatUpstream, UPSTREAM_LABEL, upstreamRetryDelayMs, type UpstreamModel, type UpstreamSource, type UpstreamFreeCatalog } from '../core/upstreamFree'
-import { regionOfProvider, accountInFreeCategory, freeKindOfAccountModel, addableFreePlatforms, groupByRegion, formatFetchedAt, FREE_KIND_LABEL, ADDABLE_FREE_CHECKED_AT, type FreeRegion, type FreeKind } from '../core/freeCatalog'
+import { regionOfProvider, accountInFreeCategory, freeKindOfAccountModel, addableFreePlatforms, groupByRegion, formatFetchedAt, FREE_KIND_LABEL, type FreeRegion, type FreeKind } from '../core/freeCatalog'
 import { testFreeAiOption, type FreeAiOption } from '../core/freeAi'
 import {
   loadApisFreeState, apisFreeReady, chatApisFree,
@@ -333,6 +333,8 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
   // v0.1.513：第三段模型菜单搜索词（纯过滤，不落盘、不是模式开关）；换分类/平台时清空，避免把上一个列表的过滤带过来
   const [modelQuery, setModelQuery] = useState('')
   const [popSearchOpen, setPopSearchOpen] = useState(false)
+  // v0.1.605：可添加免费平台默认折叠，长列表不淹没模型、不溢出弹窗
+  const [freeAddableOpen, setFreeAddableOpen] = useState(false)
   const [reasoningMenuOpen, setReasoningMenuOpen] = useState(false)
   const [category, setCategory] = useState<ModelCategory>(() =>
     (savedSel?.category && (AI_CATEGORIES as string[]).includes(savedSel.category)
@@ -2315,23 +2317,22 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
   const freeCatalogNote = category === '免费模型' ? (
     <div className="ai-free-catalog-note">
       <div>
-        {freeCatalog
-          ? <>{t('清单 {time} 拉取', { time: formatFetchedAt(freeCatalog.fetchedAt) })} · Zen/Kilo {freeCatalog.models.length} · OpenRouter {t('零价')} {freeCatalog.openRouterModels.length}</>
-          : t('免费清单拉取中…')}
-        <button className="btn sm" style={{ marginLeft: 8 }} onClick={() => retryUpstream()}>{t('刷新清单')}</button>
+        <button className="btn sm" onClick={() => retryUpstream()}>{t('刷新清单')}</button>
       </div>
       {freeCatalog && Object.entries(freeCatalog.errors).map(([src, err]) => (
         <div key={src} className="ai-free-catalog-err">{src === 'openrouter' ? 'OpenRouter' : UPSTREAM_LABEL[src as UpstreamSource]} {t('清单拉取失败')}：{err}</div>
       ))}
-      <div>{t('国内无匿名公共网关：国内免费模型来自你已添加账户的实时目录与免费/试用额度；未添加的平台在下方列出，去「Key 管理」添加后自动出现。')}</div>
       {(() => { const a = probeAvailSummary(probeTargets.filter(x => x.group === 'free'), probeStore.results); return (
         <div>{t('可用 {ok} / 待复测 {stale} / 不可用 {bad}', { ok: a.ok, stale: a.stale + a.untested, bad: a.bad })}
           {(a.bad + a.stale) > 0 && <button className="btn sm" style={{ marginLeft: 8 }} disabled={retesting} onClick={() => void retestUnavailable()}>{retesting ? t('复测中…') : t('复测不可用')}</button>}
         </div>) })()}
-      <div>{t('Zen 免费池按网络出口限额，代理共享出口易耗尽，换节点/直连后点复测。')}</div>
       {freeAddable.length > 0 && <>
-        <div className="ai-model-group-head"><span>{t('可添加的免费平台')}</span><span className="ai-model-group-count">{t('说明核查于 {date}', { date: ADDABLE_FREE_CHECKED_AT })}</span></div>
-        {groupByRegion(freeAddable, a => a.region).map(rg => (
+        <button type="button" className="ai-model-group-head ai-free-addable-toggle" aria-expanded={freeAddableOpen}
+          onClick={() => setFreeAddableOpen(v => !v)}>
+          <span>{t('可添加的免费平台')}（{freeAddable.length}）</span>
+          <ChevronDown size={13} style={{ transform: freeAddableOpen ? 'rotate(180deg)' : undefined }} />
+        </button>
+        {freeAddableOpen && groupByRegion(freeAddable, a => a.region).map(rg => (
           <div key={`add-${rg.region}`}>
             <div className="ai-model-group-head"><span>{t(rg.label)}</span></div>
             {rg.items.map(a => (
@@ -2339,7 +2340,6 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
                 title={t('打开官方 Key 页面，拿到 Key 后去「Key 管理」添加')}
                 onClick={() => { const url = PROVIDER_MAP[a.providerId]?.apiKeyUrl ?? PROVIDER_MAP[a.providerId]?.officialUrl; if (url) void openExternal(url) }}>
                 <span>{PROVIDER_MAP[a.providerId]?.shortName ?? a.providerId}<span className="ai-model-tag">{t('可添加')} · {t(FREE_KIND_LABEL[a.kind])}</span></span>
-                <small>{a.freeNote}{a.providerId === 'openrouter' && freeCatalog ? `（${t('当前零价清单 {n} 个', { n: freeCatalog.openRouterModels.length })}）` : ''}</small>
               </button>
             ))}
           </div>
@@ -2673,26 +2673,29 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
       <Search size={14} />{modelQuery.trim() && <span className="ai-search-dot" />}
     </button>
   )
-  // 平台横向胶囊单独一行（分类行下方，免费国内/国外小字分隔，横滚）
-  const platformCapsules = (
-    <div className="ai-model-pop-plats-row">
-      {platformGroups.length === 0 && category !== '免费模型' && modelEmptyState}
-      {(category === '免费模型'
-        ? groupByRegion(sortedPlatformGroups, g => g.options[0]?.region ?? 'foreign')
-        : [{ region: 'foreign' as FreeRegion, label: '', items: sortedPlatformGroups }]
-      ).map(rg => (
-        <span key={`caps-${rg.region}`} className="ai-plat-caps-group">
-          {category === '免费模型' && <span className="ai-plat-caps-label">{t(rg.label)}</span>}
-          {rg.items.map(g => (
-            <button key={g.platformKey} className={`ai-pop-cat ai-plat-cap ${g.platformKey === platformKey ? 'active' : ''}`}
-              onClick={() => { setPlatformKey(g.platformKey); const first = g.options[0]; if (first?.account) { setModel(first.key); saveModel(first.key) } }}>
-              <span>{g.platformName}</span>
-              {category === '免费模型' && g.options[0]?.freeKind && <span className="ai-model-tag">{t(FREE_KIND_LABEL[g.options[0].freeKind])}</span>}
-              {g.options[0]?.account && !isAccountEnabled(g.options[0].account) && <span className="off-badge">{t('已停用')}</span>}
-            </button>
-          ))}
-        </span>
+  // 平台横向胶囊（v0.1.605：免费分类国内/国外各一排、左端小字组标、排内横滚；
+  // 非免费分类保持一排）
+  const platCapsule = (g: (typeof sortedPlatformGroups)[number]) => (
+    <button key={g.platformKey} className={`ai-pop-cat ai-plat-cap ${g.platformKey === platformKey ? 'active' : ''}`}
+      onClick={() => { setPlatformKey(g.platformKey); const first = g.options[0]; if (first?.account) { setModel(first.key); saveModel(first.key) } }}>
+      <span>{g.platformName}</span>
+      {category === '免费模型' && g.options[0]?.freeKind && <span className="ai-model-tag">{t(FREE_KIND_LABEL[g.options[0].freeKind])}</span>}
+      {g.options[0]?.account && !isAccountEnabled(g.options[0].account) && <span className="off-badge">{t('已停用')}</span>}
+    </button>
+  )
+  const platformCapsules = category === '免费模型' ? (
+    <div className="ai-model-pop-plats-rows">
+      {groupByRegion(sortedPlatformGroups, g => g.options[0]?.region ?? 'foreign').map(rg => (
+        <div key={`caps-${rg.region}`} className="ai-model-pop-plats-row">
+          <span className="ai-plat-caps-label">{t(rg.label)}</span>
+          {rg.items.map(platCapsule)}
+        </div>
       ))}
+    </div>
+  ) : (
+    <div className="ai-model-pop-plats-row">
+      {platformGroups.length === 0 && modelEmptyState}
+      {sortedPlatformGroups.map(platCapsule)}
     </div>
   )
 
@@ -2731,10 +2734,12 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
       </div>
       <div className="ai-model-pop-cats">{categoryChips}</div>
       {platformCapsules}
-      {freeCatalogNote}
+      {/* v0.1.605：清单说明/计数/复测/可添加平台与模型列表同进主体滚动区，
+          标题/分类/平台行固定；此前说明区在滚动区外撑破弹窗画到窗外 */}
       <div className="ai-model-pop-body ai-model-pop-body-full">
-        <div className="ai-model-pop-models">
-          <div className="ai-model-pop-scroll models">{modelListBody}</div>
+        <div className="ai-model-pop-scroll ai-model-pop-main-scroll">
+          {freeCatalogNote}
+          {modelListBody}
         </div>
       </div>
       <div className="ai-model-pop-resize" onPointerDown={onPopResizePointerDown} />
