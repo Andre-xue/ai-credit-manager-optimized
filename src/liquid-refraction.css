@@ -377,3 +377,64 @@ html[data-theme="dark"].lg-dragging .app-shell.liquid-ui .ai-model-pop { backgro
 .app-shell.liquid-ui .set-content,
 .app-shell.liquid-ui .content > *,
 .app-shell.liquid-ui .ai-page > * { animation: none !important; }
+
+/* ============================================================
+   v0.1.595：594 全禁 backdrop-filter 后真机仍全面双影
+   （静止干净、一动就双、错位约 10px）。剩余嫌疑层 decisive
+   全关：① Mac 透明窗口（tauri.macos.conf.json transparent
+   改 false，窗口不透明，极光是 App 内渐变不依赖窗口透明）
+   ② WebGL 全屏画布层停挂（App/MiniView 不再挂
+   LiquidGlassLayer，全平台同口径含安卓；小控件 rim 改
+   CSS 高光描边）③ fixed 极光层 + filter blur 改静态
+   ④ 大阴影半径收敛、will-change 全清、卡片 hover 位移关。
+   ============================================================ */
+/* html/body/#root 实色底：透明窗口合成不再有透明层可错帧 */
+html:has(.app-shell.liquid-ui), html:has(.app-shell.liquid-ui) body,
+html:has(.app-shell.liquid-ui) #root { background: #e9edff !important; }
+html[data-theme="dark"]:has(.app-shell.liquid-ui),
+html[data-theme="dark"]:has(.app-shell.liquid-ui) body,
+html[data-theme="dark"]:has(.app-shell.liquid-ui) #root { background: #14161f !important; }
+/* 手机极光光斑：fixed+filter:blur 是合成层嫌疑，改 absolute 静态无滤镜 */
+.app-shell.phone-shell.liquid-ui::before,
+.app-shell.claude-ui.phone-shell.liquid-ui::before {
+  position: absolute !important; filter: none !important;
+}
+/* will-change 全清、卡片 hover 位移关：不再提升合成层 */
+.app-shell.liquid-ui *, .app-shell.liquid-ui *::before, .app-shell.liquid-ui *::after {
+  will-change: auto !important;
+}
+.app-shell.liquid-ui .stat-card:hover, .app-shell.liquid-ui .panel:hover,
+.app-shell.liquid-ui .card:hover, .app-shell.liquid-ui .account-card:hover,
+.app-shell.liquid-ui .agent-card:hover, .app-shell.liquid-ui .ai-quick-card:hover {
+  transform: none !important;
+}
+/* 大阴影半径收敛：滚动重绘面积减小 */
+.app-shell.liquid-ui .sidebar { box-shadow: 4px 0 14px rgba(80, 70, 180, .08) !important; }
+.app-shell.claude-ui.liquid-ui .stat-card, .app-shell.claude-ui.liquid-ui .panel,
+.app-shell.claude-ui.liquid-ui .set-section, .app-shell.claude-ui.liquid-ui .agent-card,
+.app-shell.claude-ui.liquid-ui .account-card, .app-shell.liquid-ui .card,
+.app-shell.liquid-ui .set-card, .app-shell.liquid-ui .gen-panel {
+  box-shadow: 0 4px 14px rgba(80, 70, 180, .10), inset 0 1px 0 rgba(255, 255, 255, .9) !important;
+}
+.app-shell.liquid-ui .modal, .app-shell.liquid-ui .set-modal,
+.app-shell.liquid-ui .ai-model-pop, .app-shell.liquid-ui .ai-model-menu,
+.app-shell.liquid-ui .cmdk-panel {
+  box-shadow: 0 10px 32px rgba(50, 40, 140, .20), inset 0 1px 0 rgba(255, 255, 255, .9) !important;
+}
+/* seg 透镜随 WebGL 层停挂，active 胶囊改 CSS 本体（高光描边保观感） */
+.app-shell.liquid-ui .seg-btn.active {
+  background: linear-gradient(165deg, rgba(255, 255, 255, .96), rgba(238, 240, 255, .88)) !important;
+  border: 1px solid rgba(255, 255, 255, .9);
+  box-shadow: 0 3px 10px rgba(80, 70, 180, .22), inset 0 1.5px 0 #fff;
+  transform: none;
+}
+:root[data-theme="dark"] .app-shell.liquid-ui .seg-btn.active {
+  background: linear-gradient(165deg, rgba(88, 94, 128, .95), rgba(58, 62, 88, .92)) !important;
+  border-color: rgba(255, 255, 255, .22);
+  box-shadow: 0 3px 10px rgba(0, 0, 0, .4), inset 0 1px 0 rgba(255, 255, 255, .25);
+}
+/* 小控件 rim 改 CSS 高光描边（替代 WebGL rim） */
+.app-shell.liquid-ui .jelly-toggle, .app-shell.liquid-ui .seg-control,
+.app-shell.liquid-ui .btn.primary, .app-shell.phone-shell.liquid-ui .bottom-nav {
+  box-shadow: inset 0 1.5px 0 rgba(255, 255, 255, .85), inset 0 -6px 12px rgba(129, 140, 248, .14), 0 4px 14px rgba(80, 70, 180, .16);
+}

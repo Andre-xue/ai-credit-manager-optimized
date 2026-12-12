@@ -21,7 +21,6 @@ import { tokenRouterGate } from '../core/tokenrouter'
 import { hasPoolAccounts } from '../core/wbPool'
 import type { AppState } from '../core/types'
 import { t } from '../core/i18n'
-import { LiquidGlassLayer } from './LiquidGlassLayer'
 
 /**
  * 菜单栏迷你窗（桌面端专用，独立窗口 #/mini，v0.1.587 横向标签版）：
@@ -272,7 +271,7 @@ export function MiniView() {
         <button onClick={hide} title={t('收起')} style={{ ...btn, padding: '2px 8px', fontSize: 13 }}>×</button>
       </div>
 
-      {miniLiquid && <LiquidGlassLayer />}
+      {/* v0.1.595：迷你窗同样停挂 WebGL 画布层 */}
       <div role="tablist" data-lg={miniLiquid || undefined} style={{ display: 'flex', gap: 4, background: c.card, border: `1px solid ${c.border}`, borderRadius: 12, padding: 4 }}>
         {tabs.map(tb => (
           <button key={tb.id} role="tab" aria-selected={tab === tb.id} onClick={() => setTab(tb.id)}

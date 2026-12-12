@@ -87,7 +87,6 @@ import { UpdateModal } from './components/UpdateModal'
 import { UpdateReadyPrompt } from './components/UpdateReadyPrompt'
 import { APP_VERSION, currentPlatform, loadAutoUpdateEnabled, saveAutoUpdateEnabled, onSilentUpdatePrefChange, syncSilentUpdatePrefUi, readUpdateDiag, openUpdateDiagDir } from './core/updater'
 import { SilentUpdateSwitch } from './components/SilentUpdateSwitch'
-import { LiquidGlassLayer } from './components/LiquidGlassLayer'
 import { initAutoUpdate, getAutoUpdateUiState, subscribeAutoUpdate, reopenUpdatePrompt } from './core/autoUpdate'
 import { hydrateLocalStore } from './core/localStore'
 import { NOTE_CATEGORIES, buildNote, categoryFromNote, splitNote, defaultCategoryForProvider, isVoiceConfigAccount, VOICE_CONFIG_DISPLAY, type NoteCategory } from './core/modelCategories'
@@ -1385,8 +1384,7 @@ function App() {
 
   return (
     <div className={shellClass}>
-      {/* v0.1.591：液态玻璃真折射层（WebGL2），经典风格不挂载 */}
-      {liquidUi && <LiquidGlassLayer />}
+      {/* v0.1.595：WebGL 全屏折射画布停挂（WKWebView 滚动/拖动与 DOM 错帧双影嫌疑层，彻底停挂验证因果；小控件 rim 改 CSS 高光描边） */}
       {/* v0.1.493：自绘标题栏条已整条删除（见上方 isPhone 处注释），页面整体上移；
           桌面全局搜索按钮在侧边栏顶部标题行右端（下方 brand 行内），手机壳保持 481 形态。 */}
       {/* v0.1.547：手机端不再渲染侧边栏/抽屉——导航全部由底部五格承接，
