@@ -244,13 +244,20 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
   /** 选完是否关窗：置顶时不关（钉住继续浏览/切换），未置顶沿用旧下拉的选完即关 */
   const closePop = () => { if (!popPinRef.current) setModelOpen(false) }
   const resetPopGeom = () => { clearModelPopGeom(); setPopGeom(defaultModelPopGeom(window.innerWidth, window.innerHeight)) }
-  // 标题栏拖动：指针位移 + 边缘吸附（12px 内贴边），全程夹在可视区内
+  // 标题栏拖动：指针位移 + 边缘吸附（12px 内贴边），全程夹在可视区内。
+  // v0.1.596：拖动走 transform 位移（left/top 只在松手提交一次），
+  // 不再每帧改 left/top 触发整窗重排重绘（WKWebView 拖影）；
+  // 拖动期挂 html.pop-dragging 冻结侧边栏显隐/过渡与指针事件，
+  // 指针进出侧边栏区域不再触发展开/隐藏，松手恢复。
+  const [popDrag, setPopDrag] = useState<{ dx: number; dy: number } | null>(null)
   const onPopHeadPointerDown = (e: React.PointerEvent) => {
     if ((e.target as HTMLElement).closest('button')) return
     if (window.innerWidth <= 760) return
     const start = popGeom ?? defaultModelPopGeom(window.innerWidth, window.innerHeight)
     const dx = e.clientX - start.x
     const dy = e.clientY - start.y
+    let cur = start
+    document.documentElement.classList.add('pop-dragging', 'lg-dragging')
     const move = (ev: PointerEvent) => {
       let x = ev.clientX - dx
       let y = ev.clientY - dy
@@ -259,12 +266,16 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
       if (y < snap) y = 8
       if (x + start.w > window.innerWidth - snap) x = window.innerWidth - start.w - 8
       if (y + start.h > window.innerHeight - snap) y = window.innerHeight - start.h - 8
-      setPopGeom(clampModelPopGeom({ ...start, x, y }, window.innerWidth, window.innerHeight))
+      cur = clampModelPopGeom({ ...start, x, y }, window.innerWidth, window.innerHeight)
+      setPopDrag({ dx: cur.x - start.x, dy: cur.y - start.y })
     }
     const up = () => {
       window.removeEventListener('pointermove', move)
       window.removeEventListener('pointerup', up)
-      setPopGeom(g => { if (g) saveModelPopGeom(g); return g })
+      document.documentElement.classList.remove('pop-dragging', 'lg-dragging')
+      setPopDrag(null)
+      setPopGeom(cur)
+      saveModelPopGeom(cur)
     }
     window.addEventListener('pointermove', move)
     window.addEventListener('pointerup', up)
@@ -2552,7 +2563,7 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
     <div className="ai-model-pop"
       // 折叠只改变窗内布局形式，不改变弹窗外框尺寸（2026-12-05 Ethan 录屏定案）：
       // 平台列/模型列收成窄轨后，另一列在原宽高内展开填满；展开/折叠都不改写记忆几何。
-      style={{ left: popGeomEff.x, top: popGeomEff.y, width: popGeomEff.w, height: popGeomEff.h }}>
+      style={{ left: popGeomEff.x, top: popGeomEff.y, width: popGeomEff.w, height: popGeomEff.h, transform: popDrag ? `translate(${popDrag.dx}px, ${popDrag.dy}px)` : undefined }}>
       <div className="ai-model-pop-head" onPointerDown={onPopHeadPointerDown} onDoubleClick={resetPopGeom}>
         <span className="ai-model-pop-title"><GripHorizontal size={14} /> {t('选择模型')}</span>
         <span className="ai-model-pop-head-btns">

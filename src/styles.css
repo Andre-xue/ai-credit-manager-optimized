@@ -4224,3 +4224,15 @@ html.trs-pop-dark, html.trs-pop-dark body, html.trs-pop-dark #root { background:
 .aw-compare-side-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 15px; }
 .aw-diff-pre { max-height: 220px; }
 .aw-diff-pre.tall { max-height: 420px; }
+
+/* v0.1.596：模型弹窗拖到左侧时钻到侧边栏底下被遮（Ethan 录屏：
+   往左移弹窗左半截"消失"、往右移又"展开"）。根因：侧边栏
+   position:sticky+z40 形成层叠上下文，主区无层级，fixed 弹窗
+   z120 被困在主区层内。主区抬到侧边栏之上，浮窗全程可见。 */
+.app-shell:not(.phone-shell) .main { position: relative; z-index: 41; }
+/* 拖动浮窗期间冻结侧边栏：不响应指针、不播显隐过渡，松手恢复 */
+html.pop-dragging .sidebar { pointer-events: none !important; transition: none !important; }
+html.pop-dragging .ai-model-pop {
+  background: var(--panel) !important; box-shadow: none !important;
+  will-change: transform; animation: none !important;
+}

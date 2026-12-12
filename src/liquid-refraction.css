@@ -438,3 +438,66 @@ html[data-theme="dark"]:has(.app-shell.liquid-ui) #root { background: #14161f !i
 .app-shell.liquid-ui .btn.primary, .app-shell.phone-shell.liquid-ui .bottom-nav {
   box-shadow: inset 0 1.5px 0 rgba(255, 255, 255, .85), inset 0 -6px 12px rgba(129, 140, 248, .14), 0 4px 14px rgba(80, 70, 180, .16);
 }
+
+/* ============================================================
+   v0.1.596：残影尾巴二分剩余层。595 关透明窗口/WebGL/
+   backdrop-filter 后拖弹窗仍多层错位副本，且弹窗拖到左侧
+   钻到侧边栏底下被遮（主区层级已在 styles.css 抬升，
+   拖动改 transform 位移 + html.pop-dragging 冻结侧边栏）。
+   本段：极光多层 radial 改单层静态渐变；玻璃面半透明改
+   全不透明（液态靠极光背景+描边+圆角区分），消除半透明
+   叠层滚动/拖动重绘涂抹。
+   ============================================================ */
+.app-shell.liquid-ui {
+  background: linear-gradient(150deg, #cfd8ff 0%, #e6d9ff 34%, #ffd9ec 58%, #c9f2e4 82%, #d7e9ff 100%) !important;
+}
+.app-shell.phone-shell.liquid-ui {
+  background: linear-gradient(150deg, #cfd8ff 0%, #e6d9ff 40%, #ffd9ec 68%, #c9f2e4 100%) !important;
+}
+:root[data-theme="dark"] .app-shell.liquid-ui {
+  background: linear-gradient(150deg, #1b1e33 0%, #2a2140 40%, #33203a 68%, #17302c 100%) !important;
+}
+.app-shell.liquid-ui .sidebar,
+.app-shell.liquid-ui .topbar,
+.app-shell.claude-ui.liquid-ui .stat-card, .app-shell.claude-ui.liquid-ui .panel,
+.app-shell.claude-ui.liquid-ui .set-section, .app-shell.claude-ui.liquid-ui .agent-card,
+.app-shell.claude-ui.liquid-ui .account-card, .app-shell.liquid-ui .card,
+.app-shell.liquid-ui .set-card, .app-shell.liquid-ui .gen-panel,
+.app-shell.liquid-ui .onboarding-card, .app-shell.liquid-ui .sd-block,
+.app-shell.liquid-ui .ai-quick-card, .app-shell.liquid-ui .notice-box,
+.app-shell.liquid-ui .benefit-card, .app-shell.liquid-ui .modal,
+.app-shell.liquid-ui .set-modal, .app-shell.liquid-ui .ai-model-pop,
+.app-shell.liquid-ui .ai-model-menu, .app-shell.liquid-ui .cmdk-panel,
+.app-shell.liquid-ui .toast, .app-shell.phone-shell.liquid-ui .bottom-nav {
+  background: #fbfbff !important;
+}
+:root[data-theme="dark"] .app-shell.liquid-ui .sidebar,
+:root[data-theme="dark"] .app-shell.liquid-ui .topbar,
+:root[data-theme="dark"] .app-shell.claude-ui.liquid-ui .stat-card,
+:root[data-theme="dark"] .app-shell.claude-ui.liquid-ui .panel,
+:root[data-theme="dark"] .app-shell.claude-ui.liquid-ui .set-section,
+:root[data-theme="dark"] .app-shell.claude-ui.liquid-ui .agent-card,
+:root[data-theme="dark"] .app-shell.claude-ui.liquid-ui .account-card,
+:root[data-theme="dark"] .app-shell.liquid-ui .card,
+:root[data-theme="dark"] .app-shell.liquid-ui .set-card,
+:root[data-theme="dark"] .app-shell.liquid-ui .gen-panel,
+:root[data-theme="dark"] .app-shell.liquid-ui .onboarding-card,
+:root[data-theme="dark"] .app-shell.liquid-ui .sd-block,
+:root[data-theme="dark"] .app-shell.liquid-ui .ai-quick-card,
+:root[data-theme="dark"] .app-shell.liquid-ui .modal,
+:root[data-theme="dark"] .app-shell.liquid-ui .set-modal,
+:root[data-theme="dark"] .app-shell.liquid-ui .ai-model-pop,
+:root[data-theme="dark"] .app-shell.liquid-ui .ai-model-menu,
+:root[data-theme="dark"] .app-shell.liquid-ui .cmdk-panel,
+:root[data-theme="dark"] .app-shell.liquid-ui .toast,
+:root[data-theme="dark"] .app-shell.phone-shell.liquid-ui .bottom-nav {
+  background: #1e2030 !important;
+}
+/* 拖动中弹窗全不透明+去阴影（液态 will-change 全清规则需让位 transform） */
+html.pop-dragging .app-shell.liquid-ui .ai-model-pop {
+  background: #fbfbff !important; box-shadow: none !important;
+  will-change: transform !important;
+}
+html[data-theme="dark"].pop-dragging .app-shell.liquid-ui .ai-model-pop {
+  background: #1e2030 !important;
+}
