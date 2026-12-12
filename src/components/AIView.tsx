@@ -6,7 +6,7 @@ import {
   Send, Square, Plus, ChevronDown, ChevronUp, ChevronRight, Copy, Volume2, VolumeX,
   Phone, Layers, ExternalLink, Info, Loader2, FileText, Image as ImageIcon, Video, X, RotateCcw, Mic,
   Search, Download, Database, BookMarked, Columns2, Trash2, MessagesSquare, ArrowLeft, Check, Globe, Shuffle, Lock, Power, Gauge,
-  Pin, PinOff, GripHorizontal, History, RefreshCw, LocateFixed,
+  Pin, PinOff, GripHorizontal, History, RefreshCw,
 } from 'lucide-react'
 import {
   loadHistory, rotateConversationId,
@@ -2812,7 +2812,6 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
         <span className="ai-model-pop-head-btns" onPointerDown={e => e.stopPropagation()}>
           <button className={`ai-pop-icon-btn ${popPin ? 'active' : ''}`} title={popPin ? t('取消置顶') : t('置顶窗口')} onClick={() => setPopPin(v => !v)}>{popPin ? <PinOff size={13} /> : <Pin size={13} />}</button>
           <button className="ai-pop-icon-btn" title={t('刷新清单')} onClick={() => retryUpstream()}><RefreshCw size={13} /></button>
-          <button className="ai-pop-icon-btn" title={t('复位位置')} onClick={resetPopGeom}><LocateFixed size={13} /></button>
           <button className="ai-pop-icon-btn" title={t('关闭')} onClick={() => setModelOpen(false)}><X size={14} /></button>
         </span>
       </div>
