@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Copy, Download, Eye, EyeOff, LayoutGrid, Menu, Pencil, Play, Plus, RefreshCw, ShieldCheck, Trash2 } from 'lucide-react'
 import { ToolShell } from './WorkshopView'
+import { RemoteSessionPanel } from './RemoteSessionPanel'
 import { isAppInstalled, openLocalApp, openExternal, isDesktopApp } from '../core/openExternal'
 import {
   listRemoteDevices, addRemoteDevice, removeRemoteDevice, patchRemoteDevice,
@@ -62,6 +63,7 @@ export function RemoteDesktopTool({ notify, onBack }: { notify: (m: string) => v
   const [recentTab, setRecentTab] = useState<'control' | 'controlled'>('control')
   const [filter, setFilter] = useState<'all' | 'trusted'>('all')
   const [menuOpen, setMenuOpen] = useState(false)
+  const [session, setSession] = useState<string | null>(null)
   const desktop = isDesktopApp()
 
   useEffect(() => {
@@ -94,6 +96,7 @@ export function RemoteDesktopTool({ notify, onBack }: { notify: (m: string) => v
     if (!addr) { notify(mode === 'id' ? '先填对端设备 ID' : '先填对端局域网 IP'); return }
     copy(addr, `${mode === 'id' ? '设备 ID' : 'IP'} ${addr} 已复制，打开 CrossDesk 后粘贴${viewOnly ? '（仅观看）' : ''}连接`)
     if (device) { patchRemoteDevice(device.id, { lastConnectedAt: Date.now() }); refresh() }
+    setSession(addr)
     if (desktop) await openClient()
     else await openExternal('https://web.crossdesk.cn') // 手机作控制端：官方 Web 客户端真实画面与键鼠
   }
@@ -131,6 +134,13 @@ export function RemoteDesktopTool({ notify, onBack }: { notify: (m: string) => v
           )}
         </div>
       </div>
+
+      {session && (
+        <RemoteSessionPanel address={session} notify={notify} onDisconnect={lock => {
+          setSession(null)
+          notify(lock ? '已断开，请在 CrossDesk 客户端确认远端已锁屏' : '已断开连接')
+        }} />
+      )}
 
       {/* 左本桌面 / 右远程桌面 */}
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: 14, marginBottom: 14 }}>
@@ -231,7 +241,7 @@ export function RemoteDesktopTool({ notify, onBack }: { notify: (m: string) => v
                 {d.trusted && <span style={{ marginLeft: 6, fontSize: 11, color: 'var(--accent, #6c5ce7)' }}><ShieldCheck size={11} /> 可信</span>}
               </div>
               <div style={{ fontSize: 12, color: 'var(--text-3)' }}>
-                {d.address}{d.lastConnectedAt ? ` · 上次连接 ${new Date(d.lastConnectedAt).toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })}` : ' · 未连接过'}
+                {d.address} · 在线状态以客户端为准{d.lastConnectedAt ? ` · 上次连接 ${new Date(d.lastConnectedAt).toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })}` : ' · 未连接过'}
               </div>
             </div>
             <button className="btn sm ghost" style={iconBtn} title={d.trusted ? '取消可信' : '标为可信设备'}
