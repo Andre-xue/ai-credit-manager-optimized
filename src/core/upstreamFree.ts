@@ -2,10 +2,13 @@
  * 内置免费模型通道：直连 OpenCode Zen 与 Kilo 两个公共网关（与 dsh-our-free-model 插件同款上游）。
  * - Zen：https://opencode.ai/inference/v1，匿名 Key 固定为 public；免费模型 = id 以 -free 结尾。
  * - Kilo：https://ai-gateway.kilo.ai/api/v1，完全免 Key；免费模型 = id 以 :free 结尾或官方免费路由器。
- * 模型清单跟随上游 /models 实时拉取（本地缓存 6 小时），不内置静态快照。
+ * 模型清单跟随上游 /models 实时拉取（本地缓存 1 小时，v0.1.602 由 6 小时缩短），不内置静态快照。
+ * v0.1.602 另拉 OpenRouter 公开 /models 筛 pricing=0 零价清单（清单免 Key，
+ * 调用需用户自己的 OpenRouter Key，见 freeCatalog）。
  * 传输：桌面走 Rust plugin_http（绕 CORS）、手机走 CapacitorHttp、网页走 fetch。
  */
 import { isNativeApp } from './openExternal'
+import { parseOpenRouterFreeModels, type OpenRouterFreeModel } from './freeCatalog'
 import { isDesktopShell, pluginHttpDesktop } from './plugins'
 
 export type UpstreamSource = 'zen' | 'kilo'
@@ -72,7 +75,7 @@ function sourceHeaders(source: UpstreamSource): Record<string, string> {
 }
 
 const CACHE_KEY = 'acm.upstreamFree.v1'
-const CACHE_TTL_MS = 6 * 3600_000
+const CACHE_TTL_MS = 3600_000
 
 interface CacheShape { at: number; models: UpstreamModel[] }
 
@@ -97,34 +100,74 @@ export function upstreamRetryDelayMs(attempt: number): number | null {
 }
 
 // 会话级缓存与在途去重：视图卸载/重挂时不必重拉，且先前在途的拉取结果不会被丢弃
-let lastGoodModels: UpstreamModel[] | null = null
-let inflightModels: Promise<UpstreamModel[]> | null = null
+let lastGoodCatalog: UpstreamFreeCatalog | null = null
+let inflightCatalog: Promise<UpstreamFreeCatalog> | null = null
 
-/** 拉取两个上游的免费模型清单（单个上游失败不影响另一个）；force 跳过缓存并重新拉取 */
-export async function fetchUpstreamFreeModels(force = false): Promise<UpstreamModel[]> {
+/** 免费目录一次拉取的完整结果：模型 + 各来源失败原因 + 拉取时间（失败明示，不静默消失） */
+export interface UpstreamFreeCatalog {
+  models: UpstreamModel[]
+  openRouterModels: OpenRouterFreeModel[]
+  /** 来源 -> 失败原因（HTTP 状态或网络错误摘要）；成功来源不在此表 */
+  errors: Partial<Record<UpstreamSource | 'openrouter', string>>
+  fetchedAt: number
+}
+
+export const OPENROUTER_MODELS_URL = 'https://openrouter.ai/api/v1/models'
+
+/**
+ * 拉取免费目录：Zen / Kilo 免 Key 清单 + OpenRouter 公开零价清单。
+ * 单个来源失败不影响其他来源，失败原因进 errors 明示；force 跳过缓存。
+ * 缓存 1 小时（v0.1.602 近实时口径），手动刷新走 force。
+ */
+export async function fetchUpstreamFreeCatalog(force = false): Promise<UpstreamFreeCatalog> {
   if (!force) {
-    if (lastGoodModels) return lastGoodModels
+    if (lastGoodCatalog && Date.now() - lastGoodCatalog.fetchedAt < CACHE_TTL_MS) return lastGoodCatalog
     const cached = readCache()
-    if (cached) { lastGoodModels = cached; return cached }
-    if (inflightModels) return inflightModels
+    if (cached) {
+      lastGoodCatalog = { models: cached, openRouterModels: [], errors: {}, fetchedAt: Date.now() }
+      // 缓存只有 Zen/Kilo；OpenRouter 清单后台补拉，不阻塞首屏
+      void fetchUpstreamFreeCatalog(true).catch(() => { /* 补拉失败保留缓存 */ })
+      return lastGoodCatalog
+    }
+    if (inflightCatalog) return inflightCatalog
   }
-  const run = (async () => {
+  const run = (async (): Promise<UpstreamFreeCatalog> => {
+    const errors: UpstreamFreeCatalog['errors'] = {}
     const load = async (source: UpstreamSource): Promise<UpstreamModel[]> => {
       try {
         const r = await httpAny(`${UPSTREAM_BASE[source]}/models`, { method: 'GET', headers: sourceHeaders(source) })
-        if (r.status < 200 || r.status >= 300) return []
+        if (r.status < 200 || r.status >= 300) { errors[source] = `HTTP ${r.status}`; return [] }
         return parseUpstreamModels(source, JSON.parse(r.text))
-      } catch { return [] }
+      } catch (e) { errors[source] = e instanceof Error ? e.message.slice(0, 80) : '网络错误'; return [] }
     }
-    const models = [...(await load('zen')), ...(await load('kilo'))]
-    if (models.length) {
-      lastGoodModels = models
-      try { localStorage.setItem(CACHE_KEY, JSON.stringify({ at: Date.now(), models } satisfies CacheShape)) } catch { /* 忽略 */ }
+    const loadOpenRouter = async (): Promise<OpenRouterFreeModel[]> => {
+      try {
+        const r = await httpAny(OPENROUTER_MODELS_URL, { method: 'GET', headers: {} })
+        if (r.status < 200 || r.status >= 300) { errors.openrouter = `HTTP ${r.status}`; return [] }
+        return parseOpenRouterFreeModels(JSON.parse(r.text))
+      } catch (e) { errors.openrouter = e instanceof Error ? e.message.slice(0, 80) : '网络错误'; return [] }
     }
-    return models
+    const [zen, kilo, openRouterModels] = await Promise.all([load('zen'), load('kilo'), loadOpenRouter()])
+    const models = [...zen, ...kilo]
+    const catalog: UpstreamFreeCatalog = { models, openRouterModels, errors, fetchedAt: Date.now() }
+    if (models.length || openRouterModels.length) {
+      lastGoodCatalog = catalog
+      if (models.length) {
+        try { localStorage.setItem(CACHE_KEY, JSON.stringify({ at: catalog.fetchedAt, models } satisfies CacheShape)) } catch { /* 忽略 */ }
+      }
+    } else if (lastGoodCatalog) {
+      // 全来源失败：保留上一份可用清单并带上本次失败原因，不静默清空
+      return { ...lastGoodCatalog, errors, fetchedAt: lastGoodCatalog.fetchedAt }
+    }
+    return catalog
   })()
-  inflightModels = run
-  try { return await run } finally { if (inflightModels === run) inflightModels = null }
+  inflightCatalog = run
+  try { return await run } finally { if (inflightCatalog === run) inflightCatalog = null }
+}
+
+/** 拉取两个上游的免费模型清单（兼容旧调用方）；force 跳过缓存并重新拉取 */
+export async function fetchUpstreamFreeModels(force = false): Promise<UpstreamModel[]> {
+  return (await fetchUpstreamFreeCatalog(force)).models
 }
 
 /** 组装对话请求体：思考强度映射为网关认的 reasoning_effort（minimal 并入 low） */

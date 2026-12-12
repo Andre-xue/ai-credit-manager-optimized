@@ -6383,7 +6383,7 @@ function SettingsView({ state, onChange, notify, onOpenVault, onClear, onChangeP
             <SettingsRow title="AI 记忆" desc="开启后，AI 在任何会话里都会带上全部历史会话的近期上下文，能记住你之前聊过的内容；关闭则每个会话互相独立。开启会多消耗一些 token。">
               <Toggle checked={!!s.aiMemory} onChange={v => onChange({ aiMemory: v })} />
             </SettingsRow>
-            <SettingsRow title="免费模型通道" desc="直连 OpenCode Zen 与 Kilo 公共网关的免费模型（免 Key，清单跟随上游更新），出现在 AI 助手的「免费模型」分类里。可用性与额度取决于上游和你的网络。">
+            <SettingsRow title="免费模型通道" desc="国外 Zen / Kilo 公共网关免 Key 免费模型 + OpenRouter 公开零价清单（调用需自己的 Key），清单每小时实时拉取；国内免费模型来自已添加账户的实时目录与免费/试用额度。AI 助手「免费模型」分类按国内/国外分组。可用性与额度取决于上游和你的网络。">
               <Toggle checked={s.upstreamFree !== false} onChange={v => onChange({ upstreamFree: v })} />
             </SettingsRow>
             <SettingsRow title="对话自动调用工具" desc="开启后，用自有 API 账户聊天时，AI 可自主调用已连接的 MCP 工具（抓网页、读文件、查资料等，工具在「插件」页连接）。仅本机生效、默认关闭；所选模型不支持工具调用时会自动按普通对话回答。">

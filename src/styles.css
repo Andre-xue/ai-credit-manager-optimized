@@ -658,6 +658,11 @@ tbody tr:hover { background: var(--panel-2); }
 /* 第三段菜单底部「全部模型与测速 →」入口行：与模型行以分隔线区分 */
 .ai-model-option.ai-model-more { border-top: 1px solid var(--border); border-radius: 0 0 6px 6px; margin-top: 4px; padding-top: 10px; color: var(--primary); font-weight: 600; }
 .ai-model-empty { padding: 10px; font-size: 12px; color: var(--text-3); }
+/* v0.1.602：免费目录状态/可添加平台（平台列底部） */
+.ai-free-catalog-note { padding: 8px 10px; font-size: 11px; line-height: 1.6; color: var(--text-3); border-top: 1px solid var(--border); margin-top: 6px; }
+.ai-free-catalog-err { color: var(--danger, #dc2626); }
+.ai-model-option.ai-free-addable { flex-direction: column; align-items: flex-start; gap: 2px; }
+.ai-model-option.ai-free-addable small { color: var(--text-3); font-size: 11px; line-height: 1.5; white-space: normal; text-align: left; }
 /* 第三段模型菜单搜索框与小徽标（v0.1.513）：搜索框是纯过滤输入，钉在菜单顶部 */
 .ai-model-search {
   display: flex; align-items: center; gap: 6px; margin: 2px 2px 5px; padding: 6px 8px;
