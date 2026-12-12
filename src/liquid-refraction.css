@@ -518,15 +518,21 @@ html[data-theme="dark"].pop-dragging .app-shell.liquid-ui,
 html[data-theme="dark"].scrolling .app-shell.liquid-ui {
   background: #14161f !important;
 }
-/* 轮廓框拖动：本体半透明轮廓，内容隐藏不参与重绘 */
+/* v0.1.600：内容可见拖动（599 轮廓框空白被 Ethan 否掉）。
+   完整内容跟随，靠 transform 直写+壳纯色+全不透明+重绘隔离治影；
+   opacity .96 静态快照感，内部不响应指针冻结滚动/动画。 */
 html.pop-dragging .ai-model-pop {
-  background: rgba(124, 92, 246, .10) !important;
-  border: 2px dashed rgba(124, 92, 246, .75) !important;
+  background: var(--panel) !important;
+  border: 1px solid var(--border) !important;
   box-shadow: none !important;
   animation: none !important;
+  opacity: .96;
+  will-change: transform;
+  contain: layout paint;
 }
 html.pop-dragging .ai-model-pop > *:not(.ai-model-pop-head) {
-  visibility: hidden !important;
+  visibility: visible !important;
+  pointer-events: none;
 }
 html.pop-dragging .ai-model-pop-head { cursor: grabbing; }
 
