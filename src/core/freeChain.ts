@@ -53,8 +53,11 @@ export function classifyChainError(e: unknown): ChainClassified {
   // 判定之前，防文案里沾上 quota 类词被误判并给路线上冷却（与四平台同口径）。
   else if (/model_not_found|model.*(?:not found|not available|does not exist|no such model)|no such model|模型(?:不存在|不可用|未找到|已下线)/.test(low)) kind = 'other'
   else if (status === 401 || status === 403 || /unauthor|invalid[_\s]?api[_\s]?key|invalid_api_key|密钥失效|auth_invalid|authentication failed/.test(low)) kind = 'auth'
-  else if (status === 402 || /quota|额度|insufficient|plan_limit|freeusagelimit|余额不足/.test(low)) kind = 'quota'
-  else if (status === 429 || /rate[_\s]?limit|限流|too many requests/.test(low)) kind = 'rate'
+  // v0.1.603：429 是限流（含 Zen 免费池 FreeUsageLimit 按出口 IP 限额），先于额度判定；
+  // 裸 402 不是额度证据（MoMA 539 同口径推广到全链），只认原文额度/余额措辞，
+  // 无证据 402 落 other 原文透传，不许标「额度不足」。
+  else if (status === 429 || /rate[_\s]?limit|freeusagelimit|限流|too many requests/.test(low)) kind = 'rate'
+  else if (/insufficient[_\s]?(?:quota|balance|funds|credit)|quota[_\s]?(?:exceeded|exhausted)|plan_limit|额度不足|余额不足|欠费|out of credits?/.test(low)) kind = 'quota'
   else if (/timeout|timed out|超时/.test(low)) kind = 'timeout'
   else if (/未返回文本|返回为空|空响应|empty response|no text/.test(low)) kind = 'empty'
   else if (status !== undefined && status >= 500) kind = 'server'

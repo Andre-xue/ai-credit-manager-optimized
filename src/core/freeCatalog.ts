@@ -69,7 +69,9 @@ export function freeKindOfAccountModel(
 ): FreeKind | null {
   if (isFreeNamedModel(modelId)) return 'account'
   if (presetMultiplier === 0) return 'account'
-  if (providerId === 'moma' && /jiutian|九天/i.test(modelId)) return 'trial'
+  // v0.1.603：试用仅部分自营——只认九天对话模型（带 chat 且非 safe 分类）；
+  // JIUTIAN-75B-32K 等无 chat 后缀不在试用口径内，不标试用、更不标额度不足
+  if (providerId === 'moma' && /jiutian|九天/i.test(modelId) && /chat/i.test(modelId) && !/safe/i.test(modelId)) return 'trial'
   return null
 }
 

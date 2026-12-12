@@ -54,6 +54,8 @@ export interface ProbeResult {
   failKind?: ProbeFailKind
   /** 人话失败原因（面板/菜单展示用） */
   failReason?: string
+  /** 上游原始报错（v0.1.603：不可用详情可点开看原文，判定依据不藏） */
+  rawError?: string
   /** 限流冷却到期（Retry-After） */
   retryAfterUntil?: number
   /** 失败退避：下次可主动探测的时间 */
@@ -149,7 +151,7 @@ export function isProbeFresh(r: ProbeResult | undefined, now: number): boolean {
 }
 
 /** 把任意错误归类为探测失败类型 + 人话原因（复用免费链分类口径，同一事实同一分类） */
-export function classifyProbeError(e: unknown): { kind: ProbeFailKind; reason: string; retryAfterSec?: number } {
+export function classifyProbeError(e: unknown): { kind: ProbeFailKind; reason: string; retryAfterSec?: number; rawError: string } {
   const cls = classifyChainError(e)
   const low = cls.message.toLowerCase()
   let kind: ProbeFailKind
@@ -162,7 +164,7 @@ export function classifyProbeError(e: unknown): { kind: ProbeFailKind; reason: s
   else if (cls.kind === 'server') kind = 'server'
   else if (cls.kind === 'empty') kind = 'empty'
   else kind = 'other'
-  return { kind, reason: PROBE_FAIL_LABEL[kind], retryAfterSec: cls.retryAfterSec }
+  return { kind, reason: PROBE_FAIL_LABEL[kind], retryAfterSec: cls.retryAfterSec, rawError: cls.message }
 }
 
 // ---------------- 结果写入 ----------------
@@ -173,6 +175,7 @@ export interface ProbeOutcome {
   ms?: number
   failKind?: ProbeFailKind
   failReason?: string
+  rawError?: string
   retryAfterSec?: number
   source: 'passive' | 'active'
   /** 本次是否同时得出视觉结论（v0.1.531 起只许由真读图校验写入，见 visionVerified） */
@@ -210,6 +213,7 @@ export function recordProbeOutcome(id: string, o: ProbeOutcome, now = Date.now()
     r.failStreak = 0
     r.failKind = undefined
     r.failReason = undefined
+    r.rawError = undefined
     r.retryAfterUntil = undefined
     r.nextProbeAt = now + PROBE_FRESH_MS
     if (typeof o.ms === 'number' && o.ms > 0) {
@@ -219,6 +223,7 @@ export function recordProbeOutcome(id: string, o: ProbeOutcome, now = Date.now()
     r.failStreak = (prev?.ok ? 0 : r.failStreak) + 1
     r.failKind = o.failKind ?? 'other'
     r.failReason = o.failReason ?? PROBE_FAIL_LABEL[r.failKind]
+    r.rawError = o.rawError?.slice(0, 500)
     const backoff = probeBackoffMs(r.failStreak, r.failKind, o.retryAfterSec)
     r.nextProbeAt = now + backoff
     r.retryAfterUntil = r.failKind === 'rate' && o.retryAfterSec ? now + o.retryAfterSec * 1000 : undefined
@@ -270,6 +275,26 @@ export function seedProbeOutcome(id: string, o: ProbeOutcome, checkedAt: number,
   return true
 }
 
+// ---------------- 过期降级（v0.1.603） ----------------
+
+/** 失败结果超过 24 小时视为过期：降级「待复测」，不继续挂不可用（网络/额度早变了） */
+export const PROBE_STALE_MS = 24 * 3600_000
+export function isProbeStale(r: ProbeResult | undefined, now = Date.now()): boolean {
+  return !!r && !r.ok && now - r.checkedAt > PROBE_STALE_MS
+}
+/** 有效状态：ok 可用 / bad 不可用（24h 内） / stale 待复测 / none 未测 */
+export function probeState(r: ProbeResult | undefined, now = Date.now()): 'ok' | 'bad' | 'stale' | 'none' {
+  if (!r) return 'none'
+  if (r.ok) return 'ok'
+  return isProbeStale(r, now) ? 'stale' : 'bad'
+}
+export interface ProbeAvailSummary { ok: number; stale: number; bad: number; untested: number }
+export function probeAvailSummary(targets: readonly ProbeTarget[], results: Record<string, ProbeResult>, now = Date.now()): ProbeAvailSummary {
+  const out: ProbeAvailSummary = { ok: 0, stale: 0, bad: 0, untested: 0 }
+  for (const t of targets) { const st = probeState(results[t.id], now); out[st === 'none' ? 'untested' : st]++ }
+  return out
+}
+
 // ---------------- 汇总 / 排序 / 调度（纯函数） ----------------
 
 export interface ProbeSummary { total: number; ok: number; bad: number; untested: number }
@@ -278,16 +303,15 @@ export interface ProbeSummary { total: number; ok: number; bad: number; untested
 export function probeSummary(targets: readonly ProbeTarget[], results: Record<string, ProbeResult>): ProbeSummary {
   let ok = 0, bad = 0
   for (const t of targets) {
-    const r = results[t.id]
-    if (!r) continue
-    if (r.ok) ok++; else bad++
+    const st = probeState(results[t.id])
+    if (st === 'ok') ok++; else if (st === 'bad') bad++
   }
   return { total: targets.length, ok, bad, untested: targets.length - ok - bad }
 }
 
 export function unavailableTargets(targets: readonly ProbeTarget[], results: Record<string, ProbeResult>): { target: ProbeTarget; result: ProbeResult }[] {
   return targets
-    .filter(t => results[t.id] && !results[t.id].ok)
+    .filter(t => probeState(results[t.id]) === 'bad')
     .map(t => ({ target: t, result: results[t.id] }))
     .sort((a, b) => b.result.checkedAt - a.result.checkedAt)
 }
@@ -311,14 +335,14 @@ export function rankProbeGroup(targets: readonly ProbeTarget[], results: Record<
   const rows: ProbeRankRow[] = inGroup.map(t => {
     const r = results[t.id]
     const metric = group === 'general' ? effectivePrice(t, r) : medianSamples(r?.latencySamples ?? [])
-    const metricLabel = !r ? '未测'
+    const metricLabel = !r ? '未测' : probeState(r) === 'stale' ? '待复测'
       : group === 'general'
         ? (metric === null ? '价格未知' : `有效价格 ${formatMetric(metric)}`)
         : (metric === null ? '可用' : `首字 ${formatMs(metric)}`)
     return { target: t, result: r, metric, metricLabel, recommended: false }
   })
   const avail = rows.filter(x => x.result?.ok)
-  const untested = rows.filter(x => !x.result)
+  const untested = rows.filter(x => probeState(x.result) === 'none' || probeState(x.result) === 'stale')
   const byMetric = (a: ProbeRankRow, b: ProbeRankRow) => {
     if (a.metric === null && b.metric === null) return 0
     if (a.metric === null) return 1

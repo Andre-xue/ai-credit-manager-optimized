@@ -346,4 +346,11 @@ export const PART_AI: Record<string, Partial<Record<Lang, string>>> = {
   '当前零价清单 {n} 个': { 'zh-TW': '目前零價清單 {n} 個', en: '{n} zero-price models currently', ja: '現在のゼロ価格モデル {n} 件', ko: '현재 무료 가격 모델 {n}개' },
   '该账户目录里暂未识别到免费模型（免费额度以平台控制台为准）': { 'zh-TW': '該帳戶目錄裡暫未識別到免費模型（免費額度以平台控制台為準）', en: 'No free models identified in this account’s catalog yet (free quota is as shown in the provider console)', ja: 'このアカウントの目録では無料モデルがまだ識別されていません（無料枠はプロバイダのコンソールが正です）', ko: '이 계정 목록에서 아직 무료 모델이 확인되지 않았습니다 (무료 한도는 제공업체 콘솔 기준)' },
   '免费模型清单没拉到（网络或上游问题），自动重试后仍失败。': { 'zh-TW': '免費模型清單沒拉到（網路或上游問題），自動重試後仍失敗。', en: 'Could not fetch the free model list (network or upstream issue); automatic retries also failed.', ja: '無料モデル一覧を取得できませんでした（ネットワークまたは上流の問題）。自動リトライも失敗しました。', ko: '무료 모델 목록을 가져오지 못했습니다 (네트워크 또는 상위 문제). 자동 재시도도 실패했습니다.' },
+  // v0.1.603 不可用判定与复测
+  '可用 {ok} / 待复测 {stale} / 不可用 {bad}': { 'zh-TW': '可用 {ok} / 待複測 {stale} / 不可用 {bad}', en: 'Available {ok} / To retest {stale} / Unavailable {bad}', ja: '利用可能 {ok} / 再テスト待ち {stale} / 利用不可 {bad}', ko: '사용 가능 {ok} / 재테스트 대기 {stale} / 사용 불가 {bad}' },
+  '复测不可用': { 'zh-TW': '複測不可用', en: 'Retest unavailable', ja: '利用不可を再テスト', ko: '사용 불가 재테스트' },
+  '复测中…': { 'zh-TW': '複測中…', en: 'Retesting…', ja: '再テスト中…', ko: '재테스트 중…' },
+  'Zen 免费池按网络出口限额，代理共享出口易耗尽，换节点/直连后点复测。': { 'zh-TW': 'Zen 免費池按網路出口限額，代理共享出口易耗盡，換節點/直連後點複測。', en: 'The Zen free pool is limited per network exit; shared proxy exits run out easily. Switch node or go direct, then retest.', ja: 'Zen の無料プールはネットワーク出口ごとに制限され、共有プロキシ出口は枯渇しやすいです。ノード変更/直接接続後に再テストしてください。', ko: 'Zen 무료 풀은 네트워크 출구별로 제한되며 공유 프록시 출구는 쉽게 소진됩니다. 노드를 바꾸거나 직접 연결한 뒤 재테스트하세요.' },
+  '查看原始报错': { 'zh-TW': '查看原始報錯', en: 'View raw error', ja: '元のエラーを表示', ko: '원본 오류 보기' },
+  '探测时间': { 'zh-TW': '探測時間', en: 'Probed at', ja: '探測時刻', ko: '탐지 시간' },
 }

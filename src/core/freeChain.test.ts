@@ -28,7 +28,7 @@ describe('classifyChainError 错误分类', () => {
   })
   it('402 / quota 文案 → quota', () => {
     expect(classifyChainError(new Error('接口返回 402：plan_limit exceeded')).kind).toBe('quota')
-    expect(classifyChainError(new Error('FreeUsageLimitError — Free usage limit reached')).kind).toBe('quota')
+    expect(classifyChainError(new Error('FreeUsageLimitError — Free usage limit reached')).kind).toBe('rate') // 603: Zen免费池限额=限流
   })
   it('401/403 → auth', () => {
     expect(classifyChainError(new Error('接口返回 401：invalid api key')).kind).toBe('auth')

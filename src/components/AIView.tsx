@@ -3,7 +3,7 @@
 
 import { useEffect, useRef, useState, useMemo, useCallback, Fragment, type ReactNode } from 'react'
 import {
-  Send, Square, Plus, ChevronDown, ChevronUp, ChevronRight, ChevronLeft, Copy, Volume2, VolumeX,
+  Send, Square, Plus, ChevronDown, ChevronUp, ChevronRight, Copy, Volume2, VolumeX,
   Phone, Layers, ExternalLink, Info, Loader2, FileText, Image as ImageIcon, Video, X, RotateCcw, Mic,
   Search, Download, Database, BookMarked, Columns2, Trash2, MessagesSquare, ArrowLeft, Check, Globe, Shuffle, Lock, Power, Gauge,
   Pin, PinOff, GripHorizontal, History,
@@ -71,7 +71,7 @@ import { PROVIDER_MAP } from '../data/providers'
 import { groupOptionsByPlatform, platformKeyOf, platformNameOf, modelNameOf, isFreeModelName, freeModelsFirst, filterModelsByQuery, composeEngineRows } from '../core/modelCascade'
 import {
   loadProbeStore, syncProbeTargets, recordProbeOutcome, seedProbeOutcome, classifyProbeError,
-  probeSummary, unavailableTargets, rankProbeGroup, selectProbeBatch, medianSamples, decideClickProbe,
+  probeSummary, probeAvailSummary, probeState, unavailableTargets, rankProbeGroup, selectProbeBatch, medianSamples, decideClickProbe,
   purgeUnverifiedVisionResults, PROBE_FRESH_MS,
   PROBE_CHANGED_EVENT, PROBE_FAIL_LABEL, type ProbeTarget, type ProbeGroup,
 } from '../core/probeCenter'
@@ -237,11 +237,10 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
   // 悬浮弹窗几何/置顶/两列折叠（v0.1.541，仅本机记忆）
   const [popGeom, setPopGeom] = useState<ModelPopGeom | null>(() => loadModelPopGeom())
   const [popPin, setPopPin] = useState<boolean>(() => loadModelPopPrefs().pin)
-  const [popPlatCollapsed, setPopPlatCollapsed] = useState<boolean>(() => loadModelPopPrefs().plat)
-  const [popModelCollapsed, setPopModelCollapsed] = useState<boolean>(() => loadModelPopPrefs().model)
+  // v0.1.603 平台横排后两列折叠退役（prefs 字段保留兼容）
   const popPinRef = useRef(popPin)
   popPinRef.current = popPin
-  useEffect(() => { saveModelPopPrefs({ pin: popPin, plat: popPlatCollapsed, model: popModelCollapsed }) }, [popPin, popPlatCollapsed, popModelCollapsed])
+  useEffect(() => { saveModelPopPrefs({ pin: popPin, plat: false, model: false }) }, [popPin])
   // 打开时把恢复的几何夹回可视区（换过窗口尺寸/分辨率也不能溢出屏幕）
   useEffect(() => { if (modelOpen) setPopGeom(g => (g ? clampModelPopGeom(g, window.innerWidth, window.innerHeight) : g)) }, [modelOpen])
   /** 选完是否关窗：置顶时不关（钉住继续浏览/切换），未置顶沿用旧下拉的选完即关 */
@@ -321,6 +320,8 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
   }
   // v0.1.513：第三段模型菜单搜索词（纯过滤，不落盘、不是模式开关）；换分类/平台时清空，避免把上一个列表的过滤带过来
   const [modelQuery, setModelQuery] = useState('')
+  const [popSearchOpen, setPopSearchOpen] = useState(false)
+  const [reasoningMenuOpen, setReasoningMenuOpen] = useState(false)
   const [category, setCategory] = useState<ModelCategory>(() =>
     (savedSel?.category && (AI_CATEGORIES as string[]).includes(savedSel.category)
       ? (savedSel.category as ModelCategory) : '免费模型'))
@@ -795,6 +796,8 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
   const [probePanelOpen, setProbePanelOpen] = useState(false)
   const [probeFoldOpen, setProbeFoldOpen] = useState(false)
   const [menuUnavailOpen, setMenuUnavailOpen] = useState(false)
+  const [unavailDetailId, setUnavailDetailId] = useState('')
+  const [retesting, setRetesting] = useState(false)
   // v0.1.531：模型下拉「横向类型标签」面板（预览 mo-xing-lie-biao-heng-xiang-pai-lie-yu-lan 定版）：
   // 类型做横向标签条、一次只展开当前一类；null = 跟随当前分类对应的优先组。
   // 切标签只换展开的组，绝不动已选模型（499 定案）。
@@ -946,7 +949,7 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
             const vr = await callLocalChat('http://127.0.0.1:11434', opt.localModel!, [{ role: 'user', content: prompt }], [img])
             return vr.ok ? vr.text : null
           })
-        } catch (e) { const c = classifyProbeError(e); recordProbeOutcome(t.id, { ok: false, source: 'active', failKind: c.kind, failReason: c.reason, retryAfterSec: c.retryAfterSec }) }
+        } catch (e) { const c = classifyProbeError(e); recordProbeOutcome(t.id, { ok: false, source: 'active', failKind: c.kind, failReason: c.reason, rawError: c.rawError, retryAfterSec: c.retryAfterSec }) }
         return
       }
       const r = await testFreeAiOption(toFreeAiOption(opt), 12000)
@@ -955,7 +958,7 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
         // Zen/Kilo 上游与 APIsFreeLLM 的图片通道口径未核实，不在此下视觉结论（保持未测）；
         // 原云端免费路线的流式真读图校验已随该路线于 v0.1.563 摘除。
       }
-      else { const c = classifyProbeError(new Error(r.error || '测活失败')); recordProbeOutcome(t.id, { ok: false, source: 'active', failKind: c.kind, failReason: c.reason, retryAfterSec: c.retryAfterSec }) }
+      else { const c = classifyProbeError(new Error(r.error || '测活失败')); recordProbeOutcome(t.id, { ok: false, source: 'active', failKind: c.kind, failReason: c.reason, rawError: c.rawError, retryAfterSec: c.retryAfterSec }) }
       return
     }
     // 自有账户引擎：需要本次会话可用的凭据；没有凭据只吃被动数据，不在此报错
@@ -975,7 +978,7 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
     // 真不存在由第二层真请求的 model_not_found 坐实，不在此误判（避免假不可用）。
     try {
       await fetchProviderModels(acct, key)
-    } catch (e) { const c = classifyProbeError(e); recordProbeOutcome(t.id, { ok: false, source: 'active', failKind: c.kind, failReason: c.reason, retryAfterSec: c.retryAfterSec }); return }
+    } catch (e) { const c = classifyProbeError(e); recordProbeOutcome(t.id, { ok: false, source: 'active', failKind: c.kind, failReason: c.reason, rawError: c.rawError, retryAfterSec: c.retryAfterSec }); return }
     // 第二层：1-token 级真请求
     const t0 = Date.now()
     try {
@@ -987,7 +990,7 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
         const vr = await callChatWithImage(acct, key, engineId, prompt, img)
         return vr.ok ? vr.text : null
       })
-    } catch (e) { const c = classifyProbeError(e); recordProbeOutcome(t.id, { ok: false, source: 'active', failKind: c.kind, failReason: c.reason, retryAfterSec: c.retryAfterSec }) }
+    } catch (e) { const c = classifyProbeError(e); recordProbeOutcome(t.id, { ok: false, source: 'active', failKind: c.kind, failReason: c.reason, rawError: c.rawError, retryAfterSec: c.retryAfterSec }) }
   }
   const probeOneTargetRef = useRef(probeOneTarget)
   probeOneTargetRef.current = probeOneTarget
@@ -1057,6 +1060,16 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
     if (target.accountId && !resolvePwd()) { notify(t('单测自有账户模型需先在本页验证主密码')); return }
     setProbeSingleId(target.id)
     try { await probeOneTarget(target) } finally { setProbeSingleId('') }
+  }
+
+  /** v0.1.603：只重测不可用+待复测清单（换节点/直连后一键复测），结果即时更新分组 */
+  const retestUnavailable = async () => {
+    if (retesting || probingRef.current) return
+    const store = loadProbeStore()
+    const list = probeTargetsRef.current.filter(x => ['bad', 'stale'].includes(probeState(store.results[x.id])))
+    if (!list.length) return
+    setRetesting(true)
+    try { for (const x of list) await probeOneTarget(x).catch(() => {}) } finally { setRetesting(false) }
   }
 
   /** 菜单/面板里点选一个探测目标（不可用也可点选：探测不拦发送、不拦选择） */
@@ -1428,7 +1441,7 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
         const targetId = cand.opt ? cand.id : cand.acct ? `own:${cand.acct.id}:${defaultChatEngine(cand.acct.providerId) ?? enginesFor(cand.acct.providerId)[0]?.id ?? ''}` : ''
         if (targetId && probeTargetsRef.current.some(x => x.id === targetId)) {
           const c = classifyProbeError(e)
-          recordProbeOutcome(targetId, { ok: false, source: 'passive', failKind: c.kind, failReason: c.reason, retryAfterSec: c.retryAfterSec })
+          recordProbeOutcome(targetId, { ok: false, source: 'passive', failKind: c.kind, failReason: c.reason, rawError: c.rawError, retryAfterSec: c.retryAfterSec })
         }
         throw e
       }
@@ -1574,7 +1587,7 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
           // 该推断是假阳性源头：自有账户路径根本没把图放进请求（callChat 纯文本），
           // 调用成功与否都证明不了模型读了图；视觉结论只由真读图校验产生。
           if (r.ok) recordProbeOutcome(probeId, { ok: true, ms: Date.now() - callT0, source: 'passive' })
-          else { const c = classifyProbeError(new Error(r.error ?? '调用失败')); recordProbeOutcome(probeId, { ok: false, source: 'passive', failKind: c.kind, failReason: c.reason, retryAfterSec: c.retryAfterSec }) }
+          else { const c = classifyProbeError(new Error(r.error ?? '调用失败')); recordProbeOutcome(probeId, { ok: false, source: 'passive', failKind: c.kind, failReason: c.reason, rawError: c.rawError, retryAfterSec: c.retryAfterSec }) }
         }
       }
       if (!r.ok) {
@@ -1614,7 +1627,7 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
       // v0.1.531：同自有账户路径——只记聊天成败，不再按带图与否推断视觉能力
       if (!r.ok) {
         const c = classifyProbeError(new Error(r.error ?? '本地模型调用失败'))
-        recordProbeOutcome(opt.key, { ok: false, source: 'passive', failKind: c.kind, failReason: c.reason })
+        recordProbeOutcome(opt.key, { ok: false, source: 'passive', failKind: c.kind, failReason: c.reason, rawError: c.rawError })
         throw new Error(r.error ?? t('本地模型调用失败'))
       }
       recordProbeOutcome(opt.key, { ok: true, ms: Date.now() - localT0, source: 'passive' })
@@ -2245,7 +2258,7 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
     void testFreeAiOption(opt).then(r => {
       // v0.1.504：选中即测活的结果同时记入全局探测中心（被动数据源之一）
       if (r.ok) recordProbeOutcome(o.key, { ok: true, ms: r.ms, source: 'passive' })
-      else { const c = classifyProbeError(new Error(r.error || '测活失败')); recordProbeOutcome(o.key, { ok: false, source: 'passive', failKind: c.kind, failReason: c.reason, retryAfterSec: c.retryAfterSec }) }
+      else { const c = classifyProbeError(new Error(r.error || '测活失败')); recordProbeOutcome(o.key, { ok: false, source: 'passive', failKind: c.kind, failReason: c.reason, rawError: c.rawError, retryAfterSec: c.retryAfterSec }) }
       if (r.ok) notify(t('免费模型已跑通：{name}（{ms} 毫秒）', { name: id, ms: String(r.ms) }))
       else notify(t('免费模型测不通：{name} —— {err}', { name: id, err: r.error ?? '' }))
     })
@@ -2299,6 +2312,11 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
         <div key={src} className="ai-free-catalog-err">{src === 'openrouter' ? 'OpenRouter' : UPSTREAM_LABEL[src as UpstreamSource]} {t('清单拉取失败')}：{err}</div>
       ))}
       <div>{t('国内无匿名公共网关：国内免费模型来自你已添加账户的实时目录与免费/试用额度；未添加的平台在下方列出，去「Key 管理」添加后自动出现。')}</div>
+      {(() => { const a = probeAvailSummary(probeTargets.filter(x => x.group === 'free'), probeStore.results); return (
+        <div>{t('可用 {ok} / 待复测 {stale} / 不可用 {bad}', { ok: a.ok, stale: a.stale + a.untested, bad: a.bad })}
+          {(a.bad + a.stale) > 0 && <button className="btn sm" style={{ marginLeft: 8 }} disabled={retesting} onClick={() => void retestUnavailable()}>{retesting ? t('复测中…') : t('复测不可用')}</button>}
+        </div>) })()}
+      <div>{t('Zen 免费池按网络出口限额，代理共享出口易耗尽，换节点/直连后点复测。')}</div>
       {freeAddable.length > 0 && <>
         <div className="ai-model-group-head"><span>{t('可添加的免费平台')}</span><span className="ai-model-group-count">{t('说明核查于 {date}', { date: ADDABLE_FREE_CHECKED_AT })}</span></div>
         {groupByRegion(freeAddable, a => a.region).map(rg => (
@@ -2317,33 +2335,6 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
       </>}
     </div>
   ) : null
-  const platformRow = (g: (typeof sortedPlatformGroups)[number]) => (
-    <button key={g.platformKey} className={`ai-model-option ${g.platformKey === platformKey ? 'active' : ''}`}
-      onClick={() => {
-        setPlatformKey(g.platformKey)
-        const first = g.options[0]
-        if (first?.account) { setModel(first.key); saveModel(first.key) }
-      }}>
-      <span>{g.platformName}</span>
-      {category === '免费模型' && g.options[0]?.freeKind && <span className="ai-model-tag">{t(FREE_KIND_LABEL[g.options[0].freeKind])}</span>}
-      {g.options[0]?.account && !isAccountEnabled(g.options[0].account) && <span className="off-badge">{t('已停用')}</span>}
-    </button>
-  )
-  const platformList = (
-    <>
-      {platformGroups.length === 0 && category !== '免费模型' && modelEmptyState}
-      {category === '免费模型'
-        ? groupByRegion(sortedPlatformGroups, g => g.options[0]?.region ?? 'foreign').map(rg => (
-          <div key={`region-${rg.region}`}>
-            <div className="ai-model-group-head"><span>{t(rg.label)}</span><span className="ai-model-group-count">{rg.items.length}</span></div>
-            {rg.items.map(platformRow)}
-          </div>
-        ))
-        : sortedPlatformGroups.map(platformRow)}
-      {freeCatalogNote}
-    </>
-  )
-
   // 第三段「模型」：按钮与列表只展示模型名；未选时按钮显示空、不自动替选。
   // 自有账户平台下是该账户的引擎列表，菜单底部「全部模型与测速 →」进引擎面板
   // （原底部行「引擎」按钮的去处，469 面板功能原样保留）；其余平台下是平台内的模型选项。
@@ -2361,7 +2352,7 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
       const sub = targets.filter(x => x.group === g)
       if (!sub.length) continue
       const ranked = rankProbeGroup(sub, probeStore.results, g).map(r => r.target.id)
-      const bad = sub.filter(x => probeStore.results[x.id] && !probeStore.results[x.id].ok).map(x => x.id)
+      const bad = sub.filter(x => probeState(probeStore.results[x.id]) === 'bad').map(x => x.id)
       orderIds.push(...ranked, ...bad)
     }
     const byKey = new Map(currentPlatform.options.map(o => [o.key, o]))
@@ -2371,14 +2362,10 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
     for (const o of currentPlatform.options) if (!seen.has(o.key)) out.push(o)
     return out
   }, [currentPlatform, platformIsAccount, probeTargets, probeStore])
-  const optionProbeBad = (key: string) => {
-    const r = probeStore.results[key]
-    return !!r && !r.ok
-  }
+  const optionProbeBad = (key: string) => probeState(probeStore.results[key]) === 'bad'
   const engineProbeBad = (engineId: string) => {
     if (!currentAccount) return false
-    const r = probeStore.results[`own:${currentAccount.id}:${engineId}`]
-    return !!r && !r.ok
+    return probeState(probeStore.results[`own:${currentAccount.id}:${engineId}`]) === 'bad'
   }
   // v0.1.520：下拉「点击未测即测」——在测集合（状态点转圈用）、失败非阻塞提示、合作模型扣费确认
   const [clickProbing, setClickProbing] = useState<ReadonlySet<string>>(new Set())
@@ -2630,22 +2617,69 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
           <span>{t('暂时不可用（{n}）', { n: unavailRows.length })}</span><ChevronDown size={13} style={{ transform: menuUnavailOpen ? 'rotate(180deg)' : undefined }} />
         </button>
         {menuUnavailOpen && unavailRows.map(({ target, result }) => (
-          <button key={target.id} className="ai-model-option probe-unavail-row" onClick={() => { selectProbeTarget(target); setMenuUnavailOpen(false) }}>
-            <span>{target.name}</span><small>{target.platformName} · {result.failReason ?? t('调用失败')}</small>
-          </button>
+          <div key={target.id}>
+            <button className="ai-model-option probe-unavail-row" onClick={() => { selectProbeTarget(target); setMenuUnavailOpen(false) }}>
+              <span>{target.name}</span><small>{target.platformName} · {result.failReason ?? t('调用失败')}</small>
+            </button>
+            <button className="ai-model-option probe-unavail-detail-toggle" onClick={() => setUnavailDetailId(unavailDetailId === target.id ? '' : target.id)}>
+              <small>{t('查看原始报错')}</small>
+            </button>
+            {unavailDetailId === target.id && <div className="ai-free-catalog-err">{t('探测时间')} {new Date(result.checkedAt).toLocaleString(locale())}<br />{result.rawError ?? result.failReason ?? t('调用失败')}</div>}
+          </div>
         ))}
       </>}
     </>
   )
 
-  // 推理分段控件（桌面悬浮窗与手机上拉面板共用同一 reasoning 状态与存储）
+  // v0.1.603 定版：思考下拉 + 搜索图标展开（标题行）；Esc/关闭收起并清空关键词，有词图标带状态点
   const reasoningSeg = (
-    <div className="ai-pop-reasoning" role="group">
-      {REASONING_LEVELS.map(l => (
-        <button key={l} className={`ai-pop-reasoning-btn ${reasoning === l ? 'active' : ''}`} title={t(REASONING_DESC[l])}
-          onClick={() => { setReasoning(l); notify(t('{level}：{desc}', { level: l, desc: t(REASONING_DESC[l]) })) }}>
-          {l === 'Off' ? t('关闭') : l}
-        </button>
+    <span className="ai-reasoning-drop" onPointerDown={e => e.stopPropagation()}>
+      <button className="ai-pop-cat ai-reasoning-btn" onClick={() => setReasoningMenuOpen(v => !v)}>
+        <span>{reasoning === 'Off' ? t('关闭') : reasoning}</span><ChevronDown size={12} />
+      </button>
+      {reasoningMenuOpen && (
+        <span className="ai-reasoning-menu">
+          {REASONING_LEVELS.map(l => (
+            <button key={l} className={`ai-reasoning-item ${reasoning === l ? 'active' : ''}`} title={t(REASONING_DESC[l])}
+              onClick={() => { setReasoning(l); setReasoningMenuOpen(false); notify(t('{level}：{desc}', { level: l, desc: t(REASONING_DESC[l]) })) }}>
+              {l === 'Off' ? t('关闭') : l}
+            </button>
+          ))}
+        </span>
+      )}
+    </span>
+  )
+  const searchControl = popSearchOpen ? (
+    <span className="ai-model-search ai-search-expanded" onPointerDown={e => e.stopPropagation()}>
+      <Search size={13} />
+      <input value={modelQuery} autoFocus onChange={e => setModelQuery(e.target.value)} placeholder={t('搜索模型…')}
+        onKeyDown={e => { if (e.key === 'Escape') { setModelQuery(''); setPopSearchOpen(false) } }} />
+      <button className="ai-pop-icon-btn" title={t('关闭')} onClick={() => { setModelQuery(''); setPopSearchOpen(false) }}><X size={12} /></button>
+    </span>
+  ) : (
+    <button className="ai-pop-icon-btn ai-search-btn" title={t('搜索模型…')} onPointerDown={e => e.stopPropagation()} onClick={() => setPopSearchOpen(true)}>
+      <Search size={14} />{modelQuery.trim() && <span className="ai-search-dot" />}
+    </button>
+  )
+  // 平台横向胶囊单独一行（分类行下方，免费国内/国外小字分隔，横滚）
+  const platformCapsules = (
+    <div className="ai-model-pop-plats-row">
+      {platformGroups.length === 0 && category !== '免费模型' && modelEmptyState}
+      {(category === '免费模型'
+        ? groupByRegion(sortedPlatformGroups, g => g.options[0]?.region ?? 'foreign')
+        : [{ region: 'foreign' as FreeRegion, label: '', items: sortedPlatformGroups }]
+      ).map(rg => (
+        <span key={`caps-${rg.region}`} className="ai-plat-caps-group">
+          {category === '免费模型' && <span className="ai-plat-caps-label">{t(rg.label)}</span>}
+          {rg.items.map(g => (
+            <button key={g.platformKey} className={`ai-pop-cat ai-plat-cap ${g.platformKey === platformKey ? 'active' : ''}`}
+              onClick={() => { setPlatformKey(g.platformKey); const first = g.options[0]; if (first?.account) { setModel(first.key); saveModel(first.key) } }}>
+              <span>{g.platformName}</span>
+              {category === '免费模型' && g.options[0]?.freeKind && <span className="ai-model-tag">{t(FREE_KIND_LABEL[g.options[0].freeKind])}</span>}
+              {g.options[0]?.account && !isAccountEnabled(g.options[0].account) && <span className="off-badge">{t('已停用')}</span>}
+            </button>
+          ))}
+        </span>
       ))}
     </div>
   )
@@ -2668,44 +2702,22 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
       style={{ left: popGeomEff.x, top: popGeomEff.y, width: popGeomEff.w, height: popGeomEff.h }}>
       <div className="ai-model-pop-head" onPointerDown={onPopHeadPointerDown} onDoubleClick={resetPopGeom}>
         <span className="ai-model-pop-title"><GripHorizontal size={14} /> {t('选择模型')}</span>
-        <span className="ai-model-pop-head-btns">
+        <span className="ai-head-spacer" />
+        {searchControl}
+        {reasoningSeg}
+        <span className="ai-model-pop-head-btns" onPointerDown={e => e.stopPropagation()}>
           <button className={`ai-pop-icon-btn ${popPin ? 'active' : ''}`} title={popPin ? t('取消置顶') : t('置顶窗口')} onClick={() => setPopPin(v => !v)}>{popPin ? <PinOff size={13} /> : <Pin size={13} />}</button>
           <button className="ai-pop-icon-btn" title={t('复位位置')} onClick={resetPopGeom}><RotateCcw size={13} /></button>
           <button className="ai-pop-icon-btn" title={t('关闭')} onClick={() => setModelOpen(false)}><X size={14} /></button>
         </span>
       </div>
       <div className="ai-model-pop-cats">{categoryChips}</div>
-      <div className="ai-model-pop-searchrow">
-        {currentPlatform
-          ? <div className="ai-model-search"><Search size={13} /><input value={modelQuery} onChange={e => setModelQuery(e.target.value)} placeholder={t('搜索模型…')} autoFocus /></div>
-          : <div className="ai-model-search-spacer" />}
-        {reasoningSeg}
-      </div>
-      <div className={`ai-model-pop-body${popPlatCollapsed ? ' plat-collapsed' : ''}${popModelCollapsed ? ' model-collapsed' : ''}`}>
-        {popPlatCollapsed ? (
-          <button className="ai-model-pop-strip" title={t('展开平台列表')} onClick={() => setPopPlatCollapsed(false)}>
-            <ChevronRight size={13} /><span className="ai-model-pop-strip-text">{t('平台')}</span>
-          </button>
-        ) : (
-          <div className="ai-model-pop-plats">
-            <div className="ai-model-pop-colhead"><span>{t('平台')}</span>
-              <button className="ai-pop-icon-btn" title={t('收起平台列表')} onClick={() => setPopPlatCollapsed(true)}><ChevronLeft size={13} /></button>
-            </div>
-            <div className="ai-model-pop-scroll">{platformList}</div>
-          </div>
-        )}
-        {popModelCollapsed ? (
-          <button className="ai-model-pop-strip" title={t('展开模型列表')} onClick={() => setPopModelCollapsed(false)}>
-            <ChevronLeft size={13} /><span className="ai-model-pop-strip-text">{t('模型')}</span>
-          </button>
-        ) : (
-          <div className="ai-model-pop-models">
-            <div className="ai-model-pop-colhead"><span>{t('模型')}</span>
-              <button className="ai-pop-icon-btn" title={t('收起模型列表')} onClick={() => setPopModelCollapsed(true)}><ChevronRight size={13} /></button>
-            </div>
-            <div className="ai-model-pop-scroll models">{modelListBody}</div>
-          </div>
-        )}
+      {platformCapsules}
+      {freeCatalogNote}
+      <div className="ai-model-pop-body ai-model-pop-body-full">
+        <div className="ai-model-pop-models">
+          <div className="ai-model-pop-scroll models">{modelListBody}</div>
+        </div>
       </div>
       <div className="ai-model-pop-resize" onPointerDown={onPopResizePointerDown} />
     </div>
@@ -2770,12 +2782,7 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
         <button className="ai-pop-icon-btn" title={t('关闭')} onClick={() => setModelOpen(false)}><X size={16} /></button>
       </div>
       <div className="ai-model-pop-cats">{categoryChips}</div>
-      <div className="ai-model-pop-searchrow">
-        {currentPlatform
-          ? <div className="ai-model-search"><Search size={13} /><input value={modelQuery} onChange={e => setModelQuery(e.target.value)} placeholder={t('搜索模型…')} /></div>
-          : <div className="ai-model-search-spacer" />}
-        {reasoningSeg}
-      </div>
+      <div className="ai-model-pop-searchrow">{searchControl}{reasoningSeg}</div>
       <div className="ai-model-sheet-body">
         <div className="ai-model-sheet-sec">{t('平台')}</div>
         <div className="ai-model-sheet-plats">{platformListSheet}</div>

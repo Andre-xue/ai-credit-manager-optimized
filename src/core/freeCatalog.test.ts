@@ -27,7 +27,7 @@ describe('freeCatalog 地区与入选（v0.1.602）', () => {
     expect(freeKindOfAccountModel('oneai', 'gpt-6-luna:free')).toBe('account')
     expect(freeKindOfAccountModel('tokenrouter', 'deepseek/deepseek-v4.1-flash-1017-free')).toBe('account')
     expect(freeKindOfAccountModel('inferbase', 'auto', 0)).toBe('account')
-    expect(freeKindOfAccountModel('moma', 'jiutian-lantern-397b')).toBe('trial')
+    expect(freeKindOfAccountModel('moma', 'jiutian-35b-256k-chat')).toBe('trial')
     expect(freeKindOfAccountModel('moma', 'deepseek-v4-flash')).toBeNull()
     expect(freeKindOfAccountModel('deepseek', 'deepseek-v4-flash', 0.15)).toBeNull()
     expect(freeKindOfAccountModel('glm', 'glm-4.5-flash', 0.08)).toBeNull()

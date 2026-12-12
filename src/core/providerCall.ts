@@ -363,6 +363,20 @@ function usageTokensOf(json: any): number {
   return p + c
 }
 
+
+/** 提取聊天文本（v0.1.603）：推理模型（如硅基流动 DeepSeek/Qwen 推理款）常把
+ * 正文放 reasoning_content、content 为空，旧提取只认 content 误报「返回为空」；
+ * content 也可能是分片数组。按 content → reasoning_content → text 兜底。 */
+export function extractChatText(json: unknown): string {
+  const msg = (json as { choices?: { message?: { content?: unknown; reasoning_content?: unknown }; text?: unknown }[] })?.choices?.[0]
+  const flat = (v: unknown): string => {
+    if (typeof v === 'string') return v
+    if (Array.isArray(v)) return v.map(x => typeof x === 'string' ? x : ((x as { text?: unknown })?.text ?? '')).join('')
+    return ''
+  }
+  return flat(msg?.message?.content) || flat(msg?.message?.reasoning_content) || flat(msg?.text)
+}
+
 /** 对话：OpenAI 兼容 chat completions（非流式，简化处理）。
  * maxTokens（v0.1.473）：可选输出上限，翻译等短任务场景传入；不传则不带
  * max_tokens、行为与旧版一致。被平台以 400 拒绝时随可选参数一并剥离重试。 */
@@ -443,7 +457,7 @@ export async function callChat(
       } else throw e
     }
     const json = JSON.parse(raw)
-    const text = json.choices?.[0]?.message?.content ?? json.choices?.[0]?.text ?? ''
+    const text = extractChatText(json)
     if (!text) return noteTokenRouterCall(account, noteMoma(noteAnyApiCall(account, noteOneAiCall(account, { ok: false, text: '', error: '接口未返回文本内容，请检查模型名与账户配置' }, usageTokensOf(json)), usageTokensOf(json)), usageTokensOf(json)), usageTokensOf(json))
     return noteTokenRouterCall(account, noteMoma(noteAnyApiCall(account, noteOneAiCall(account, { ok: true, text }, usageTokensOf(json)), usageTokensOf(json)), usageTokensOf(json)), usageTokensOf(json))
   } catch (e) {
@@ -570,7 +584,7 @@ export async function callChatWithImage(
     }
     const raw = isDesktopApp() ? await invokeApi(url, apiKey, body) : await directFetch(url, apiKey, body)
     const json = JSON.parse(raw)
-    const text = json.choices?.[0]?.message?.content ?? json.choices?.[0]?.text ?? ''
+    const text = extractChatText(json)
     if (!text) return { ok: false, text: '', error: '接口未返回文本内容' }
     return { ok: true, text }
   } catch (e) {
@@ -1005,7 +1019,7 @@ export async function callLocalChat(
     const body = { model, messages: outMessages, stream: false, temperature: 0.3 }
     const raw = isDesktopApp() ? await invokeApi(url, 'local', body) : await directFetch(url, 'local', body)
     const json = JSON.parse(raw)
-    const text = json.choices?.[0]?.message?.content ?? json.choices?.[0]?.text ?? ''
+    const text = extractChatText(json)
     if (!text) return { ok: false, text: '', error: `本地模型 ${model} 未返回文本，请确认模型支持对话` }
     return { ok: true, text: String(text).trim() }
   } catch (e) { return toError(e) }

@@ -20,7 +20,7 @@ const T = (id: string, over: Partial<ProbeTarget> = {}): ProbeTarget => ({
   id, name: id, platformName: 'P', platformKey: 'p', group: 'free', autoProbe: true, ...over,
 })
 const R = (over: Partial<ProbeResult> = {}): ProbeResult => ({
-  ok: true, source: 'active', checkedAt: 1000, latencySamples: [500], attempts: 4, successes: 4, failStreak: 0, ...over,
+  ok: true, source: 'active', checkedAt: Date.now(), latencySamples: [500], attempts: 4, successes: 4, failStreak: 0, ...over,
 })
 
 describe('中位数与成功率', () => {

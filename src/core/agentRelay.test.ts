@@ -12,7 +12,7 @@ const availMap = (m: Record<string, AgentAvailability>) => (id: string) => m[id]
 describe('接力触发：失败分类', () => {
   it('额度类输出 → quota', () => {
     expect(classifyRelayFailure('Error: quota exceeded for this account', 1)).toEqual({ kind: 'quota', label: '额度耗尽' })
-    expect(classifyRelayFailure('FreeUsageLimitError — Free usage limit reached', 1)?.kind).toBe('quota')
+    expect(classifyRelayFailure('FreeUsageLimitError — Free usage limit reached', 1)?.kind).toBe('rate')
     expect(classifyRelayFailure('接口返回 402：plan_limit exceeded', 1)?.kind).toBe('quota')
   })
   it('限流类输出 → rate', () => {
