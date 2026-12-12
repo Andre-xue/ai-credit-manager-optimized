@@ -11,6 +11,8 @@ import {
   unsealSharedKeyRaw,
   type PairingSession, type RemoteDevice, type RemoteEnvelope, type RemoteSettings,
 } from './remoteAccess'
+import { activeRemotePassword, readRemoteSelf } from './remoteSelf'
+import { registerDesktopSignaling } from './desktopSession'
 
 type InvokeFn = (cmd: string, args?: Record<string, unknown>) => Promise<unknown>
 
@@ -462,6 +464,10 @@ export async function startRemoteHost(): Promise<void> {
   await pushDevicesToRust()
   running = true
   lanIp = await invoke<string>('remote_local_ip').catch(() => '')
+  // 随身桌面：本机 ID/当前密码下发 Rust（ID+密码握手校验）+ 信令登记
+  const desktopSelf = readRemoteSelf()
+  await invoke('remote_desktop_set_self', { id: desktopSelf.id, password: activeRemotePassword(desktopSelf) }).catch(() => {})
+  if (lanIp) void registerDesktopSignaling(desktopSelf.id, `${lanIp}:${settings.port}`)
   if (settings.relayEnabled) startRelayLoop()
   audit('远程访问开启', `端口 ${settings.port}`)
   // 屏幕开关若开着，捕获随总开关一起拉起

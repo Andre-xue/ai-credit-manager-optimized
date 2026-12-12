@@ -1,11 +1,13 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Copy, Eye, EyeOff, LayoutGrid, Pencil, Plus, RefreshCw, ShieldCheck, Trash2 } from 'lucide-react'
 import { ToolShell } from './WorkshopView'
 import { RemoteSessionPanel } from './RemoteSessionPanel'
 import { isDesktopApp, isNativeApp } from '../core/openExternal'
 import { ScreenRemoteView } from './ScreenRemoteView'
+import { DesktopSessionView } from './DesktopSessionView'
+import { lookupDesktopSignaling, registerDesktopSignaling } from '../core/desktopSession'
 import { loadRemoteHost, REMOTE_DEFAULT_PORT } from '../core/remoteAccess'
-import { pingRemoteAddr, parseRemoteAddr } from '../core/remoteClient'
+import { parseRemoteAddr } from '../core/remoteClient'
 import { readRemoteSelf, saveRemoteSelf, genRemotePassword, formatRemoteId, activeRemotePassword, type RemoteSelfInfo } from '../core/remoteSelf'
 import {
   listRemoteDevices, addRemoteDevice, removeRemoteDevice, patchRemoteDevice,
@@ -44,6 +46,21 @@ export function RemoteDesktopTool({ notify, onBack }: { notify: (m: string) => v
   const [session, setSession] = useState<string | null>(null)
   const desktop = isDesktopApp()
 
+  const invokeCmd = async <T,>(cmd: string, args?: Record<string, unknown>): Promise<T> => {
+    const w = window as unknown as { __TAURI_INTERNALS__?: { invoke?: (c: string, a?: Record<string, unknown>) => Promise<unknown> } }
+    if (!w.__TAURI_INTERNALS__?.invoke) throw new Error('随身桌面连接仅桌面/手机 App 内可用')
+    return w.__TAURI_INTERNALS__.invoke(cmd, args) as Promise<T>
+  }
+  // 本机 ID/密码同步给 Rust 握手校验 + 信令登记（改密码立即生效）
+  useEffect(() => {
+    if (!desktop) return
+    void invokeCmd('remote_desktop_set_self', { id: self.id, password: activeRemotePassword(self) }).catch(() => {})
+    void invokeCmd<string>('remote_local_ip').then(ip => {
+      if (ip) void registerDesktopSignaling(self.id, `${ip}:${REMOTE_DEFAULT_PORT}`)
+    }).catch(() => {})
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [desktop, self])
+
 
   const saveSelf = (next: RemoteSelfInfo) => { setSelf(next); saveRemoteSelf(next) }
   const refresh = () => setDevices(listRemoteDevices())
@@ -71,16 +88,33 @@ export function RemoteDesktopTool({ notify, onBack }: { notify: (m: string) => v
       notify(viewOnly ? '正在内部连接（仅观看）…' : '正在内部连接…')
       return
     }
-    // 桌面作主控：先真实探测对端魔方远程服务是否在线
-    const parsed = parseRemoteAddr(addr)
-    const hostIp = mode === 'ip' ? (parsed?.host ?? addr) : null
-    if (!hostIp) { notify('桌面端请用 IP 连接已配对的魔方桌面；ID 连接在手机端内部完成'); return }
+    // 桌面作主控（v0.1.616）：ID 先查信令、再局域网发现寻址，IP 直连；
+    // ID+密码握手后帧通道实时画面+键鼠，全在魔方内部
+    if (!peerPwd.trim()) { notify('先填对端连接密码（对端随身桌面里显示的固定/随机密码）'); return }
     setConnecting(true)
-    const lat = await pingRemoteAddr(hostIp, parsed?.port ?? REMOTE_DEFAULT_PORT)
-    setConnecting(false)
-    if (lat === null) { notify(`连不上 ${hostIp}：确认对端魔方远程访问已开启且同一网络`); return }
-    setSession(addr)
-    notify(`已连通 ${hostIp}（${lat}ms），会话在魔方内部`)
+    try {
+      let target: string | null = null
+      if (mode === 'ip') {
+        const parsed = parseRemoteAddr(addr)
+        target = parsed ? `${parsed.host}:${parsed.port ?? REMOTE_DEFAULT_PORT}` : `${addr}:${REMOTE_DEFAULT_PORT}`
+      } else {
+        target = await lookupDesktopSignaling(addr)
+        if (!target) target = await invokeCmd<string | null>('remote_desktop_discover', { id: addr }).catch(() => null)
+        if (!target) {
+          notify(`没找到 ID ${addr}：确认对端魔方开着、远程访问已开启，且与本机同一局域网（或已登记信令）`)
+          return
+        }
+      }
+      const r = await invokeCmd<{ id: string; width: number; height: number }>('remote_desktop_connect', {
+        addr: target, id: mode === 'id' ? addr : '', password: peerPwd.trim(), viewOnly,
+      })
+      setSession(addr)
+      notify(`已连接对端 ${formatRemoteId(r.id)}${r.width ? `（${r.width}×${r.height}）` : ''}，画面在下方`)
+    } catch (e) {
+      notify(e instanceof Error ? e.message : String(e))
+    } finally {
+      setConnecting(false)
+    }
   }
 
   const pwd = activeRemotePassword(self)
@@ -102,8 +136,12 @@ export function RemoteDesktopTool({ notify, onBack }: { notify: (m: string) => v
       </div>
 
       {session && isNativeApp() && <ScreenRemoteView probe={null} />}
+      {session && desktop && (
+        <DesktopSessionView viewOnly={viewOnly} onEnded={msg => { setSession(null); notify(msg) }} />
+      )}
       {session && (
         <RemoteSessionPanel address={session} notify={notify} onDisconnect={lock => {
+          if (desktop) void invokeCmd('remote_desktop_disconnect').catch(() => {})
           setSession(null)
           notify(lock ? '已断开（锁屏请在远端确认）' : '已断开连接')
         }} />
@@ -233,7 +271,7 @@ export function RemoteDesktopTool({ notify, onBack }: { notify: (m: string) => v
       {/* 底部服务器连接状态 */}
       <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12.5, color: 'var(--text-3)' }}>
         <span style={{ width: 8, height: 8, borderRadius: 4, background: '#16a34a', display: 'inline-block' }} />
-        {isNativeApp() ? '手机控制端：内部加密通道直连已配对桌面' : desktop ? '桌面端：内部通道，IP 连接探测对端远程服务' : '网页端：连接请在桌面/手机 App 内完成'}
+        {isNativeApp() ? '手机控制端：内部加密通道直连已配对桌面' : desktop ? '桌面端：ID 信令/局域网发现寻址，ID+密码握手后实时画面与键鼠' : '网页端：连接请在桌面/手机 App 内完成'}
       </div>
     </ToolShell>
   )

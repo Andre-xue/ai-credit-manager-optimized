@@ -7426,6 +7426,7 @@ fn gateway_start(port: u16, token: String) -> Result<String, String> {
         let mut g = gateway_inner().lock().map_err(|_| "网关状态锁定失败".to_string())?;
         g.running = true;
     }
+    let stop_udp = stop.clone();
     std::thread::spawn(move || {
         while !stop.load(std::sync::atomic::Ordering::SeqCst) {
             match listener.accept() {
@@ -7583,6 +7584,7 @@ fn remote_start(app: tauri::AppHandle, port: u16) -> Result<String, String> {
             }
         }
     });
+    std::thread::spawn(move || desktop_discovery_responder(port, stop_udp));
     Ok(format!("远程访问已开启：端口 {}", port))
 }
 
@@ -7839,6 +7841,10 @@ fn remote_handle_conn(mut stream: std::net::TcpStream) {
     let path = parts.next().unwrap_or("").to_string();
     let mut content_length: usize = 0;
     let mut screen_device_id = String::new();
+    let mut desktop_client_nonce = String::new();
+    let mut desktop_server_nonce = String::new();
+    let mut desktop_proof_hdr = String::new();
+    let mut desktop_view_only = false;
     let mut screen_device_token = String::new();
     for line in lines {
         if let Some((k, v)) = line.split_once(':') {
@@ -7849,6 +7855,14 @@ fn remote_handle_conn(mut stream: std::net::TcpStream) {
             } else if k.trim().eq_ignore_ascii_case("x-device-token") {
                 screen_device_token = v.trim().to_string();
             }
+            } else if k.trim().eq_ignore_ascii_case("x-client-nonce") {
+                desktop_client_nonce = v.trim().to_string();
+            } else if k.trim().eq_ignore_ascii_case("x-server-nonce") {
+                desktop_server_nonce = v.trim().to_string();
+            } else if k.trim().eq_ignore_ascii_case("x-proof") {
+                desktop_proof_hdr = v.trim().to_string();
+            } else if k.trim().eq_ignore_ascii_case("x-view-only") {
+                desktop_view_only = v.trim() == "1";
         }
     }
     if content_length > 4_194_304 {
@@ -7872,6 +7886,16 @@ fn remote_handle_conn(mut stream: std::net::TcpStream) {
     // 的 screen.request 就已被明确拒绝，根本走不到这里。
     if path == "/remote/screen" {
         remote_screen_conn(stream, screen_device_id, screen_device_token);
+        return;
+    }
+
+    if method == "POST" && path == "/remote/desktop/hello" {
+        remote_desktop_hello(stream, &json);
+        return;
+    }
+
+    if path == "/remote/desktop/screen" {
+        remote_desktop_screen_conn(stream, desktop_client_nonce, desktop_server_nonce, desktop_proof_hdr, desktop_view_only);
         return;
     }
 
@@ -8586,12 +8610,20 @@ fn remote_screen_conn(mut stream: std::net::TcpStream, device_id: String, token:
         }
     }
     let key = match key {
-        Some(k) => std::sync::Arc::new(k),
+        Some(k) => k,
         None => {
             gateway_err_json(&mut stream, 403, "Forbidden", "屏幕会话密钥未就绪，请在 Mac 上把屏幕远程关掉再打开");
             return;
         }
     };
+    screen_frame_conn(stream, key, device_id, false);
+}
+
+/// 帧通道本体（手机配对连接与随身桌面 ID+密码连接共用）：下行视频逐帧
+/// 密封、上行输入解封转交小助手；view_only 或本机仅观看档时输入一律丢弃。
+fn screen_frame_conn(mut stream: std::net::TcpStream, key: [u8; 32], device_id: String, view_only: bool) {
+    use std::io::Write;
+    let key = std::sync::Arc::new(key);
     let head = "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nCache-Control: no-store\r\nConnection: keep-alive\r\n\r\n";
     if stream.write_all(head.as_bytes()).is_err() { return; }
     let _ = stream.set_nodelay(true);
@@ -8669,7 +8701,7 @@ fn remote_screen_conn(mut stream: std::net::TcpStream, device_id: String, token:
                 }
             }
             Some("input") => {
-                let allowed = {
+                let allowed = !view_only && {
                     let g = match screen_inner().lock() { Ok(g) => g, Err(_) => continue };
                     g.control_allowed
                 };
@@ -8701,6 +8733,516 @@ fn remote_screen_conn(mut stream: std::net::TcpStream, device_id: String, token:
     drop(pump);
     remote_emit("remote-screen-disconnected", serde_json::json!({ "deviceId": device_id }));
     screen_emit_status();
+}
+
+// ================= 随身桌面 ID+密码连接（v0.1.616） =================
+// 桌面作主控的真正远程：输对端 9 位 ID + 连接密码即可连（未配对设备也行），
+// 寻址走局域网 UDP 发现（信令服务 cube.xandr.asia 的 register/lookup 由前端
+// 先查、查不到回落局域网发现）；握手密码不上线——双方以
+// SHA256("acm-desktop-pwd:"+id+":"+password) 为材料、加双向随机 nonce 派生
+// 会话密钥，主控回 proof=SHA256(会话密钥||"proof")，被控端校验通过才开
+// 与手机共用的帧通道（screen_frame_conn，AES-GCM 逐帧密封、输入回传注入）。
+// 失败 proof 计数锁定防在线爆破；本机 ID/密码由前端下发，Rust 只存哈希材料。
+
+struct DesktopSelf {
+    id: String,
+    pwd_material: [u8; 32],
+    has_password: bool,
+    pending: std::collections::HashMap<String, (String, std::time::Instant)>,
+    fails: u32,
+    locked_until: Option<std::time::Instant>,
+}
+
+fn desktop_self() -> &'static std::sync::Mutex<DesktopSelf> {
+    static INNER: OnceLock<std::sync::Mutex<DesktopSelf>> = OnceLock::new();
+    INNER.get_or_init(|| std::sync::Mutex::new(DesktopSelf {
+        id: String::new(),
+        pwd_material: [0u8; 32],
+        has_password: false,
+        pending: std::collections::HashMap::new(),
+        fails: 0,
+        locked_until: None,
+    }))
+}
+
+fn sha256_bytes(data: &[u8]) -> [u8; 32] {
+    use sha2::Digest;
+    let d = sha2::Sha256::digest(data);
+    let mut out = [0u8; 32];
+    out.copy_from_slice(&d);
+    out
+}
+
+fn hex_encode(data: &[u8]) -> String {
+    data.iter().map(|b| format!("{:02x}", b)).collect()
+}
+
+fn hex_decode(s: &str) -> Option<Vec<u8>> {
+    let b = s.trim().as_bytes();
+    if b.len() % 2 != 0 { return None; }
+    let mut out = Vec::with_capacity(b.len() / 2);
+    let val = |c: u8| -> Option<u8> {
+        match c {
+            b'0'..=b'9' => Some(c - b'0'),
+            b'a'..=b'f' => Some(c - b'a' + 10),
+            b'A'..=b'F' => Some(c - b'A' + 10),
+            _ => None,
+        }
+    };
+    let mut i = 0;
+    while i < b.len() {
+        out.push((val(b[i])? << 4) | val(b[i + 1])?);
+        i += 2;
+    }
+    Some(out)
+}
+
+fn desktop_pwd_material(id: &str, password: &str) -> [u8; 32] {
+    sha256_bytes(format!("acm-desktop-pwd:{}:{}", id, password).as_bytes())
+}
+
+fn desktop_session_key(material: &[u8; 32], client_nonce: &[u8], server_nonce: &[u8]) -> [u8; 32] {
+    let mut buf = Vec::with_capacity(32 + client_nonce.len() + server_nonce.len());
+    buf.extend_from_slice(material);
+    buf.extend_from_slice(client_nonce);
+    buf.extend_from_slice(server_nonce);
+    sha256_bytes(&buf)
+}
+
+fn desktop_proof(key: &[u8; 32]) -> String {
+    let mut buf = Vec::with_capacity(37);
+    buf.extend_from_slice(key);
+    buf.extend_from_slice(b"proof");
+    hex_encode(&sha256_bytes(&buf))
+}
+
+fn desktop_random_hex(bytes: usize) -> String {
+    // 无 rand 依赖：时间纳秒 + 进程内计数器混 SHA256 取随机外观 nonce
+    // （nonce 只需不可预测到防重放，计数器保证不重复）
+    static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let seq = SEQ.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    let nanos = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
+    let seed = format!("acm-desktop-nonce:{}:{}:{}", nanos, seq, std::process::id());
+    hex_encode(&sha256_bytes(seed.as_bytes())[..bytes.min(32)])
+}
+
+/// 前端下发本机随身桌面 ID 与当前连接密码（固定/随机按当前模式）；
+/// Rust 只留哈希材料，密码明文不落盘不进日志。空密码 = 不接受 ID 连接。
+#[tauri::command]
+fn remote_desktop_set_self(id: String, password: String) -> Result<(), String> {
+    let mut g = desktop_self().lock().map_err(|_| "随身桌面状态锁定失败".to_string())?;
+    g.id = id.trim().to_string();
+    g.has_password = !password.is_empty();
+    g.pwd_material = desktop_pwd_material(&g.id, &password);
+    g.pending.clear();
+    Ok(())
+}
+
+/// 局域网发现应答线程：只回答与本机 ID 完全匹配的查询（不广播自身存在）。
+fn desktop_discovery_responder(port: u16, stop: std::sync::Arc<std::sync::atomic::AtomicBool>) {
+    let sock = match std::net::UdpSocket::bind(("0.0.0.0", port)) {
+        Ok(s) => s,
+        Err(_) => return, // UDP 端口被占不影响 TCP 远程服务
+    };
+    let _ = sock.set_read_timeout(Some(std::time::Duration::from_millis(500)));
+    let mut buf = [0u8; 256];
+    while !stop.load(std::sync::atomic::Ordering::SeqCst) {
+        match sock.recv_from(&mut buf) {
+            Ok((n, from)) => {
+                let text = String::from_utf8_lossy(&buf[..n]).to_string();
+                let mut parts = text.split_whitespace();
+                if parts.next() != Some("ACM-DESKTOP-DISCOVER/1") { continue; }
+                let want = parts.next().unwrap_or("");
+                let (id, has_pwd) = {
+                    let g = match desktop_self().lock() { Ok(g) => g, Err(_) => continue };
+                    (g.id.clone(), g.has_password)
+                };
+                if id.is_empty() || want != id { continue; }
+                let body = serde_json::json!({
+                    "service": "ai-cube-desktop", "id": id, "port": port, "password": has_pwd,
+                }).to_string();
+                let _ = sock.send_to(body.as_bytes(), from);
+            }
+            Err(_) => continue,
+        }
+    }
+}
+
+/// 主控侧按 ID 局域网发现：广播查询、等匹配应答，返回 "ip:port"。
+#[tauri::command]
+fn remote_desktop_discover(id: String) -> Result<Option<String>, String> {
+    let want: String = id.chars().filter(|c| c.is_ascii_digit()).collect();
+    if want.len() != 9 { return Err("设备 ID 应为 9 位数字".to_string()); }
+    let sock = std::net::UdpSocket::bind(("0.0.0.0", 0)).map_err(|e| format!("发现套接字失败：{}", e))?;
+    sock.set_broadcast(true).map_err(|e| e.to_string())?;
+    let _ = sock.set_read_timeout(Some(std::time::Duration::from_millis(400)));
+    let query = format!("ACM-DESKTOP-DISCOVER/1 {}", want);
+    for target in ["255.255.255.255:18923", "192.168.255.255:18923", "10.255.255.255:18923"] {
+        let _ = sock.send_to(query.as_bytes(), target);
+    }
+    let deadline = std::time::Instant::now() + std::time::Duration::from_millis(2600);
+    let mut buf = [0u8; 512];
+    while std::time::Instant::now() < deadline {
+        match sock.recv_from(&mut buf) {
+            Ok((n, from)) => {
+                if let Ok(v) = serde_json::from_slice::<serde_json::Value>(&buf[..n]) {
+                    if v.get("id").and_then(|x| x.as_str()) == Some(want.as_str()) {
+                        let port = v.get("port").and_then(|x| x.as_u64()).unwrap_or(18923) as u16;
+                        return Ok(Some(format!("{}:{}", from.ip(), port)));
+                    }
+                }
+            }
+            Err(_) => {
+                let _ = sock.send_to(query.as_bytes(), "255.255.255.255:18923");
+            }
+        }
+    }
+    Ok(None)
+}
+
+/// 被控端 hello：核对 ID、发 serverNonce 记 pending，回报画面状态。
+fn remote_desktop_hello(mut stream: std::net::TcpStream, json: &serde_json::Value) {
+    let want_id = json.get("id").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+    let client_nonce = json.get("clientNonce").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+    if client_nonce.len() < 16 {
+        gateway_err_json(&mut stream, 400, "Bad Request", "握手参数不完整");
+        return;
+    }
+    let server_nonce = desktop_random_hex(16);
+    let (id, has_pwd) = {
+        let mut g = match desktop_self().lock() { Ok(g) => g, Err(_) => return };
+        if let Some(until) = g.locked_until {
+            if std::time::Instant::now() < until {
+                gateway_err_json(&mut stream, 429, "Too Many Requests", "连接密码错误次数过多，已暂时锁定，请稍后再试");
+                return;
+            }
+            g.locked_until = None;
+            g.fails = 0;
+        }
+        if g.id.is_empty() {
+            gateway_err_json(&mut stream, 403, "Forbidden", "对端还没有开启随身桌面（请在对端打开 AI 魔方 → 工坊 → 随身桌面）");
+            return;
+        }
+        if !want_id.is_empty() && want_id != g.id {
+            gateway_err_json(&mut stream, 404, "Not Found", "这个 ID 不是本机（确认对端 ID 没填错）");
+            return;
+        }
+        g.pending.retain(|_, (_, at)| at.elapsed() < std::time::Duration::from_secs(60));
+        g.pending.insert(client_nonce.clone(), (server_nonce.clone(), std::time::Instant::now()));
+        (g.id.clone(), g.has_password)
+    };
+    if !has_pwd {
+        gateway_err_json(&mut stream, 403, "Forbidden", "对端没有设置连接密码（请在对端随身桌面里设置固定密码或切到随机密码）");
+        return;
+    }
+    let (state, width, height) = {
+        let g = match screen_inner().lock() { Ok(g) => g, Err(_) => return };
+        (g.state.clone(), g.width, g.height)
+    };
+    let body = serde_json::json!({
+        "ok": true, "id": id, "serverNonce": server_nonce,
+        "state": state, "width": width, "height": height,
+    }).to_string();
+    gateway_write(&mut stream, 200, "OK", "application/json", body.as_bytes());
+}
+
+/// 被控端帧通道入口：校验 proof 后进共用帧通道（画面下行 + 输入注入）。
+fn remote_desktop_screen_conn(
+    mut stream: std::net::TcpStream,
+    client_nonce: String,
+    server_nonce: String,
+    proof: String,
+    view_only: bool,
+) {
+    let key = {
+        let mut g = match desktop_self().lock() { Ok(g) => g, Err(_) => return };
+        let pending = g.pending.remove(&client_nonce);
+        let ok_pending = match &pending {
+            Some((sn, at)) => *sn == server_nonce && at.elapsed() < std::time::Duration::from_secs(60),
+            None => false,
+        };
+        if !ok_pending || !g.has_password {
+            gateway_err_json(&mut stream, 401, "Unauthorized", "握手已过期，请重新连接");
+            return;
+        }
+        let cn = hex_decode(&client_nonce).unwrap_or_default();
+        let sn = hex_decode(&server_nonce).unwrap_or_default();
+        let key = desktop_session_key(&g.pwd_material, &cn, &sn);
+        if desktop_proof(&key) != proof.trim().to_ascii_lowercase() {
+            g.fails += 1;
+            if g.fails >= 5 {
+                g.locked_until = Some(std::time::Instant::now() + std::time::Duration::from_secs(60));
+                g.fails = 0;
+            }
+            gateway_err_json(&mut stream, 401, "Unauthorized", "连接密码不正确");
+            return;
+        }
+        g.fails = 0;
+        key
+    };
+    let (state, message) = {
+        let g = match screen_inner().lock() { Ok(g) => g, Err(_) => return };
+        (g.state.clone(), g.message.clone())
+    };
+    match state.as_str() {
+        "live" => {}
+        "starting" => {
+            gateway_err_json(&mut stream, 503, "Service Unavailable", "对端屏幕捕获正在启动，请稍等几秒再连");
+            return;
+        }
+        "permission-missing" => {
+            gateway_err_json(&mut stream, 403, "Forbidden", "对端还没有给 AI 魔方「屏幕录制」权限");
+            return;
+        }
+        "error" => {
+            gateway_err_json(&mut stream, 500, "Internal Server Error", &format!("对端屏幕捕获出错：{}", message));
+            return;
+        }
+        _ => {
+            gateway_err_json(&mut stream, 403, "Forbidden", "对端屏幕远程没有打开（对端 Agent 工作台 → 设置 → 远程访问里打开远程与屏幕远程）");
+            return;
+        }
+    }
+    screen_frame_conn(stream, key, "desktop-id".to_string(), view_only);
+}
+
+// ---------- 主控侧客户端 ----------
+struct DesktopClient {
+    input_tx: Option<std::sync::mpsc::Sender<String>>,
+    stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+}
+
+fn desktop_client() -> &'static std::sync::Mutex<DesktopClient> {
+    static INNER: OnceLock<std::sync::Mutex<DesktopClient>> = OnceLock::new();
+    INNER.get_or_init(|| std::sync::Mutex::new(DesktopClient {
+        input_tx: None,
+        stop: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true)),
+    }))
+}
+
+fn desktop_http_exchange(addr: &str, request: &str) -> Result<(u16, String, std::net::TcpStream), String> {
+    use std::io::{Read, Write};
+    let sock_addr: std::net::SocketAddr = addr.parse().map_err(|_| format!("地址格式不对：{}", addr))?;
+    let mut stream = std::net::TcpStream::connect_timeout(&sock_addr, std::time::Duration::from_secs(6))
+        .map_err(|e| format!("连不上 {}（{}）：确认对端魔方开着、远程访问已开启且同一网络", addr, e))?;
+    let _ = stream.set_nodelay(true);
+    let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(8)));
+    stream.write_all(request.as_bytes()).map_err(|e| e.to_string())?;
+    let mut buf: Vec<u8> = Vec::with_capacity(8192);
+    let mut chunk = [0u8; 8192];
+    let head_end;
+    loop {
+        match stream.read(&mut chunk) {
+            Ok(0) => return Err("对端关闭了连接".to_string()),
+            Ok(n) => {
+                buf.extend_from_slice(&chunk[..n]);
+                if let Some(pos) = find_subslice(&buf, b"\r\n\r\n") {
+                    head_end = pos + 4;
+                    break;
+                }
+                if buf.len() > 65536 { return Err("对端响应异常".to_string()); }
+            }
+            Err(e) => return Err(format!("等待对端响应失败：{}", e)),
+        }
+    }
+    let head = String::from_utf8_lossy(&buf[..head_end]).to_string();
+    let status: u16 = head.split_whitespace().nth(1).and_then(|s| s.parse().ok()).unwrap_or(0);
+    // 带 Content-Length 的响应（hello/错误 JSON）读满 body；帧通道 200 无
+    // body，剩余字节归帧读循环（此处不消费，握手后对端先等 proof 才推帧）
+    let content_length: usize = head.lines()
+        .find_map(|l| l.split_once(':').and_then(|(k, v)| {
+            if k.trim().eq_ignore_ascii_case("content-length") { v.trim().parse().ok() } else { None }
+        }))
+        .unwrap_or(0);
+    while buf.len() - head_end < content_length {
+        match stream.read(&mut chunk) {
+            Ok(0) => break,
+            Ok(n) => buf.extend_from_slice(&chunk[..n]),
+            Err(_) => break,
+        }
+    }
+    let rest = String::from_utf8_lossy(&buf[head_end..]).to_string();
+    Ok((status, rest, stream))
+}
+
+fn desktop_err_message(status: u16, body: &str) -> String {
+    if let Ok(v) = serde_json::from_str::<serde_json::Value>(body) {
+        if let Some(m) = v.get("error").and_then(|e| e.get("message")).and_then(|m| m.as_str()) {
+            return m.to_string();
+        }
+    }
+    format!("对端返回 {}：{}", status, body.chars().take(120).collect::<String>())
+}
+
+#[derive(serde::Serialize)]
+struct DesktopConnectResult {
+    id: String,
+    width: u32,
+    height: u32,
+    state: String,
+}
+
+/// 桌面作主控连接对端：hello 握手 → proof → 帧通道；帧经事件推给前端
+/// WebCodecs 解码，输入经 remote_desktop_input 密封回传。
+#[tauri::command]
+fn remote_desktop_connect(
+    app: tauri::AppHandle,
+    addr: String,
+    id: String,
+    password: String,
+    view_only: bool,
+) -> Result<DesktopConnectResult, String> {
+    use base64::Engine;
+    let _ = REMOTE_APP.set(app);
+    if password.is_empty() { return Err("先填对端连接密码".to_string()); }
+    let addr = if addr.contains(':') { addr.clone() } else { format!("{}:18923", addr) };
+    let want_id: String = id.chars().filter(|c| c.is_ascii_digit()).collect();
+    let client_nonce = desktop_random_hex(16);
+    let hello_body = serde_json::json!({ "id": want_id, "clientNonce": client_nonce }).to_string();
+    let hello_req = format!(
+        "POST /remote/desktop/hello HTTP/1.1\r\nHost: {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+        addr, hello_body.len(), hello_body
+    );
+    let (status, body, _s) = desktop_http_exchange(&addr, &hello_req)?;
+    if status != 200 { return Err(desktop_err_message(status, &body)); }
+    let hello: serde_json::Value = serde_json::from_str(&body).map_err(|_| "对端握手响应无法解析".to_string())?;
+    let peer_id = hello.get("id").and_then(|v| v.as_str()).unwrap_or("").to_string();
+    let server_nonce = hello.get("serverNonce").and_then(|v| v.as_str()).unwrap_or("").to_string();
+    let width = hello.get("width").and_then(|v| v.as_u64()).unwrap_or(0) as u32;
+    let height = hello.get("height").and_then(|v| v.as_u64()).unwrap_or(0) as u32;
+    let state = hello.get("state").and_then(|v| v.as_str()).unwrap_or("").to_string();
+    if peer_id.is_empty() || server_nonce.is_empty() { return Err("对端握手响应不完整".to_string()); }
+    let material = desktop_pwd_material(&peer_id, &password);
+    let key = desktop_session_key(
+        &material,
+        &hex_decode(&client_nonce).unwrap_or_default(),
+        &hex_decode(&server_nonce).unwrap_or_default(),
+    );
+    let proof = desktop_proof(&key);
+    let screen_req = format!(
+        "GET /remote/desktop/screen HTTP/1.1\r\nHost: {}\r\nx-client-nonce: {}\r\nx-server-nonce: {}\r\nx-proof: {}\r\nx-view-only: {}\r\nConnection: keep-alive\r\n\r\n",
+        addr, client_nonce, server_nonce, proof, if view_only { "1" } else { "0" }
+    );
+    let (status, body, mut stream) = desktop_http_exchange(&addr, &screen_req)?;
+    if status != 200 { return Err(desktop_err_message(status, &body)); }
+
+    // 停掉旧会话
+    {
+        let mut g = desktop_client().lock().map_err(|_| "随身桌面状态锁定失败".to_string())?;
+        g.stop.store(true, std::sync::atomic::Ordering::SeqCst);
+    }
+    let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let (input_tx, input_rx) = std::sync::mpsc::channel::<String>();
+    {
+        let mut g = desktop_client().lock().map_err(|_| "随身桌面状态锁定失败".to_string())?;
+        g.stop = stop.clone();
+        g.input_tx = Some(input_tx);
+    }
+    // 写线程：输入 JSON 密封上行（方向 'P' 与手机口径一致）
+    if let Ok(mut wstream) = stream.try_clone() {
+        let stop_w = stop.clone();
+        std::thread::spawn(move || {
+            let mut counter = screen_counter_base();
+            for msg in input_rx {
+                if stop_w.load(std::sync::atomic::Ordering::SeqCst) { break; }
+                match screen_seal(&key, b'P', &mut counter, b'J', msg.as_bytes()) {
+                    Some(rec) => {
+                        use std::io::Write;
+                        if wstream.write_all(&rec).is_err() || wstream.flush().is_err() { break; }
+                    }
+                    None => break,
+                }
+            }
+            let _ = wstream.shutdown(std::net::Shutdown::Both);
+        });
+    }
+    // 读线程：帧记录解封 → 事件推前端解码；状态记录同步会话状态
+    let stop_r = stop.clone();
+    std::thread::spawn(move || {
+        let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(10)));
+        let mut head4 = [0u8; 4];
+        let mut frames: u64 = 0;
+        loop {
+            if stop_r.load(std::sync::atomic::Ordering::SeqCst) { break; }
+            match screen_read_exact(&mut stream, &mut head4) {
+                Ok(()) => {}
+                Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock || e.kind() == std::io::ErrorKind::TimedOut => continue,
+                Err(_) => break,
+            }
+            let total = u32::from_be_bytes(head4) as usize;
+            if total == 0 || total > 33_554_432 { break; }
+            let mut body = vec![0u8; total];
+            if screen_read_exact(&mut stream, &mut body).is_err() { break; }
+            let kind = body[0];
+            let plain = match screen_unseal(&key, &body[1..]) { Some(p) => p, None => continue };
+            if kind == b'V' && plain.len() > 9 {
+                frames += 1;
+                let flags = plain[0];
+                let pts = u64::from_be_bytes([plain[1], plain[2], plain[3], plain[4], plain[5], plain[6], plain[7], plain[8]]);
+                remote_emit("desktop-frame", serde_json::json!({
+                    "key": flags & 1 == 1,
+                    "ptsMs": pts,
+                    "dataB64": base64::engine::general_purpose::STANDARD.encode(&plain[9..]),
+                }));
+            } else if kind == b'J' {
+                if let Ok(v) = serde_json::from_slice::<serde_json::Value>(&plain) {
+                    remote_emit("desktop-session", v);
+                }
+            }
+        }
+        if !stop_r.load(std::sync::atomic::Ordering::SeqCst) {
+            remote_emit("desktop-session", serde_json::json!({
+                "type": "status", "state": "ended",
+                "message": if frames == 0 { "连接已断开（还没收到画面）" } else { "连接已断开" },
+            }));
+        }
+    });
+    Ok(DesktopConnectResult { id: peer_id, width, height, state })
+}
+
+/// 主控输入回传：JSON 原样密封上行（鼠标/键盘/文本，口径同手机输入）。
+#[tauri::command]
+fn remote_desktop_input(json: String) -> Result<(), String> {
+    let tx = {
+        let g = desktop_client().lock().map_err(|_| "随身桌面状态锁定失败".to_string())?;
+        g.input_tx.clone()
+    };
+    match tx {
+        Some(tx) => tx.send(json).map_err(|_| "会话已断开".to_string()),
+        None => Err("还没有连接对端".to_string()),
+    }
+}
+
+#[tauri::command]
+fn remote_desktop_disconnect() -> Result<(), String> {
+    let mut g = desktop_client().lock().map_err(|_| "随身桌面状态锁定失败".to_string())?;
+    g.stop.store(true, std::sync::atomic::Ordering::SeqCst);
+    g.input_tx = None;
+    Ok(())
+}
+
+#[cfg(test)]
+mod desktop_handshake_tests {
+    use super::*;
+
+    #[test]
+    fn proof_matches_between_sides() {
+        let material = desktop_pwd_material("123456789", "abcd2345");
+        let cn = hex_decode("00112233445566778899aabbccddeeff").unwrap();
+        let sn = hex_decode("ffeeddccbbaa99887766554433221100").unwrap();
+        let k1 = desktop_session_key(&material, &cn, &sn);
+        let k2 = desktop_session_key(&desktop_pwd_material("123456789", "abcd2345"), &cn, &sn);
+        assert_eq!(desktop_proof(&k1), desktop_proof(&k2));
+        let wrong = desktop_session_key(&desktop_pwd_material("123456789", "wrong"), &cn, &sn);
+        assert_ne!(desktop_proof(&k1), desktop_proof(&wrong));
+    }
+
+    #[test]
+    fn hex_roundtrip() {
+        assert_eq!(hex_decode(&hex_encode(&[0u8, 15, 255, 16])).unwrap(), vec![0, 15, 255, 16]);
+        assert!(hex_decode("zz").is_none());
+        assert!(hex_decode("abc").is_none());
+    }
 }
 
 fn find_subslice(haystack: &[u8], needle: &[u8]) -> Option<usize> {
@@ -9298,7 +9840,7 @@ pub fn run() {
         .plugin(tauri_plugin_autostart::init(tauri_plugin_autostart::MacosLauncher::LaunchAgent, Some(vec!["--autostart"])))
         .register_uri_scheme_protocol("acmplugin", |_app, request| plugin_frame_response(request))
         .setup(|app| setup_desktop_shell(app))
-        .invoke_handler(tauri::generate_handler![proxy_usage, call_provider_api, call_provider_transcribe, send_notification, open_url, open_protocol_url, open_mic_settings, open_speech_settings, biometric_available, biometric_auth, choose_save_dir, write_file_to_dir, write_binary_to_dir, sync_file_read, sync_file_write, local_store_read, local_store_write, local_store_delete, icloud_drive_dir, video_thumb, media_thumb, asset_scope_allow, gallery_scan, photos_library_dir, update_fast_install, update_fast_download, update_install_downloaded, update_close_arm, update_close_proceed, update_diag_note, update_diag_read, update_diag_dir, photos_db_assets, photos_access_probe, is_app_installed, open_local_app, detect_local_services, get_system_memory_gb, check_local_service, start_local_service, stop_local_service, is_service_app_managed, qwentts_status, qwentts_setup, qwentts_test, qwentts_synthesize, qwentts_cancel_synthesize, tts_test_direct, tts_clone_direct, tts_synthesize_direct, edge_tts_synthesize, voicestudio_test, voicestudio_list, voicestudio_clone, voicestudio_synthesize, fetch_local_models, choose_model_file, ollama_embed, stop_service_by_port, reconcile_local_service, comfyui_api, comfyui_checkpoints, show_main, mini_hide, mini_refresh_balances, quit_app, set_window_glass, autostart_is_enabled, autostart_set, silent_start_get, silent_start_set, shortcuts_apply, mini_hover, mini_interacted, icon_display_apply, gateway_set_routes, gateway_start, gateway_stop, gateway_status, remote_start, remote_stop, remote_status, remote_set_devices, remote_pair_resolve, remote_respond, remote_local_ip, screen_cast_start, screen_cast_stop, screen_cast_status, remote_screen_set_keys, remote_screen_set_control, plugin_http, plugin_http_b64, plugin_http_media, plugin_frame_put, plugin_frame_remove, plugin_process_start, plugin_process_stop, plugin_process_running, plugin_process_output, agent_detect, agent_launch_app, agent_account_probe, agent_account_create_dir, agent_account_delete_dir, agent_dsh_account_patch, agent_which, agent_agy_setup_entry, agent_agy_unlock_keychain, agent_agy_ensure_search_list, agent_list_sessions, agent_git_info, agent_worktree_add, agent_worktree_diff, agent_worktree_merge, agent_worktree_remove, agent_run_start, agent_run_poll, agent_run_stop, agent_vault_scan, agent_vault_baseline, agent_vault_poll, agent_vault_list, agent_vault_restore, agent_vault_delete_entries, agent_vault_prune, agent_vault_stats, agent_vault_delete_baseline, agent_attachment_write, agent_project_import, agent_task_result_list, open_external_path, mcp_start, mcp_write, mcp_read, mcp_stop, mcp_running, mcp_logs, list_media_apps, list_installed_apps, open_media_external, open_epic_browser, dlna::dlna_discover, dlna::dlna_play, dlna::dlna_pause, dlna::dlna_resume, dlna::dlna_stop, mail_imap::mail_imap_connect, mail_imap::mail_imap_cancel_connect, mail_imap::mail_imap_disconnect, mail_imap::mail_imap_list_folders, mail_imap::mail_imap_fetch_headers, mail_imap::mail_imap_fetch_message, mail_imap::mail_imap_fetch_structure, mail_imap::mail_imap_fetch_sections, mail_imap::mail_imap_store_flags, mail_imap::mail_imap_delete_messages, mail_imap::mail_imap_folder_counts, mail_imap::mail_imap_idle_start, mail_imap::mail_imap_idle_stop, mail_imap::mail_imap_search_all, mail_imap::mail_oauth_listen_start, mail_imap::mail_oauth_listen_result, mail_imap::mail_oauth_listen_stop, translator::translator_permissions, translator::translator_diag_note, translator::translator_request_accessibility, translator::translator_request_screen, translator::translator_open_settings, translator::translator_shortcuts_apply, translator::translator_get_selection, translator::translator_clipboard_write, translator::translator_clipboard_read, translator::translator_paste_text, translator::translator_show_pop, translator::translator_update_pop, translator::translator_show_input, translator::translator_pop_payload, translator::translator_hide_pop, translator::translator_pop_set_on_top, translator::translator_pop_geom_save, translator::translator_start_capture, translator::translator_capture_finish, translator::translator_capture_cancel, translator::agent_ax_trusted, translator::agent_app_probe, translator::agent_activate_app, translator::agent_paste_deliver])
+        .invoke_handler(tauri::generate_handler![proxy_usage, call_provider_api, call_provider_transcribe, send_notification, open_url, open_protocol_url, open_mic_settings, open_speech_settings, biometric_available, biometric_auth, choose_save_dir, write_file_to_dir, write_binary_to_dir, sync_file_read, sync_file_write, local_store_read, local_store_write, local_store_delete, icloud_drive_dir, video_thumb, media_thumb, asset_scope_allow, gallery_scan, photos_library_dir, update_fast_install, update_fast_download, update_install_downloaded, update_close_arm, update_close_proceed, update_diag_note, update_diag_read, update_diag_dir, photos_db_assets, photos_access_probe, is_app_installed, open_local_app, detect_local_services, get_system_memory_gb, check_local_service, start_local_service, stop_local_service, is_service_app_managed, qwentts_status, qwentts_setup, qwentts_test, qwentts_synthesize, qwentts_cancel_synthesize, tts_test_direct, tts_clone_direct, tts_synthesize_direct, edge_tts_synthesize, voicestudio_test, voicestudio_list, voicestudio_clone, voicestudio_synthesize, fetch_local_models, choose_model_file, ollama_embed, stop_service_by_port, reconcile_local_service, comfyui_api, comfyui_checkpoints, show_main, mini_hide, mini_refresh_balances, quit_app, set_window_glass, autostart_is_enabled, autostart_set, silent_start_get, silent_start_set, shortcuts_apply, mini_hover, mini_interacted, icon_display_apply, gateway_set_routes, gateway_start, gateway_stop, gateway_status, remote_start, remote_stop, remote_status, remote_set_devices, remote_pair_resolve, remote_respond, remote_local_ip, screen_cast_start, screen_cast_stop, screen_cast_status, remote_screen_set_keys, remote_screen_set_control, remote_desktop_set_self, remote_desktop_discover, remote_desktop_connect, remote_desktop_input, remote_desktop_disconnect, plugin_http, plugin_http_b64, plugin_http_media, plugin_frame_put, plugin_frame_remove, plugin_process_start, plugin_process_stop, plugin_process_running, plugin_process_output, agent_detect, agent_launch_app, agent_account_probe, agent_account_create_dir, agent_account_delete_dir, agent_dsh_account_patch, agent_which, agent_agy_setup_entry, agent_agy_unlock_keychain, agent_agy_ensure_search_list, agent_list_sessions, agent_git_info, agent_worktree_add, agent_worktree_diff, agent_worktree_merge, agent_worktree_remove, agent_run_start, agent_run_poll, agent_run_stop, agent_vault_scan, agent_vault_baseline, agent_vault_poll, agent_vault_list, agent_vault_restore, agent_vault_delete_entries, agent_vault_prune, agent_vault_stats, agent_vault_delete_baseline, agent_attachment_write, agent_project_import, agent_task_result_list, open_external_path, mcp_start, mcp_write, mcp_read, mcp_stop, mcp_running, mcp_logs, list_media_apps, list_installed_apps, open_media_external, open_epic_browser, dlna::dlna_discover, dlna::dlna_play, dlna::dlna_pause, dlna::dlna_resume, dlna::dlna_stop, mail_imap::mail_imap_connect, mail_imap::mail_imap_cancel_connect, mail_imap::mail_imap_disconnect, mail_imap::mail_imap_list_folders, mail_imap::mail_imap_fetch_headers, mail_imap::mail_imap_fetch_message, mail_imap::mail_imap_fetch_structure, mail_imap::mail_imap_fetch_sections, mail_imap::mail_imap_store_flags, mail_imap::mail_imap_delete_messages, mail_imap::mail_imap_folder_counts, mail_imap::mail_imap_idle_start, mail_imap::mail_imap_idle_stop, mail_imap::mail_imap_search_all, mail_imap::mail_oauth_listen_start, mail_imap::mail_oauth_listen_result, mail_imap::mail_oauth_listen_stop, translator::translator_permissions, translator::translator_diag_note, translator::translator_request_accessibility, translator::translator_request_screen, translator::translator_open_settings, translator::translator_shortcuts_apply, translator::translator_get_selection, translator::translator_clipboard_write, translator::translator_clipboard_read, translator::translator_paste_text, translator::translator_show_pop, translator::translator_update_pop, translator::translator_show_input, translator::translator_pop_payload, translator::translator_hide_pop, translator::translator_pop_set_on_top, translator::translator_pop_geom_save, translator::translator_start_capture, translator::translator_capture_finish, translator::translator_capture_cancel, translator::agent_ax_trusted, translator::agent_app_probe, translator::agent_activate_app, translator::agent_paste_deliver])
         .build(tauri::generate_context!())
         .expect("error while running tauri application");
     // macOS：主窗口隐藏到菜单栏常驻后，点击 Dock 图标只会发来 Reopen 事件；

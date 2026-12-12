@@ -51,6 +51,7 @@ export function patchRemoteDevice(id: string, patch: Partial<RemoteDevice>): voi
 export const REMOTE_DESKTOP_PHASES: { name: string; state: 'done' | 'next' | 'planned' }[] = [
   { name: '入口卡 + 本机 ID 自动生成/密码自有登记', state: 'done' },
   { name: '设备列表 + ID/IP 内部连接 + 可信设备名单', state: 'done' },
+  { name: '桌面主控实时画面+键鼠（ID 信令/局域网发现寻址、密码握手）', state: 'done' },
   { name: '文件传输（自有远程通道）', state: 'next' },
   { name: '剪贴板同步', state: 'planned' },
   { name: '远端声音', state: 'planned' },
