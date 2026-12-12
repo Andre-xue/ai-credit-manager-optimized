@@ -529,3 +529,15 @@ html.pop-dragging .ai-model-pop > *:not(.ai-model-pop-head) {
   visibility: hidden !important;
 }
 html.pop-dragging .ai-model-pop-head { cursor: grabbing; }
+
+/* v0.1.599 侧边栏避让：拖模型弹窗压到侧边栏区域自动隐藏让位，
+   移出/关弹窗恢复；左缘把手为常驻找回入口（经典+液态都生效） */
+html.pop-over-sidebar .sidebar { display: none !important; }
+.sidebar-auto-restore {
+  position: fixed; left: 8px; top: 50%; transform: translateY(-50%);
+  z-index: 130; width: 28px; height: 56px; border-radius: 10px;
+  border: 1px solid var(--border); background: var(--panel);
+  color: var(--text-2); cursor: pointer; display: grid; place-items: center;
+  box-shadow: 0 4px 16px rgba(16, 24, 40, .14);
+}
+.sidebar-auto-restore:hover { color: var(--primary); border-color: var(--primary); }

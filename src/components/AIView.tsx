@@ -250,6 +250,15 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
   // 拖动期挂 html.pop-dragging 冻结侧边栏显隐/过渡与指针事件，
   // 指针进出侧边栏区域不再触发展开/隐藏，松手恢复。
   const popElRef = useRef<HTMLDivElement | null>(null)
+  // v0.1.599 侧边栏避让（Ethan 定案的功能）：拖弹窗压到侧边栏区域时
+  // 侧边栏自动隐藏让位，移出自动恢复；松手仍压住保持隐藏，关弹窗恢复。
+  const [popOverSidebar, setPopOverSidebar] = useState(false)
+  const sidebarSuppressRef = useRef(false)
+  useEffect(() => {
+    document.documentElement.classList.toggle('pop-over-sidebar', popOverSidebar)
+    return () => document.documentElement.classList.remove('pop-over-sidebar')
+  }, [popOverSidebar])
+  useEffect(() => { if (!modelOpen) { setPopOverSidebar(false); sidebarSuppressRef.current = false } }, [modelOpen])
   const onPopHeadPointerDown = (e: React.PointerEvent) => {
     if ((e.target as HTMLElement).closest('button')) return
     if (window.innerWidth <= 760) return
@@ -258,6 +267,8 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
     const dy = e.clientY - start.y
     let cur = start
     document.documentElement.classList.add('pop-dragging', 'lg-dragging')
+    const sidebarEl = document.querySelector('.sidebar') as HTMLElement | null
+    const sidebarW = sidebarEl && sidebarEl.offsetParent !== null ? sidebarEl.offsetWidth : 0
     const move = (ev: PointerEvent) => {
       let x = ev.clientX - dx
       let y = ev.clientY - dy
@@ -270,6 +281,9 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
       // v0.1.598：位移直写 DOM transform，不走 setState——每帧重渲染整个
       // AIView 大树是 WKWebView 拖影/涂抹的主因之一
       if (popElRef.current) popElRef.current.style.transform = `translate(${cur.x - start.x}px, ${cur.y - start.y}px)`
+      const overlap = sidebarW > 0 && cur.x < sidebarW
+      if (overlap && !sidebarSuppressRef.current) setPopOverSidebar(true)
+      if (!overlap) { sidebarSuppressRef.current = false; setPopOverSidebar(false) }
     }
     const up = () => {
       window.removeEventListener('pointermove', move)
@@ -2561,6 +2575,12 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
   // 平台列（左、可折叠成窄条）、模型列（右、可折叠）、推理档位（搜索行右侧
   // 分段控件，与原工具条「推理」共用同一 reasoning 状态与存储，不丢既有档位）。
   const popGeomEff = clampModelPopGeom(popGeom ?? defaultModelPopGeom(window.innerWidth, window.innerHeight), window.innerWidth, window.innerHeight)
+  const sidebarRestoreHandle = popOverSidebar ? (
+    <button type="button" className="sidebar-auto-restore" title={t('展开侧边栏')}
+      onClick={() => { sidebarSuppressRef.current = true; setPopOverSidebar(false) }}>
+      <ChevronRight size={16} />
+    </button>
+  ) : null
   const modelPop = modelOpen ? (
     <div className="ai-model-pop" ref={popElRef}
       // 折叠只改变窗内布局形式，不改变弹窗外框尺寸（2026-12-05 Ethan 录屏定案）：
@@ -2893,6 +2913,7 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
         <div className="ai-menu-backdrop" onClick={() => setModelOpen(false)} />
       )}
       {/* v0.1.547：手机端走底部上拉面板，桌面仍走悬浮窗，两形态共用同一选择状态 */}
+      {sidebarRestoreHandle}
       {phoneShell ? modelSheet : modelPop}
       {phoneShell && historySheet}
       <div className="ai-shell">
