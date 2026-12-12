@@ -547,3 +547,19 @@ html.pop-over-sidebar .sidebar { display: none !important; }
   box-shadow: 0 4px 16px rgba(16, 24, 40, .14);
 }
 .sidebar-auto-restore:hover { color: var(--primary); border-color: var(--primary); }
+
+/* ============================================================
+   v0.1.601：设置弹窗左导航分散（Ethan 红圈：液态三项挤顶部、
+   下方大片空白；参照经典截图三项各占整列三分之一等高大块）。
+   根因：593 段给液态按钮 flex:0 0 auto 定高，经典靠基础样式
+   flex:1 撑满。液态恢复 flex:1 等高撑满列、图标文字居中、
+   选中整块玻璃底；经典不动。手机横向 tab 条（≤680px）不变。
+   ============================================================ */
+@media (min-width: 681px) {
+  .app-shell.liquid-ui .set-modal .set-tabs { gap: 6px; }
+  .app-shell.liquid-ui .set-modal .set-tabs button {
+    flex: 1 1 0;
+    justify-content: center;
+    text-align: center;
+  }
+}
