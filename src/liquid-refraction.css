@@ -563,3 +563,30 @@ html.pop-over-sidebar .sidebar { display: none !important; }
     text-align: center;
   }
 }
+
+/* v0.1.606 额度看板筛选：搜索 + 三个小下拉同一水平线，三下拉等宽等间隔，
+   窄窗等比收缩不换行（经典/液态同效；手机底部面板形态不变） */
+.app-shell .dash-filters:not(.dash-filters-phone) {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr)) auto;
+  gap: 8px; align-items: center; flex-wrap: nowrap;
+}
+.app-shell .dash-filters:not(.dash-filters-phone) .dash-search { max-width: none; min-width: 0; width: 100%; }
+.app-shell .dash-filters:not(.dash-filters-phone) .dash-filter-select { width: 100%; min-width: 0; }
+.dash-search-icon-btn { position: relative; height: 34px; padding: 0; justify-content: center; }
+
+.dash-head-icon-btn { position:relative; width:34px; height:34px; padding:0; justify-content:center; }
+
+
+/* v0.1.606 资源总估值独占整行全宽，内容横向排布 */
+.bento-grid-solo { grid-template-columns: 1fr; margin-bottom: 16px; }
+.bento-grid-solo .bento-main {
+  grid-column: 1 / -1; grid-row: auto; min-height: 0;
+  display: grid; grid-template-columns: auto auto 1fr auto; align-items: center; column-gap: 28px;
+}
+.bento-grid-solo .bento-big { margin: 0; }
+.bento-grid-solo .bento-cta { margin-top: 0; align-self: center; justify-self: end; }
+@media (max-width: 860px) {
+  .bento-grid-solo .bento-main { grid-template-columns: 1fr auto; row-gap: 6px; }
+  .bento-grid-solo .bento-sub { grid-column: 1 / -1; }
+}

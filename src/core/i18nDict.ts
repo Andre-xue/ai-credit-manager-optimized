@@ -124,6 +124,8 @@ Object.assign(D, {
   '三步上手 AI 魔方': { 'zh-TW': '三步上手 AI 積分管家', en: 'Get started in 3 steps', ja: '3ステップで始める', ko: '3단계로 시작하기' },
   '1 · 添加账户': { 'zh-TW': '1 · 新增帳戶', en: '1 · Add accounts', ja: '1 · アカウント追加', ko: '1 · 계정 추가' },
   '把你在用的 AI 平台账户（DeepSeek、Kimi、智谱等）加进来。': { 'zh-TW': '把你在用的 AI 平台帳戶（DeepSeek、Kimi、智譜等）加進來。', en: 'Add the AI platform accounts you use (DeepSeek, Kimi, Zhipu, etc.).', ja: '使っているAIプラットフォームのアカウント（DeepSeek、Kimi、智譜など）を追加します。', ko: '사용 중인 AI 플랫폼 계정(DeepSeek, Kimi, 즈푸 등)을 추가하세요.' },
+  '搜索账户': { 'zh-TW': '搜尋帳戶', en: 'Search accounts', ja: 'アカウント検索', ko: '계정 검색' },
+  '刷新额度': { 'zh-TW': '重新整理額度', en: 'Refresh quotas', ja: '残高を更新', ko: '잔액 새로고침' },
   '添加账户': { 'zh-TW': '新增帳戶', en: 'Add account', ja: 'アカウント追加', ko: '계정 추가' },
   '2 · 录入额度': { 'zh-TW': '2 · 錄入額度', en: '2 · Enter quotas', ja: '2 · クォータ入力', ko: '2 · 할당량 입력' },
   '在账户卡片上点「录入/更新额度」，看板会自动预测到期时间与耗尽风险。': { 'zh-TW': '在帳戶卡片上點「錄入/更新額度」，看板會自動預測到期時間與耗盡風險。', en: 'Tap "Enter/Update quota" on an account card; the dashboard predicts expiry and depletion risk automatically.', ja: 'アカウントカードの「クォータ入力/更新」を押すと、ボードが有効期限と枯渇リスクを自動予測します。', ko: '계정 카드에서 "할당량 입력/업데이트"를 누르면 대시보드가 만료 시점과 소진 위험을 자동 예측합니다.' },

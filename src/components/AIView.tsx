@@ -6,7 +6,7 @@ import {
   Send, Square, Plus, ChevronDown, ChevronUp, ChevronRight, Copy, Volume2, VolumeX,
   Phone, Layers, ExternalLink, Info, Loader2, FileText, Image as ImageIcon, Video, X, RotateCcw, Mic,
   Search, Download, Database, BookMarked, Columns2, Trash2, MessagesSquare, ArrowLeft, Check, Globe, Shuffle, Lock, Power, Gauge,
-  Pin, PinOff, GripHorizontal, History,
+  Pin, PinOff, GripHorizontal, History, RefreshCw, LocateFixed,
 } from 'lucide-react'
 import {
   loadHistory, rotateConversationId,
@@ -69,6 +69,7 @@ import { tryKeychainAutoUnlock, keepUnlockedEnabled, keychainStoreMasterPassword
 import { getAiSessionPassword, setAiSessionPassword } from '../core/aiSessionCredential'
 import { PROVIDER_MAP } from '../data/providers'
 import { groupOptionsByPlatform, platformKeyOf, platformNameOf, modelNameOf, isFreeModelName, freeModelsFirst, filterModelsByQuery, composeEngineRows } from '../core/modelCascade'
+import { suggestModels, type SuggestEntry } from '../core/modelSuggest'
 import {
   loadProbeStore, syncProbeTargets, recordProbeOutcome, seedProbeOutcome, classifyProbeError,
   probeSummary, probeAvailSummary, probeState, unavailableTargets, rankProbeGroup, selectProbeBatch, medianSamples, decideClickProbe,
@@ -335,6 +336,7 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
   const [popSearchOpen, setPopSearchOpen] = useState(false)
   // v0.1.605：可添加免费平台默认折叠，长列表不淹没模型、不溢出弹窗
   const [freeAddableOpen, setFreeAddableOpen] = useState(false)
+  const [suggestIdx, setSuggestIdx] = useState(0)
   const [reasoningMenuOpen, setReasoningMenuOpen] = useState(false)
   const [category, setCategory] = useState<ModelCategory>(() =>
     (savedSel?.category && (AI_CATEGORIES as string[]).includes(savedSel.category)
@@ -2305,6 +2307,29 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
       .map(x => x.g)
   }, [platformGroups, probeTargets, probeStore])
 
+  // v0.1.606：搜索过滤平台+模型——平台名/模型名/id 任一命中即保留该平台，
+  // 当前平台不命中时自动定位到首个命中平台（与点胶囊同口径）；命中平台名时
+  // 模型列不过滤（搜 DeepSeek 看其全部/免费模型）；无命中明示，清空恢复
+  const searchQ = modelQuery.trim().toLowerCase()
+  const platformMatchesQuery = (g: (typeof platformGroups)[number]) => !searchQ
+    || g.platformName.toLowerCase().includes(searchQ)
+    || g.options.some(o => `${modelNameOf(o)} ${o.key}`.toLowerCase().includes(searchQ))
+  // 平台名命中优先：搜 DeepSeek 只剩 DeepSeek 平台（不被含 deepseek 的免费模型平台稀释）
+  const nameMatchedGroups = searchQ ? sortedPlatformGroups.filter(g => g.platformName.toLowerCase().includes(searchQ)) : []
+  const visiblePlatformGroups = !searchQ ? sortedPlatformGroups
+    : nameMatchedGroups.length ? nameMatchedGroups
+    : sortedPlatformGroups.filter(platformMatchesQuery)
+  useEffect(() => {
+    if (!searchQ || !visiblePlatformGroups.length) return
+    if (visiblePlatformGroups.some(g => g.platformKey === platformKey)) return
+    const first = visiblePlatformGroups[0]
+    setPlatformKey(first.platformKey)
+    const opt = first.options[0]
+    if (opt?.account) { setModel(opt.key); saveModel(opt.key) }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [searchQ, visiblePlatformGroups.map(g => g.platformKey).join(',')])
+  const effectiveModelQuery = searchQ && currentPlatform?.platformName.toLowerCase().includes(searchQ) ? '' : modelQuery
+
   // 模型列表空状态（平台列/模型列共用）。v0.1.563 前免费分类未登录云同步时有
   // 专门的「去登录」提示，随 WorkBuddy 云端路线摘除已无此状态，统一走通用文案。
   const modelEmptyState = <div className="ai-model-empty">{t('该分类暂无模型，请到 API Key 管理页添加')}</div>
@@ -2429,7 +2454,7 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
   const engineComposition = useMemo(() => {
     if (!platformIsAccount) return { rows: [] as typeof engines, pinned: undefined as (typeof engines)[number] | undefined, pinnedOutsidePool: false }
     return composeEngineRows({
-      engines, selectedId: engineId, query: modelQuery,
+      engines, selectedId: engineId, query: effectiveModelQuery,
       isBad: e => engineProbeBad(e.id),
       isFree: e => isFreeModelName(e.id) || isFreeModelName(e.name),
       searchText: e => `${e.name} ${e.id}`,
@@ -2526,7 +2551,7 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
     const avail = main.filter(o => !optionProbeBad(o.key))
     const badSelected = main.filter(o => optionProbeBad(o.key))
     const ordered = [...freeModelsFirst(avail, o => optionIsFree(o)), ...badSelected]
-    return filterModelsByQuery(ordered, modelQuery, o => modelNameOf(o))
+    return filterModelsByQuery(ordered, effectiveModelQuery, o => `${modelNameOf(o)} ${o.key}`)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [platformIsAccount, orderedPlatformOptions, model, probeStore, modelQuery])
   const optionGroups = useMemo(() => groupByFunction(optionRows, (o) => {
@@ -2661,11 +2686,67 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
       )}
     </span>
   )
+  // v0.1.606 联想索引：全部已添加平台引擎 + 免费来源 + 本地，不限当前分类/平台
+  const suggestIndex = useMemo<SuggestEntry[]>(() => {
+    const out: SuggestEntry[] = []
+    for (const o of allOptions) {
+      if (o.account) continue
+      const mid = o.localModel ?? freeModelIdOf(o)
+      out.push({ id: `${o.key}:${o.category}`, name: modelNameOf(o), modelId: mid, platformName: platformNameOf(o), category: o.category, optionKey: o.key, platformKey: platformKeyOf(o) })
+    }
+    for (const o of ownOptions) {
+      const acct = o.account!
+      for (const e of effectiveEnginesFor(acct.providerId, null, accountModelsOf(acct.id)).engines) {
+        out.push({ id: `own:${acct.id}:${e.id}:${o.category}`, name: e.name, modelId: e.id, platformName: platformNameOf(o), category: o.category, optionKey: o.key, platformKey: platformKeyOf(o), engineId: e.id, accountId: acct.id })
+        if (accountInFreeCategory(acct.providerId) && freeKindOfAccountModel(acct.providerId, e.id, e.multiplier)) {
+          out.push({ id: `freeown:${acct.id}:${e.id}`, name: e.name, modelId: e.id, platformName: platformNameOf(o), category: '免费模型', optionKey: `freeown:${acct.id}`, platformKey: `freeown:${acct.id}`, engineId: e.id, accountId: acct.id })
+        }
+      }
+    }
+    return out
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [allOptions, ownOptions])
+  const suggestList = popSearchOpen ? suggestModels(suggestIndex, modelQuery) : []
+  const pickSuggest = (e: SuggestEntry) => {
+    setCategory(e.category as ModelCategory)
+    setPlatformKey(e.platformKey)
+    setModelQuery(''); setPopSearchOpen(false); setSuggestIdx(0)
+    const opt = allOptions.find(o => o.key === e.optionKey)
+    if (e.engineId && e.accountId) {
+      engineOwnerRef.current = e.accountId
+      setEngineId(e.engineId); setEngineEcho({ id: e.engineId, name: e.name })
+      setModel(e.optionKey); saveModel(e.optionKey); closePop()
+      notify(t('已选引擎：{name}', { name: e.name }))
+    } else if (opt?.free) {
+      selectFreeModel(opt)
+    } else {
+      setModel(e.optionKey); saveModel(e.optionKey); closePop()
+    }
+  }
+  const suggestDropdown = popSearchOpen && modelQuery.trim() ? (
+    <div className="ai-suggest-list" role="listbox">
+      {suggestList.length === 0
+        ? <div className="ai-model-empty">{t('没有匹配的模型')}</div>
+        : suggestList.map((e, i) => (
+          <button key={e.id} type="button" role="option" aria-selected={i === suggestIdx}
+            className={`ai-suggest-row ${i === suggestIdx ? 'active' : ''}`}
+            onMouseEnter={() => setSuggestIdx(i)} onClick={() => pickSuggest(e)}>
+            <span className="ai-suggest-name">{e.name}</span>
+            <span className="ai-suggest-meta">{e.platformName}<span className="ai-model-tag">{t(e.category)}</span></span>
+          </button>
+        ))}
+    </div>
+  ) : null
   const searchControl = popSearchOpen ? (
     <span className="ai-model-search ai-search-expanded" onPointerDown={e => e.stopPropagation()}>
       <Search size={13} />
-      <input value={modelQuery} autoFocus onChange={e => setModelQuery(e.target.value)} placeholder={t('搜索模型…')}
-        onKeyDown={e => { if (e.key === 'Escape') { setModelQuery(''); setPopSearchOpen(false) } }} />
+      <input value={modelQuery} autoFocus onChange={e => { setModelQuery(e.target.value); setSuggestIdx(0) }} placeholder={t('搜索模型…')}
+        onKeyDown={e => {
+          if (e.key === 'Escape') { setModelQuery(''); setPopSearchOpen(false) }
+          else if (e.key === 'ArrowDown') { e.preventDefault(); setSuggestIdx(i => Math.min(i + 1, suggestList.length - 1)) }
+          else if (e.key === 'ArrowUp') { e.preventDefault(); setSuggestIdx(i => Math.max(i - 1, 0)) }
+          else if (e.key === 'Enter' && suggestList[suggestIdx]) { e.preventDefault(); pickSuggest(suggestList[suggestIdx]) }
+        }} />
       <button className="ai-pop-icon-btn" title={t('关闭')} onClick={() => { setModelQuery(''); setPopSearchOpen(false) }}><X size={12} /></button>
     </span>
   ) : (
@@ -2683,9 +2764,11 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
       {g.options[0]?.account && !isAccountEnabled(g.options[0].account) && <span className="off-badge">{t('已停用')}</span>}
     </button>
   )
-  const platformCapsules = category === '免费模型' ? (
+  const platformCapsules = searchQ && visiblePlatformGroups.length === 0 ? (
+    <div className="ai-model-pop-plats-row"><span className="ai-model-empty">{t('没有匹配的模型')}</span></div>
+  ) : category === '免费模型' ? (
     <div className="ai-model-pop-plats-rows">
-      {groupByRegion(sortedPlatformGroups, g => g.options[0]?.region ?? 'foreign').map(rg => (
+      {groupByRegion(visiblePlatformGroups, g => g.options[0]?.region ?? 'foreign').map(rg => (
         <div key={`caps-${rg.region}`} className="ai-model-pop-plats-row">
           <span className="ai-plat-caps-label">{t(rg.label)}</span>
           {rg.items.map(platCapsule)}
@@ -2695,7 +2778,7 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
   ) : (
     <div className="ai-model-pop-plats-row">
       {platformGroups.length === 0 && modelEmptyState}
-      {sortedPlatformGroups.map(platCapsule)}
+      {visiblePlatformGroups.map(platCapsule)}
     </div>
   )
 
@@ -2728,10 +2811,12 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
         {reasoningSeg}
         <span className="ai-model-pop-head-btns" onPointerDown={e => e.stopPropagation()}>
           <button className={`ai-pop-icon-btn ${popPin ? 'active' : ''}`} title={popPin ? t('取消置顶') : t('置顶窗口')} onClick={() => setPopPin(v => !v)}>{popPin ? <PinOff size={13} /> : <Pin size={13} />}</button>
-          <button className="ai-pop-icon-btn" title={t('复位位置')} onClick={resetPopGeom}><RotateCcw size={13} /></button>
+          <button className="ai-pop-icon-btn" title={t('刷新清单')} onClick={() => retryUpstream()}><RefreshCw size={13} /></button>
+          <button className="ai-pop-icon-btn" title={t('复位位置')} onClick={resetPopGeom}><LocateFixed size={13} /></button>
           <button className="ai-pop-icon-btn" title={t('关闭')} onClick={() => setModelOpen(false)}><X size={14} /></button>
         </span>
       </div>
+      {suggestDropdown}
       <div className="ai-model-pop-cats">{categoryChips}</div>
       {platformCapsules}
       {/* v0.1.605：清单说明/计数/复测/可添加平台与模型列表同进主体滚动区，
@@ -2771,8 +2856,8 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
     <>
       {platformGroups.length === 0 && category !== '免费模型' && modelEmptyState}
       {(category === '免费模型'
-        ? groupByRegion(sortedPlatformGroups, g => g.options[0]?.region ?? 'foreign')
-        : [{ region: 'foreign' as FreeRegion, label: '', items: sortedPlatformGroups }]
+        ? groupByRegion(visiblePlatformGroups, g => g.options[0]?.region ?? 'foreign')
+        : [{ region: 'foreign' as FreeRegion, label: '', items: visiblePlatformGroups }]
       ).map(rg => (
         <div key={`sheet-region-${rg.region}`}>
           {category === '免费模型' && <div className="ai-model-group-head"><span>{t(rg.label)}</span><span className="ai-model-group-count">{rg.items.length}</span></div>}
@@ -2806,6 +2891,7 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
       </div>
       <div className="ai-model-pop-cats">{categoryChips}</div>
       <div className="ai-model-pop-searchrow">{searchControl}{reasoningSeg}</div>
+      {suggestDropdown}
       <div className="ai-model-sheet-body">
         <div className="ai-model-sheet-sec">{t('平台')}</div>
         <div className="ai-model-sheet-plats">{platformListSheet}</div>

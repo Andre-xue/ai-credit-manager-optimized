@@ -55,7 +55,6 @@ import { buildMonthlyReport, prevMonthKey } from './core/monthlyReport'
 import { detectProviderFromKey, extractKey } from './core/keyDetect'
 import { rankProvidersByValue, rankModelsByValue } from './core/valueRank'
 import { summarizeSubscriptions } from './core/subscriptions'
-import { scoreAccounts } from './core/healthScore'
 import { summarizeByProject, projectSuggestions } from './core/projectStats'
 import { forecastMonthSpend } from './core/spendForecast'
 import { buildGatewayRoutes, gatewaySetRoutes, gatewayStart, gatewayStop, gatewayStatus, genGatewayToken, type GatewayStatusInfo } from './core/gateway'
@@ -887,7 +886,6 @@ function App() {
     return () => window.removeEventListener(SCREEN_FULLSCREEN_EVENT, onFs)
   }, [isPhone])
 
-  const lowQuota = views.filter((v) => v.usagePercent >= 80)
   const runningOut = views.filter((v) =>
     v.forecast?.level === 'exhausted' || v.forecast?.level === 'critical' ||
     (v.forecast?.level === 'warning' && (v.forecast.daysLeft ?? 99) <= state.settings.alertDays),
@@ -896,7 +894,6 @@ function App() {
     .filter((u) => u.date.startsWith(todayISO().slice(0, 7)))
     .reduce((s, u) => s + u.estimatedCost, 0)
   const portfolioValue = totalPortfolioValue(state)
-  const healthRows = useMemo(() => scoreAccounts(state), [state])
 
   // ---- 主题：system 跟随系统，light/dark/warm 按设置固定；写入 <html data-theme> ----
   const themePref = state.settings.theme ?? 'system'
@@ -1669,74 +1666,14 @@ function App() {
               </div>
             </div>
           </div>}
-          <div className="bento-greeting">
-            <h2>{runningOut.length ? t('今天先处理这 {n} 件', { n: runningOut.length }) : t('今天一切正常')}</h2>
-            {runningOut.length ? <span className="bento-alert-pill">{t('{n} 个账户告急', { n: runningOut.length })}</span> : checkinBadgeCount ? <span className="bento-alert-pill warn">{t('{n} 个待签到', { n: checkinBadgeCount })}</span> : <span className="bento-alert-pill ok">{t('额度健康')}</span>}
-          </div>
-          <section className="bento-grid" aria-label={t('概览')}>
+          <section className="bento-grid bento-grid-solo" aria-label={t('概览')}>
             <div className="bento-tile bento-main">
               <div className="bento-label">{t('资源总估值 · {n} 个账户', { n: state.accounts.length })}</div>
               <div className="bento-big">¥{portfolioValue.toFixed(0)}</div>
               <div className="bento-sub">{t('本月已用 ¥{used} / 预算 ¥{budget}', { used: monthCost.toFixed(2), budget: state.settings.monthlyBudget ?? 0 })}<br />{t('单价可在用量页校准')}</div>
               <button className="btn bento-cta" onClick={() => setAddOpen(true)}><Plus size={15} /> {t('添加账户')}</button>
             </div>
-            <button className="bento-tile bento-amber" onClick={() => openTab('checkin')}>
-              <div className="bento-label">{t('今日待签到')}</div>
-              <div className="bento-num">{checkinBadgeCount}<small> {t('个')}</small></div>
-              <div className="bento-sub">{checkinBadgeCount ? t('去领取免费额度 →') : t('今日已全部完成')}</div>
-            </button>
-            <button className="bento-tile bento-red" onClick={() => openTab('usage')}>
-              <div className="bento-label">{t('即将耗尽')}</div>
-              <div className="bento-num">{runningOut.length}<small> {t('个')}</small></div>
-              <div className="bento-sub">{runningOut.length ? t('{days} 天内优先处理 →', { days: state.settings.alertDays ?? 0 }) : t('{n} 个用量超 80%', { n: lowQuota.length })}</div>
-            </button>
-            {/* v0.1.549：手机端无工坊，生图/生视频两卡在手机端不显示（桌面保留） */}
-            {!isPhone && (<>
-            <button className="bento-tile bento-green" onClick={() => openWorkshopTool('image')}>
-              <div className="bento-label">{t('AI 图像')}</div>
-              <div className="bento-action">{t('开始生成 →')}</div>
-              <div className="bento-sub">{t('用你的模型账户生图')}</div>
-            </button>
-            <button className="bento-tile bento-blue" onClick={() => openWorkshopTool('video')}>
-              <div className="bento-label">{t('AI 视频')}</div>
-              <div className="bento-action">{t('开始生成 →')}</div>
-              <div className="bento-sub">{t('用你的模型账户生视频')}</div>
-            </button>
-            </>)}
-            <button className="bento-tile bento-violet" onClick={() => openTab('ai')}>
-              <div className="bento-label">{t('AI 助手')}</div>
-              <div className="bento-action">{t('开始对话 →')}</div>
-              <div className="bento-sub">{t('对话、推理与附件分析')}</div>
-            </button>
-            <button className="bento-tile bento-teal" onClick={() => openTab('usage')}>
-              <div className="bento-label">{t('本月预估费用')}</div>
-              <div className="bento-num">¥{monthCost.toFixed(2)}</div>
-              <div className="bento-sub">{t('预算 ¥{budget} · 查看趋势 →', { budget: state.settings.monthlyBudget ?? 0 })}</div>
-            </button>
           </section>
-
-          {healthRows.length > 0 && (
-            <div className="panel" style={{ padding: 16, marginBottom: 14 }}>
-              <div className="row between">
-                <b style={{ fontSize: 13.5 }}>{t('账户体检')} <span className="hint">{t('按分数从低到高 · 先救最差的')}</span></b>
-                <span style={{ fontSize: 12, color: 'var(--text-3)' }}>{t('告急 {a} · 注意 {b} · 健康 {c}', { a: healthRows.filter(h => h.grade === '告急').length, b: healthRows.filter(h => h.grade === '注意').length, c: healthRows.filter(h => h.grade === '健康').length })}</span>
-              </div>
-              <div style={{ display: 'grid', gap: 8, marginTop: 10 }}>
-                {healthRows.slice(0, 5).map(h => (
-                  <div key={h.accountId} className="row" style={{ gap: 10, alignItems: 'center' }}>
-                    <b style={{ fontSize: 15, minWidth: 34, textAlign: 'center', color: h.grade === '告急' ? 'var(--red)' : h.grade === '注意' ? '#d97706' : '#16a34a' }}>{h.score}</b>
-                    <div style={{ flex: 1, minWidth: 0 }}>
-                      <div style={{ fontSize: 13 }}>{h.label} <span className="hint">{h.platform}</span></div>
-                      <div style={{ fontSize: 11.5, color: 'var(--text-3)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{h.reasons.length ? h.reasons.join('；') : t('状态良好')}</div>
-                    </div>
-                    <div style={{ width: 90, height: 6, borderRadius: 3, background: 'var(--border)', overflow: 'hidden', flex: 'none' }}>
-                      <div style={{ height: '100%', width: `${h.score}%`, background: h.grade === '告急' ? 'var(--red)' : h.grade === '注意' ? '#d97706' : '#16a34a' }} />
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
 
           <DashboardView views={views} isPhone={isPhone} onRefresh={() => void doGlobalRefresh()} refreshing={globalRefreshing} onAdd={() => setAddOpen(true)} onRemove={(id) => {
             const acc = state.accounts.find(a => a.id === id)
@@ -1761,6 +1698,7 @@ function App() {
             if (localOnly) doRemove()
             else requestBackup(ids, '删除前必须备份', '确认删除', doRemove)
           }} onEditQuota={(accountId) => setQuotaTarget(accountId)} notify={notify} />
+
           </>}
 
           {/* v0.1.552：手机端签到格直达真签到中心（CheckinTool），工具大全只留桌面。
@@ -2415,6 +2353,7 @@ function DashboardView({ views, onAdd, onRemove, onRemoveMany, onEditQuota, noti
   const PAGE_SIZE = 6
   // 筛选机制（v0.1.241）：搜索名称/平台、按额度状态、按分组、排序
   const [query, setQuery] = useState('')
+  const [dashSearchOpen, setDashSearchOpen] = useState(false)
   const [statusF, setStatusF] = useState<'all' | 'has' | 'none' | 'low'>('all')
   const [groupF, setGroupF] = useState('all')
   const [sortBy, setSortBy] = useState<'default' | 'remainDesc' | 'remainAsc' | 'percentDesc' | 'name'>('default')
@@ -2464,9 +2403,23 @@ function DashboardView({ views, onAdd, onRemove, onRemoveMany, onEditQuota, noti
     <>
       <div className="section-head">
         <h2>{t('账户额度')} <span className="hint">{filtering ? t('{f} / {n} 个账户', { f: filtered.length, n: views.length }) : t('{n} 个账户', { n: views.length })}</span></h2>
-        <div style={{ display: 'flex', gap: 8 }}>
-          <GlobalRefreshButton refreshing={refreshing} onRefresh={onRefresh} />
-          <button className="btn sm" onClick={onAdd}><Plus size={14} /> {t('添加')}</button>
+        <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+          {dashSearchOpen ? (
+            <label className="dash-search" style={{ width: 220 }}>
+              <Search size={14} />
+              <input value={query} autoFocus onChange={e => setQuery(e.target.value)} placeholder={t('搜索账户名 / 平台…')}
+                onKeyDown={e => { if (e.key === 'Escape') { setQuery(''); setDashSearchOpen(false) } }} />
+              <button className="dash-search-clear" onClick={() => { setQuery(''); setDashSearchOpen(false) }} title={t('关闭')} aria-label={t('关闭')}><X size={13} /></button>
+            </label>
+          ) : (
+            <button type="button" className="btn sm dash-head-icon-btn" title={t('搜索账户')} aria-label={t('搜索账户')} onClick={() => setDashSearchOpen(true)}>
+              <Search size={15} />{query.trim() && <span className="ai-search-dot" />}
+            </button>
+          )}
+          <button type="button" className="btn sm dash-head-icon-btn" title={t('刷新额度')} aria-label={t('刷新额度')} disabled={refreshing} onClick={onRefresh}>
+            <RefreshCw size={15} style={refreshing ? { animation: 'acm-spin 1s linear infinite' } : undefined} />
+          </button>
+          <button type="button" className="btn sm dash-head-icon-btn" title={t('添加账户')} aria-label={t('添加账户')} onClick={onAdd}><Plus size={15} /></button>
         </div>
       </div>
       {isPhone ? (
@@ -2489,11 +2442,6 @@ function DashboardView({ views, onAdd, onRemove, onRemoveMany, onEditQuota, noti
         </div>
       ) : (
       <div className="dash-filters">
-        <label className="dash-search">
-          <Search size={14} />
-          <input value={query} onChange={e => setQuery(e.target.value)} placeholder={t('搜索账户名 / 平台…')} />
-          {query && <button className="dash-search-clear" onClick={() => setQuery('')} title={t('清除搜索')}><X size={13} /></button>}
-        </label>
         <select className="select dash-filter-select" value={statusF} onChange={e => setStatusF(e.target.value as typeof statusF)} title={t('按额度状态筛选')}>
           <option value="all">{t('全部状态')}</option>
           <option value="has">{t('已录入额度')}</option>
