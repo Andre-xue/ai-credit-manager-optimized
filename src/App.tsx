@@ -924,7 +924,10 @@ function App() {
     if (!('__TAURI_INTERNALS__' in window)) return
     const isMac = /Mac/i.test(navigator.platform ?? '') || /Macintosh|Mac OS/i.test(navigator.userAgent ?? '')
     if (!isMac) return
-    const enabled = uiStylePref === 'liquid'
+    // v0.1.594：停挂系统 vibrancy——透明窗口 + NSVisualEffectView 与
+    // backdrop-filter/动画在 WKWebView 合成涂抹残影（593 录屏实证）；
+    // 液态改实色极光壳底，仍发命令确保旧挂载被撤除
+    const enabled = false
     document.documentElement.classList.toggle('sys-glass', enabled)
     const invoke = (window as unknown as { __TAURI_INTERNALS__?: { invoke?: (cmd: string, args?: Record<string, unknown>) => Promise<unknown> } }).__TAURI_INTERNALS__?.invoke
     if (invoke) void invoke('set_window_glass', { enabled }).catch(() => { /* 老版本桌面端无此命令时静默：CSS 玻璃照常 */ })

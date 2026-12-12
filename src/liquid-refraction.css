@@ -288,3 +288,92 @@ html[data-theme="dark"].lg-dragging .app-shell.liquid-ui .ai-model-pop { backgro
 .app-shell.liquid-ui.phone-shell .content > * { animation-duration: .16s !important; animation-delay: 0s !important; }
 /* 设置左导航按钮被基础样式 flex:1 在纵向撑满成白板，液态下定高 */
 .app-shell.liquid-ui .set-modal .set-tabs button { flex: 0 0 auto; }
+
+/* ============================================================
+   v0.1.594：根治 WKWebView 全面残影（Ethan 593 录屏实证：
+   拖弹窗多层残影、设置滚动双影、切页整页双影、滚动涂抹；
+   无头 Chrome 正常、WKWebView 崩 = backdrop-filter + 透明
+   窗口/系统 vibrancy + 入场动画的合成重绘 bug，本项目旧账
+   v0.1.238 vivo WebView 顶栏 backdrop-filter 重影同源）。
+   decisive 修法：液态模式全域禁用 backdrop-filter（含小控件，
+   优先无残影），玻璃面改半透明实色底 + 高光描边 + 内高光
+   + 投影，靠极光背景透色保持玻璃观感；入场/展开动画全关；
+   Mac 系统 vibrancy 停挂（App.tsx），壳底实色极光渐变。
+   ============================================================ */
+.app-shell.liquid-ui *,
+.app-shell.liquid-ui *::before,
+.app-shell.liquid-ui *::after {
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}
+/* 实色玻璃底（浅色）：透极光但不依赖 backdrop 合成 */
+.app-shell.liquid-ui .sidebar { background: rgba(250, 251, 255, .82) !important; }
+.app-shell.liquid-ui .topbar { background: rgba(250, 251, 255, .78) !important; }
+.app-shell.claude-ui.liquid-ui .stat-card,
+.app-shell.claude-ui.liquid-ui .panel,
+.app-shell.claude-ui.liquid-ui .set-section,
+.app-shell.claude-ui.liquid-ui .agent-card,
+.app-shell.claude-ui.liquid-ui .account-card,
+.app-shell.liquid-ui .card,
+.app-shell.liquid-ui .set-card,
+.app-shell.liquid-ui .gen-panel,
+.app-shell.liquid-ui .onboarding-card,
+.app-shell.liquid-ui .sd-block,
+.app-shell.liquid-ui .ai-quick-card,
+.app-shell.liquid-ui .notice-box,
+.app-shell.liquid-ui .benefit-card { background: rgba(255, 255, 255, .78) !important; }
+.app-shell.liquid-ui .modal,
+.app-shell.liquid-ui .set-modal,
+.app-shell.liquid-ui .ai-model-pop,
+.app-shell.liquid-ui .ai-model-menu,
+.app-shell.liquid-ui .cmdk-panel,
+.app-shell.liquid-ui .toast { background: rgba(252, 252, 255, .92) !important; }
+.app-shell.liquid-ui .modal-foot { background: rgba(248, 249, 255, .85); }
+.app-shell.liquid-ui .set-modal-backdrop,
+.app-shell.liquid-ui .modal-backdrop { background: rgba(40, 36, 90, .28); }
+.app-shell.liquid-ui .btn:not(.primary),
+.app-shell.liquid-ui .input,
+.app-shell.liquid-ui .select,
+.app-shell.liquid-ui textarea.input,
+.app-shell.liquid-ui .seg-control { background: rgba(255, 255, 255, .72); }
+.app-shell.liquid-ui .jelly-toggle { background: rgba(226, 232, 255, .85); }
+.app-shell.phone-shell.liquid-ui .bottom-nav { background: rgba(252, 252, 255, .9) !important; }
+.app-shell.liquid-ui .bento-tile:not(.bento-main):not(.bento-amber):not(.bento-red):not(.bento-green):not(.bento-blue):not(.bento-violet):not(.bento-teal) { background: rgba(255, 255, 255, .8); }
+/* 深色实色玻璃底 */
+:root[data-theme="dark"] .app-shell.liquid-ui .sidebar { background: rgba(24, 26, 40, .88) !important; }
+:root[data-theme="dark"] .app-shell.liquid-ui .topbar { background: rgba(24, 26, 40, .84) !important; }
+:root[data-theme="dark"] .app-shell.claude-ui.liquid-ui .stat-card,
+:root[data-theme="dark"] .app-shell.claude-ui.liquid-ui .panel,
+:root[data-theme="dark"] .app-shell.claude-ui.liquid-ui .set-section,
+:root[data-theme="dark"] .app-shell.claude-ui.liquid-ui .agent-card,
+:root[data-theme="dark"] .app-shell.claude-ui.liquid-ui .account-card,
+:root[data-theme="dark"] .app-shell.liquid-ui .card,
+:root[data-theme="dark"] .app-shell.liquid-ui .set-card,
+:root[data-theme="dark"] .app-shell.liquid-ui .gen-panel,
+:root[data-theme="dark"] .app-shell.liquid-ui .onboarding-card,
+:root[data-theme="dark"] .app-shell.liquid-ui .sd-block,
+:root[data-theme="dark"] .app-shell.liquid-ui .ai-quick-card { background: rgba(30, 32, 48, .85) !important; }
+:root[data-theme="dark"] .app-shell.liquid-ui .modal,
+:root[data-theme="dark"] .app-shell.liquid-ui .set-modal,
+:root[data-theme="dark"] .app-shell.liquid-ui .ai-model-pop,
+:root[data-theme="dark"] .app-shell.liquid-ui .ai-model-menu,
+:root[data-theme="dark"] .app-shell.liquid-ui .cmdk-panel,
+:root[data-theme="dark"] .app-shell.liquid-ui .toast { background: rgba(28, 30, 46, .94) !important; }
+:root[data-theme="dark"] .app-shell.liquid-ui .btn:not(.primary),
+:root[data-theme="dark"] .app-shell.liquid-ui .input,
+:root[data-theme="dark"] .app-shell.liquid-ui .select,
+:root[data-theme="dark"] .app-shell.liquid-ui textarea.input,
+:root[data-theme="dark"] .app-shell.liquid-ui .seg-control { background: rgba(44, 47, 68, .85); }
+:root[data-theme="dark"] .app-shell.phone-shell.liquid-ui .bottom-nav { background: rgba(28, 30, 46, .92) !important; }
+/* 入场/展开动画全关：transform/opacity 动画与透明层叠加涂抹；
+   保留开关/按钮的 transform 过渡（小控件、无大面合成） */
+.app-shell.liquid-ui .modal,
+.app-shell.liquid-ui .set-modal,
+.app-shell.liquid-ui .ai-model-menu,
+.app-shell.liquid-ui .cmdk-panel,
+.app-shell.liquid-ui .me-stack > *,
+.app-shell.liquid-ui .me-panel-in,
+.app-shell.liquid-ui .ws-card,
+.app-shell.liquid-ui .set-content,
+.app-shell.liquid-ui .content > *,
+.app-shell.liquid-ui .ai-page > * { animation: none !important; }
