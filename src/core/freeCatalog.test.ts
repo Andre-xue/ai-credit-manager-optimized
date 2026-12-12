@@ -14,9 +14,12 @@ describe('freeCatalog 地区与入选（v0.1.602）', () => {
     expect(regionOfProvider(undefined)).toBe('foreign')
   })
 
-  it('免费分类入选：国内全进，国外只进有免费车道的', () => {
-    expect(accountInFreeCategory('glm')).toBe(true)
-    expect(accountInFreeCategory('qwen')).toBe(true)
+  it('免费分类入选：国内账户全撤（国内排只留 WorkBuddy 账号池），国外只进有免费车道的', () => {
+    expect(accountInFreeCategory('glm')).toBe(false)
+    expect(accountInFreeCategory('qwen')).toBe(false)
+    expect(accountInFreeCategory('deepseek')).toBe(false)
+    expect(accountInFreeCategory('siliconflow')).toBe(false)
+    expect(accountInFreeCategory('moma')).toBe(false)
     expect(accountInFreeCategory('openrouter')).toBe(true)
     expect(accountInFreeCategory('oneai')).toBe(true)
     expect(accountInFreeCategory('openai')).toBe(false)

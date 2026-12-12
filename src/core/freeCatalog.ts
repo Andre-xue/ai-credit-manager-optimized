@@ -37,8 +37,9 @@ export function regionOfProvider(providerId: string | undefined | null): FreeReg
 }
 
 /**
- * 已添加账户是否进「免费模型」分类平台列：
- * - 国内平台全部进（免费额度/试用靠账户，模型列再筛免费口径）；
+ * 已添加账户是否进「免费模型」分类平台列（v0.1.608 Ethan 定案）：
+ * - 国内排只留 WorkBuddy 账号池入口，国内账户平台胶囊全部撤下
+ *   （账户本身在各自分类里照常可用，只是不再进免费分类）；
  * - 国外只进确有免费车道的平台（免费链四家 + OpenRouter 零价档 +
  *   Gemini 免费层 + Groq 免费配额），纯付费平台不冒充免费。
  */
@@ -47,7 +48,7 @@ export const FOREIGN_FREE_PROVIDER_IDS: ReadonlySet<string> = new Set([
 ])
 
 export function accountInFreeCategory(providerId: string): boolean {
-  return DOMESTIC_PROVIDER_IDS.has(providerId) || FOREIGN_FREE_PROVIDER_IDS.has(providerId)
+  return FOREIGN_FREE_PROVIDER_IDS.has(providerId)
 }
 
 /** 模型 id 是否免费命名：-free / :free 结尾（与 modelCascade.isFreeModelName 同口径，此处自包含避免循环引用） */

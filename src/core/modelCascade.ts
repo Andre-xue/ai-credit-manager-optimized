@@ -22,6 +22,7 @@ export interface CascadeOptionLike {
   upstream?: UpstreamSource | undefined
   apisFree?: boolean | undefined
   localModel?: string | undefined
+  wbpool?: string | undefined
 }
 
 export interface PlatformGroup<T extends CascadeOptionLike> {
@@ -36,6 +37,7 @@ export function platformKeyOf(o: CascadeOptionLike): string {
   if (o.upstream) return `up:${o.upstream}`
   if (o.apisFree) return 'apisfree'
   if (o.localModel) return 'ollama'
+  if (o.wbpool !== undefined) return 'wbpool'
   return 'free'
 }
 
@@ -45,6 +47,7 @@ export function platformNameOf(o: CascadeOptionLike): string {
   if (o.upstream) return UPSTREAM_LABEL[o.upstream]
   if (o.apisFree) return 'APIsFreeLLM'
   if (o.localModel) return 'Ollama'
+  if (o.wbpool !== undefined) return 'WorkBuddy 账号池'
   return '免费通道'
 }
 

@@ -57,7 +57,7 @@ import {
   CHAIN_KIND_REASON, CHAIN_MODE_EVENT, ChainAllFailedError, ChainPartialError,
   type ChainMode, type ChainCandidate, type ChainAvailability,
 } from '../core/freeChain'
-import { hasPoolAccounts, poolChat } from '../core/wbPool'
+import { hasPoolAccounts, poolChat, poolModels, poolModelOptionLabels, setPoolModelPref, type WbModel } from '../core/wbPool'
 import { defaultChatEngine } from '../core/workshopChat'
 import { collectMcpTools, loadToolCallingEnabled, runToolChatLoop } from '../core/toolChat'
 import { buildSearchContextCached, loadWebSearchEnabled, saveWebSearchEnabled } from '../core/webSearch'
@@ -219,6 +219,10 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
   const [upstreamModels, setUpstreamModels] = useState<UpstreamModel[]>([])
   // v0.1.602：免费目录完整结果（OpenRouter 零价清单/各来源失败原因/拉取时间）
   const [freeCatalog, setFreeCatalog] = useState<UpstreamFreeCatalog | null>(null)
+  // v0.1.608：免费分类国内排只留 WorkBuddy 账号池——池模型目录（poolModels，
+  // 凭据轮换取可用账号目录）；空池/拉不到时国内排仍留入口并明示原因
+  const [wbPoolModels, setWbPoolModels] = useState<WbModel[]>([])
+  const [wbPoolPhase, setWbPoolPhase] = useState<'loading' | 'ready' | 'empty' | 'error'>('loading')
   // v0.1.543：完整选择存档（分类/平台/模型/引擎/推理）在挂载时一次性读入，
   // 各状态以它初始化——切模块重挂载与整 App 重启都先按存档恢复，回显不等目录。
   const [savedSel] = useState(() => loadModelSelection())
@@ -705,6 +709,7 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
     localModel: undefined as string | undefined,
     upstream: m.source as UpstreamSource | undefined,
     apisFree: undefined as boolean | undefined,
+    wbpool: undefined as string | undefined,
     region: 'foreign' as FreeRegion,
     freeKind: 'nokey' as FreeKind | undefined,
   })), [upstreamModels])
@@ -718,6 +723,7 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
     localModel: undefined as string | undefined,
     upstream: undefined as UpstreamSource | undefined,
     apisFree: true as boolean | undefined,
+    wbpool: undefined as string | undefined,
     region: 'foreign' as FreeRegion,
     freeKind: 'nokey' as FreeKind | undefined,
   }] : []), [apisFreeState])
@@ -756,6 +762,7 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
       localModel: undefined as string | undefined,
       upstream: undefined as UpstreamSource | undefined,
       apisFree: undefined as boolean | undefined,
+      wbpool: undefined as string | undefined,
       region: regionOfProvider(a.providerId),
       freeKind: undefined as FreeKind | undefined,
     })), [accounts, settings, model])
@@ -769,10 +776,12 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
     localModel: m,
     upstream: undefined as UpstreamSource | undefined,
     apisFree: undefined as boolean | undefined,
+    wbpool: undefined as string | undefined,
     region: 'domestic' as FreeRegion,
     freeKind: undefined as FreeKind | undefined,
   })), [localModels])
-  // v0.1.602：已添加账户的免费入口——国内平台全进、国外只进有免费车道的；
+  // v0.1.608：已添加账户的免费入口只剩国外有免费车道的（国内账户胶囊撤下，
+  // 国内排只留下方 WorkBuddy 账号池）；
   // 与 ownOptions 同账户不同分类入口（key 带 freeown: 前缀区分），模型列
   // 只筛免费口径模型（freeKindOfAccountModel），清单走既有实时目录通道
   // （选中账户即用其 Key 拉 /models，缓存带拉取时间）。
@@ -786,7 +795,28 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
       free: false,
       freeKind: (regionOfProvider(o.account!.providerId) === 'domestic' && o.account!.providerId === 'moma' ? 'trial' : 'account') as FreeKind | undefined,
     })), [ownOptions])
-  const allOptions = useMemo(() => [...upstreamOptions, ...apisFreeOptions, ...freeOwnOptions, ...ownOptions, ...localOptions], [upstreamOptions, apisFreeOptions, freeOwnOptions, ownOptions, localOptions])
+  // v0.1.608：WorkBuddy 账号池选项——国内排唯一入口，点开列池内模型；
+  // 选中走既有 poolChat 路线（凭据轮换、失败切换账号），模型偏好与
+  // 签到中心/翻译面板共用 setPoolModelPref。池空/目录拉不到时留一条
+  // 明示占位（不可当真模型发送，发送时如实报错引导去签到中心添加）。
+  const wbPoolOptions = useMemo(() => {
+    const labels = poolModelOptionLabels(wbPoolModels)
+    if (!wbPoolModels.length) return [{
+      key: 'wbpool:', label: wbPoolPhase === 'loading' ? '正在拉取池模型目录…' : wbPoolPhase === 'empty' ? '账号池是空的，先到每日签到添加 WorkBuddy 账号' : '池模型目录没拉到，点刷新清单重试',
+      account: null as Account | null, category: '免费模型' as ModelCategory, free: false,
+      localModel: undefined as string | undefined, upstream: undefined as UpstreamSource | undefined,
+      apisFree: undefined as boolean | undefined, wbpool: '' as string | undefined,
+      region: 'domestic' as FreeRegion, freeKind: undefined as FreeKind | undefined,
+    }]
+    return wbPoolModels.map(m => ({
+      key: `wbpool:${m.id}`, label: labels.get(m.id) ?? m.name,
+      account: null as Account | null, category: '免费模型' as ModelCategory, free: false,
+      localModel: undefined as string | undefined, upstream: undefined as UpstreamSource | undefined,
+      apisFree: undefined as boolean | undefined, wbpool: m.id as string | undefined,
+      region: 'domestic' as FreeRegion, freeKind: undefined as FreeKind | undefined,
+    }))
+  }, [wbPoolModels, wbPoolPhase])
+  const allOptions = useMemo(() => [...upstreamOptions, ...apisFreeOptions, ...wbPoolOptions, ...freeOwnOptions, ...ownOptions, ...localOptions], [upstreamOptions, apisFreeOptions, wbPoolOptions, freeOwnOptions, ownOptions, localOptions])
   const visibleOptions = useMemo(() => allOptions.filter(o => o.category === category), [category, allOptions])
   const selectedOption = allOptions.find(o => o.key === model) ?? null
   // 三段选择器（v0.1.496）：当前分类的选项按平台分组（第二段的数据来源，纯视图分组）
@@ -835,9 +865,10 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
         group: groupOf(o.category), vision: fn === 'vision' || isVisionModelId(mid),
         price: o.free ? 0 : null,
         // v0.1.527：非聊天/视觉功能（生图/视频/语音/嵌入/重排）不拿聊天请求冒烟，只吃被动播种
-        autoProbe: fn === 'chat' || fn === 'vision',
-        // v0.1.563：原 WorkBuddy 云端免费目标的 poolKey 护栏（同池每轮只测一个）随
-        // 云端路线摘除——现存非账户目标（Zen/Kilo/APIsFree/本地）无共享池，不再设 poolKey。
+        autoProbe: (fn === 'chat' || fn === 'vision') && o.wbpool !== '',
+        // v0.1.608：池模型同池护栏——每轮主动探测只测一个（poolKey），
+        // 可用状态按池探测结果展示，不逐个烧池积分
+        ...(o.wbpool ? { poolKey: 'wbpool' } : {}),
       })
     }
     for (const o of ownOptions) {
@@ -951,6 +982,15 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
         return
       }
       // 第二层：最小真请求
+      if (opt.wbpool !== undefined) {
+        if (!opt.wbpool) { recordProbeOutcome(t.id, { ok: false, source: 'active', failKind: 'other', failReason: '账号池暂无可用模型' }); return }
+        const t0 = Date.now()
+        try {
+          await poolChat(resolvePwd(), [{ role: 'user', content: 'Reply with OK' }], { model: opt.wbpool })
+          recordProbeOutcome(t.id, { ok: true, ms: Date.now() - t0, source: 'active' })
+        } catch (e) { const c = classifyProbeError(e); recordProbeOutcome(t.id, { ok: false, source: 'active', failKind: c.kind, failReason: c.reason, rawError: c.rawError, retryAfterSec: c.retryAfterSec }) }
+        return
+      }
       if (opt.localModel) {
         const t0 = Date.now()
         try {
@@ -1107,7 +1147,7 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
     if (!o) return
     setCategory(o.category)
     if (o.free) selectFreeModel(o)
-    else { setModel(o.key); saveModel(o.key) }
+    else { setModel(o.key); saveModel(o.key); if (o.wbpool) setPoolModelPref(o.wbpool) }
   }
   // 选中项变化时平台上下文跟随其所属平台（用户在第二段里临时浏览其他平台时不覆盖，
   // 只在选中项真正变化时同步，避免浏览态被弹回）
@@ -1135,6 +1175,20 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
    * 见下方挂载恢复逻辑；桌面端此独立口径不变。
    */
   const resolvePwd = useCallback(() => getBiometricPassword() || aiPwd || '', [aiPwd])
+  // v0.1.608：池模型目录加载——挂载拉一次，开弹窗且未就绪时重试（池凭据
+  // 设备本地加密，锁定状态照常可拉，与 poolChat 同口径）
+  const wbPoolLoadRef = useRef(0)
+  const loadWbPoolModels = useCallback(async () => {
+    const seq = ++wbPoolLoadRef.current
+    try {
+      if (!hasPoolAccounts()) { if (seq === wbPoolLoadRef.current) { setWbPoolModels([]); setWbPoolPhase('empty') } return }
+      const ms = await poolModels(resolvePwd())
+      if (seq !== wbPoolLoadRef.current) return
+      setWbPoolModels(ms); setWbPoolPhase(ms.length ? 'ready' : 'error')
+    } catch { if (seq === wbPoolLoadRef.current) setWbPoolPhase('error') }
+  }, [resolvePwd])
+  useEffect(() => { void loadWbPoolModels() }, [loadWbPoolModels])
+  useEffect(() => { if (modelOpen && wbPoolPhase !== 'ready') void loadWbPoolModels() }, [modelOpen, wbPoolPhase, loadWbPoolModels])
   const hasCredential = !!getBiometricPassword() || !!aiPwd
   const needPwd = !!currentAccount && !!currentAccount.encryptedKey && !hasCredential
 
@@ -1653,6 +1707,32 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
     // 首选遇限流/额度/5xx/超时/空响应/网络问题时切下一条免费路线（含已验证 Inferbase 与
     // 账号池），切换原因明示，冷却/熔断中的路线自动跳过；流式已吐字后失败不重发。
     // 手动锁定或指定 optKey（对比/换 Key 重试）时只跑所选路线，失败原样抛出。
+    // v0.1.608：WorkBuddy 账号池所选模型——走既有 poolChat（凭据轮换）；
+    // 自动模式失败切免费链（排除池自身候选），手动锁定只报真实原因
+    if (opt?.wbpool !== undefined) {
+      if (!opt.wbpool) throw new Error('账号池暂无可用模型：先到「每日签到 → 账号池管理」添加 WorkBuddy 账号')
+      const msgs = [{ role: 'system', content: effectiveSystemPrompt }, ...voiceHistory.map(m => ({ role: m.role, content: m.content })), { role: 'user', content }]
+      try {
+        const r = await poolChat(resolvePwd(), msgs, { model: opt.wbpool })
+        recordProbeOutcome(opt.key, { ok: true, source: 'passive' })
+        return r.text
+      } catch (e) {
+        const c = classifyProbeError(e)
+        recordProbeOutcome(opt.key, { ok: false, source: 'passive', failKind: c.kind, failReason: c.reason, rawError: c.rawError, retryAfterSec: c.retryAfterSec })
+        if (!optKey && loadChainMode() === 'auto') {
+          try {
+            const res = await runAiChain(undefined, 'wbpool')
+            notify(`「WorkBuddy 账号池」${CHAIN_KIND_REASON[classifyChainError(e).kind]}，已自动切换到「${res.usedLabel}」（免费路线）`)
+            return res.text
+          } catch (chainErr) {
+            if (chainErr instanceof ChainPartialError) throw new Error(`${chainErr.message}（已输出部分内容，未自动重发；可点重试或换一个模型）`)
+            if (chainErr instanceof ChainAllFailedError) throw new Error(`${e instanceof Error ? e.message : String(e)}\n${chainErr.message}`)
+            throw chainErr
+          }
+        }
+        throw e
+      }
+    }
     if (opt?.free) {
       if (optKey || loadChainMode() === 'locked') {
         const single: AiCand = { id: opt.key, label: opt.label, kind: opt.apisFree ? 'apisfree' : opt.upstream!, opt }
@@ -2338,11 +2418,11 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
   // 自有账户平台顺带选中该账户，与旧下拉口径一致）
   // v0.1.602：免费分类平台列分国内/国外两段 + 可添加入口 + 清单状态
   const freeAddedProviderIds = useMemo(() => new Set(accounts.filter(a => a.encryptedKey).map(a => a.providerId)), [accounts])
-  const freeAddable = category === '免费模型' ? addableFreePlatforms(freeAddedProviderIds) : []
+  const freeAddable = category === '免费模型' ? addableFreePlatforms(freeAddedProviderIds).filter(a => a.region === 'foreign') : []
   const freeCatalogNote = category === '免费模型' ? (
     <div className="ai-free-catalog-note">
       <div>
-        <button className="btn sm" onClick={() => retryUpstream()}>{t('刷新清单')}</button>
+        <button className="btn sm" onClick={() => { retryUpstream(); void loadWbPoolModels() }}>{t('刷新清单')}</button>
       </div>
       {freeCatalog && Object.entries(freeCatalog.errors).map(([src, err]) => (
         <div key={src} className="ai-free-catalog-err">{src === 'openrouter' ? 'OpenRouter' : UPSTREAM_LABEL[src as UpstreamSource]} {t('清单拉取失败')}：{err}</div>
@@ -2579,7 +2659,7 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
   const optionRowBtn = (o: (typeof orderedPlatformOptions)[number], pinned: boolean) => (
     <button key={`opt-${o.key}`} className={`ai-model-option ${o.key === model ? 'active' : ''}`}
       onClick={() => {
-        if (o.free) selectFreeModel(o); else { setModel(o.key); saveModel(o.key); closePop() }
+        if (o.free) selectFreeModel(o); else { setModel(o.key); saveModel(o.key); if (o.wbpool) setPoolModelPref(o.wbpool); closePop() }
         // v0.1.520：同引擎行——选中不阻塞，未测后台单测（平台选项无按量风险，不弹确认）
         setClickProbeNotice(null)
         maybeClickProbe(targetForOption(o), false)
@@ -2720,7 +2800,7 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
     } else if (opt?.free) {
       selectFreeModel(opt)
     } else {
-      setModel(e.optionKey); saveModel(e.optionKey); closePop()
+      setModel(e.optionKey); saveModel(e.optionKey); if (opt?.wbpool) setPoolModelPref(opt.wbpool); closePop()
     }
   }
   const suggestDropdown = popSearchOpen && modelQuery.trim() ? (
