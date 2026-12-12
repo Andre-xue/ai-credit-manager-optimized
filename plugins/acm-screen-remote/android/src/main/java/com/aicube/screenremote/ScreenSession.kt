@@ -30,12 +30,14 @@ class ScreenSession(
     private val deviceId: String,
     private val token: String,
     private val key: ByteArray,
-    private val controlAllowed: Boolean,
+    controlAllowedInit: Boolean,
     private val streamWidth: Int,
     private val streamHeight: Int,
     private val onState: (String, String?) -> Unit,
     private val onStats: (Stats) -> Unit,
+    private val onMessage: (String) -> Unit = {},
 ) {
+    @Volatile var controlAllowed: Boolean = controlAllowedInit
     data class Stats(val fps: Int, val bitrateKbps: Int, val width: Int, val height: Int, val rttMs: Int)
 
     @Volatile var mode: String = "touch"
@@ -208,6 +210,7 @@ class ScreenSession(
                     val t = obj.optLong("t", 0)
                     if (t > 0) rttMs = (System.currentTimeMillis() - t).toInt().coerceIn(0, 60_000)
                 }
+                "clipboard", "clipboard-ack", "file-ack" -> onMessage(text)
                 "status" -> {
                     if (obj.optString("state") == "ended") {
                         errorReported = true
@@ -274,6 +277,11 @@ class ScreenSession(
         obj.put("x", x)
         obj.put("y", y)
         sendJson(obj)
+    }
+
+    /** 通用 JSON 上行（617 工具面板：剪贴板/文件/画质控制走同一密封通道） */
+    fun sendRawJson(json: String) {
+        try { sendJson(JSONObject(json)) } catch (_: Exception) { /* 坏 JSON 不发 */ }
     }
 
     fun sendTextInput(text: String) {

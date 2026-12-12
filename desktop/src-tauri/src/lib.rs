@@ -8624,7 +8624,15 @@ fn remote_screen_conn(mut stream: std::net::TcpStream, device_id: String, token:
 
 /// 帧通道本体（手机配对连接与随身桌面 ID+密码连接共用）：下行视频逐帧
 /// 密封、上行输入解封转交小助手；view_only 或本机仅观看档时输入一律丢弃。
-fn screen_frame_conn(mut stream: std::net::TcpStream, key: [u8; 32], device_id: String, view_only: bool) {
+fn chrono_like_stamp() -> String {
+    let secs = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    format!("{}", secs)
+}
+
+fn screen_frame_conn(mut stream: std::net::TcpStream, key: [u8; 32], device_id: String, view_only_init: bool) {
+    // 仅观看可会话中切换（617 工具面板）：control set-view-only 改此标志，
+    // 输入/剪贴板写/文件三处权威拦截读最新值
+    let view_only_flag = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(view_only_init));
     use std::io::Write;
     let key = std::sync::Arc::new(key);
     let head = "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nCache-Control: no-store\r\nConnection: keep-alive\r\n\r\n";
@@ -8669,8 +8677,12 @@ fn screen_frame_conn(mut stream: std::net::TcpStream, key: [u8; 32], device_id: 
             let _ = pump_out.send(rec);
         }
     });
-    // 读循环（本线程）：手机上行记录（输入 / ping）
+    // 读循环（本线程）：上行记录（输入 / ping / 画质 / 剪贴板 / 文件，617）
     let mut head4 = [0u8; 4];
+    let mut reply_counter = screen_counter_base();
+    // 文件分片重组：name -> (size, total, 已收分片)
+    let mut file_parts: std::collections::HashMap<String, (u64, u64, std::collections::HashMap<u64, Vec<u8>>)> =
+        std::collections::HashMap::new();
     loop {
         match screen_read_exact(&mut stream, &mut head4) {
             Ok(()) => {}
@@ -8703,8 +8715,110 @@ fn screen_frame_conn(mut stream: std::net::TcpStream, key: [u8; 32], device_id: 
                     if out_tx.send(rec).is_err() { break; }
                 }
             }
+            Some("control") => {
+                if v.get("action").and_then(|a| a.as_str()) == Some("set-view-only") {
+                    view_only_flag.store(
+                        v.get("viewOnly").and_then(|x| x.as_bool()).unwrap_or(false),
+                        std::sync::atomic::Ordering::SeqCst,
+                    );
+                    continue;
+                }
+                // 画质自适应/关键帧请求：转发小助手（观看者偏好，不受仅观看限制）
+                let tx = {
+                    let g = match screen_inner().lock() { Ok(g) => g, Err(_) => continue };
+                    g.input_tx.clone()
+                };
+                if let Some(tx) = tx {
+                    let _ = tx.send(String::from_utf8_lossy(&plain).to_string());
+                }
+            }
+            Some("clipboard") => {
+                let allowed = !view_only_flag.load(std::sync::atomic::Ordering::SeqCst) && {
+                    let g = match screen_inner().lock() { Ok(g) => g, Err(_) => continue };
+                    g.control_allowed
+                };
+                let text = v.get("text").and_then(|x| x.as_str()).unwrap_or("").to_string();
+                let ok = allowed && !text.is_empty() && text.chars().count() <= 200_000
+                    && crate::translator::translator_clipboard_write(text).is_ok();
+                let ack = serde_json::json!({ "type": "clipboard-ack", "ok": ok }).to_string();
+                if let Some(rec) = screen_seal(&key, b'S', &mut reply_counter, b'J', ack.as_bytes()) {
+                    if out_tx.send(rec).is_err() { break; }
+                }
+            }
+            Some("clipboard-get") => {
+                let text = crate::translator::translator_clipboard_read().unwrap_or_default();
+                let msg = serde_json::json!({ "type": "clipboard", "text": text.chars().take(200_000).collect::<String>() }).to_string();
+                if let Some(rec) = screen_seal(&key, b'S', &mut reply_counter, b'J', msg.as_bytes()) {
+                    if out_tx.send(rec).is_err() { break; }
+                }
+            }
+            Some("file") => {
+                use base64::Engine;
+                let allowed = !view_only_flag.load(std::sync::atomic::Ordering::SeqCst) && {
+                    let g = match screen_inner().lock() { Ok(g) => g, Err(_) => continue };
+                    g.control_allowed
+                };
+                let name_raw = v.get("name").and_then(|x| x.as_str()).unwrap_or("").to_string();
+                // 文件名净化：只取末段、去路径分隔与控制字符，防目录穿越
+                let name: String = name_raw.rsplit(['/', '\\']).next().unwrap_or("")
+                    .chars().filter(|c| !c.is_control()).collect();
+                let size = v.get("size").and_then(|x| x.as_u64()).unwrap_or(0);
+                let seq = v.get("seq").and_then(|x| x.as_u64()).unwrap_or(0);
+                let total = v.get("total").and_then(|x| x.as_u64()).unwrap_or(0);
+                let data_b64 = v.get("dataB64").and_then(|x| x.as_str()).unwrap_or("");
+                let mut ack: Option<(bool, String)> = None;
+                if !allowed {
+                    ack = Some((false, "对端仅观看/未允许控制，拒收文件".to_string()));
+                } else if name.is_empty() || name.starts_with('.') || total == 0 || total > 512
+                    || size > 50 * 1024 * 1024 || seq >= total {
+                    ack = Some((false, "文件参数不合法".to_string()));
+                } else if let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(data_b64) {
+                    let entry = file_parts.entry(name.clone()).or_insert((size, total, std::collections::HashMap::new()));
+                    entry.2.insert(seq, bytes);
+                    if entry.2.len() as u64 >= total {
+                        let (sz, tot, parts) = file_parts.remove(&name).unwrap();
+                        let mut all: Vec<u8> = Vec::with_capacity(sz as usize);
+                        let mut complete = true;
+                        for i in 0..tot {
+                            match parts.get(&i) { Some(b) => all.extend_from_slice(b), None => { complete = false; break; } }
+                        }
+                        if !complete || all.len() as u64 != sz {
+                            ack = Some((false, "文件分片不完整".to_string()));
+                        } else {
+                            let home = std::env::var("HOME").unwrap_or_default();
+                            let dir = std::path::Path::new(&home).join("Downloads").join("AI魔方随身桌面");
+                            let saved = std::fs::create_dir_all(&dir).and_then(|_| {
+                                let mut dest = dir.join(&name);
+                                if dest.exists() {
+                                    let stem = dest.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+                                    let ext = dest.extension().map(|s| format!(".{}", s.to_string_lossy())).unwrap_or_default();
+                                    dest = dir.join(format!("{}-{}{}", stem, chrono_like_stamp(), ext));
+                                }
+                                std::fs::write(&dest, &all).map(|_| dest)
+                            });
+                            match saved {
+                                Ok(dest) => {
+                                    remote_emit("remote-desktop-file", serde_json::json!({
+                                        "name": name, "path": dest.to_string_lossy(),
+                                    }));
+                                    ack = Some((true, String::new()));
+                                }
+                                Err(e) => ack = Some((false, format!("落盘失败：{}", e))),
+                            }
+                        }
+                    }
+                } else {
+                    ack = Some((false, "文件分片解码失败".to_string()));
+                }
+                if let Some((ok, message)) = ack {
+                    let msg = serde_json::json!({ "type": "file-ack", "ok": ok, "name": name, "message": message }).to_string();
+                    if let Some(rec) = screen_seal(&key, b'S', &mut reply_counter, b'J', msg.as_bytes()) {
+                        if out_tx.send(rec).is_err() { break; }
+                    }
+                }
+            }
             Some("input") => {
-                let allowed = !view_only && {
+                let allowed = !view_only_flag.load(std::sync::atomic::Ordering::SeqCst) && {
                     let g = match screen_inner().lock() { Ok(g) => g, Err(_) => continue };
                     g.control_allowed
                 };

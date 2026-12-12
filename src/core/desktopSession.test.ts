@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { codecFromAnnexB, keyInput, mouseInput, parseSignalingAddr } from './desktopSession'
+import { adaptQuality, codecFromAnnexB, keyInput, mouseInput, parseSignalingAddr, wheelInput } from './desktopSession'
 
 describe('随身桌面桌面主控会话', () => {
   it('SPS 拼 codec 串', () => {
@@ -17,8 +17,24 @@ describe('随身桌面桌面主控会话', () => {
   it('键盘映射：特殊键/单字符/其余忽略', () => {
     expect(JSON.parse(keyInput('Enter')!)).toMatchObject({ kind: 'key', key: 'return' })
     expect(JSON.parse(keyInput('a')!)).toMatchObject({ kind: 'text', text: 'a' })
-    expect(keyInput('F5')).toBeNull()
+    expect(JSON.parse(keyInput('F5')!)).toMatchObject({ kind: 'key', key: 'f5' })
     expect(keyInput('Shift')).toBeNull()
+  })
+
+  it('组合键与滚轮映射（617）', () => {
+    expect(JSON.parse(keyInput('c', { meta: true })!)).toMatchObject({ kind: 'key', key: 'c', mods: ['cmd'] })
+    expect(JSON.parse(keyInput('Tab', { meta: true })!)).toMatchObject({ kind: 'key', key: 'tab', mods: ['cmd'] })
+    expect(JSON.parse(keyInput('A', { shift: true })!)).toMatchObject({ kind: 'text', text: 'A' })
+    expect(keyInput('Meta', { meta: true })).toBeNull()
+    expect(JSON.parse(wheelInput(0.5, 0.5, 0, 9999))).toMatchObject({ kind: 'wheel', dy: 600 })
+  })
+
+  it('画质自适应升降档（617）', () => {
+    expect(adaptQuality(2, 10, 0)).toBe(1)
+    expect(adaptQuality(2, 30, 9)).toBe(1)
+    expect(adaptQuality(1, 24, 0)).toBe(2)
+    expect(adaptQuality(0, 5, 9)).toBe(0)
+    expect(adaptQuality(3, 45, 0)).toBe(3)
   })
 
   it('信令地址校验', () => {

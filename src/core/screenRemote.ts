@@ -31,6 +31,9 @@ export interface ScreenRemotePlugin {
   setMode(options: { mode: 'touch' | 'mouse' }): Promise<void>
   sendText(options: { text: string }): Promise<void>
   sendKey(options: { key: string }): Promise<void>
+  /** v0.1.617 工具面板通用 JSON 上行（剪贴板/文件/画质）+ 仅观看切换 */
+  sendJson(options: { json: string }): Promise<void>
+  setControlAllowed(options: { allowed: boolean }): Promise<void>
   /** v0.1.568：方向锁定/放开（landscape=锁横屏、user=跟随物理方向、default=不干预） */
   setOrientation(options: { mode: 'landscape' | 'user' | 'default' }): Promise<void>
   /** v0.1.568：缩放复位到 100% 适配 */
@@ -43,6 +46,7 @@ export interface ScreenRemotePlugin {
   addListener(eventName: 'screenStats', listenerFunc: (e: ScreenStatsEvent) => void): Promise<PluginListenerHandle>
   addListener(eventName: 'screenZoom', listenerFunc: (e: ScreenZoomEvent) => void): Promise<PluginListenerHandle>
   addListener(eventName: 'screenChrome', listenerFunc: (e: ScreenChromeEvent) => void): Promise<PluginListenerHandle>
+  addListener(eventName: 'screenMessage', listenerFunc: (e: { json: string }) => void): Promise<PluginListenerHandle>
 }
 
 export const ScreenRemoteNative = registerPlugin<ScreenRemotePlugin>('ScreenRemote')

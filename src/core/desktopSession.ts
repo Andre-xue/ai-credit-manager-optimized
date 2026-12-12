@@ -38,16 +38,89 @@ export function mouseInput(action: 'move' | 'down' | 'up' | 'click', x: number, 
 
 const SPECIAL_KEYS: Record<string, string> = {
   Enter: 'return', Tab: 'tab', Escape: 'escape', Backspace: 'backspace',
-  Delete: 'delete', ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up', ArrowDown: 'down',
-  ' ': 'space',
+  Delete: 'forwarddelete', ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up', ArrowDown: 'down',
+  ' ': 'space', Home: 'home', End: 'end', PageUp: 'pageup', PageDown: 'pagedown',
+  CapsLock: 'capslock',
+  F1: 'f1', F2: 'f2', F3: 'f3', F4: 'f4', F5: 'f5', F6: 'f6',
+  F7: 'f7', F8: 'f8', F9: 'f9', F10: 'f10', F11: 'f11', F12: 'f12',
 }
 
-/** 键盘事件 → 输入 JSON：特殊键走 key、单字符走 text（Unicode 注入），其余返回 null */
-export function keyInput(key: string): string | null {
+export interface KeyMods { meta?: boolean; ctrl?: boolean; alt?: boolean; shift?: boolean }
+
+/**
+ * 键盘事件 → 输入 JSON（v0.1.617 组合键）：带 Cmd/Ctrl/Alt 时走 key+mods
+ * （对端按虚拟键码+修饰标志注入，Cmd+C/V/Tab 等真组合）；无修饰特殊键走
+ * key、单字符走 text（Unicode 注入）。纯修饰键本身返回 null。
+ */
+export function keyInput(key: string, mods: KeyMods = {}): string | null {
+  if (['Meta', 'Control', 'Alt', 'Shift'].includes(key)) return null
+  const modList = [
+    mods.meta ? 'cmd' : '', mods.ctrl ? 'ctrl' : '', mods.alt ? 'alt' : '', mods.shift ? 'shift' : '',
+  ].filter(Boolean)
   const special = SPECIAL_KEYS[key]
-  if (special) return JSON.stringify({ type: 'input', kind: 'key', key: special })
-  if (key.length === 1) return JSON.stringify({ type: 'input', kind: 'text', text: key })
+  if (special) return JSON.stringify({ type: 'input', kind: 'key', key: special, ...(modList.length ? { mods: modList } : {}) })
+  if (key.length === 1) {
+    if (modList.some(m => m !== 'shift')) {
+      return JSON.stringify({ type: 'input', kind: 'key', key: key.toLowerCase(), mods: modList })
+    }
+    return JSON.stringify({ type: 'input', kind: 'text', text: key })
+  }
   return null
+}
+
+/** 滚轮输入（v0.1.617）：delta 钳制防触控板惯性刷爆通道 */
+export function wheelInput(x: number, y: number, deltaX: number, deltaY: number): string {
+  const clamp = (v: number) => Math.min(Math.max(Math.round(v), -600), 600)
+  return JSON.stringify({
+    type: 'input', kind: 'wheel',
+    x: Math.min(Math.max(x, 0), 1), y: Math.min(Math.max(y, 0), 1),
+    dx: clamp(deltaX), dy: clamp(deltaY),
+  })
+}
+
+// ---------- 画质自适应（v0.1.617） ----------
+export interface QualityStep { name: string; fps: number; bitrate: number }
+export const QUALITY_STEPS: QualityStep[] = [
+  { name: '流畅', fps: 15, bitrate: 1_500_000 },
+  { name: '均衡', fps: 24, bitrate: 3_500_000 },
+  { name: '清晰', fps: 30, bitrate: 6_000_000 },
+  { name: '高清', fps: 45, bitrate: 10_000_000 },
+]
+export const QUALITY_DEFAULT = 2
+
+/** 按实测 fps/解码队列决定升降档：队列积压或帧率远低目标降档，余量充足升档 */
+export function adaptQuality(step: number, fps: number, queue: number): number {
+  const cur = QUALITY_STEPS[step]
+  if (!cur) return QUALITY_DEFAULT
+  if (queue > 4 || (fps > 0 && fps < cur.fps * 0.55)) return Math.max(0, step - 1)
+  if (queue <= 1 && fps >= cur.fps * 0.9 && step < QUALITY_STEPS.length - 1) return step + 1
+  return step
+}
+
+export function qualityControl(step: number): string {
+  const q = QUALITY_STEPS[Math.min(Math.max(step, 0), QUALITY_STEPS.length - 1)]
+  return JSON.stringify({ type: 'control', action: 'set-quality', fps: q.fps, bitrate: q.bitrate })
+}
+
+// ---------- 剪贴板 / 文件（v0.1.617，走同一密封通道） ----------
+export const FILE_CHUNK_BYTES = 256 * 1024
+export const FILE_MAX_BYTES = 50 * 1024 * 1024
+
+export function clipboardPush(text: string): string {
+  return JSON.stringify({ type: 'clipboard', text: text.slice(0, 200_000) })
+}
+export function clipboardPull(): string {
+  return JSON.stringify({ type: 'clipboard-get' })
+}
+export function fileChunk(name: string, size: number, seq: number, total: number, dataB64: string): string {
+  return JSON.stringify({ type: 'file', name, size, seq, total, dataB64 })
+}
+export function bytesToB64(bytes: Uint8Array): string {
+  let bin = ''
+  for (let i = 0; i < bytes.length; i += 0x8000) {
+    bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000))
+  }
+  return btoa(bin)
 }
 
 // ---------- ID 信令（cube.xandr.asia 自有服务） ----------

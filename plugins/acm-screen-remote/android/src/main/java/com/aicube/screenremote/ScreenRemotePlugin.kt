@@ -168,6 +168,13 @@ class ScreenRemotePlugin : Plugin() {
                         notifyListeners("screenState", obj)
                     } catch (_: Exception) { /* 忽略 */ }
                 },
+                onMessage = { text ->
+                    try {
+                        val obj = JSObject()
+                        obj.put("json", text)
+                        notifyListeners("screenMessage", obj)
+                    } catch (_: Exception) { /* 忽略 */ }
+                },
                 onStats = { st ->
                     try {
                         val obj = JSObject()
@@ -783,6 +790,22 @@ class ScreenRemotePlugin : Plugin() {
         } catch (e: Exception) {
             call.reject("发送按键失败：${e.message ?: "未知原因"}")
         }
+    }
+
+    @PluginMethod
+    fun sendJson(call: PluginCall) {
+        val json = call.getString("json") ?: run { call.reject("缺少 json"); return }
+        val s = session ?: run { call.reject("会话未连接"); return }
+        s.sendRawJson(json)
+        call.resolve()
+    }
+
+    @PluginMethod
+    fun setControlAllowed(call: PluginCall) {
+        val allowed = call.getBoolean("allowed") ?: true
+        controlAllowed = allowed
+        session?.controlAllowed = allowed
+        call.resolve()
     }
 
     override fun handleOnDestroy() {

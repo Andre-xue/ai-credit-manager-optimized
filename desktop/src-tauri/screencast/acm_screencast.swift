@@ -172,6 +172,8 @@ final class CastEngine: NSObject, SCStreamOutput, SCStreamDelegate {
     private var encoderH: Int32 = 0
     private let captureQueue = DispatchQueue(label: "acm.screencast.capture")
     private var forceKeyframe = false
+    private var curBitrate: Int = 0
+    private var curFps: Int = 0
     private var stopped = false
 
     // 显示器几何（points 用于键鼠坐标，pixels 用于编码尺寸）
@@ -315,11 +317,11 @@ final class CastEngine: NSObject, SCStreamOutput, SCStreamDelegate {
         }
         VTSessionSetProperty(session, key: kVTCompressionPropertyKey_RealTime, value: kCFBooleanTrue)
         VTSessionSetProperty(session, key: kVTCompressionPropertyKey_ProfileLevel, value: kVTProfileLevel_H264_High_AutoLevel)
-        VTSessionSetProperty(session, key: kVTCompressionPropertyKey_AverageBitRate, value: NSNumber(value: args.bitrate))
+        VTSessionSetProperty(session, key: kVTCompressionPropertyKey_AverageBitRate, value: NSNumber(value: curBitrate > 0 ? curBitrate : args.bitrate))
         VTSessionSetProperty(session, key: kVTCompressionPropertyKey_MaxKeyFrameInterval, value: NSNumber(value: args.fps * 2))
         VTSessionSetProperty(session, key: kVTCompressionPropertyKey_MaxKeyFrameIntervalDuration, value: NSNumber(value: 2.0))
         VTSessionSetProperty(session, key: kVTCompressionPropertyKey_AllowFrameReordering, value: kCFBooleanFalse)
-        VTSessionSetProperty(session, key: kVTCompressionPropertyKey_ExpectedFrameRate, value: NSNumber(value: args.fps))
+        VTSessionSetProperty(session, key: kVTCompressionPropertyKey_ExpectedFrameRate, value: NSNumber(value: curFps > 0 ? curFps : args.fps))
         let prep = VTCompressionSessionPrepareToEncodeFrames(session)
         guard prep == noErr else {
             status("error", ["message": "硬件编码器准备失败（OSStatus \(prep)）"])
@@ -390,6 +392,7 @@ final class CastEngine: NSObject, SCStreamOutput, SCStreamDelegate {
         if type == "control" {
             let action = obj["action"] as? String ?? ""
             if action == "request-keyframe" { forceKeyframe = true }
+            if action == "set-quality" { applyQuality(obj) }
             if action == "stop" { shutdown() }
             return
         }
@@ -400,6 +403,7 @@ final class CastEngine: NSObject, SCStreamOutput, SCStreamDelegate {
         let kind = obj["kind"] as? String ?? ""
         switch kind {
         case "mouse": injectMouse(obj)
+        case "wheel": injectWheel(obj)
         case "key": injectKey(obj)
         case "text": injectText(obj["text"] as? String ?? "")
         default: break
@@ -443,17 +447,79 @@ final class CastEngine: NSObject, SCStreamOutput, SCStreamDelegate {
     }
 
     private static let keyCodes: [String: UInt16] = [
-        "return": 36, "enter": 36, "tab": 48, "space": 49, "backspace": 51, "delete": 51,
+        "return": 36, "enter": 36, "tab": 48, "space": 49, "backspace": 51,
+        "delete": 51, "forwarddelete": 117,
         "escape": 53, "esc": 53, "left": 123, "right": 124, "down": 125, "up": 126,
+        "home": 115, "end": 119, "pageup": 116, "pagedown": 121, "capslock": 57,
+        "f1": 122, "f2": 120, "f3": 99, "f4": 118, "f5": 96, "f6": 97,
+        "f7": 98, "f8": 100, "f9": 101, "f10": 109, "f11": 103, "f12": 111,
+        "a": 0, "s": 1, "d": 2, "f": 3, "h": 4, "g": 5, "z": 6, "x": 7, "c": 8, "v": 9,
+        "b": 11, "q": 12, "w": 13, "e": 14, "r": 15, "y": 16, "t": 17,
+        "1": 18, "2": 19, "3": 20, "4": 21, "6": 22, "5": 23, "=": 24, "9": 25, "7": 26,
+        "-": 27, "8": 28, "0": 29, "]": 30, "o": 31, "u": 32, "[": 33, "i": 34, "p": 35,
+        "l": 37, "j": 38, "'": 39, "k": 40, ";": 41, "\\": 42, ",": 43, "/": 44, "n": 45, "m": 46, ".": 47, "`": 50,
     ]
 
     private func injectKey(_ obj: [String: Any]) {
         let name = (obj["key"] as? String ?? "").lowercased()
         guard let code = CastEngine.keyCodes[name] else { return }
+        // 组合键（617）：mods 数组 → CGEventFlags（Cmd+C/V、Ctrl+方向等）
+        var flags: CGEventFlags = []
+        for m in (obj["mods"] as? [String] ?? []) {
+            switch m {
+            case "cmd": flags.insert(.maskCommand)
+            case "ctrl": flags.insert(.maskControl)
+            case "alt": flags.insert(.maskAlternate)
+            case "shift": flags.insert(.maskShift)
+            default: break
+            }
+        }
         for down in [true, false] {
             guard let ev = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(code), keyDown: down) else { continue }
+            ev.flags = flags
             ev.post(tap: .cghidEventTap)
         }
+    }
+
+    /// 滚轮注入（617）：像素级滚动事件，位置先移到指针处
+    private func injectWheel(_ obj: [String: Any]) {
+        if pointsW <= 0 || pointsH <= 0 { return }
+        if let x = obj["x"] as? Double, let y = obj["y"] as? Double {
+            cursorPos = CGPoint(x: min(max(x, 0), 1) * pointsW, y: min(max(y, 0), 1) * pointsH)
+            postMouse(.mouseMoved, at: cursorPos, button: .left)
+        }
+        let dx = Int32(min(max(obj["dx"] as? Double ?? 0, -600), 600))
+        let dy = Int32(min(max(obj["dy"] as? Double ?? 0, -600), 600))
+        if dx == 0 && dy == 0 { return }
+        // CGEvent 滚动方向与浏览器 delta 相反：向下滚 deltaY>0 → wheel1 负
+        guard let ev = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2, wheel1: -dy, wheel2: -dx, wheel3: 0) else { return }
+        ev.location = cursorPos
+        ev.post(tap: .cghidEventTap)
+    }
+
+    /// 画质自适应（617）：主控按 fps/队列下发档位，热调编码码率与捕获帧率
+    private func applyQuality(_ obj: [String: Any]) {
+        let fps = min(max(obj["fps"] as? Int ?? args.fps, 5), 60)
+        let bitrate = min(max(obj["bitrate"] as? Int ?? args.bitrate, 500_000), 20_000_000)
+        if fps == curFps && bitrate == curBitrate { return }
+        curFps = fps
+        curBitrate = bitrate
+        if let session = encoder {
+            VTSessionSetProperty(session, key: kVTCompressionPropertyKey_AverageBitRate, value: NSNumber(value: bitrate))
+            VTSessionSetProperty(session, key: kVTCompressionPropertyKey_ExpectedFrameRate, value: NSNumber(value: fps))
+            VTSessionSetProperty(session, key: kVTCompressionPropertyKey_MaxKeyFrameInterval, value: NSNumber(value: fps * 2))
+        }
+        if let s = stream, pixelW > 0 {
+            let config = SCStreamConfiguration()
+            config.width = pixelW
+            config.height = pixelH
+            config.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(fps))
+            config.pixelFormat = kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
+            config.showsCursor = true
+            config.queueDepth = 5
+            Task { try? await s.updateConfiguration(config) }
+        }
+        forceKeyframe = true
     }
 
     /// 文本注入：Unicode 字符串键事件（不经剪贴板、不覆盖用户复制内容）

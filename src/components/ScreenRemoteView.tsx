@@ -36,7 +36,7 @@ type Phase = 'idle' | 'connecting' | 'live' | 'error' | 'refused'
 
 const CHANNEL_LABEL = { lan: '局域网直连', tailscale: 'Tailscale 直连' } as const
 
-export function ScreenRemoteView({ probe }: { probe: RemoteProbe | null }) {
+export function ScreenRemoteView({ probe, autoOpen = false, embedded = false }: { probe: RemoteProbe | null; autoOpen?: boolean; embedded?: boolean }) {
   const [phase, setPhase] = useState<Phase>('idle')
   const [message, setMessage] = useState('')
   const [channel, setChannel] = useState<'lan' | 'tailscale'>('lan')
@@ -162,8 +162,10 @@ export function ScreenRemoteView({ probe }: { probe: RemoteProbe | null }) {
     if (phase !== 'live' && phase !== 'connecting') return
     let timer = 0
     const realign = () => {
+      // 滚动中原生画面层跟不上 DOM 会重影：先藏，停稳 160ms 再对齐显示
+      void ScreenRemoteNative.hide().catch(() => {})
       window.clearTimeout(timer)
-      timer = window.setTimeout(showSurface, 120)
+      timer = window.setTimeout(showSurface, 160)
     }
     window.addEventListener('resize', realign)
     window.addEventListener('scroll', realign, true)
@@ -201,6 +203,12 @@ export function ScreenRemoteView({ probe }: { probe: RemoteProbe | null }) {
     mq.addEventListener('change', onChange)
     return () => mq.removeEventListener('change', onChange)
   }, [fsOpts])
+
+  useEffect(() => {
+    const onKb = () => setKbOpen(v => !v)
+    window.addEventListener('acm-desktop-keyboard', onKb)
+    return () => window.removeEventListener('acm-desktop-keyboard', onKb)
+  }, [])
 
   // 全屏时安卓返回键先退全屏（浮层登记表）
   useOverlayRegistration('screen-fullscreen', fsMode !== 'off', exitFs)
@@ -240,6 +248,25 @@ export function ScreenRemoteView({ probe }: { probe: RemoteProbe | null }) {
       setMessage(r.message)
     }
   }, [showSurface])
+
+  const autoOpenedRef = useRef(false)
+  useEffect(() => {
+    if (!autoOpen || autoOpenedRef.current) return
+    autoOpenedRef.current = true
+    void open()
+  }, [autoOpen, open])
+
+  // 连接成功必须出画面：15 秒没首帧明示失败原因，不许黑卡假装已连接
+  useEffect(() => {
+    if (phase !== 'connecting') return
+    const timer = window.setTimeout(() => {
+      if (phaseRef.current !== 'connecting') return
+      setPhase('error')
+      setMessage('连接超时：15 秒没收到画面。确认 Mac 上远程访问与屏幕远程都开着、已给录屏权限，且手机与 Mac 同一局域网/Tailscale。')
+      void closeScreenSession()
+    }, 15000)
+    return () => window.clearTimeout(timer)
+  }, [phase])
 
   const close = useCallback(async () => {
     setFsMode(m => nextScreenFs(m, 'sessionEnded', fsOpts()))
@@ -363,8 +390,8 @@ export function ScreenRemoteView({ probe }: { probe: RemoteProbe | null }) {
 
   // ---------- 竖屏卡片布局 ----------
   return (
-    <div className="aw-card">
-      <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+    <div className={embedded ? undefined : 'aw-card'} style={embedded ? { background: 'transparent' } : undefined}>
+      {!embedded && (<div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
         <MonitorSmartphone size={16} />
         <b>屏幕远程</b>
         <span className="aw-note">在手机上看 Mac 的完整画面并操作它（能打开 Mac 上的任何应用）</span>
@@ -377,7 +404,7 @@ export function ScreenRemoteView({ probe }: { probe: RemoteProbe | null }) {
             <button className="btn sm danger" onClick={() => void close()}><X size={13} /> 断开</button>
           )}
         </span>
-      </div>
+      </div>)}
 
       {probe?.channel === 'relay' && phase === 'idle' && (
         <div className="aw-note" style={{ marginTop: 6 }}>

@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react'
-import { Copy, Eye, EyeOff, LayoutGrid, Pencil, Plus, RefreshCw, ShieldCheck, Trash2 } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
+import { Copy, Eye, EyeOff, Pencil, Plus, RefreshCw, ShieldCheck, Trash2 } from 'lucide-react'
 import { ToolShell } from './WorkshopView'
 import { RemoteSessionPanel } from './RemoteSessionPanel'
 import { isDesktopApp, isNativeApp } from '../core/openExternal'
@@ -11,7 +11,7 @@ import { parseRemoteAddr } from '../core/remoteClient'
 import { readRemoteSelf, saveRemoteSelf, genRemotePassword, formatRemoteId, activeRemotePassword, type RemoteSelfInfo } from '../core/remoteSelf'
 import {
   listRemoteDevices, addRemoteDevice, removeRemoteDevice, patchRemoteDevice,
-  REMOTE_DESKTOP_PHASES, type RemoteDevice,
+  type RemoteDevice,
 } from '../core/remoteDevices'
 
 /**
@@ -36,7 +36,7 @@ export function RemoteDesktopTool({ notify, onBack }: { notify: (m: string) => v
   const [mode, setMode] = useState<'id' | 'ip'>('id')
   const [self, setSelf] = useState<RemoteSelfInfo>(() => readRemoteSelf())
   const [showPwd, setShowPwd] = useState(false)
-  const [editSelf, setEditSelf] = useState(false)
+  const [fixedDraft, setFixedDraft] = useState<string | null>(null)
   const [peer, setPeer] = useState('')
   const [viewOnly, setViewOnly] = useState(false)
   const [recentTab, setRecentTab] = useState<'control' | 'controlled'>('control')
@@ -45,6 +45,9 @@ export function RemoteDesktopTool({ notify, onBack }: { notify: (m: string) => v
   const [connecting, setConnecting] = useState(false)
   const [session, setSession] = useState<string | null>(null)
   const desktop = isDesktopApp()
+  const lastDesktopRef = useRef<{ target: string; id: string; pwd: string; viewOnly: boolean; peer: string } | null>(null)
+  const manualStopRef = useRef(false)
+  const retriesRef = useRef(0)
 
   const invokeCmd = async <T,>(cmd: string, args?: Record<string, unknown>): Promise<T> => {
     const w = window as unknown as { __TAURI_INTERNALS__?: { invoke?: (c: string, a?: Record<string, unknown>) => Promise<unknown> } }
@@ -108,6 +111,9 @@ export function RemoteDesktopTool({ notify, onBack }: { notify: (m: string) => v
       const r = await invokeCmd<{ id: string; width: number; height: number }>('remote_desktop_connect', {
         addr: target, id: mode === 'id' ? addr : '', password: peerPwd.trim(), viewOnly,
       })
+      lastDesktopRef.current = { target, id: mode === 'id' ? addr : '', pwd: peerPwd.trim(), viewOnly, peer: addr }
+      manualStopRef.current = false
+      retriesRef.current = 0
       setSession(addr)
       notify(`已连接对端 ${formatRemoteId(r.id)}${r.width ? `（${r.width}×${r.height}）` : ''}，画面在下方`)
     } catch (e) {
@@ -123,28 +129,46 @@ export function RemoteDesktopTool({ notify, onBack }: { notify: (m: string) => v
     .sort((a, b) => b.lastConnectedAt - a.lastConnectedAt)
 
   return (
-    <ToolShell wide title="随身桌面" desc="远程桌面：连接在魔方内部完成，画面与键鼠走自有加密通道。" onBack={onBack}>
+    <ToolShell wide title="随身桌面" desc="" onBack={onBack}>
       {/* 顶部：ID/IP 分段 + 桌面墙 + 菜单 */}
       <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 14, flexWrap: 'wrap' }}>
         <div style={{ display: 'flex', gap: 4, border: '1px solid var(--border)', borderRadius: 12, padding: 4 }}>
           <button style={segBtn(mode === 'id')} onClick={() => setMode('id')}>ID 连接</button>
           <button style={segBtn(mode === 'ip')} onClick={() => setMode('ip')}>IP 连接</button>
         </div>
-        <button className="btn sm" onClick={() => notify('桌面墙在后续版本：多设备预览/群控逐版独立实现')}>
-          <LayoutGrid size={13} /> 桌面墙
-        </button>
       </div>
 
-      {session && isNativeApp() && <ScreenRemoteView probe={null} />}
-      {session && desktop && (
-        <DesktopSessionView viewOnly={viewOnly} onEnded={msg => { setSession(null); notify(msg) }} />
-      )}
       {session && (
-        <RemoteSessionPanel address={session} notify={notify} onDisconnect={lock => {
+        <div style={{ position: 'relative', marginBottom: 14 }}>
+          {isNativeApp() && <ScreenRemoteView probe={null} autoOpen embedded />}
+          {desktop && (
+        <DesktopSessionView viewOnly={viewOnly} notify={notify} onEnded={msg => {
+          const last = lastDesktopRef.current
+          if (!manualStopRef.current && last && retriesRef.current < 3) {
+            retriesRef.current += 1
+            const attempt = retriesRef.current
+            notify(`${msg}，${attempt * 2} 秒后自动重连（第 ${attempt}/3 次）…`)
+            setSession(null)
+            setTimeout(() => {
+              if (manualStopRef.current) return
+              void invokeCmd<{ id: string }>('remote_desktop_connect', {
+                addr: last.target, id: last.id, password: last.pwd, viewOnly: last.viewOnly,
+              }).then(() => { setSession(last.peer); notify('已自动重连') })
+                .catch(e => notify(`自动重连失败：${e instanceof Error ? e.message : String(e)}`))
+            }, attempt * 2000)
+            return
+          }
+          setSession(null)
+          notify(msg)
+        }} />
+          )}
+          <RemoteSessionPanel address={session} notify={notify} viewOnly={viewOnly} onViewOnly={setViewOnly} onDisconnect={lock => {
+          manualStopRef.current = true
           if (desktop) void invokeCmd('remote_desktop_disconnect').catch(() => {})
           setSession(null)
           notify(lock ? '已断开（锁屏请在远端确认）' : '已断开连接')
-        }} />
+          }} />
+        </div>
       )}
 
       {/* 左本桌面 / 右远程桌面 */}
@@ -156,18 +180,30 @@ export function RemoteDesktopTool({ notify, onBack }: { notify: (m: string) => v
             <button className="btn sm ghost" style={iconBtn} title="复制本机 ID" onClick={() => self.id && copy(self.id, '本机 ID 已复制')}>
               <Copy size={14} />
             </button>
-            <button className="btn sm ghost" style={iconBtn} title="修改固定密码" onClick={() => setEditSelf(v => !v)}>
+            <button className="btn sm ghost" style={iconBtn} title="修改固定密码" onClick={() => { saveSelf({ ...self, mode: 'fixed' }); setFixedDraft(self.fixedPwd) }}>
               <Pencil size={14} />
             </button>
           </div>
           <div style={{ display: 'flex', gap: 4, border: '1px solid var(--border)', borderRadius: 10, padding: 3, marginTop: 14, width: 'fit-content' }}>
-            <button style={segBtn(self.mode === 'fixed')} onClick={() => saveSelf({ ...self, mode: 'fixed' })}>固定密码</button>
+            <button style={segBtn(self.mode === 'fixed')} onClick={() => { saveSelf({ ...self, mode: 'fixed' }); if (!self.fixedPwd) setFixedDraft('') }}>固定密码</button>
             <button style={segBtn(self.mode === 'random')} onClick={() => saveSelf({ ...self, mode: 'random' })}>随机密码</button>
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 12 }}>
-            {self.mode === 'fixed' && editSelf ? (
-              <input className="input" placeholder="固定密码" value={self.fixedPwd}
-                onChange={e => saveSelf({ ...self, fixedPwd: e.target.value })} style={{ flex: 1 }} />
+            {self.mode === 'fixed' && fixedDraft !== null ? (
+              <>
+                <input className="input" placeholder="设置固定密码（至少 4 位）" value={fixedDraft} autoFocus
+                  onChange={e => setFixedDraft(e.target.value)}
+                  onKeyDown={e => { if (e.key === 'Enter') (e.currentTarget.nextElementSibling as HTMLButtonElement)?.click() }}
+                  style={{ flex: 1 }} />
+                <button className="btn sm primary" onClick={() => {
+                  const v = (fixedDraft ?? '').trim()
+                  if (v.length < 4) { notify('固定密码至少 4 位'); return }
+                  saveSelf({ ...self, mode: 'fixed', fixedPwd: v })
+                  setFixedDraft(null)
+                  notify('固定密码已保存，连接校验即刻按固定密码')
+                }}>保存</button>
+                <button className="btn sm ghost" onClick={() => setFixedDraft(null)}>取消</button>
+              </>
             ) : (
               <span style={{ fontSize: 18, fontWeight: 700, letterSpacing: 2 }}>{pwd ? (showPwd ? pwd : '••••••••') : '未设置'}</span>
             )}
@@ -183,9 +219,6 @@ export function RemoteDesktopTool({ notify, onBack }: { notify: (m: string) => v
             <button className="btn sm ghost" style={iconBtn} title="复制密码" onClick={() => pwd && copy(pwd, '密码已复制')}>
               <Copy size={14} />
             </button>
-          </div>
-          <div style={{ fontSize: 12, color: 'var(--text-3)', marginTop: 10, lineHeight: 1.6 }}>
-            本机 ID 首次打开自动生成并保存在本机；密码为魔方自有登记，无人值守密码泄露等于整机沦陷，只给可信设备开。
           </div>
         </div>
 
@@ -244,7 +277,7 @@ export function RemoteDesktopTool({ notify, onBack }: { notify: (m: string) => v
                 {d.trusted && <span style={{ marginLeft: 6, fontSize: 11, color: 'var(--accent, #6c5ce7)' }}><ShieldCheck size={11} /> 可信</span>}
               </div>
               <div style={{ fontSize: 12, color: 'var(--text-3)' }}>
-                {d.address} · 内部通道连接{d.lastConnectedAt ? ` · 上次连接 ${new Date(d.lastConnectedAt).toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })}` : ' · 未连接过'}
+                {d.address}{d.lastConnectedAt ? ` · 上次连接 ${new Date(d.lastConnectedAt).toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })}` : ' · 未连接过'}
               </div>
             </div>
             <button className="btn sm ghost" style={iconBtn} title={d.trusted ? '取消可信' : '标为可信设备'}
@@ -257,22 +290,8 @@ export function RemoteDesktopTool({ notify, onBack }: { notify: (m: string) => v
             </button>
           </div>
         ))}
-        <div style={{ marginTop: 12 }}>
-          <div style={{ fontSize: 12.5, fontWeight: 600, marginBottom: 6 }}>复刻进度</div>
-          {REMOTE_DESKTOP_PHASES.map(p => (
-            <div key={p.name} style={{ display: 'flex', gap: 8, padding: '3px 0', fontSize: 12.5 }}>
-              <span>{p.state === 'done' ? '✅' : p.state === 'next' ? '▶️' : '⏳'}</span>
-              <span style={{ color: p.state === 'done' ? 'inherit' : 'var(--text-3)' }}>{p.name}</span>
-            </div>
-          ))}
-        </div>
       </div>
 
-      {/* 底部服务器连接状态 */}
-      <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12.5, color: 'var(--text-3)' }}>
-        <span style={{ width: 8, height: 8, borderRadius: 4, background: '#16a34a', display: 'inline-block' }} />
-        {isNativeApp() ? '手机控制端：内部加密通道直连已配对桌面' : desktop ? '桌面端：ID 信令/局域网发现寻址，ID+密码握手后实时画面与键鼠' : '网页端：连接请在桌面/手机 App 内完成'}
-      </div>
     </ToolShell>
   )
 }

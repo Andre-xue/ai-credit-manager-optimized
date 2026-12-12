@@ -1,5 +1,5 @@
 import { describe, expect, it, beforeEach, beforeAll } from 'vitest'
-import { readRemoteSelf, formatRemoteId, verifyRemotePassword } from './remoteSelf'
+import { readRemoteSelf, saveRemoteSelf, formatRemoteId, verifyRemotePassword } from './remoteSelf'
 
 beforeAll(() => {
   if (!(globalThis as unknown as Record<string, unknown>).localStorage) {
@@ -21,6 +21,18 @@ describe('随身桌面本机身份', () => {
     expect(a.id).toMatch(/^\d{9}$/)
     expect(readRemoteSelf().id).toBe(a.id)
     expect(formatRemoteId(a.id)).toMatch(/^\d{3} \d{3} \d{3}$/)
+  })
+
+  it('固定密码保存/切随机再切回仍在/校验用固定密码（617 bug）', () => {
+    const self = readRemoteSelf()
+    saveRemoteSelf({ ...self, mode: 'fixed', fixedPwd: 'mypass88' })
+    expect(readRemoteSelf().fixedPwd).toBe('mypass88')
+    expect(verifyRemotePassword(readRemoteSelf(), 'mypass88')).toBe(true)
+    saveRemoteSelf({ ...readRemoteSelf(), mode: 'random' })
+    expect(readRemoteSelf().fixedPwd).toBe('mypass88')
+    saveRemoteSelf({ ...readRemoteSelf(), mode: 'fixed' })
+    expect(readRemoteSelf().fixedPwd).toBe('mypass88')
+    expect(verifyRemotePassword(readRemoteSelf(), readRemoteSelf().randomPwd)).toBe(false)
   })
 
   it('密码校验按当前模式', () => {
