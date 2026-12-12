@@ -114,4 +114,15 @@ async function bootstrap() {
   window.setInterval(() => void backupToNative(), 30_000)
 }
 
+// v0.1.598：滚动期间挂 html.scrolling，液态壳背景切纯色实底，
+// 停滚 160ms 后恢复极光——治 WKWebView 滚动整窗重绘双影
+if (typeof window !== 'undefined') {
+  let scrollIdle = 0
+  window.addEventListener('scroll', () => {
+    document.documentElement.classList.add('scrolling')
+    window.clearTimeout(scrollIdle)
+    scrollIdle = window.setTimeout(() => document.documentElement.classList.remove('scrolling'), 160)
+  }, { capture: true, passive: true })
+}
+
 void bootstrap()

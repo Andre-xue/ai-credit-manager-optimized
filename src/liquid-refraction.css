@@ -501,3 +501,31 @@ html.pop-dragging .app-shell.liquid-ui .ai-model-pop {
 html[data-theme="dark"].pop-dragging .app-shell.liquid-ui .ai-model-pop {
   background: #1e2030 !important;
 }
+
+/* ============================================================
+   v0.1.598：拖模型弹窗仍多层残影（597 真机）。已排除
+   backdrop-filter/透明窗口/WebGL/left-top/半透明面。剩余：
+   极光渐变整窗重绘 + 每帧 setState 重渲染（已改直写 DOM）。
+   本段：拖动/滚动期间壳切纯色实底；弹窗轮廓框拖法
+   （经典+液态统一）：拖动中只显轮廓+标题，内容不重绘，
+   松手恢复完整弹窗。优先保证单影。
+   ============================================================ */
+html.pop-dragging .app-shell.liquid-ui,
+html.scrolling .app-shell.liquid-ui {
+  background: #e9edff !important;
+}
+html[data-theme="dark"].pop-dragging .app-shell.liquid-ui,
+html[data-theme="dark"].scrolling .app-shell.liquid-ui {
+  background: #14161f !important;
+}
+/* 轮廓框拖动：本体半透明轮廓，内容隐藏不参与重绘 */
+html.pop-dragging .ai-model-pop {
+  background: rgba(124, 92, 246, .10) !important;
+  border: 2px dashed rgba(124, 92, 246, .75) !important;
+  box-shadow: none !important;
+  animation: none !important;
+}
+html.pop-dragging .ai-model-pop > *:not(.ai-model-pop-head) {
+  visibility: hidden !important;
+}
+html.pop-dragging .ai-model-pop-head { cursor: grabbing; }
