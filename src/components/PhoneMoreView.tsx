@@ -44,7 +44,7 @@ export function PhoneMoreView({ onOpenTab, onOpenSettings, cloud, checkinBadge }
 }) {
   const rows: MoreRow[] = [
     { id: 'dashboard', icon: <LayoutDashboard size={19} />, title: t('额度看板'), desc: t('总估值、体检与账户额度'), run: () => onOpenTab('dashboard') },
-    { id: 'checkin', icon: <CalendarCheck2 size={19} />, title: t('每日签到'), desc: t('各平台签到领积分'), badge: checkinBadge && checkinBadge > 0 ? checkinBadge : undefined, run: () => onOpenTab('checkin') },
+    { id: 'checkin', icon: <CalendarCheck2 size={19} />, title: t('积分自动化'), desc: t('各平台签到与领分'), badge: checkinBadge && checkinBadge > 0 ? checkinBadge : undefined, run: () => onOpenTab('checkin') },
     { id: 'keys', icon: <KeyRound size={19} />, title: t('API Key 管理'), desc: t('账户、类型与开关'), run: () => onOpenTab('keys') },
     { id: 'usage', icon: <BarChart3 size={19} />, title: t('用量与费用'), desc: t('按平台 / 模型的花费'), run: () => onOpenTab('usage') },
     { id: 'calendar', icon: <CalendarDays size={19} />, title: t('额度日历'), desc: t('每天的用量与签到'), run: () => onOpenTab('calendar') },

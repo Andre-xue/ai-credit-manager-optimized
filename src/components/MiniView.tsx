@@ -7,7 +7,7 @@ import {
   getAutoCheckinEnabled, setAutoCheckinEnabled, hasCheckinSources, clearLastCheckinRun, type CheckinRun,
 } from '../core/checkinRun'
 import {
-  buildMiniBalances, miniCheckinBadge, miniCheckinErrors, miniCheckinPrimary,
+  buildMiniBalances, miniCheckinErrors, miniCheckinPrimary,
   parseMiniTasks, summarizeMiniTasks, parseMiniLedger, todayUsageSummary,
   freeChainStatusText, type MiniChainRoute,
 } from '../core/miniSummary'
@@ -19,12 +19,16 @@ import { oneAiGate } from '../core/oneai'
 import { anyApiGate } from '../core/anyapi'
 import { tokenRouterGate } from '../core/tokenrouter'
 import { hasPoolAccounts } from '../core/wbPool'
+import {
+  POINTS_JOBS, readPointsSettings, readPointsLedger, duePointsJobs,
+  consumedSlotsToday, shanghaiHour, runPointsJob,
+} from '../core/pointsAuto'
 import type { AppState } from '../core/types'
 import { t } from '../core/i18n'
 
 /**
  * 菜单栏迷你窗（桌面端专用，独立窗口 #/mini，v0.1.587 横向标签版）：
- * 顶部横排 4 标签「概览 / 签到 / 额度 / 工作台」，窗口高度固定（Rust 348×470），
+ * 顶部横排 4 标签「概览 / 积分 / 额度 / 工作台」，窗口高度固定（Rust 348×470），
  * 切换标签不变高，明细在窗内滚动，底部快捷入口固定。标签带异常角标。
  * 余额刷新经 Tauri 事件请主窗口代刷（保险箱会话只在主窗口），结果回读本机键。
  * 样式用内联 + 自带明暗调色板，不依赖主应用的 CSS 变量作用域。
@@ -64,6 +68,8 @@ export function MiniView() {
   const [state, setState] = useState<AppState>(() => loadState())
   const [lastRun, setLastRun] = useState<CheckinRun | null>(() => readLastCheckinRun())
   const [autoOn, setAutoOn] = useState(() => getAutoCheckinEnabled())
+  const [pointsLedger, setPointsLedger] = useState(() => readPointsLedger())
+  const [pointsSettings, setPointsSettings] = useState(() => readPointsSettings())
   const [tab, setTab] = useState<MiniTab>('overview')
   const [openGroups, setOpenGroups] = useState<Record<string, boolean>>({})
   useEffect(() => { setOpenGroups({}) }, [lastRun?.at])
@@ -104,6 +110,8 @@ export function MiniView() {
     setLastRun(run)
     if (run && Date.now() - run.at > 120_000 && !run.items.some(i => i.outcome === 'error')) setDetailOpen(false)
     setAutoOn(getAutoCheckinEnabled())
+    setPointsLedger(readPointsLedger())
+    setPointsSettings(readPointsSettings())
     setTasksRaw(readLocalStore('agents-tasks'))
     setLedgerRaw(readLocalStore('agents-ledger'))
   }, [])
@@ -118,6 +126,11 @@ export function MiniView() {
     if (collapseRef.current) window.clearTimeout(collapseRef.current)
     try {
       const run = await runAllCheckins(pwd || undefined)
+      // 积分自动化已开启项一并立即运行（与签到同一按钮，数据不重复领）
+      for (const j of POINTS_JOBS) {
+        if (readPointsSettings().enabled[j.id]) await runPointsJob(j.id, pwd || undefined).catch(() => null)
+      }
+      setPointsLedger(readPointsLedger())
       setLastRun(run)
       setNeedPwd(false); setPwdInput('')
       setCheckMsg(summarizeCheckinRun(run))
@@ -192,7 +205,11 @@ export function MiniView() {
   const balances = useMemo(() => buildMiniBalances(state), [state])
   const isToday = checkinRunIsToday(lastRun)
   const checkinErrors = miniCheckinErrors(lastRun)
-  const checkinBadge = miniCheckinBadge(lastRun, isToday)
+  const pointsDue = duePointsJobs(pointsSettings, consumedSlotsToday(), shanghaiHour())
+  const pointsFailures = pointsLedger.entries.filter(e => !e.ok).length
+  const pointsBadge = pointsDue.length + pointsFailures + (isToday ? checkinErrors : 0)
+  const checkinTodayPoints = isToday && lastRun ? lastRun.items.reduce((sum, i) => sum + (i.points ?? 0), 0) : 0
+  const pointsTodayTotal = pointsLedger.todayPoints + checkinTodayPoints
   const checkinPrimary = miniCheckinPrimary(lastRun, isToday)
   const tasksParsed = useMemo(() => parseMiniTasks(tasksRaw), [tasksRaw])
   const tasksSummary = useMemo(() => summarizeMiniTasks(tasksParsed.tasks), [tasksParsed])
@@ -240,7 +257,7 @@ export function MiniView() {
 
   const tabs: Array<{ id: MiniTab; label: string; badge: number }> = [
     { id: 'overview', label: '概览', badge: 0 },
-    { id: 'checkin', label: '签到', badge: checkinBadge },
+    { id: 'checkin', label: '积分', badge: pointsBadge },
     { id: 'quota', label: '额度', badge: balances.riskCount },
     { id: 'workbench', label: '工作台', badge: tasksSummary.pending },
   ]
@@ -287,7 +304,7 @@ export function MiniView() {
       <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 10 }}>
         {tab === 'overview' && (
           <div style={card}>
-            {overviewRow('签到', !lastRun ? '还没签过' : !isToday ? '今日未签' : checkinErrors > 0 ? `${checkinErrors} 项失败` : summarizeCheckinRun(lastRun), 'checkin', isToday && checkinErrors > 0)}
+            {overviewRow('积分', `今日 +${pointsTodayTotal}${pointsDue.length ? ` · 待运行 ${pointsDue.length}` : ''}${pointsFailures + (isToday ? checkinErrors : 0) > 0 ? ` · ${pointsFailures + (isToday ? checkinErrors : 0)} 项失败` : ''}`, 'checkin', pointsFailures + (isToday ? checkinErrors : 0) > 0)}
             {overviewRow('额度风险', balances.riskCount > 0 ? `${balances.riskCount} 个需留意` : '暂无风险', 'quota', balances.riskCount > 0)}
             {overviewRow('工作台', tasksParsed.readError ? '读取失败' : tasksSummary.pending > 0 ? `${tasksSummary.pending} 件待放行` : tasksSummary.running > 0 ? `${tasksSummary.running} 件运行中` : '暂无待处理', 'workbench', tasksSummary.pending > 0)}
             <div style={{ display: 'flex', alignItems: 'baseline', gap: 8, padding: '8px 2px', borderBottom: `1px solid ${c.border}`, fontSize: 12.5 }}>
@@ -299,15 +316,39 @@ export function MiniView() {
         )}
 
         {tab === 'checkin' && (
-          <div style={card}>
+          <div style={{ ...card, display: 'flex', flexDirection: 'column', maxHeight: '100%', minHeight: 0 }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-              <b style={{ fontSize: 13.5 }}>每日签到</b>
+              <b style={{ fontSize: 13.5 }}>积分自动化</b>
               <span style={{ fontSize: 11, color: autoOn ? c.sub : c.faint }}>自动签到</span>
               <MiniJellyToggle checked={autoOn} onChange={v => { setAutoOn(v); setAutoCheckinEnabled(v) }} />
               <span style={{ marginLeft: 'auto', fontSize: 11, color: c.faint }}>
                 {lastRun ? `${isToday ? '今天' : new Date(lastRun.at).toLocaleDateString('zh-CN', { month: 'numeric', day: 'numeric' })} ${new Date(lastRun.at).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })}` : '还没签过'}
               </span>
             </div>
+            <div style={{ marginTop: 6, fontSize: 12, color: c.sub }}>
+              今日收益 <b style={{ color: '#7c3aed' }}>+{pointsTodayTotal}</b>
+              {pointsLedger.todayPoints > 0 && <span>（自动化 +{pointsLedger.todayPoints}）</span>}
+              {checkinTodayPoints > 0 && <span>（签到 +{checkinTodayPoints}）</span>}
+              <span> · 待运行 {pointsDue.length} 项</span>
+              {POINTS_JOBS.filter(j => pointsSettings.enabled[j.id]).length > 0 && (
+                <span> · 已开启 {POINTS_JOBS.filter(j => pointsSettings.enabled[j.id]).map(j => j.name).join('/')}</span>
+              )}
+            </div>
+            {pointsDue.length > 0 && (
+              <div style={{ marginTop: 4, fontSize: 12, color: '#d97706' }}>
+                待运行：{pointsDue.map(d => POINTS_JOBS.find(j => j.id === d.job)?.name).filter(Boolean).join('、')}
+              </div>
+            )}
+            {pointsLedger.entries.length > 0 && (
+              <div style={{ marginTop: 4, display: 'grid', gap: 2 }}>
+                {pointsLedger.entries.slice(-4).reverse().map((e, i) => (
+                  <div key={i} style={{ display: 'flex', gap: 6, fontSize: 12 }}>
+                    <span style={{ color: c.sub }}>{e.action} · {e.account}</span>
+                    <span style={{ marginLeft: 'auto', color: e.ok ? c.text : '#dc2626' }}>{e.ok ? (e.points ? `+${e.points}` : e.message) : `失败：${e.message}`}</span>
+                  </div>
+                ))}
+              </div>
+            )}
             {lastRun && lastRun.items.length > 0 && !detailOpen && (
               <div onClick={() => setDetailOpen(true)} style={{ marginTop: 6, fontSize: 12, color: c.sub, cursor: 'pointer', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
                 {summarizeCheckinRun(lastRun)} <span style={{ color: c.faint }}>· 看明细</span>
@@ -328,7 +369,7 @@ export function MiniView() {
               const ordered = groups.map((g, i) => ({ g, i })).sort((a, b) => tier(a.g) - tier(b.g) || a.i - b.i).map(x => x.g)
               return (
                 <div style={{ marginTop: 7 }}>
-                  <div style={{ display: 'grid', gap: 2, maxHeight: 196, overflowY: 'auto' }}>
+                  <div style={{ display: 'grid', gap: 2, maxHeight: 150, overflowY: 'auto' }}>
                     {ordered.map(g => {
                       const open = openGroups[g.platform] ?? g.errors > 0
                       return (
@@ -374,8 +415,8 @@ export function MiniView() {
                 </div>
               )
             })()}
-            {!lastRun && hasCheckinSources() && <div style={{ marginTop: 6, fontSize: 12, color: c.sub }}>点下面「一键签到」，WorkBuddy 池和 MiniMax 一起签，不用打开主窗口。</div>}
-            {!hasCheckinSources() && <div style={{ marginTop: 6, fontSize: 12, color: c.sub }}>还没连接签到账号（在主窗口工坊「每日签到」里添加，WorkBuddy 在它的账号池页签里）。</div>}
+            {!lastRun && hasCheckinSources() && <div style={{ marginTop: 6, fontSize: 12, color: c.sub }}>点下面「一键立即运行」，签到与已开启的自动化项一起跑，不用打开主窗口。</div>}
+            {!hasCheckinSources() && <div style={{ marginTop: 6, fontSize: 12, color: c.sub }}>还没连接签到账号（在主窗口工坊「积分自动化」里添加，WorkBuddy 在 AI 账户池里）。</div>}
             {checkMsg && <div style={{ marginTop: 6, fontSize: 12, color: c.text }}>{checkMsg}</div>}
             {needPwd && (
               <div style={{ display: 'flex', gap: 6, marginTop: 8 }}>
@@ -389,14 +430,14 @@ export function MiniView() {
               {checkinPrimary === 'done' ? (
                 <>
                   <button onClick={() => setDetailOpen(v => !v)} style={{ ...btn, flex: 1 }}>{detailOpen ? '收起明细' : '看明细'}</button>
-                  <button onClick={() => goMain('checkin')} style={{ ...btn, flex: 1 }}>打开签到页</button>
+                  <button onClick={() => goMain('checkin')} style={{ ...btn, flex: 1 }}>打开积分自动化</button>
                 </>
               ) : (
                 <>
                   <button onClick={() => void doCheckin()} disabled={checking} style={{ ...primaryBtn, flex: 1, opacity: checking ? 0.6 : 1 }}>
-                    {checking ? '签到中…' : checkinPrimary === 'retry' ? '重试失败项' : '一键签到'}
+                    {checking ? '运行中…' : checkinPrimary === 'retry' ? '重试失败项' : '一键立即运行'}
                   </button>
-                  <button onClick={() => goMain('checkin')} style={{ ...btn, flex: 1 }}>打开签到页</button>
+                  <button onClick={() => goMain('checkin')} style={{ ...btn, flex: 1 }}>打开积分自动化</button>
                 </>
               )}
             </div>
@@ -476,7 +517,7 @@ export function MiniView() {
           <button onClick={() => goMain('ai')} style={{ ...btn, flex: 1, padding: '6px 4px', fontSize: 12 }}>助手</button>
           <button onClick={() => goMain('agents')} style={{ ...btn, flex: 1, padding: '6px 4px', fontSize: 12 }}>工作台</button>
           <button onClick={() => goMain('dashboard')} style={{ ...btn, flex: 1, padding: '6px 4px', fontSize: 12 }}>额度</button>
-          <button onClick={() => goMain('checkin')} style={{ ...btn, flex: 1, padding: '6px 4px', fontSize: 12 }}>签到</button>
+          <button onClick={() => goMain('checkin')} style={{ ...btn, flex: 1, padding: '6px 4px', fontSize: 12 }}>积分</button>
         </div>
         <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 4 }}>
           <button onClick={quit} style={{ background: 'none', border: 'none', color: c.faint, fontSize: 11, cursor: 'pointer', padding: '2px 4px' }}>退出应用</button>

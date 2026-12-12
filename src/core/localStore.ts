@@ -36,6 +36,7 @@ export const PREFS_KEYS = [
   'acm.update.justUpdated.v1', // 「已更新到 vX」一次性标记
   'acm.vault.keepUnlocked.v1', // 在这台设备上保持解锁
   'acm.checkin.auto.v1', // 自动签到开关
+  'acm.pointsAuto.v1', // 积分自动化开关与时点（仅本机）
   'acm.comfyui.scanDesktop', // ComfyUI 扫描覆盖 Desktop（仅本机）
   'acm.comfyui.launchDesktop', // ComfyUI 拉起 Desktop（仅本机）
   'acm.moma.freeOnly.v1', // MoMA 只显示免费通道（仅本机）

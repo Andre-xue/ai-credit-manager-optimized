@@ -91,6 +91,7 @@ import { fetchProviderModels } from './core/providerCall'
 import { loadWebdavConfig, saveWebdavConfig, loadIcloudSyncConfig, saveIcloudSyncConfig, webdavIO, icloudIO, syncChannel, loadAltStatus, webdavTest, webdavHttpBlocked, DEFAULT_WEBDAV, type ChannelIO, type WebdavConfig } from './core/altSync'
 import { saveBackupToIcloudDrive } from './core/cloudSnapshots'
 import { autoCheckinTick, resolveAutoCheckinPassword, countPendingCheckins } from './core/checkinRun'
+import { pointsAutoTick } from './core/pointsAuto'
 import { freeGamesCheckDue, runFreeGamesAutoRefresh, summarizeCheckResult } from './core/freeGames'
 import { migrateAllOperationalCreds } from './core/credMigration'
 import {
@@ -112,7 +113,7 @@ const ChatTranslateView = lazy(() => import('./components/ChatTranslateView').th
 const LocalImageView = lazy(() => import('./components/LocalImageView').then(m => ({ default: m.LocalImageView })))
 const LocalVideoView = lazy(() => import('./components/LocalVideoView').then(m => ({ default: m.LocalVideoView })))
 const WorkshopView = lazy(() => import('./components/WorkshopView').then(m => ({ default: m.WorkshopView })))
-const CheckinTool = lazy(() => import('./components/CheckinTool').then(m => ({ default: m.CheckinTool })))
+const PointsAutoTool = lazy(() => import('./components/PointsAutoTool').then(m => ({ default: m.PointsAutoTool })))
 const AgentWorkbench = lazy(() => import('./components/AgentWorkbench').then(m => ({ default: m.AgentWorkbench })))
 const AIView = lazy(() => import('./components/AIView').then(m => ({ default: m.AIView })))
 const VoiceSettings = lazy(() => import('./components/VoiceSettings').then(m => ({ default: m.VoiceSettings })))
@@ -1044,11 +1045,13 @@ function App() {
       autoCheckinRunningRef.current = true
       try {
         await autoCheckinTick(sessionPwdRef.current, notify)
+        // v0.1.611 积分自动化调度：同 tick 补跑已到时点的已开启项（默认全关，无开启即空转）
+        await pointsAutoTick(resolveAutoCheckinPassword(sessionPwdRef.current) ?? undefined, notify).catch(() => [])
       } catch { /* 静默：失败原因会在迷你窗/签到页手动刷新时呈现 */ }
       finally { autoCheckinRunningRef.current = false }
     }
     void tick()
-    const t = window.setInterval(() => { void tick() }, 30 * 60 * 1000)
+    const t = window.setInterval(() => { void tick() }, 60 * 1000)
     return () => window.clearInterval(t)
   }, [notify, sessionPwd])
 
@@ -1131,7 +1134,7 @@ function App() {
       finally { autoFgRunningRef.current = false }
     }
     void tick()
-    const t = window.setInterval(() => { void tick() }, 30 * 60 * 1000)
+    const t = window.setInterval(() => { void tick() }, 60 * 1000)
     return () => window.clearInterval(t)
   }, [notify, sessionPwd])
 
@@ -1268,7 +1271,6 @@ function App() {
   const tabs: Array<{ id: Tab; label: string; icon: typeof LayoutDashboard }> = [
     { id: 'ai', label: 'AI 助手', icon: Sparkles },
     { id: 'dashboard', label: '额度看板', icon: LayoutDashboard },
-    { id: 'checkin', label: '每日签到', icon: CalendarCheck2 },
     { id: 'keys', label: 'API Key 管理', icon: KeyRound },
     { id: 'usage', label: '用量与费用', icon: BarChart3 },
     { id: 'calendar', label: '额度日历', icon: CalendarDays },
@@ -1671,7 +1673,7 @@ function App() {
           {tab === 'checkin' && (
             <div className="phone-checkin">
               {isPhone && <div style={{ marginBottom: 10 }}><button className="btn sm ghost" onClick={() => openTab('more')}><ArrowLeft size={14} /> 返回更多</button></div>}
-              <CheckinTool sessionPwd={sessionPwd} onUnlock={unlockSession} notify={notify} onBack={isPhone ? undefined : () => openTab('workshop')} onOpenPool={() => openWorkshopTool('accountpool')} />
+              <PointsAutoTool sessionPwd={sessionPwd} notify={notify} onBack={isPhone ? () => openTab('more') : () => openTab('workshop')} onOpenPool={() => openWorkshopTool('accountpool')} onUnlock={unlockSession} />
             </div>
           )}
 

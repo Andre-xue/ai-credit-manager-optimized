@@ -247,7 +247,7 @@ function PlatformGroupHead({ id, enabled, onToggle }: { id: CheckinPlatformId; e
   )
 }
 
-export function CheckinTool({ sessionPwd, onUnlock, notify, onBack, onOpenPool }: {
+export function CheckinTool({ sessionPwd, onUnlock, notify, onBack, onOpenPool, onlyPlatform }: {
   sessionPwd: string
   onUnlock: (pwd: string) => void
   notify: (msg: string) => void
@@ -255,6 +255,8 @@ export function CheckinTool({ sessionPwd, onUnlock, notify, onBack, onOpenPool }
   onBack?: () => void
   /** v0.1.609：池为空时「去添加账号」直达工坊 AI 账户池 */
   onOpenPool?: () => void
+  /** v0.1.611：签到中心并入积分自动化后，详情内嵌单平台签到区（无页签/标题） */
+  onlyPlatform?: CheckinPlatformId
 }) {
   const [autoOn, setAutoOn] = useState(() => getAutoCheckinEnabled())
   const [poolStatuses, setPoolStatuses] = useState<PoolAccountStatus[]>([])
@@ -296,7 +298,7 @@ export function CheckinTool({ sessionPwd, onUnlock, notify, onBack, onOpenPool }
   const [tokenTick, setTokenTick] = useState(0)
   const categories = checkinTabCategories()
   const visibleTabs = visibleCheckinTabs(regionFilter, catFilter)
-  const effectiveTab = resolveCheckinTab(activeTab, visibleTabs)
+  const effectiveTab = onlyPlatform ?? resolveCheckinTab(activeTab, visibleTabs)
   const tokenCounts = useMemo(() => {
     const m: Partial<Record<CheckinPlatformId, number>> = {}
     for (const pid of TOKEN_PLATFORM_IDS) m[pid] = listTokenMeta(pid).length
@@ -442,11 +444,10 @@ export function CheckinTool({ sessionPwd, onUnlock, notify, onBack, onOpenPool }
   const aggText = (total: number, done: number, claimable: number) =>
     !total ? '' : claimable > 0 ? `${total} 个账号 · ${claimable} 个待签到` : done === total ? `${total} 个账号 · 今日全部已签 ✓` : `${total} 个账号 · 已签 ${done}`
 
-  return (
-    <ToolShell wide title="每日签到" desc="各 AI 平台的每日签到领积分，按国内/国外与功能分组；每个平台可单独关掉自动签到。凭据加密只存本机。" onBack={onBack}>
+  const body = (<>
       <LegacyMigrationBanner sessionPwd={sessionPwd} onUnlock={onUnlock} />
 
-      <div style={{ display: 'flex', alignItems: 'center', gap: 10, border: '1px solid var(--border)', borderRadius: 14, padding: '10px 16px', background: 'var(--panel)', marginBottom: 12 }}>
+      {!onlyPlatform && (<div style={{ display: 'flex', alignItems: 'center', gap: 10, border: '1px solid var(--border)', borderRadius: 14, padding: '10px 16px', background: 'var(--panel)', marginBottom: 12 }}>
         <div style={{ flex: 1 }}>
           <b style={{ fontSize: 13.5 }}>自动签到</b>
           <span style={{ fontSize: 12.5, color: 'var(--text-3)', marginLeft: 8 }}>开着时，App 运行中每天自动把所有账号签一遍（结果在菜单栏迷你窗能看到）；App 没运行则不会执行。</span>
@@ -454,9 +455,9 @@ export function CheckinTool({ sessionPwd, onUnlock, notify, onBack, onOpenPool }
         <button className="btn sm" onClick={() => { const v = !autoOn; setAutoOn(v); setAutoCheckinEnabled(v); notify(v ? '自动签到已开启' : '自动签到已关闭') }}>
           {autoOn ? '已开启' : '已关闭'}
         </button>
-      </div>
+      </div>)}
 
-      {lastRun && (
+      {!onlyPlatform && lastRun && (
         <div style={{ marginBottom: 12, border: '1px solid var(--border)', borderRadius: 12, padding: '10px 14px', background: 'var(--panel)' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12.5, color: 'var(--text-3)' }}>
             <span style={{ flex: 1, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
@@ -523,16 +524,16 @@ export function CheckinTool({ sessionPwd, onUnlock, notify, onBack, onOpenPool }
         </div>
       )}
 
-      {!lastRun && (
+      {!onlyPlatform && !lastRun && (
         <div style={{ marginBottom: 12, border: '1px dashed var(--border)', borderRadius: 12, padding: '10px 14px', background: 'var(--panel)', fontSize: 12.5, color: 'var(--text-3)' }}>
           还没有签到记录，签到后会在这里显示明细。
         </div>
       )}
 
-      <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 12, padding: '0 4px', flexWrap: 'wrap' }}>
-        <span style={{ fontSize: 12.5, color: 'var(--text-3)', flex: 1, minWidth: 200 }}>凭据只存本机、不上云：点「导出凭据」生成加密文件，传到手机后在手机签到页点「导入凭据」选它即可（需同一主密码）。</span>
+      {!onlyPlatform && (<div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 12, padding: '0 4px', flexWrap: 'wrap' }}>
+        <span style={{ fontSize: 12.5, color: 'var(--text-3)', flex: 1, minWidth: 200 }}>凭据只存本机、不上云：点「导出凭据」生成加密文件，传到手机后在手机积分自动化里点「导入凭据」选它即可（需同一主密码）。</span>
         <button className="btn sm" onClick={async () => {
-          try { const text = await exportTokenCredentials(sessionPwd); await saveExportFile('ai-cube-checkin-credentials.json', text); notify('凭据文件已导出（主密码加密）：传到手机后在签到页导入') }
+          try { const text = await exportTokenCredentials(sessionPwd); await saveExportFile('ai-cube-checkin-credentials.json', text); notify('凭据文件已导出（主密码加密）：传到手机后在积分自动化导入') }
           catch (e) { notify(e instanceof Error ? e.message : '导出失败') }
         }}>导出凭据</button>
         <label className="btn sm" style={{ cursor: 'pointer' }}>
@@ -548,9 +549,10 @@ export function CheckinTool({ sessionPwd, onUnlock, notify, onBack, onOpenPool }
             } catch (err) { notify(err instanceof Error ? err.message : '导入失败') }
           }} />
         </label>
-      </div>
+      </div>)}
 
-      {/* 筛选 + 横向页签（v0.1.403，同看剧 394 样式）：只改布局与页签组织，各平台签到功能原样在对应页签内 */}
+      {/* 筛选 + 横向页签：嵌入积分自动化详情时不显示 */}
+      {!onlyPlatform && (<>
       <div className="wt-chips" style={{ marginBottom: 8 }}>
         <span style={{ fontSize: 12.5, color: 'var(--text-3)' }}>国内外：</span>
         {(['全部', '国内', '国外'] as const).map(r => (
@@ -572,6 +574,7 @@ export function CheckinTool({ sessionPwd, onUnlock, notify, onBack, onOpenPool }
           )
         })}
       </div>
+      </>)}
 
       {/* WorkBuddy：账号池 */}
       {effectiveTab === 'workbuddy' && (<>
@@ -722,6 +725,11 @@ export function CheckinTool({ sessionPwd, onUnlock, notify, onBack, onOpenPool }
       {!effectiveTab && (
         <div style={{ fontSize: 13, color: 'var(--text-3)', marginTop: 12 }}>没有符合筛选的平台，换个筛选试试。</div>
       )}
+    </>)
+  if (onlyPlatform) return body
+  return (
+    <ToolShell wide title="积分自动化 · 签到" desc="各 AI 平台的每日签到领积分；每个平台可单独关掉自动签到。凭据加密只存本机。" onBack={onBack}>
+      {body}
     </ToolShell>
   )
 }
