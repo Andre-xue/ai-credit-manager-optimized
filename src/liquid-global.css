@@ -12,20 +12,21 @@
 /* ---------- 1. 壳背景：彩色光晕网格 ---------- */
 .app-shell.liquid-ui {
   background:
-    radial-gradient(55% 42% at 16% 8%, rgba(129, 140, 248, .34), transparent 70%),
-    radial-gradient(48% 38% at 84% 16%, rgba(244, 114, 182, .26), transparent 70%),
-    radial-gradient(58% 46% at 72% 86%, rgba(45, 212, 191, .28), transparent 70%),
-    radial-gradient(48% 42% at 20% 80%, rgba(96, 165, 250, .26), transparent 70%),
-    linear-gradient(160deg, #edf0ff 0%, #f8f3ff 42%, #ecfaf5 78%, #f2f6ff 100%);
+    radial-gradient(60% 46% at 14% 6%, rgba(99, 102, 241, .58), transparent 68%),
+    radial-gradient(52% 42% at 86% 14%, rgba(236, 72, 153, .46), transparent 68%),
+    radial-gradient(62% 50% at 74% 88%, rgba(20, 184, 166, .48), transparent 68%),
+    radial-gradient(52% 46% at 18% 82%, rgba(59, 130, 246, .46), transparent 68%),
+    radial-gradient(38% 32% at 52% 46%, rgba(168, 85, 247, .30), transparent 70%),
+    linear-gradient(160deg, #dfe4ff 0%, #f3e8ff 42%, #d9f7ec 78%, #e2ecff 100%);
 }
 html:has(.app-shell.liquid-ui) body { background: #eef1ff; }
 /* 手机壳：claude-ui 曾用 !important 把壳刷白、把光斑层关掉，液态模式下恢复 */
 .app-shell.phone-shell.liquid-ui {
   background:
-    radial-gradient(55% 42% at 16% 8%, rgba(129, 140, 248, .34), transparent 70%),
-    radial-gradient(48% 38% at 84% 16%, rgba(244, 114, 182, .26), transparent 70%),
-    radial-gradient(58% 46% at 72% 86%, rgba(45, 212, 191, .28), transparent 70%),
-    linear-gradient(160deg, #edf0ff 0%, #f8f3ff 42%, #ecfaf5 100%) !important;
+    radial-gradient(60% 46% at 14% 6%, rgba(99, 102, 241, .58), transparent 68%),
+    radial-gradient(52% 42% at 86% 14%, rgba(236, 72, 153, .46), transparent 68%),
+    radial-gradient(62% 50% at 74% 88%, rgba(20, 184, 166, .48), transparent 68%),
+    linear-gradient(160deg, #dfe4ff 0%, #f3e8ff 42%, #d9f7ec 100%) !important;
 }
 .app-shell.claude-ui.phone-shell.liquid-ui::before { display: block !important; }
 
@@ -47,16 +48,16 @@ html:has(.app-shell.liquid-ui) body { background: #eef1ff; }
 
 /* ---------- 2. 玻璃表面（浅色） ---------- */
 .app-shell.liquid-ui .sidebar {
-  background: rgba(255, 255, 255, .5) !important;
-  -webkit-backdrop-filter: blur(24px) saturate(170%);
-  backdrop-filter: blur(24px) saturate(170%);
+  background: rgba(255, 255, 255, .30) !important;
+  -webkit-backdrop-filter: blur(28px) saturate(195%);
+  backdrop-filter: blur(28px) saturate(195%);
   border-right: 1px solid rgba(255, 255, 255, .55);
   box-shadow: 12px 0 36px rgba(80, 70, 180, .07);
 }
 .app-shell.liquid-ui .topbar {
-  background: rgba(255, 255, 255, .48) !important;
-  -webkit-backdrop-filter: blur(20px) saturate(160%);
-  backdrop-filter: blur(20px) saturate(160%);
+  background: rgba(255, 255, 255, .32) !important;
+  -webkit-backdrop-filter: blur(24px) saturate(190%);
+  backdrop-filter: blur(24px) saturate(190%);
   border-bottom: 1px solid rgba(255, 255, 255, .5);
 }
 .app-shell.claude-ui.liquid-ui .stat-card,
@@ -69,12 +70,12 @@ html:has(.app-shell.liquid-ui) body { background: #eef1ff; }
 .app-shell.liquid-ui .gen-panel,
 .app-shell.liquid-ui .onboarding-card,
 .app-shell.liquid-ui .sd-block {
-  background: rgba(255, 255, 255, .66) !important;
-  -webkit-backdrop-filter: blur(18px) saturate(155%);
-  backdrop-filter: blur(18px) saturate(155%);
-  border: 1px solid rgba(255, 255, 255, .65);
-  border-radius: 18px;
-  box-shadow: 0 12px 32px rgba(80, 70, 180, .09), inset 0 1px 0 rgba(255, 255, 255, .8);
+  background: rgba(255, 255, 255, .50) !important;
+  -webkit-backdrop-filter: blur(22px) saturate(185%);
+  backdrop-filter: blur(22px) saturate(185%);
+  border: 1px solid rgba(255, 255, 255, .75);
+  border-radius: 20px;
+  box-shadow: 0 16px 40px rgba(80, 70, 180, .16), inset 0 1px 0 rgba(255, 255, 255, .95), inset 0 -12px 24px rgba(129, 140, 248, .08);
 }
 /* 看板彩色磁贴：保留各自色调、只把底色调成半透明（主磁贴的紫色渐变是品牌位，
    绝不能被玻璃白覆盖——否则白字白底看不见，v0.1.294 首测实测） */
@@ -92,9 +93,9 @@ html:has(.app-shell.liquid-ui) body { background: #eef1ff; }
 .app-shell.liquid-ui .bento-teal { background: rgba(240, 253, 250, .62); }
 .app-shell.liquid-ui .modal,
 .app-shell.liquid-ui .set-modal {
-  background: rgba(255, 255, 255, .72);
-  -webkit-backdrop-filter: blur(26px) saturate(165%);
-  backdrop-filter: blur(26px) saturate(165%);
+  background: rgba(255, 255, 255, .56);
+  -webkit-backdrop-filter: blur(30px) saturate(195%);
+  backdrop-filter: blur(30px) saturate(195%);
   border: 1px solid rgba(255, 255, 255, .7);
   box-shadow: 0 28px 90px rgba(50, 40, 140, .22), inset 0 1px 0 rgba(255, 255, 255, .85);
 }
@@ -107,9 +108,9 @@ html:has(.app-shell.liquid-ui) body { background: #eef1ff; }
 .app-shell.liquid-ui .ai-model-menu,
 .app-shell.liquid-ui .cmdk-panel,
 .app-shell.liquid-ui .toast {
-  background: rgba(255, 255, 255, .66);
-  -webkit-backdrop-filter: blur(22px) saturate(160%);
-  backdrop-filter: blur(22px) saturate(160%);
+  background: rgba(255, 255, 255, .52);
+  -webkit-backdrop-filter: blur(26px) saturate(190%);
+  backdrop-filter: blur(26px) saturate(190%);
   border: 1px solid rgba(255, 255, 255, .65);
   box-shadow: 0 18px 50px rgba(80, 70, 180, .16), inset 0 1px 0 rgba(255, 255, 255, .8);
 }
@@ -173,10 +174,10 @@ html:has(.app-shell.liquid-ui) body { background: #eef1ff; }
 /* ---------- 5. 深色模式 ---------- */
 :root[data-theme="dark"] .app-shell.liquid-ui {
   background:
-    radial-gradient(55% 42% at 16% 8%, rgba(99, 102, 241, .30), transparent 70%),
-    radial-gradient(48% 38% at 84% 16%, rgba(219, 39, 119, .20), transparent 70%),
-    radial-gradient(58% 46% at 72% 86%, rgba(13, 148, 136, .22), transparent 70%),
-    radial-gradient(48% 42% at 20% 80%, rgba(37, 99, 235, .22), transparent 70%),
+    radial-gradient(60% 46% at 14% 6%, rgba(99, 102, 241, .52), transparent 68%),
+    radial-gradient(52% 42% at 86% 14%, rgba(219, 39, 119, .40), transparent 68%),
+    radial-gradient(62% 50% at 74% 88%, rgba(13, 148, 136, .42), transparent 68%),
+    radial-gradient(52% 46% at 18% 82%, rgba(37, 99, 235, .42), transparent 68%),
     linear-gradient(160deg, #14161f 0%, #1a1526 45%, #0f1a17 100%);
 }
 :root[data-theme="dark"] html:has(.app-shell.liquid-ui) body,
@@ -242,10 +243,10 @@ html[data-theme="dark"]:has(.app-shell.liquid-ui) body { background: #14161f; }
    磨砂透上来，侧边栏近乎全透以呈现系统 Sidebar 材质。 */
 html.sys-glass .app-shell.liquid-ui {
   background:
-    radial-gradient(55% 42% at 16% 8%, rgba(129, 140, 248, .20), transparent 70%),
-    radial-gradient(48% 38% at 84% 16%, rgba(244, 114, 182, .15), transparent 70%),
-    radial-gradient(58% 46% at 72% 86%, rgba(45, 212, 191, .16), transparent 70%),
-    rgba(238, 240, 255, .38);
+    radial-gradient(60% 46% at 14% 6%, rgba(99, 102, 241, .42), transparent 68%),
+    radial-gradient(52% 42% at 86% 14%, rgba(236, 72, 153, .34), transparent 68%),
+    radial-gradient(62% 50% at 74% 88%, rgba(20, 184, 166, .36), transparent 68%),
+    rgba(226, 230, 255, .30);
 }
 html.sys-glass .app-shell.liquid-ui .sidebar { background: rgba(255, 255, 255, .14) !important; }
 html.sys-glass[data-theme="dark"] .app-shell.liquid-ui {

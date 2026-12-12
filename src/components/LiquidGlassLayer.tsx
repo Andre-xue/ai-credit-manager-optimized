@@ -41,29 +41,37 @@ void main(){
   for (int i = 0; i < ${MAX_GLASS_SURFACES}; i++){
     if (i >= uCount) break;
     vec4 rc = uRects[i];
-    if (px.x < rc.x - 4.0 || px.y < rc.y - 4.0 || px.x > rc.x + rc.z + 4.0 || px.y > rc.y + rc.w + 4.0) continue;
+    if (px.x < rc.x - 18.0 || px.y < rc.y - 18.0 || px.x > rc.x + rc.z + 18.0 || px.y > rc.y + rc.w + 18.0) continue;
     vec2 center = rc.xy + rc.zw * 0.5;
     vec2 half_ = rc.zw * 0.5;
     float r = uRadii[i];
     vec2 p = px - center;
     float d = sdRoundBox(p, half_, r);
-    if (d > 3.0) continue;
+    if (d > 4.0) continue;
     // 边缘法线近似：指向最近边缘外侧
     vec2 n = normalize(p / max(half_, vec2(1.0)) + vec2(0.0001));
     vec2 lightDir = normalize(uPointer - center + vec2(0.0001));
     float facing = clamp(dot(n, lightDir) * 0.5 + 0.5, 0.0, 1.0);
-    // 折射边缘带：贴边最亮，向内衰减；色散 fringe 三通道错位
-    float rim = smoothstep(2.5, 0.0, abs(d + 1.0));
-    float inner = smoothstep(14.0, 0.0, -d) * step(d, 0.0);
-    float spec = pow(facing, 3.0) * (0.55 + 0.45 * uSwell);
+    // v0.1.592：591 边缘带只有 2.5px、alpha 低，浅色素背景上几乎不可见
+    // （Ethan 真机反馈「切了没变化」）。折射带加宽到约 12px：贴边镜面线
+    // 最亮，向内 12px 渐变衰减，色散 fringe 三通道大错位，顶部另加镜面
+    // 高光线，内侧整体一层高光渐变——一眼能看出是玻璃透镜。
+    float edgeLine = smoothstep(2.2, 0.0, abs(d + 1.2));
+    float band = smoothstep(13.0, 0.0, -d) * step(d, 0.5);
+    float bandCore = smoothstep(6.0, 0.0, -d) * step(d, 0.5);
+    float topSpec = smoothstep(3.0, 0.0, abs(d + 2.0)) * clamp(-n.y, 0.0, 1.0);
+    float inner = smoothstep(26.0, 0.0, -d) * step(d, 0.0);
+    float spec = pow(facing, 2.0) * (0.7 + 0.5 * uSwell);
     vec3 fringe = vec3(
-      smoothstep(2.5, 0.0, abs(d + 1.8)),
-      rim,
-      smoothstep(2.5, 0.0, abs(d + 0.2)));
-    vec3 tint = mix(vec3(1.0), vec3(0.82, 0.86, 1.0), uDark);
-    vec3 add = tint * (rim * (0.28 + 0.5 * spec) + inner * 0.05 * spec)
-             + fringe * vec3(0.10, 0.04, 0.12) * (0.4 + 0.6 * spec);
-    float a = clamp(rim * (0.35 + 0.45 * spec) + inner * 0.06, 0.0, 0.85);
+      smoothstep(9.0, 0.0, abs(d + 5.5)),
+      smoothstep(9.0, 0.0, abs(d + 2.5)),
+      smoothstep(9.0, 0.0, abs(d + 0.5)));
+    vec3 tint = mix(vec3(1.0), vec3(0.85, 0.88, 1.0), uDark);
+    vec3 add = tint * (edgeLine * (0.75 + 0.45 * spec) + bandCore * 0.34 * (0.5 + spec)
+                     + band * 0.16 + topSpec * 0.65 + inner * 0.07 * spec)
+             + fringe * vec3(0.34, 0.16, 0.40) * (0.55 + 0.65 * spec);
+    float a = clamp(edgeLine * 0.95 + bandCore * (0.38 + 0.34 * spec)
+                  + band * 0.20 + topSpec * 0.6 + inner * 0.08, 0.0, 0.97);
     col = max(col, add);
     alpha = max(alpha, a);
   }
@@ -93,6 +101,32 @@ function collectSurfaces(): Surface[] {
   return out.filter((s) => pickedSet.has(s))
 }
 
+/**
+ * v0.1.592：横向标签选中透镜真滑动——给每个 .seg-control 注入一枚绝对定位
+ * 的玻璃胶囊，量 active 按钮的位置/宽度，用 transform 位移滑过去（弹簧曲线
+ * 在 CSS），而不是 591 的 active 按钮只缩放。经典风格不挂本层、不注入。
+ */
+function syncSegLenses() {
+  document.querySelectorAll('.liquid-ui .seg-control').forEach((ctrl) => {
+    const active = ctrl.querySelector('.seg-btn.active') as HTMLElement | null
+    let lens = ctrl.querySelector(':scope > .lg-seg-lens') as HTMLElement | null
+    if (!active) { lens?.remove(); return }
+    if (!lens) {
+      lens = document.createElement('span')
+      lens.className = 'lg-seg-lens'
+      lens.setAttribute('aria-hidden', 'true')
+      ctrl.prepend(lens)
+    }
+    lens.style.width = `${active.offsetWidth}px`
+    lens.style.height = `${active.offsetHeight}px`
+    lens.style.transform = `translate(${active.offsetLeft}px, ${active.offsetTop}px)`
+  })
+}
+
+function removeSegLenses() {
+  document.querySelectorAll('.lg-seg-lens').forEach((el) => el.remove())
+}
+
 export function LiquidGlassLayer() {
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
 
@@ -100,9 +134,14 @@ export function LiquidGlassLayer() {
     const canvas = canvasRef.current
     if (!canvas) return
     if (!supportsWebGL2(() => document.createElement('canvas'))) {
+      // 无 WebGL2 回落：折射层不画，但 CSS 玻璃与标签滑动透镜照常（592 起
+      // CSS 侧本身已明显是玻璃，不只靠 WebGL 层）
       document.documentElement.classList.add('lg-fallback')
       canvas.style.display = 'none'
-      return
+      syncSegLenses()
+      const mo = new MutationObserver(() => syncSegLenses())
+      mo.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['class'] })
+      return () => { mo.disconnect(); removeSegLenses() }
     }
     const gl = canvas.getContext('webgl2', { alpha: true, antialias: false, depth: false, stencil: false })
     if (!gl) {
@@ -183,11 +222,11 @@ export function LiquidGlassLayer() {
       const spring = springStep(swellPos, swellVel, swellTarget, dt, 260, 22, reduced.matches)
       swellPos = spring.pos
       swellVel = spring.vel
-      if (surfacesDirty && ts - lastCollect > 80) { surfaces = collectSurfaces(); surfacesDirty = false; lastCollect = ts }
+      if (surfacesDirty && ts - lastCollect > 80) { surfaces = collectSurfaces(); syncSegLenses(); surfacesDirty = false; lastCollect = ts }
       const rects = new Float32Array(MAX_GLASS_SURFACES * 4)
       const radii = new Float32Array(MAX_GLASS_SURFACES)
       surfaces.forEach((s, i) => {
-        const grow = 1 + swellPos * 0.012
+        const grow = 1 + swellPos * 0.03
         const w = s.w * grow
         const h = s.h * grow
         rects.set([(s.x - (w - s.w) / 2) * dpr, (s.y - (h - s.h) / 2) * dpr, w * dpr, h * dpr], i * 4)
@@ -240,6 +279,7 @@ export function LiquidGlassLayer() {
 
     return () => {
       cancelAnimationFrame(raf)
+      removeSegLenses()
       observer.disconnect()
       window.removeEventListener('pointermove', onPointerMove)
       window.removeEventListener('pointerdown', onPointerDown)
