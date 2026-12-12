@@ -1,5 +1,10 @@
 import { encryptLocalSecret, decryptStoredSecret, isLegacyCipher, migrateCipherValue } from './deviceKey'
 import {
+  loadPoolStrategy, nextRoundRobinCursor, stickyAccountFor, bindStickyAccount,
+  parseCreditPackages, classifyPoolError, parseRateLimitReset, sanitizePoolMessages,
+  orderByStrategy, planKeepalive, recordPoolUsage, type CreditSummary,
+} from './poolCore'
+import {
   httpCall, parseJson, workbuddyRefresh, getWorkbuddyStatus, claimWorkbuddy,
   hasCheckinCred, loadCheckinCred, clearCheckinCred,
   type CheckinCred, type CheckinStatus, type CredBox,
@@ -27,6 +32,16 @@ export interface PoolAccountState {
   cooldownUntil?: number
   lastError?: string
   lastUsedAt?: number
+  /** v0.1.610 按模型冷却 modelId→到期 ms */
+  modelCooldowns?: Record<string, number>
+  /** 积分保留下限（已知余额 ≤ 下限不派活） */
+  reserveCredits?: number
+  creditRemain?: number
+  creditNearestExpiry?: number
+  creditCheckedAt?: number
+  revoked?: boolean
+  keepaliveFailStreak?: number
+  lastKeepaliveAt?: number
 }
 
 interface PoolFile { accounts: PoolEntry[] }
@@ -154,17 +169,8 @@ export function patchPoolState(id: string, patch: PoolAccountState): void {
 export function orderPoolCandidates(
   metas: PoolAccountMeta[], state: PoolStateMap, now: number,
 ): { ready: PoolAccountMeta[]; cooling: PoolAccountMeta[] } {
-  const enabled = metas.filter(m => !state[m.id]?.disabled)
-  const byPriority = (a: PoolAccountMeta, b: PoolAccountMeta) => {
-    const pa = state[a.id]?.pinned ? 0 : 1
-    const pb = state[b.id]?.pinned ? 0 : 1
-    if (pa !== pb) return pa - pb
-    return (state[a.id]?.lastUsedAt ?? 0) - (state[b.id]?.lastUsedAt ?? 0)
-  }
-  const ready = enabled.filter(m => (state[m.id]?.cooldownUntil ?? 0) <= now).sort(byPriority)
-  const cooling = enabled.filter(m => (state[m.id]?.cooldownUntil ?? 0) > now)
-    .sort((a, b) => (state[a.id]?.cooldownUntil ?? 0) - (state[b.id]?.cooldownUntil ?? 0))
-  return { ready, cooling }
+  const r = orderByStrategy(metas, state, { strategy: 'balanced', now })
+  return { ready: r.ready, cooling: r.resting.map(x => x.meta) }
 }
 
 // ---------------- WorkBuddy 对话（池调用） ----------------
@@ -357,31 +363,137 @@ export async function poolModels(pwd?: string): Promise<WbModel[]> {
   return []
 }
 
-/** 池对话：轮换 + 失败切换 + 冷却。全部失败时抛错并汇总每个账号的失败原因 */
+// ---------------- 积分余额 / 凭据保活（v0.1.610） ----------------
+
+export interface PoolCreditInfo { meta: PoolAccountMeta; summary?: CreditSummary; error?: string }
+
+/** 逐号积分包真值（get-user-resource，只读不耗积分）；结果缓存进池状态供 expiry 策略与保留下限 */
+export async function poolCredits(pwd?: string): Promise<PoolCreditInfo[]> {
+  const out: PoolCreditInfo[] = []
+  const fmt = (d: Date) => {
+    const p2 = (n: number) => n.toString().padStart(2, '0')
+    return `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())} ${p2(d.getHours())}:${p2(d.getMinutes())}:${p2(d.getSeconds())}`
+  }
+  for (const meta of listPoolMeta()) {
+    try {
+      const cred = await poolCredBox(meta.id, pwd).load()
+      if (!cred) { out.push({ meta, error: '凭据解不开' }); continue }
+      const now = new Date()
+      const res = await httpCall('POST', `${billingBase(cred)}/v2/billing/meter/get-user-resource`, {
+        Authorization: `Bearer ${cred.accessToken}`, 'Content-Type': 'application/json', accept: 'application/json',
+        ...(cred.uid ? { 'X-User-Id': cred.uid } : {}),
+        ...(cred.domain ? { 'X-Domain': cred.domain } : {}),
+      }, JSON.stringify({
+        PageNumber: 1, PageSize: 100, ProductCode: 'p_tcaca', Status: [0, 3],
+        PackageEndTimeRangeBegin: fmt(now),
+        PackageEndTimeRangeEnd: fmt(new Date(now.getTime() + 365 * 101 * 86400_000)),
+      }))
+      if (res.status >= 400) { out.push({ meta, error: `积分查询 HTTP ${res.status}` }); continue }
+      const summary = parseCreditPackages(parseJson(res.text))
+      patchPoolState(meta.id, {
+        creditRemain: summary.totalRemain,
+        creditNearestExpiry: summary.nearestExpiry,
+        creditCheckedAt: Date.now(),
+      })
+      out.push({ meta, summary })
+    } catch (e) {
+      out.push({ meta, error: e instanceof Error ? e.message : '积分查询失败' })
+    }
+  }
+  return out
+}
+
+/** 凭据保活错峰续期：每轮最多续 2 个临期号，失败退避记账；返回本轮续期结果 */
+export async function runPoolKeepalive(pwd?: string): Promise<{ id: string; ok: boolean }[]> {
+  const metas = listPoolMeta()
+  const state = readPoolState()
+  const infos: { id: string; expiresAt: number; failStreak?: number; lastKeepaliveAt?: number }[] = []
+  for (const m of metas) {
+    const cred = await poolCredBox(m.id, pwd).load().catch(() => null)
+    if (cred) infos.push({ id: m.id, expiresAt: cred.expiresAt, failStreak: state[m.id]?.keepaliveFailStreak, lastKeepaliveAt: state[m.id]?.lastKeepaliveAt })
+  }
+  const due = planKeepalive(infos, Date.now(), 2)
+  const out: { id: string; ok: boolean }[] = []
+  for (const id of due) {
+    const box = poolCredBox(id, pwd)
+    try {
+      const cred = await box.load()
+      if (!cred?.refreshToken) throw new Error('无 refresh token')
+      await box.save(await workbuddyRefresh(cred))
+      patchPoolState(id, { keepaliveFailStreak: 0, lastKeepaliveAt: Date.now(), revoked: false })
+      out.push({ id, ok: true })
+    } catch {
+      patchPoolState(id, {
+        keepaliveFailStreak: (state[id]?.keepaliveFailStreak ?? 0) + 1,
+        lastKeepaliveAt: Date.now(),
+      })
+      out.push({ id, ok: false })
+    }
+  }
+  return out
+}
+
+/** 真流式传输：fetch SSE 增量回调；网络/CORS 失败抛错由调用方回落整段通道 */
+async function streamChatFetch(
+  url: string, headers: Record<string, string>, body: string,
+  onDelta: (d: string) => void,
+): Promise<{ status: number; text: string }> {
+  const res = await fetch(url, { method: 'POST', headers, body })
+  if (!res.body || res.status !== 200) return { status: res.status, text: await res.text() }
+  const reader = res.body.getReader()
+  const decoder = new TextDecoder()
+  let buf = ''
+  let full = ''
+  for (;;) {
+    const { done, value } = await reader.read()
+    if (done) break
+    buf += decoder.decode(value, { stream: true })
+    const lines = buf.split('\n')
+    buf = lines.pop() ?? ''
+    for (const line of lines) {
+      const t = line.trim()
+      if (!t.startsWith('data:')) continue
+      const payload = t.slice(5).trim()
+      if (!payload || payload === '[DONE]') continue
+      const chunk = parseJson(payload)
+      const choices = chunk?.choices as { delta?: { content?: unknown } }[] | undefined
+      const delta = choices?.[0]?.delta?.content
+      if (typeof delta === 'string' && delta) { full += delta; onDelta(delta) }
+    }
+  }
+  return { status: 200, text: full }
+}
+
+/**
+ * 池对话：五分配策略排序 + 失败切换 + 按模型冷却 + 11128 形状分类 +
+ * 真流式（onDelta）+ 用量账本。全部失败抛错汇总每号真实原因。
+ */
 export async function poolChat(
   pwd: string | undefined,
   messages: PoolChatMessage[],
-  opts?: { model?: string },
+  opts?: { model?: string; onDelta?: (d: string) => void; conversationKey?: string },
 ): Promise<PoolChatResult> {
   const metas = listPoolMeta()
   if (!metas.length) throw new Error('账号池是空的，先添加 WorkBuddy 账号')
-  const state = readPoolState()
-  const { ready, cooling } = orderPoolCandidates(metas, state, Date.now())
-  const candidates = [...ready, ...cooling]
-  if (!candidates.length) throw new Error('账号池里的账号都被停用了')
   let model = opts?.model || getPoolModelPref()
   if (!model) {
     const models = await poolModels(pwd).catch(() => [])
     model = models[0]?.id ?? ''
   }
   if (!model) throw new Error('拿不到 WorkBuddy 的模型目录（账号可能未登录或目录接口变更）')
-  const body = JSON.stringify({
-    model,
-    messages: messages.map(m => ({ role: m.role === 'developer' ? 'system' : m.role, content: m.content })),
-    stream: true,
+  const strategy = loadPoolStrategy()
+  const { ready, resting } = orderByStrategy(metas, readPoolState(), {
+    strategy, model, now: Date.now(),
+    stickyId: opts?.conversationKey ? stickyAccountFor(opts.conversationKey) : undefined,
+    rrCursor: strategy === 'round-robin' ? nextRoundRobinCursor() : 0,
   })
+  const candidates = [...ready, ...resting.map(r => r.meta)]
+  if (!candidates.length) throw new Error('账号池里的账号都被停用了')
+  const body = JSON.stringify({ model, messages: sanitizePoolMessages(messages), stream: true })
   const errors: string[] = []
+  let attemptNo = 0
   for (const meta of candidates) {
+    attemptNo++
     const box = poolCredBox(meta.id, pwd)
     let cred = await box.load()
     if (!cred) { errors.push(`${meta.label}：凭据解不开（旧版凭据还没迁移或凭据损坏）`); continue }
@@ -389,19 +501,48 @@ export async function poolChat(
       try { cred = await workbuddyRefresh(cred); await box.save(cred) } catch { /* 用旧 token 试 */ }
     }
     for (let attempt = 0; attempt < 2; attempt++) {
-      const res = await httpCall('POST', `${chatBase(cred)}/v2/chat/completions`, chatHeaders(cred), body)
+      let emitted = false
+      let res: { status: number; text: string }
+      if (opts?.onDelta) {
+        try {
+          res = await streamChatFetch(`${chatBase(cred)}/v2/chat/completions`, chatHeaders(cred), body,
+            d => { emitted = true; opts.onDelta!(d) })
+          if (res.status === 200 && res.text.trim()) {
+            patchPoolState(meta.id, { lastUsedAt: Date.now(), lastError: undefined, revoked: false })
+            if (opts.conversationKey) bindStickyAccount(opts.conversationKey, meta.id)
+            recordPoolUsage({ at: Date.now(), accountId: meta.id, accountLabel: meta.label, model, ok: true, attempt: attemptNo, chars: res.text.length })
+            return { text: res.text.trim(), accountId: meta.id, accountLabel: meta.label, model }
+          }
+          if (emitted) throw new Error('流式输出中断（已输出部分内容，未换号重发）')
+        } catch (e) {
+          if (emitted) throw e
+          // fetch 通道不通（CORS/网络）回落整段通道，不把传输问题记到账号头上
+          res = await httpCall('POST', `${chatBase(cred)}/v2/chat/completions`, chatHeaders(cred), body)
+        }
+      } else {
+        res = await httpCall('POST', `${chatBase(cred)}/v2/chat/completions`, chatHeaders(cred), body)
+      }
       if (res.status === 200) {
         const text = extractCompletionText(res.text)
         if (text.trim()) {
-          patchPoolState(meta.id, { lastUsedAt: Date.now(), lastError: undefined, cooldownUntil: undefined })
+          patchPoolState(meta.id, { lastUsedAt: Date.now(), lastError: undefined, revoked: false })
+          if (opts?.conversationKey) bindStickyAccount(opts.conversationKey, meta.id)
+          recordPoolUsage({ at: Date.now(), accountId: meta.id, accountLabel: meta.label, model, ok: true, attempt: attemptNo, chars: text.length })
+          if (opts?.onDelta) opts.onDelta(text.trim())
           return { text: text.trim(), accountId: meta.id, accountLabel: meta.label, model }
         }
         errors.push(`${meta.label}：接口返回空内容`)
         patchPoolState(meta.id, { lastError: '接口返回空内容' })
+        recordPoolUsage({ at: Date.now(), accountId: meta.id, accountLabel: meta.label, model, ok: false, attempt: attemptNo, chars: 0, errorKind: 'empty' })
         break
       }
-      const kind = classifyChatError(res.status, res.text)
+      const kind = classifyPoolError(res.status, res.text)
       const brief = res.text.slice(0, 120).replace(/\s+/g, ' ')
+      recordPoolUsage({ at: Date.now(), accountId: meta.id, accountLabel: meta.label, model, ok: false, attempt: attemptNo, chars: 0, errorKind: kind })
+      if (kind === 'shape') {
+        // 请求形状被拒：换号同形状必再拒，不冷却账号，直接报形状问题
+        throw new Error(`请求被 WorkBuddy 网关按形状拒绝（11128，非账号问题）：${brief}`)
+      }
       if (kind === 'auth' && attempt === 0 && cred.refreshToken) {
         try {
           cred = await workbuddyRefresh(cred)
@@ -409,14 +550,28 @@ export async function poolChat(
           continue
         } catch { /* 刷新失败，走下面的失败记录 */ }
       }
-      if (kind === 'rate') patchPoolState(meta.id, { cooldownUntil: Date.now() + 10 * 60 * 1000, lastError: `限流（HTTP ${res.status}）` })
-      else if (kind === 'quota') patchPoolState(meta.id, { cooldownUntil: Date.now() + 30 * 60 * 1000, lastError: '积分不足' })
-      else patchPoolState(meta.id, { lastError: `HTTP ${res.status} ${brief}` })
+      const st = readPoolState()[meta.id] ?? {}
+      if (kind === 'rate') {
+        const until = parseRateLimitReset(res.text) ?? Date.now() + 10 * 60 * 1000
+        patchPoolState(meta.id, {
+          modelCooldowns: { ...(st.modelCooldowns ?? {}), [model]: until },
+          lastError: `限流（该模型冷却至 ${new Date(until).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })}）`,
+        })
+      } else if (kind === 'quota') {
+        patchPoolState(meta.id, {
+          modelCooldowns: { ...(st.modelCooldowns ?? {}), [model]: Date.now() + 30 * 60 * 1000 },
+          creditRemain: 0, lastError: '积分不足',
+        })
+      } else if (kind === 'revoked' || kind === 'auth') {
+        patchPoolState(meta.id, { revoked: true, lastError: '登录疑似被撤销，请重新授权该账号' })
+      } else patchPoolState(meta.id, { lastError: `HTTP ${res.status} ${brief}` })
       errors.push(`${meta.label}：HTTP ${res.status} ${brief}`)
       break
     }
   }
-  throw new Error(`账号池全部账号调用失败——${errors.join('；')}`)
+  const restingNote = resting.length && !ready.length
+    ? `（全部账号处于冷却/保留/撤销状态：${resting.map(r => `${r.meta.label} ${r.reason}`).join('；')}）` : ''
+  throw new Error(`账号池全部账号调用失败——${errors.join('；')}${restingNote}`)
 }
 
 // ---------------- 池与签到的联动 ----------------

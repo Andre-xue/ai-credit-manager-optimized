@@ -7,9 +7,14 @@ import { recordCheckinOutcome } from '../core/checkinRun'
 import {
   listPoolMeta, addPoolAccount, removePoolAccount, poolCredBox, migrateLegacyWorkbuddyCred,
   getPoolState, patchPoolState, poolModels, poolChat, poolAccountStatuses, poolClaimOne,
-  getPoolModelPref, orderPoolCandidates,
-  type PoolAccountMeta, type PoolAccountState, type PoolAccountStatus,
+  getPoolModelPref, orderPoolCandidates, poolCredits, runPoolKeepalive,
+  type PoolAccountMeta, type PoolAccountState, type PoolAccountStatus, type PoolCreditInfo,
 } from '../core/wbPool'
+import {
+  POOL_STRATEGIES, loadPoolStrategy, savePoolStrategy, loadPoolLedger, summarizePoolLedger,
+  type PoolStrategy,
+} from '../core/poolCore'
+import { allLaneBreakers, clearLaneBreaker } from '../core/freeLane'
 import { PoolModelSelect } from './PoolModelSelect'
 
 /**
@@ -31,6 +36,10 @@ export function WbPoolPanel({ sessionPwd, onUnlock, notify }: {
   const [testInput, setTestInput] = useState('你好，简单介绍一下你自己')
   const [testReply, setTestReply] = useState('')
   const [testMeta, setTestMeta] = useState('')
+  const [strategy, setStrategy] = useState<PoolStrategy>(loadPoolStrategy)
+  const [credits, setCredits] = useState<PoolCreditInfo[]>([])
+  const [breakers, setBreakers] = useState(allLaneBreakers)
+  const ledger = summarizePoolLedger(loadPoolLedger())
   const pollRef = useRef<number | null>(null)
 
   const reloadLocal = useCallback(() => {
@@ -50,6 +59,9 @@ export function WbPoolPanel({ sessionPwd, onUnlock, notify }: {
   const refreshStatuses = useCallback(async () => {
     setBusy('status')
     try {
+      void runPoolKeepalive(sessionPwd).catch(() => [])
+      setCredits(await poolCredits(sessionPwd).catch(() => []))
+      setBreakers(allLaneBreakers())
       setStatuses(await poolAccountStatuses(sessionPwd))
       // 状态刷新可能刚轮换过 token，顺手预热模型目录缓存（选择器组件自己读缓存）
       await poolModels(sessionPwd).catch(() => [])
@@ -160,8 +172,40 @@ export function WbPoolPanel({ sessionPwd, onUnlock, notify }: {
         多个 WorkBuddy 账号授权入池，对外当一个模型来源：对话自动轮换、限流自动冷却切换。工坊工具里选「WorkBuddy 账号池」路线即可用，每日签到也会带上池里的账号。
       </p>
       <p style={{ fontSize: 12.5, color: 'var(--text-3)', lineHeight: 1.7, margin: '0 0 12px' }}>
-        轮换规则：置顶优先 + 最久未用 · 限流冷却 10 分钟 · 积分不足冷却 30 分钟 · 401 自动续期重试。
+        分配策略五选一 · 按模型冷却（解析上游 reset）· 积分保留下限 · 凭据临期错峰续期 · 401 自动续期重试。
       </p>
+      <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', marginBottom: 12 }}>
+        <label className="ws-route" style={{ margin: 0 }}>
+          <span>分配策略</span>
+          <select className="input" value={strategy} onChange={e => { const v = e.target.value as PoolStrategy; setStrategy(v); savePoolStrategy(v); notify(`分配策略：${POOL_STRATEGIES.find(x => x.id === v)?.label}`) }}>
+            {POOL_STRATEGIES.map(x => <option key={x.id} value={x.id}>{x.label} — {x.desc}</option>)}
+          </select>
+        </label>
+        {credits.length > 0 && (
+          <span style={{ fontSize: 13 }}>
+            池积分合计 <b>{Math.round(credits.reduce((a, c) => a + (c.summary?.totalRemain ?? 0), 0)).toLocaleString()}</b>
+            {credits.some(c => (c.summary?.expiringSoon ?? 0) > 0) && (
+              <span style={{ color: '#d97706' }}> · 3 天内到期 {Math.round(credits.reduce((a, c) => a + (c.summary?.expiringSoon ?? 0), 0)).toLocaleString()}</span>
+            )}
+          </span>
+        )}
+        {ledger.calls > 0 && (
+          <span style={{ fontSize: 12.5, color: 'var(--text-3)' }}>
+            池账本：{ledger.rounds} 轮 · {ledger.calls} 次调用 · 成功 {ledger.okCalls} · 换号救回 {ledger.rescued}
+            {ledger.byAccount.length ? ` · ${ledger.byAccount.slice(0, 3).map(a => `${a.label} ${a.ok}/${a.calls}`).join('、')}` : ''}
+          </span>
+        )}
+      </div>
+      {(breakers.zen || breakers.kilo) && (
+        <div style={{ fontSize: 12.5, marginBottom: 12, border: '1px solid var(--border)', borderRadius: 12, padding: '8px 12px', background: 'var(--panel)' }}>
+          {(['zen', 'kilo'] as const).filter(k => breakers[k]).map(k => (
+            <div key={k} style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+              <span style={{ flex: 1 }}>{k === 'zen' ? 'Zen' : 'Kilo'} 免费车道断路器：{breakers[k]!.reason}</span>
+              <button className="btn sm" onClick={() => { clearLaneBreaker(k); setBreakers(allLaneBreakers()); notify('已清窗，下一次调用将真实重试') }}>换出口后清窗重试</button>
+            </div>
+          ))}
+        </div>
+      )}
 
       <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
         <button className="btn primary" disabled={authing || busy === 'auth'} onClick={() => void startAuth()}>
@@ -223,6 +267,28 @@ export function WbPoolPanel({ sessionPwd, onUnlock, notify }: {
                 </span>
               </div>
               {st.lastError && <div style={{ fontSize: 12, color: 'var(--danger, #d33)', marginTop: 3 }}>最近错误：{st.lastError}</div>}
+              {(() => {
+                const ci = credits.find(c => c.meta.id === m.id)
+                return (
+                  <div style={{ fontSize: 12, color: 'var(--text-3)', marginTop: 3, display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
+                    {ci?.error && <span>积分查询失败：{ci.error}</span>}
+                    {ci?.summary && <span>积分 <b style={{ color: 'var(--text)' }}>{Math.round(ci.summary.totalRemain).toLocaleString()}</b>
+                      {ci.summary.packages.map((pk, i) => (
+                        <span key={i}> · {pk.name} {Math.round(pk.remain).toLocaleString()}/{Math.round(pk.total).toLocaleString()}
+                          {pk.expiresAt ? `（${new Date(pk.expiresAt).toLocaleDateString('zh-CN', { month: 'numeric', day: 'numeric' })} 到期）` : pk.refreshAt ? `（${new Date(pk.refreshAt).toLocaleDateString('zh-CN', { month: 'numeric', day: 'numeric' })} 刷新）` : ''}
+                        </span>
+                      ))}
+                    </span>}
+                    <label style={{ display: 'inline-flex', gap: 4, alignItems: 'center' }}>
+                      保留下限
+                      <input className="input" type="number" min={0} style={{ width: 72, padding: '2px 6px' }}
+                        defaultValue={st.reserveCredits ?? ''} placeholder="不限"
+                        onBlur={e => { const v = Number(e.target.value); patchPoolState(m.id, { reserveCredits: v > 0 ? v : undefined }); reloadLocal(); notify(v > 0 ? `「${m.label}」余额 ≤ ${v} 时不派活` : `「${m.label}」保留下限已取消`) }} />
+                    </label>
+                    {st.revoked && <span style={{ color: 'var(--danger, #d33)' }}>登录疑似被撤销，请重新添加授权</span>}
+                  </div>
+                )
+              })()}
             </div>
           )
         })}

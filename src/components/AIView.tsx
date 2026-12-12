@@ -1498,10 +1498,10 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
     // 候选→目标：免费选项=选项键；已验证自有账户=其默认引擎目标；账号池不是单个模型，不记。
     // v0.1.563：原云端流式路线的 markEmitted/首字延迟计量随该路线摘除——现存路线
     // 均为整段返回，被动探测延迟按整次耗时记（与上游路线一直以来的口径一致）。
-    const aiChainAttempt = async (cand: AiCand): Promise<string> => {
+    const aiChainAttempt = async (cand: AiCand, markEmitted?: () => void): Promise<string> => {
       const t0 = Date.now()
       try {
-        const text = await aiChainAttemptInner(cand)
+        const text = await aiChainAttemptInner(cand, markEmitted)
         const targetId = cand.opt ? cand.id : cand.acct ? `own:${cand.acct.id}:${defaultChatEngine(cand.acct.providerId) ?? enginesFor(cand.acct.providerId)[0]?.id ?? ''}` : ''
         if (targetId && probeTargetsRef.current.some(x => x.id === targetId)) {
           recordProbeOutcome(targetId, { ok: true, ms: Date.now() - t0, source: 'passive' })
@@ -1516,9 +1516,13 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
         throw e
       }
     }
-    const aiChainAttemptInner = async (cand: AiCand): Promise<string> => {
+    const aiChainAttemptInner = async (cand: AiCand, markEmitted?: () => void): Promise<string> => {
+      // v0.1.610 combo 正文前失败切换：正文增量一出就 markEmitted，之后失败不重发；
+      // 正文前失败整段丢弃、链上切下一条（思考/空帧不算正文）
+      let acc = ''
+      const delta = (d: string) => { markEmitted?.(); acc += d; if (onDelta) onDelta(d); else setStreamingText(acc) }
       if (cand.pool) {
-        const r = await poolChat(resolvePwd(), chainMsgs)
+        const r = await poolChat(resolvePwd(), chainMsgs, { onDelta: delta, conversationKey: sessionStoreRef.current.activeId })
         return r.text
       }
       if (cand.acct) {
@@ -1542,9 +1546,8 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
         return text
       }
       if (o.upstream) {
-        const text = await chatUpstream(o.upstream, chainFid(o), chainMsgs, effectiveReasoning)
-        if (onDelta) onDelta(text); else setStreamingText(text)
-        return text
+        return chatUpstream(o.upstream, chainFid(o), chainMsgs, effectiveReasoning,
+          { conversationKey: sessionStoreRef.current.activeId, onDelta: delta })
       }
       // 免费选项构造上只剩上游/APIsFree 两类（云端免费已于 v0.1.563 摘除）；
       // 走到这里说明选项数据异常，如实报错不静默兜底。
@@ -1559,7 +1562,7 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
       const { cands, byId } = buildAiChain(selectedKey, excludeId)
       return runFreeChain(
         cands.map(c => ({ id: c.id, label: c.label, kind: c.kind } satisfies ChainCandidate)),
-        (cand) => aiChainAttempt(byId.get(cand.id)!),
+        (cand, ctx) => aiChainAttempt(byId.get(cand.id)!, ctx.markEmitted),
         { extraAvailability: cand => aiChainAvailability(byId.get(cand.id)!) },
       )
     }
@@ -1712,11 +1715,17 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
     if (opt?.wbpool !== undefined) {
       if (!opt.wbpool) throw new Error('账号池暂无可用模型：先到「每日签到 → 账号池管理」添加 WorkBuddy 账号')
       const msgs = [{ role: 'system', content: effectiveSystemPrompt }, ...voiceHistory.map(m => ({ role: m.role, content: m.content })), { role: 'user', content }]
+      let poolAcc = ''
+      let poolEmitted = false
       try {
-        const r = await poolChat(resolvePwd(), msgs, { model: opt.wbpool })
+        const r = await poolChat(resolvePwd(), msgs, {
+          model: opt.wbpool, conversationKey: sessionStoreRef.current.activeId,
+          onDelta: d => { poolEmitted = true; poolAcc += d; if (onDelta) onDelta(d); else setStreamingText(poolAcc) },
+        })
         recordProbeOutcome(opt.key, { ok: true, source: 'passive' })
         return r.text
       } catch (e) {
+        if (poolEmitted) throw new Error(`${e instanceof Error ? e.message : String(e)}（已输出部分内容，未自动切换；可点重试或换一个模型）`)
         const c = classifyProbeError(e)
         recordProbeOutcome(opt.key, { ok: false, source: 'passive', failKind: c.kind, failReason: c.reason, rawError: c.rawError, retryAfterSec: c.retryAfterSec })
         if (!optKey && loadChainMode() === 'auto') {

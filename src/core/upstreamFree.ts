@@ -10,6 +10,10 @@
 import { isNativeApp } from './openExternal'
 import { parseOpenRouterFreeModels, type OpenRouterFreeModel } from './freeCatalog'
 import { isDesktopShell, pluginHttpDesktop } from './plugins'
+import {
+  laneBreakerState, openLaneBreaker, classifyLaneRefusal, LANE_REFUSAL_LABEL,
+  parseRetryAfterSec, laneSessionId,
+} from './freeLane'
 
 export type UpstreamSource = 'zen' | 'kilo'
 export interface UpstreamModel {
@@ -207,22 +211,84 @@ export function parseUpstreamChatText(text: string): string {
   return msg?.content || msg?.reasoning || j.choices?.[0]?.text || ''
 }
 
-/** 向上游免费通道发一轮对话（非流式）；失败抛错，错误文案带状态码与上游原文 */
+/**
+ * 向上游免费通道发一轮对话（v0.1.610 免费车道增强）：
+ * 额度断路器开窗时本地拒绝并明示恢复时间（不撞墙）；每对话稳定会话头隔离；
+ * onDelta 时真流式增量回调（fetch SSE，失败回落整段通道）；429 开窗；
+ * 拒因分类进错误文案（地区/模型不路由与限流分开报）。
+ */
 export async function chatUpstream(
   source: UpstreamSource,
   modelId: string,
   messages: { role: string; content: string }[],
   reasoningEffort?: 'minimal' | 'low' | 'medium' | 'high',
+  opts?: { conversationKey?: string; onDelta?: (d: string) => void },
 ): Promise<string> {
+  const breaker = laneBreakerState(source)
+  if (breaker) {
+    throw new Error(`免费通道（${UPSTREAM_LABEL[source]}）${breaker.reason}`)
+  }
+  const sessionId = laneSessionId(source, opts?.conversationKey ?? '')
+  const headers = {
+    'Content-Type': 'application/json', ...sourceHeaders(source),
+    'X-Session-Id': sessionId,
+    ...(source === 'zen' ? { 'x-opencode-session': sessionId } : {}),
+  }
+  const bodyObj = buildUpstreamChatBody(modelId, messages, reasoningEffort)
+  if (opts?.onDelta) {
+    let emitted = false
+    try {
+      const res = await fetch(`${UPSTREAM_BASE[source]}/chat/completions`, {
+        method: 'POST', headers,
+        body: JSON.stringify({ ...bodyObj, stream: true }),
+      })
+      if (res.ok && res.body) {
+        const reader = res.body.getReader()
+        const decoder = new TextDecoder()
+        let buf = ''
+        let full = ''
+        for (;;) {
+          const { done, value } = await reader.read()
+          if (done) break
+          buf += decoder.decode(value, { stream: true })
+          const lines = buf.split('\n')
+          buf = lines.pop() ?? ''
+          for (const line of lines) {
+            const t = line.trim()
+            if (!t.startsWith('data:')) continue
+            const payload = t.slice(5).trim()
+            if (!payload || payload === '[DONE]') continue
+            try {
+              const j = JSON.parse(payload) as { choices?: { delta?: { content?: string; reasoning?: string } }[] }
+              const delta = j.choices?.[0]?.delta?.content ?? ''
+              if (delta) { full += delta; emitted = true; opts.onDelta(delta) }
+            } catch { /* 跳过坏帧 */ }
+          }
+        }
+        if (full.trim()) return full
+        if (emitted) throw new Error(`免费通道（${UPSTREAM_LABEL[source]}）流式输出中断`)
+      } else {
+        const text = await res.text()
+        if (res.status === 429) openLaneBreaker(source, parseRetryAfterSec(text))
+        const kind = classifyLaneRefusal(res.status, text)
+        throw new Error(`免费通道（${UPSTREAM_LABEL[source]}）返回 ${res.status}（${LANE_REFUSAL_LABEL[kind]}）：${text.slice(0, 200)}`)
+      }
+    } catch (e) {
+      if (emitted) throw e
+      if (e instanceof Error && /返回 \d{3}/.test(e.message)) throw e
+      // fetch 通道不通回落整段通道
+    }
+  }
   const r = await httpAny(`${UPSTREAM_BASE[source]}/chat/completions`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', ...sourceHeaders(source) },
-    body: JSON.stringify(buildUpstreamChatBody(modelId, messages, reasoningEffort)),
+    method: 'POST', headers, body: JSON.stringify(bodyObj),
   })
   if (r.status < 200 || r.status >= 300) {
-    throw new Error(`免费通道（${UPSTREAM_LABEL[source]}）返回 ${r.status}：${r.text.slice(0, 200)}`)
+    if (r.status === 429) openLaneBreaker(source, parseRetryAfterSec(r.text))
+    const kind = classifyLaneRefusal(r.status, r.text)
+    throw new Error(`免费通道（${UPSTREAM_LABEL[source]}）返回 ${r.status}（${LANE_REFUSAL_LABEL[kind]}）：${r.text.slice(0, 200)}`)
   }
   const text = parseUpstreamChatText(r.text)
   if (!text) throw new Error(`免费通道（${UPSTREAM_LABEL[source]}）未返回文本内容，请换个模型重试`)
+  if (opts?.onDelta) opts.onDelta(text)
   return text
 }
