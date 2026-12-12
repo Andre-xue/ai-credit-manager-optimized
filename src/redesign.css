@@ -1348,3 +1348,13 @@ span .heat-cell{display:inline-block;width:10px;height:10px;vertical-align:-1px}
 @keyframes hover-zoom-in { from { opacity: 0; transform: scale(.96); } to { opacity: 1; transform: scale(1); } }
 .gen-result-card:focus, .sd-gallery-item:focus { outline: 2px solid var(--accent, #7c5cff); outline-offset: 2px; }
 .sd-lightbox video { max-width: 92vw; max-height: 88vh; border-radius: 12px; background: #000; }
+
+/* v0.1.597：Key 筛选行一行排齐（Ethan 截图圈注：483 的 grid 只排了
+   标签+4 控件，后来加的「管理分组」按钮成第 5 个控件，「全部平台」
+   被挤到第二排）。改标签 auto + 5 控件等分 minmax(0,1fr)，永不换行；
+   窄窗各控件等比收缩、文字省略。手机 ≤680 媒体查询的 flex 形态不变。 */
+.keys-filter-row { grid-template-columns: auto repeat(5, minmax(0, 1fr)); }
+.keys-filter-row > .btn { min-width: 0; height: 34px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (max-width: 680px) {
+  .keys-filter-row > .btn { flex: 1 1 140px; }
+}

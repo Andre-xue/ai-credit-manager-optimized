@@ -3108,7 +3108,7 @@ function KeysView({ state, notify, onOpenVault, onRemoveKeys, onRequestBackup, o
     notify(t('该账户已停用，先启用再刷新余额'))
     return false
   }
-  const PAGE_SIZE = 3
+  const PAGE_SIZE = 5 // v0.1.597 Ethan 定：Key 表格每页 5 组（桌面表格与手机卡片同口径）
   const keyAccounts = state.accounts.filter(a => a.encryptedKey)
 
   useEffect(() => { void biometricAvailable().then(setBioAvailable) }, [])
