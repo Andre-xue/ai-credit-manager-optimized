@@ -84,7 +84,7 @@ import {
 } from '../core/modelFunctions'
 import { saveAccountModels, accountModelsOf, manualModelsOf } from '../core/accountModels'
 import {
-  clampModelPopGeom, defaultModelPopGeom, loadModelPopGeom, saveModelPopGeom, clearModelPopGeom,
+  clampModelPopGeom, defaultModelPopGeom, popGeomAfterSidebarRestore, loadModelPopGeom, saveModelPopGeom, clearModelPopGeom,
   loadModelPopPrefs, saveModelPopPrefs, type ModelPopGeom,
 } from '../core/modelPopGeom'
 import { popEchoSegments, popEchoPlatformName, popEchoReasoningLabel } from '../core/popEcho'
@@ -256,11 +256,22 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
   // 侧边栏自动隐藏让位，移出自动恢复；松手仍压住保持隐藏，关弹窗恢复。
   const [popOverSidebar, setPopOverSidebar] = useState(false)
   const sidebarSuppressRef = useRef(false)
+  const sidebarWRef = useRef(252)
   useEffect(() => {
     document.documentElement.classList.toggle('pop-over-sidebar', popOverSidebar)
     return () => document.documentElement.classList.remove('pop-over-sidebar')
   }, [popOverSidebar])
   useEffect(() => { if (!modelOpen) { setPopOverSidebar(false); sidebarSuppressRef.current = false } }, [modelOpen])
+  // v0.1.604：打开弹窗按记忆位置（acm.aiModelPop.geom.v1，既有持久化）立即判定避让：
+  // 压侧边栏→自动隐藏+把手，远离→显现；位置本身不变（clamp 回可视区既有逻辑）
+  useEffect(() => {
+    if (!modelOpen || window.innerWidth <= 760) return
+    const el = document.querySelector('.sidebar') as HTMLElement | null
+    if (el && el.offsetParent !== null && el.offsetWidth > 0) sidebarWRef.current = el.offsetWidth
+    const g = clampModelPopGeom(popGeom ?? defaultModelPopGeom(window.innerWidth, window.innerHeight), window.innerWidth, window.innerHeight)
+    setPopOverSidebar(g.x < sidebarWRef.current && !sidebarSuppressRef.current)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [modelOpen])
   const onPopHeadPointerDown = (e: React.PointerEvent) => {
     if ((e.target as HTMLElement).closest('button')) return
     if (window.innerWidth <= 760) return
@@ -271,6 +282,7 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
     document.documentElement.classList.add('pop-dragging', 'lg-dragging')
     const sidebarEl = document.querySelector('.sidebar') as HTMLElement | null
     const sidebarW = sidebarEl && sidebarEl.offsetParent !== null ? sidebarEl.offsetWidth : 0
+    if (sidebarW > 0) sidebarWRef.current = sidebarW
     const move = (ev: PointerEvent) => {
       let x = ev.clientX - dx
       let y = ev.clientY - dy
@@ -426,9 +438,9 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
       const path = typeof e.composedPath === 'function' ? e.composedPath() : []
       // v0.1.547：手机端上拉面板（.ai-model-sheet）与桌面悬浮窗同等豁免——
       // 否则点面板内任何控件都会被判「点外」把面板关掉（无头验收实证）。
-      if (path.some(n => n instanceof HTMLElement && (n.classList.contains('ai-model-pop') || n.classList.contains('ai-model-sheet') || n.classList.contains('ai-model-open-btn')))) return
+      if (path.some(n => n instanceof HTMLElement && (n.classList.contains('ai-model-pop') || n.classList.contains('ai-model-sheet') || n.classList.contains('ai-model-open-btn') || n.classList.contains('sidebar-auto-restore')))) return
       const t = e.target as HTMLElement | null
-      if (t && t.closest('.ai-model-pop, .ai-model-sheet, .ai-model-open-btn')) return
+      if (t && t.closest('.ai-model-pop, .ai-model-sheet, .ai-model-open-btn, .sidebar-auto-restore')) return
       setModelOpen(false)
     }
     const closeOnEsc = (e: KeyboardEvent) => { if (e.key === 'Escape') setModelOpen(false) }
@@ -2691,7 +2703,13 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
   const popGeomEff = clampModelPopGeom(popGeom ?? defaultModelPopGeom(window.innerWidth, window.innerHeight), window.innerWidth, window.innerHeight)
   const sidebarRestoreHandle = popOverSidebar ? (
     <button type="button" className="sidebar-auto-restore" title={t('展开侧边栏')}
-      onClick={() => { sidebarSuppressRef.current = true; setPopOverSidebar(false) }}>
+      onClick={() => {
+        sidebarSuppressRef.current = true
+        setPopOverSidebar(false)
+        const cur = popGeom ?? defaultModelPopGeom(window.innerWidth, window.innerHeight)
+        const next = popGeomAfterSidebarRestore(cur, sidebarWRef.current, window.innerWidth, window.innerHeight)
+        setPopGeom(next); saveModelPopGeom(next)
+      }}>
       <ChevronRight size={16} />
     </button>
   ) : null

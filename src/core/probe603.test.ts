@@ -45,3 +45,12 @@ describe('603 MoMA 试用口径与硅基空响应', () => {
     expect(extractChatText({ choices: [{ message: { content: [{ text: 'hi' }] } }] })).toBe('hi')
   })
 })
+
+import { popGeomAfterSidebarRestore } from './modelPopGeom'
+describe('604 点把手展开侧边栏弹窗右移', () => {
+  it('左缘贴侧边栏右缘+12，超视口 clamp', () => {
+    expect(popGeomAfterSidebarRestore({ x: 8, y: 40, w: 600, h: 500 }, 252, 1400, 900).x).toBe(264)
+    expect(popGeomAfterSidebarRestore({ x: 8, y: 40, w: 600, h: 500 }, 252, 800, 900).x).toBe(192)
+    expect(popGeomAfterSidebarRestore({ x: 500, y: 40, w: 600, h: 500 }, 252, 1400, 900).x).toBe(500)
+  })
+})

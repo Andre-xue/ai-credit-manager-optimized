@@ -60,3 +60,9 @@ export function loadModelPopPrefs(): ModelPopPrefs {
 export function saveModelPopPrefs(p: ModelPopPrefs): void {
   try { localStorage.setItem(POP_PREFS_KEY, JSON.stringify(p)) } catch { /* 忽略 */ }
 }
+
+/** v0.1.604：点把手展开侧边栏后弹窗自动右移——左缘贴侧边栏右缘+12 间距，
+ * 超出视口 clamp；弹窗保持打开与选中状态（不许被点外关闭逻辑关掉）。 */
+export function popGeomAfterSidebarRestore(g: ModelPopGeom, sidebarW: number, vw: number, vh: number): ModelPopGeom {
+  return clampModelPopGeom({ ...g, x: Math.max(g.x, sidebarW + 12) }, vw, vh)
+}
