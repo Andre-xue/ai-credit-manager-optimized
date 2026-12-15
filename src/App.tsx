@@ -672,6 +672,8 @@ function App() {
         try {
           const r = await syncChannel(job.io, cur, {
             includeLocal: !!cur.settings.syncLocalProviders,
+            syncPool: !!cur.settings.syncPoolAccounts,
+            masterPwd: sessionPwd || getBiometricPassword() || undefined,
             apply: next => {
               stateRef.current = next
               setState(next)
@@ -688,7 +690,7 @@ function App() {
       setAltSyncing(false)
       setAltStatus(loadAltStatus())
     }
-  }, [notify])
+  }, [notify, sessionPwd])
 
   // 备用通道自动同步：启动后跑一次，之后每 45 秒与切回前台时各跑一次（未启用时立即返回）
   useEffect(() => {
@@ -6247,6 +6249,9 @@ function SettingsView({ state, onChange, notify, onOpenVault, onClear, onChangeP
             </SettingsRow>
             <SettingsRow title="同步本地模型账户" desc="把 Ollama / ComfyUI 等本地模型账户也同步到云端（其他设备上仅显示记录，仍需本机服务才能调用）">
               <Toggle checked={!!s.syncLocalProviders} onChange={v => onChange({ syncLocalProviders: v })} />
+            </SettingsRow>
+            <SettingsRow title="同步平台账户" desc="把账户池/签到平台账号（WorkBuddy、Marvis、AutoClaw、豆包等）加密同步到手机/网页：凭据用主密码加密后才上传，其他设备同账号登录并用同一主密码解锁后自动出现，不用逐个重登">
+              <Toggle checked={!!s.syncPoolAccounts} onChange={v => onChange({ syncPoolAccounts: v })} />
             </SettingsRow>
             <p className="set-note">自建账号（邮箱 + 密码，支持注册、邀请码与扫码确认）登录后走账号服务器的数据通道同步，与下方 WebDAV / iCloud Drive 通道并列，规则一致：静默覆盖、新盖旧；同步内容包含账户、额度、签到、用量与加密密钥（密文），各端需用同一主密码解锁。</p>
           </SettingsSection>

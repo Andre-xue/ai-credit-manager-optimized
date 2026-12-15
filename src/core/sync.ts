@@ -8,6 +8,7 @@ import { isLocalProvider } from './types'
 import type { KeyBackupFile } from './keyBackup'
 import { getVaultSyncMaterial, applyVaultSyncMaterial, type VaultSyncMaterial } from './crypto'
 import { mergeAudit } from './auditLog'
+import type { PoolSyncBundle } from './poolSync'
 
 const LAST_SYNC_KEY = 'acm.sync.lastAt'
 const MAX_CLOUD_BACKUPS = 20
@@ -30,6 +31,8 @@ export interface SyncPayload {
   keyBackups?: KeyBackupFile[]
   /** 云端快照备份列表（旧→新），普通同步只保留不改动 */
   stateSnapshots?: StateSnapshot[]
+  /** 平台账户整包（v0.1.664）：主密码加密密文，见 poolSync.ts；未启用/未解锁时原样保留远端包 */
+  poolBundle?: PoolSyncBundle
   /** 客户端写入时间戳 */
   clientAt: string
   /** 写入端标识，用于识别是不是自己刚推的，避免回环拉取 */
@@ -123,13 +126,14 @@ export function strippedSyncState(appState: AppState, includeLocal = false): App
 
 /** 纯函数构建同步载荷（不落库）：WebDAV / iCloud Drive / 自建账号文件通道用（v0.1.352）。
  * keyBackups 与云端快照与远端已有内容合并保留，普通通道同步不许把它们冲掉 */
-export function prepareSyncPayload(appState: AppState, remotePrev: SyncPayload | null | undefined, opts?: { includeLocal?: boolean; newBackups?: KeyBackupFile[] }): SyncPayload {
+export function prepareSyncPayload(appState: AppState, remotePrev: SyncPayload | null | undefined, opts?: { includeLocal?: boolean; newBackups?: KeyBackupFile[]; poolBundle?: PoolSyncBundle }): SyncPayload {
   const backups = [...(remotePrev?.keyBackups ?? []), ...(opts?.newBackups ?? [])].slice(-MAX_CLOUD_BACKUPS)
   return {
     appState: strippedSyncState(appState, opts?.includeLocal),
     vault: getVaultSyncMaterial(),
     keyBackups: backups,
     stateSnapshots: remotePrev?.stateSnapshots ?? [],
+    poolBundle: opts?.poolBundle ?? remotePrev?.poolBundle,
     clientAt: new Date().toISOString(),
     clientId: getClientId(),
   }

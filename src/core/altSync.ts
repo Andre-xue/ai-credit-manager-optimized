@@ -12,6 +12,7 @@ import { isNativeApp } from './openExternal'
 import { encryptLocalSecret, decryptLocalSecret, isLocalCipher } from './deviceKey'
 import { withDirectFallback } from './directFallback'
 import { directHttpRequest } from './directHttpNative'
+import { buildPoolSyncBundle, applyPoolSyncBundle, poolSyncStamp } from './poolSync'
 
 // ---------------- 配置（仅本机） ----------------
 
@@ -110,6 +111,10 @@ export interface ChannelMeta {
   stamp: string
   lastOkAt?: string
   lastError?: string
+  /** 上次同步后平台账户存储指纹（v0.1.664） */
+  poolStamp?: string
+  /** 已应用的平台账户包时间戳，未解锁时不推进、解锁后补应用 */
+  poolAppliedAt?: string
 }
 const metaKey = (ch: string) => `acm.altsync.${ch}`
 export function loadChannelMeta(ch: string): ChannelMeta {
@@ -340,30 +345,66 @@ export interface ChannelSyncOutcome {
 export async function syncChannel(io: ChannelIO, state: AppState, opts: {
   includeLocal?: boolean
   apply: (next: AppState) => void
+  /** 平台账户同步（v0.1.664）：开关开启且有主密码（已解锁）时打包/解包 */
+  syncPool?: boolean
+  masterPwd?: string
 }): Promise<ChannelSyncOutcome> {
   const meta = loadChannelMeta(io.key)
   const myId = getClientId()
+  const poolOn = !!opts.syncPool && !!opts.masterPwd
   try {
     const remote = await io.read()
     const localChanged = contentStamp(state, opts.includeLocal) !== meta.stamp
+      || (poolOn && poolSyncStamp() !== meta.poolStamp)
     const remoteIsNewer = !!remote && remote.clientId !== myId && (!meta.lastAt || remote.clientAt > meta.lastAt)
+    // 远端平台账户包还没应用过（如上次未解锁）：本轮解锁了就补应用，不依赖整份数据新旧
+    const poolPending = poolOn && !!remote?.poolBundle && remote.poolBundle.updatedAt !== meta.poolAppliedAt
+      && remote.clientId !== myId
     if (remote && remote.clientId !== myId && (remoteIsNewer && !localChanged || !meta.lastAt)) {
       const next = applyPayload(remote, state)
       opts.apply(next)
+      let poolAppliedAt = meta.poolAppliedAt
+      if (poolOn && remote.poolBundle) {
+        await applyPoolSyncBundle(remote.poolBundle, opts.masterPwd as string)
+        poolAppliedAt = remote.poolBundle.updatedAt
+      }
       saveChannelMeta(io.key, {
         lastAt: remote.clientAt,
         stamp: contentStamp(next, opts.includeLocal),
+        poolStamp: poolSyncStamp(),
+        poolAppliedAt,
         lastOkAt: new Date().toISOString(),
       })
       return { action: 'applied', state: next }
     }
+    if (poolPending && remote?.poolBundle && !localChanged) {
+      await applyPoolSyncBundle(remote.poolBundle, opts.masterPwd as string)
+      saveChannelMeta(io.key, {
+        ...meta,
+        poolStamp: poolSyncStamp(),
+        poolAppliedAt: remote.poolBundle.updatedAt,
+        lastOkAt: new Date().toISOString(),
+        lastError: undefined,
+      })
+      return { action: 'applied', state }
+    }
     if (localChanged) {
-      const payload = prepareSyncPayload(state, remote, { includeLocal: opts.includeLocal })
+      // 平台账户打包失败（凭据解不开）不拖垮整份同步：保留远端旧包、错误记通道状态
+      let poolBundle = remote?.poolBundle
+      let poolError: string | undefined
+      if (poolOn) {
+        try { poolBundle = await buildPoolSyncBundle(opts.masterPwd as string) }
+        catch (e) { poolError = (e as Error)?.message ?? String(e) }
+      }
+      const payload = prepareSyncPayload(state, remote, { includeLocal: opts.includeLocal, poolBundle })
       await io.write(payload)
       saveChannelMeta(io.key, {
         lastAt: payload.clientAt,
         stamp: contentStamp(state, opts.includeLocal),
+        poolStamp: poolOn && !poolError ? poolSyncStamp() : meta.poolStamp,
+        poolAppliedAt: poolOn && !poolError ? poolBundle?.updatedAt : meta.poolAppliedAt,
         lastOkAt: new Date().toISOString(),
+        lastError: poolError,
       })
       return { action: 'pushed', state }
     }
