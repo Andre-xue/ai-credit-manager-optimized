@@ -38,6 +38,7 @@ export function AccountPoolTool({ sessionPwd, onUnlock, notify, onOpenAgents, vi
 }) {
   const [region, setRegion] = useState<PlatformRegion>('cn')
   const [layout, setLayout] = useState<PlatformLayout>(loadPlatformLayout)
+  const [, setNonce] = useState(0)
   const strategyLabel = (platform: string) => {
     const label = POOL_STRATEGIES.find(x => x.id === effectivePoolStrategy(platform))?.label ?? ''
     return loadStrategyOverride(platform) ? t('{label}（覆盖）', { label: t(label) }) : t(label)
@@ -98,7 +99,8 @@ export function AccountPoolTool({ sessionPwd, onUnlock, notify, onOpenAgents, vi
         t('每日签到'),
       ]} />
       <CheckinTool sessionPwd={sessionPwd} onUnlock={onUnlock} notify={notify}
-        onOpenPool={() => setView('wbpool')} onlyPlatform={pid} />
+        onOpenPool={() => setView('wbpool')} onlyPlatform={pid}
+        onMetaChange={() => setNonce(n => n + 1)} />
     </>)
   }
 

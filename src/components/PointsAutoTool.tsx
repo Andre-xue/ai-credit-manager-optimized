@@ -172,6 +172,7 @@ export function PointsAutoTool({ sessionPwd, notify, onOpenPool, onUnlock, selec
       ]}
     />
     <CheckinTool sessionPwd={sessionPwd} onUnlock={onUnlock ?? (() => {})} notify={notify}
-      onOpenPool={onOpenPool} onlyPlatform={meta.id} pointsEntry />
+      onOpenPool={onOpenPool} onlyPlatform={meta.id} pointsEntry
+      onMetaChange={() => setNonce(n => n + 1)} />
   </>)
 }

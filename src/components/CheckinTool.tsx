@@ -82,12 +82,19 @@ function TokenPlatformSection({ id, sessionPwd, notify, onMetaChange, bare, comp
     const gen = ++refreshGen.current
     const metas = listTokenMeta(id)
     setBusy('status')
+    // 663：先按存储名单即时入列（保留已有状态），状态查询慢/失败也不让
+    // 刚抓取添加的账号列表停在 0 个；查询完再逐个回填状态
+    setRows(prev => metas.map(m => prev.find(x => x.meta.id === m.id) ?? { meta: m, status: null }))
     const out: TokenRow[] = []
     for (const m of metas) {
-      const secret = await loadTokenSecret(id, m.id, sessionPwd)
-      if (!secret) { out.push({ meta: m, status: null, error: '凭据解不开' }); continue }
-      const st = await getTokenStatus(id, secret)
-      out.push({ meta: m, status: st.state === 'unknown' ? null : st, error: st.state === 'unknown' ? st.message : undefined })
+      try {
+        const secret = await loadTokenSecret(id, m.id, sessionPwd)
+        if (!secret) { out.push({ meta: m, status: null, error: '凭据解不开' }); continue }
+        const st = await getTokenStatus(id, secret)
+        out.push({ meta: m, status: st.state === 'unknown' ? null : st, error: st.state === 'unknown' ? st.message : undefined })
+      } catch (e) {
+        out.push({ meta: m, status: null, error: e instanceof Error ? e.message : '状态查询失败' })
+      }
     }
     // 648：旧刷新（登录窗关闭触发的 focus 刷新用旧凭据）不得覆盖新结果
     if (gen !== refreshGen.current) return
@@ -168,6 +175,8 @@ function TokenPlatformSection({ id, sessionPwd, notify, onMetaChange, bare, comp
       if (st.state === 'unknown') { notify(t('登录凭据验证没通过，未保存：{msg}', { msg: st.message })); return }
       const label = existing?.meta.label || labelInput.trim() || `${meta.name}账号`
       const r = await upsertTokenAccount(id, label, cred, existing?.meta.id)
+      // 663：落盘后回读确认入列，没存进去当场报错，不发假「已添加」
+      if (!listTokenMeta(id).some(m => m.id === r.meta.id)) throw new Error(t('账号没存进去，请重试'))
       setAdding(false); setLabelInput('')
       notify(r.updated ? t('已更新「{label}」的登录凭据', { label: r.meta.label }) : t('已添加{platform}账号：{label}', { platform: meta.name, label: r.meta.label }))
       onMetaChange?.()
@@ -284,7 +293,7 @@ function PlatformGroupHead({ id }: { id: CheckinPlatformId }) {
   )
 }
 
-export function CheckinTool({ sessionPwd, onUnlock, notify, onBack, onOpenPool, onlyPlatform, pointsEntry }: {
+export function CheckinTool({ sessionPwd, onUnlock, notify, onBack, onOpenPool, onlyPlatform, pointsEntry, onMetaChange }: {
   sessionPwd: string
   onUnlock: (pwd: string) => void
   notify: (msg: string) => void
@@ -296,6 +305,8 @@ export function CheckinTool({ sessionPwd, onUnlock, notify, onBack, onOpenPool, 
   onlyPlatform?: CheckinPlatformId
   /** 661：积分自动化入口——账号小窗精简（删备注名/平台设置，只留启用+自动化+今日收益）；账户池入口不传 */
   pointsEntry?: boolean
+  /** 663：增删账号后通知父级（积分自动化/账户池汇总计数同步刷新） */
+  onMetaChange?: () => void
 }) {
   const [poolStatuses, setPoolStatuses] = useState<PoolAccountStatus[]>([])
   const [mmStatuses, setMmStatuses] = useState<MmAccountStatus[]>([])
@@ -768,7 +779,7 @@ export function CheckinTool({ sessionPwd, onUnlock, notify, onBack, onOpenPool, 
       </>)}
 
       {effectiveTab && TOKEN_PLATFORM_IDS.includes(effectiveTab) && (
-        <TokenPlatformSection key={effectiveTab} id={effectiveTab} sessionPwd={sessionPwd} notify={notify} onMetaChange={() => setTokenTick(t => t + 1)} bare={!!onlyPlatform} compact={pointsEntry} />
+        <TokenPlatformSection key={effectiveTab} id={effectiveTab} sessionPwd={sessionPwd} notify={notify} onMetaChange={() => { setTokenTick(t => t + 1); onMetaChange?.() }} bare={!!onlyPlatform} compact={pointsEntry} />
       )}
       {!effectiveTab && (
         <div style={{ fontSize: 13, color: 'var(--text-3)', marginTop: 12 }}>没有符合筛选的平台，换个筛选试试。</div>
