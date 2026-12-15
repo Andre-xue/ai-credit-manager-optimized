@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { autoclawSign, buildAutoclawMessages, jwtExpiryMs, parseAutoclawPaste, parseAutoclawWallet, AUTOCLAW_MODELS, maskPhoneLabel } from './autoclaw'
+import { autoclawSign, buildAutoclawMessages, jwtExpiryMs, parseAutoclawPaste, parseAutoclawWallet, AUTOCLAW_MODELS, maskPhoneLabel, mergePhoneHistory } from './autoclaw'
 import { md5Hex } from './marvis'
 
 describe('autoclaw protocol', () => {
@@ -41,5 +41,16 @@ describe('手机号打码（651）', () => {
     expect(maskPhoneLabel('13812345678')).toBe('138****5678')
     expect(maskPhoneLabel('AutoClaw 国内账号')).toBe('AutoClaw 国内账号')
     expect(maskPhoneLabel('138****5678')).toBe('138****5678')
+  })
+})
+
+describe('历史登录手机号（662）', () => {
+  it('新号置顶去重、非法号过滤、上限 10', () => {
+    expect(mergePhoneHistory(['13812345678', '13912345678'], '13912345678'))
+      .toEqual(['13912345678', '13812345678'])
+    expect(mergePhoneHistory(['abc', '13812345678'], '123')).toEqual(['13812345678'])
+    const many = Array.from({ length: 12 }, (_, i) => `138123456${String(i).padStart(2, '0')}`)
+    expect(mergePhoneHistory(many, '13900000000')).toHaveLength(10)
+    expect(mergePhoneHistory(many, '13900000000')[0]).toBe('13900000000')
   })
 })

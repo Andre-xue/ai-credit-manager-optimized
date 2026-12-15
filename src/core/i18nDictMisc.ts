@@ -444,6 +444,8 @@ export const PART_MISC: Record<string, Partial<Record<Lang, string>>> = {
   '额度未查询': { 'zh-TW': '額度未查詢', en: 'Quota not queried', ja: '枠未照会', ko: '할당량 조회 안 됨' },
   '验证码': { 'zh-TW': '驗證碼', en: 'Code', ja: '認証コード', ko: '인증 코드' },
   '验证码已发到 {phone}，填上方验证码点短信登录': { 'zh-TW': '驗證碼已發到 {phone}，填上方驗證碼點簡訊登入', en: 'Code sent to {phone}; enter it above and sign in by SMS', ja: 'コードを {phone} に送信しました。上に入力してSMSログインしてください', ko: '코드를 {phone}(으)로 보냈습니다. 위에 입력해 SMS 로그인하세요' },
+  '历史手机号': { 'zh-TW': '歷史手機號', en: 'Recent phone numbers', ja: '最近の電話番号', ko: '최근 전화번호' },
+  '点击发送验证码': { 'zh-TW': '點擊發送驗證碼', en: 'Click to send a code', ja: 'クリックしてコードを送信', ko: '클릭하여 코드 보내기' },
   '验证码已发送': { 'zh-TW': '驗證碼已發送', en: 'Code sent', ja: 'コードを送信しました', ko: '코드를 보냈습니다' },
   '默认模型': { 'zh-TW': '預設模型', en: 'Default model', ja: '既定モデル', ko: '기본 모델' },
   '（当前已选）': { 'zh-TW': '（當前已選）', en: ' (currently selected)', ja: '（現在選択中）', ko: ' (현재 선택됨)' },

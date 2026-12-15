@@ -1,10 +1,11 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { currentAccountId } from '../core/poolCore'
 import { accountReserveCredits, setAccountReserveCredits } from '../core/accountSettings'
 import { AccountCard } from './AccountSettings'
 import {
   listAutoclawAccounts, autoclawSendCode, autoclawLoginWithCode, autoclawAddByPaste,
   refreshAutoclawWallet, removeAutoclawAccount, siteOf, maskPhoneLabel, autoclawAccountPhone,
+  listAutoclawPhoneHistory, recordAutoclawPhoneHistory,
 } from '../core/autoclaw'
 import { t } from '../core/i18n'
 
@@ -17,6 +18,7 @@ export function AutoclawPoolPanel({ notify }: { notify: (msg: string) => void })
   const [codeSent, setCodeSent] = useState(false)
   const [pasteSite, setPasteSite] = useState<'cn' | 'intl'>('cn')
   const [paste, setPaste] = useState('')
+  const [history, setHistory] = useState<string[]>([])
   const accounts = listAutoclawAccounts()
   void nonce
   const bump = () => setNonce(n => n + 1)
@@ -28,6 +30,21 @@ export function AutoclawPoolPanel({ notify }: { notify: (msg: string) => void })
     bump()
   }
   const currentId = currentAccountId(accounts, 'autoclaw')
+
+  // 662：历史登录手机号（加密存本机，删账号仍保留）；现有账号的号一并入历史
+  useEffect(() => {
+    let alive = true
+    void (async () => {
+      let list = await listAutoclawPhoneHistory()
+      for (const a of listAutoclawAccounts()) {
+        const ph = await autoclawAccountPhone(a.id)
+        if (ph && !list.includes(ph)) list = await recordAutoclawPhoneHistory(ph)
+      }
+      if (alive) setHistory(list)
+    })()
+    return () => { alive = false }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [nonce])
 
   return (
     <div>
@@ -43,10 +60,26 @@ export function AutoclawPoolPanel({ notify }: { notify: (msg: string) => void })
         <button className="btn primary" disabled={!!busy}
           onClick={() => void run('login', async () => {
             const r = await autoclawLoginWithCode(phone, code)
+            setPhone(''); setCode(''); setCodeSent(false)
+            setHistory(await listAutoclawPhoneHistory())
             return r.updated ? t('AutoClaw 账号「{label}」凭据已更新', { label: r.meta.label })
               : t('AutoClaw 账号「{label}」已加入账户池', { label: r.meta.label })
           })}>{busy === 'login' ? t('登录中…') : t('短信登录添加')}</button>
       </div>
+      {!!history.length && (
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', marginBottom: 10 }}>
+          <span style={{ fontSize: 12.5, color: 'var(--text-3)' }}>{t('历史手机号')}</span>
+          {history.map(ph => (
+            <button key={ph} type="button" className="btn sm" disabled={!!busy}
+              title={t('点击发送验证码')}
+              onClick={() => void run('send', async () => {
+                setPhone(ph); setCode('')
+                await autoclawSendCode(ph); setCodeSent(true)
+                return t('验证码已发到 {phone}，填上方验证码点短信登录', { phone: maskPhoneLabel(ph) })
+              })}>{maskPhoneLabel(ph)}</button>
+          ))}
+        </div>
+      )}
       <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 16 }}>
         <select className="input" value={pasteSite} onChange={e => setPasteSite(e.target.value as 'cn' | 'intl')} style={{ width: 130 }}>
           <option value="cn">{t('国内站')}</option>

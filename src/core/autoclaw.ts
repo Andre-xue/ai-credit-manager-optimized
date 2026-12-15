@@ -71,6 +71,7 @@ export interface AutoclawAccountMeta {
 
 interface Entry extends AutoclawAccountMeta { cipher: string }
 const KEY = 'acm.autoclawpool.v1'
+const PHONE_HISTORY_KEY = 'acm.autoclaw.phoneHistory.v1'
 const DEVICE_KEY = 'acm.autoclaw.device'
 
 function readFile(): Entry[] {
@@ -132,7 +133,32 @@ export async function autoclawAccountPhone(id: string): Promise<string> {
 }
 
 export function removeAutoclawAccount(id: string): void {
+  // 662：删账号不清历史手机号，方便日后快速发码重登
   writeFile(readFile().filter(a => a.id !== id))
+}
+
+/** 历史登录手机号合并：新号置顶、去重、只留合法国内手机号、上限 10 */
+export function mergePhoneHistory(list: string[], phone: string): string[] {
+  const trimmed = phone.trim()
+  const valid = list.filter(x => /^1[3-9]\d{9}$/.test(x))
+  const merged = /^1[3-9]\d{9}$/.test(trimmed) ? [trimmed, ...valid.filter(x => x !== trimmed)] : valid
+  return [...new Set(merged)].slice(0, 10)
+}
+
+/** 历史手机号仅本机加密存（deviceKey L1 密文），界面打码显示 */
+export async function listAutoclawPhoneHistory(): Promise<string[]> {
+  try {
+    const cipher = localStorage.getItem(PHONE_HISTORY_KEY)
+    if (!cipher) return []
+    const v = JSON.parse(await decryptStoredSecret(cipher)) as unknown
+    return Array.isArray(v) ? mergePhoneHistory(v.filter((x): x is string => typeof x === 'string'), '') : []
+  } catch { return [] }
+}
+
+export async function recordAutoclawPhoneHistory(phone: string): Promise<string[]> {
+  const next = mergePhoneHistory(await listAutoclawPhoneHistory(), phone)
+  try { writePref(PHONE_HISTORY_KEY, await encryptLocalSecret(JSON.stringify(next))) } catch { /* 存不下不拦登录 */ }
+  return next
 }
 
 async function loadSecret(id: string): Promise<AutoclawSecret | null> {
@@ -259,6 +285,7 @@ export async function autoclawLoginWithCode(phone: string, code: string): Promis
     expiresAt: declared !== undefined ? (declared < 1e10 ? declared * 1000 : declared) : jwtExpiryMs(access),
   }
   const saved = await upsertAutoclawAccount(secret)
+  await recordAutoclawPhoneHistory(trimmedPhone)
   try { await refreshAutoclawWallet(saved.meta.id) } catch { /* 已标注 */ }
   return saved
 }
