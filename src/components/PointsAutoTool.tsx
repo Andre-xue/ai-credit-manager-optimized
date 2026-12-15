@@ -5,7 +5,7 @@ import { listPoolMeta } from '../core/wbPool'
 import { listMmMeta } from '../core/mmPool'
 import { listTokenMeta } from '../core/tokenPool'
 import {
-  SummaryRow, EarningsFold, PlatformCardSection, loadPlatformLayout, savePlatformLayout,
+  SummaryRow, PlatformCardSection, loadPlatformLayout, savePlatformLayout,
   type CompactPlatformCard, type PlatformLayout, type PlatformRegion,
 } from './PlatformDetail'
 import { PlatformSettingsSection } from './PlatformSettingsSection'
@@ -20,7 +20,7 @@ import { t } from '../core/i18n'
 /**
  * 积分自动化（656 设置下沉）：主页只展示平台状态（无自动化开关行），
  * 点进平台是账号卡（自动化开关在每账号小窗，WorkBuddy 五项）+
- * 平台设置区 + 今日收益；全局调度在主页唯一「设置」按钮后的统一设置页。
+ * 平台设置区（今日收益只在每账号小窗）；全局调度在主页唯一「设置」按钮后的统一设置页。
  * selected 由 PoolPointsTool 受控（面包屑共用）。
  */
 
@@ -156,7 +156,6 @@ export function PointsAutoTool({ sessionPwd, notify, onOpenPool, onUnlock, selec
   const meta = CHECKIN_PLATFORMS.find(p => p.id === selected)
   if (!meta) return null
   const isWb = selected === 'workbuddy'
-  const todayEntries = ledger.entries.filter(e => e.platform === selected)
   const lastRun = readLastCheckinRun()
   const checkinToday = checkinRunIsToday(lastRun)
     ? (lastRun?.items.filter(i => i.label.startsWith(meta.name)) ?? [])
@@ -176,17 +175,5 @@ export function PointsAutoTool({ sessionPwd, notify, onOpenPool, onUnlock, selec
       onOpenPool={onOpenPool} onlyPlatform={meta.id} />
     <PlatformSettingsSection platform={meta.id} title={meta.name} sessionPwd={sessionPwd} notify={notify}>
     </PlatformSettingsSection>
-    <EarningsFold
-      totalText={`+${Math.round(todayTotal)} ${meta.unit}`}
-      entries={isWb
-        ? todayEntries.slice().reverse().map(e => ({
-            name: e.account, what: e.action,
-            amount: e.ok ? (e.points ? `+${e.points} ${meta.unit}` : e.message) : t('失败：{msg}', { msg: e.message }),
-            positive: !!e.points,
-          }))
-        : checkinToday.map(i => ({
-            name: i.label, what: t('每日签到'), amount: i.message, positive: i.outcome === 'claimed',
-          }))}
-    />
   </>)
 }

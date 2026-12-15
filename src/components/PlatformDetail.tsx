@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { ChevronDown, ChevronLeft, ChevronRight, RefreshCw } from 'lucide-react'
+import { ChevronLeft, ChevronRight, RefreshCw } from 'lucide-react'
 import { t } from '../core/i18n'
 
 /**
  * 平台详情统一模板（652 定版，656 设置下沉）：一行返回按钮 + 面包屑、
- * 顶部汇总一行、账号卡网格、平台设置区、今日收益折叠。
+ * 顶部汇总一行、账号卡网格、平台设置区。今日收益只在每账号设置小窗
+ * 按账号明细（658 删平台详情底部折叠区，勿再加回）。
  * 两个同款齿轮已删：全模块只剩主页右上角带文字「设置」进统一设置页，
  * 平台页/账号卡不再用齿轮（账号设置点卡上文字按钮弹小窗）。
  */
@@ -95,38 +96,6 @@ export function MiniToggle({ checked, onChange, label }: {
         boxShadow: '0 1px 4px rgba(0,0,0,.22)',
       }} />
     </button>
-  )
-}
-
-/** 今日收益折叠行：默认一行，点开看明细 */
-export function EarningsFold({ totalText, entries }: {
-  totalText: string
-  entries: { name: string; what: string; amount: string; positive?: boolean }[]
-}) {
-  const [open, setOpen] = useState(false)
-  return (
-    <div style={{ border: '1px solid var(--border)', borderRadius: 16, marginTop: 14, background: 'var(--panel, transparent)' }}>
-      <button
-        type="button" onClick={() => setOpen(!open)}
-        style={{ width: '100%', display: 'flex', alignItems: 'center', gap: 8, padding: '12px 14px', background: 'none', border: 'none', cursor: 'pointer', color: 'inherit', textAlign: 'left' }}
-      >
-        <b style={{ flex: 1, fontSize: 13.5 }}>今日收益</b>
-        <span style={{ fontSize: 13, fontWeight: 700, color: '#7c3aed' }}>{totalText} · {entries.length} 条</span>
-        <ChevronDown size={15} style={{ transform: open ? 'rotate(180deg)' : 'none', transition: 'transform .2s' }} />
-      </button>
-      {open && (
-        <div style={{ padding: '0 14px 12px' }}>
-          {!entries.length && <div style={{ fontSize: 12.5, color: 'var(--text-3)' }}>今天还没有记录</div>}
-          {entries.map((e, i) => (
-            <div key={i} style={{ display: 'flex', gap: 10, padding: '7px 0', borderTop: '1px solid var(--border)', fontSize: 12.5 }}>
-              <span style={{ fontWeight: 600 }}>{e.name}</span>
-              <span style={{ flex: 1, color: 'var(--text-3)' }}>{e.what}</span>
-              <span style={{ fontWeight: 700, color: e.positive ? '#16a34a' : 'var(--text-3)' }}>{e.amount}</span>
-            </div>
-          ))}
-        </div>
-      )}
-    </div>
   )
 }
 

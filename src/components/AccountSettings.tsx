@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { createPortal } from 'react-dom'
 import { Loader2, Play, X } from 'lucide-react'
 import { MiniToggle } from './PlatformDetail'
 import {
@@ -133,7 +134,12 @@ function AccountSettingsModal(props: AccountSettingsProps & { onClose: () => voi
     onChange()
   }
 
-  return (
+  // 658：小窗 portal 到 .app-shell 直挂——原先嵌在主区里，主区层叠
+  // 上下文（液态玻璃层 z1）低于侧边栏 z40，居中窗左半截被侧边栏遮挡；
+  // 直挂壳层后 backdrop z90 在侧边栏之上、视口内居中完整显示，主题
+  // 变量作用域（.claude-ui 等壳类）不丢。全平台共用此小窗，一处修全。
+  const host = document.querySelector('.app-shell') ?? document.body
+  return createPortal((
     <div className="acct-modal-backdrop" onClick={onClose}>
       <div className="acct-modal" role="dialog" aria-modal="true"
         aria-label={`${t('账号设置')} · ${display}`} onClick={e => e.stopPropagation()}>
@@ -175,7 +181,7 @@ function AccountSettingsModal(props: AccountSettingsProps & { onClose: () => voi
                 <option value="custom">{t('自定义…')}</option>
               </select>
               {customReserve && (
-                <input className="input" type="number" min={0} style={{ width: 110 }}
+                <input className="input" type="number" min={0} style={{ width: 84 }}
                   aria-label={t('留底积分')} placeholder={t('不限')}
                   defaultValue={reserve.value ?? ''}
                   onBlur={e => {
@@ -218,15 +224,12 @@ function AccountSettingsModal(props: AccountSettingsProps & { onClose: () => voi
             <div className="auto-grid">
               {automation.map(it => (
                 <div key={it.id} className="auto-card">
-                  <div className="auto-card-head">
                     <span className="auto-card-name">{it.name}</span>
                     <MiniToggle label={it.name} checked={it.on} onChange={v => {
                       if (v && it.needsConfirm) { setConfirmItem(it); return }
                       it.onToggle(v)
                     }} />
-                  </div>
-                  {it.schedule && (
-                    <div className="auto-card-ctl">
+                  {it.schedule && (<>
                       <select className="input auto-hour" aria-label={t('{name}时点', { name: it.name })}
                         value={it.schedule.hours[0]}
                         onChange={e => {
@@ -244,8 +247,7 @@ function AccountSettingsModal(props: AccountSettingsProps & { onClose: () => voi
                         }}>
                         {runningItem === it.id ? <Loader2 size={13} className="spin" /> : <Play size={13} />} {t('立即运行')}
                       </button>
-                    </div>
-                  )}
+                  </>)}
                 </div>
               ))}
             </div>
@@ -315,7 +317,7 @@ function AccountSettingsModal(props: AccountSettingsProps & { onClose: () => voi
         )}
       </div>
     </div>
-  )
+  ), host)
 }
 
 export type AccountStatusKind = 'use' | 'ok' | 'warn' | 'off' | 'idle'

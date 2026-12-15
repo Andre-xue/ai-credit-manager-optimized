@@ -16,11 +16,10 @@ import { listTokenMeta } from '../core/tokenPool'
 import { listMmMeta } from '../core/mmPool'
 import { platformMeta, type CheckinPlatformId } from '../core/checkinPlatforms'
 import {
-  SummaryRow, EarningsFold, PlatformCardSection, loadPlatformLayout, savePlatformLayout,
+  SummaryRow, PlatformCardSection, loadPlatformLayout, savePlatformLayout,
   type CompactPlatformCard, type PlatformLayout, type PlatformRegion,
 } from './PlatformDetail'
 import { PlatformSettingsSection } from './PlatformSettingsSection'
-import { readPointsLedger } from '../core/pointsAuto'
 import { readLastCheckinRun, checkinRunIsToday } from '../core/checkinRun'
 import { t } from '../core/i18n'
 
@@ -44,24 +43,6 @@ export function AccountPoolTool({ sessionPwd, onUnlock, notify, onOpenAgents, vi
     const label = POOL_STRATEGIES.find(x => x.id === effectivePoolStrategy(platform))?.label ?? ''
     return loadStrategyOverride(platform) ? t('{label}（覆盖）', { label: t(label) }) : t(label)
   }
-  const earnings = (platform: string, unit: string) => {
-    if (platform === 'workbuddy') {
-      const ledger = readPointsLedger()
-      const today = ledger.entries.filter(e => e.platform === 'workbuddy')
-      return <EarningsFold totalText={`+${ledger.todayPoints} ${unit}`}
-        entries={today.slice().reverse().map(e => ({
-          name: e.account, what: e.action,
-          amount: e.ok ? (e.points ? `+${e.points} ${unit}` : e.message) : t('失败：{msg}', { msg: e.message }),
-          positive: !!e.points,
-        }))} />
-    }
-    const last = readLastCheckinRun()
-    const pname = platform === 'doubao' ? '豆包' : platformMeta(platform as CheckinPlatformId).name
-    const items = checkinRunIsToday(last) ? (last?.items.filter(i => i.label.startsWith(pname)) ?? []) : []
-    const total = items.reduce((a, i) => a + (Number(i.message.match(/\+([\d.]+)/)?.[1]) || 0), 0)
-    return <EarningsFold totalText={`+${Math.round(total)} ${unit}`}
-      entries={items.map(i => ({ name: i.label, what: t('每日签到'), amount: i.message, positive: i.outcome === 'claimed' }))} />
-  }
   const metas = listPoolMeta()
   const state = getPoolState()
   const credits = metas.reduce((a, m) => a + (state[m.id]?.creditRemain ?? 0), 0)
@@ -78,7 +59,6 @@ export function AccountPoolTool({ sessionPwd, onUnlock, notify, onOpenAgents, vi
       <WbPoolPanel sessionPwd={sessionPwd} onUnlock={onUnlock} notify={notify} />
       <PlatformSettingsSection platform="workbuddy" title="WorkBuddy" sessionPwd={sessionPwd} notify={notify}>
       </PlatformSettingsSection>
-      {earnings('workbuddy', t('积分'))}
     </>)
   }
 
@@ -112,7 +92,6 @@ export function AccountPoolTool({ sessionPwd, onUnlock, notify, onOpenAgents, vi
       ]} />
       <DoubaoPoolPanel notify={notify} />
       <PlatformSettingsSection platform="doubao" title={t('豆包')} sessionPwd={sessionPwd} notify={notify} />
-      {earnings('doubao', t('额度'))}
     </>)
   }
 
@@ -127,7 +106,6 @@ export function AccountPoolTool({ sessionPwd, onUnlock, notify, onOpenAgents, vi
       <CheckinTool sessionPwd={sessionPwd} onUnlock={onUnlock} notify={notify}
         onOpenPool={() => setView('wbpool')} onlyPlatform={pid} />
       <PlatformSettingsSection platform={pid} title={name} sessionPwd={sessionPwd} notify={notify} />
-      {earnings(pid, platformMeta(pid).unit)}
     </>)
   }
 
