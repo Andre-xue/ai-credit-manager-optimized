@@ -29,7 +29,7 @@ describe('658 平台详情删今日收益折叠区', () => {
   })
 
   it('小窗紧凑排：顶部等宽无空白、自动化一项一行', () => {
-    expect(styles).toContain('.acct-top-grid .set-label{flex:none}')
+    expect(styles).toContain('.acct-top-grid .set-label{flex:none;height:20px;line-height:20px}')
     expect(styles).toContain('repeat(auto-fit,minmax(min(100%,150px),1fr))')
     expect(styles).toContain('.auto-card{border:1px solid var(--border);border-radius:14px;padding:8px 12px;display:flex;flex-direction:row')
     expect(accountSettings).not.toContain('auto-card-head')

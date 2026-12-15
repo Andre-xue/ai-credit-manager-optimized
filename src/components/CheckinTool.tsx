@@ -63,7 +63,7 @@ interface TokenRow { meta: TokenAccountMeta; status: CheckinStatus | null; error
 
 /** 令牌类平台的通用区块：粘贴凭据添加账号，状态/签到/移除都走同一套。
  * onMetaChange：增删账号后通知父级刷新页签上的账号数。 */
-function TokenPlatformSection({ id, sessionPwd, notify, onMetaChange, bare }: { id: CheckinPlatformId; sessionPwd: string; notify: (m: string) => void; onMetaChange?: () => void; bare?: boolean }) {
+function TokenPlatformSection({ id, sessionPwd, notify, onMetaChange, bare, compact }: { id: CheckinPlatformId; sessionPwd: string; notify: (m: string) => void; onMetaChange?: () => void; bare?: boolean; compact?: boolean }) {
   const meta = platformMeta(id)
   const [rows, setRows] = useState<TokenRow[]>([])
   const [busy, setBusy] = useState('')
@@ -230,7 +230,7 @@ function TokenPlatformSection({ id, sessionPwd, notify, onMetaChange, bare }: { 
         {(bare || showList) && rows.length > 0 && (
           <div className="acct-cards" style={{ marginTop: 10 }}>
             {rows.map(r => (
-              <AccountCard key={r.meta.id}
+              <AccountCard key={r.meta.id} compact={compact}
                 platform={id} accountId={r.meta.id} defaultName={r.meta.label} sessionPwd={sessionPwd} notify={notify}
                 origin={t('{platform}账号', { platform: meta.name })}
                 avatar={PLATFORM_AVATAR[id]?.short ?? meta.name.slice(0, 1)}
@@ -284,7 +284,7 @@ function PlatformGroupHead({ id }: { id: CheckinPlatformId }) {
   )
 }
 
-export function CheckinTool({ sessionPwd, onUnlock, notify, onBack, onOpenPool, onlyPlatform }: {
+export function CheckinTool({ sessionPwd, onUnlock, notify, onBack, onOpenPool, onlyPlatform, pointsEntry }: {
   sessionPwd: string
   onUnlock: (pwd: string) => void
   notify: (msg: string) => void
@@ -294,6 +294,8 @@ export function CheckinTool({ sessionPwd, onUnlock, notify, onBack, onOpenPool, 
   onOpenPool?: () => void
   /** v0.1.611：签到中心并入积分自动化后，详情内嵌单平台签到区（无页签/标题） */
   onlyPlatform?: CheckinPlatformId
+  /** 661：积分自动化入口——账号小窗精简（删备注名/平台设置，只留启用+自动化+今日收益）；账户池入口不传 */
+  pointsEntry?: boolean
 }) {
   const [poolStatuses, setPoolStatuses] = useState<PoolAccountStatus[]>([])
   const [mmStatuses, setMmStatuses] = useState<MmAccountStatus[]>([])
@@ -640,7 +642,7 @@ export function CheckinTool({ sessionPwd, onUnlock, notify, onBack, onOpenPool, 
         {(onlyPlatform || wbShowList) && (
           <div className="acct-cards" style={{ marginTop: 10 }}>
             {poolStatuses.map(s => (
-              <AccountCard key={s.meta.id}
+              <AccountCard key={s.meta.id} compact={pointsEntry}
                 platform="workbuddy" accountId={s.meta.id} defaultName={s.meta.label} sessionPwd={sessionPwd} notify={notify}
                 origin={t('WorkBuddy 账号')}
                 avatar="W" avatarColor="#5b8def"
@@ -720,7 +722,7 @@ export function CheckinTool({ sessionPwd, onUnlock, notify, onBack, onOpenPool, 
         {(onlyPlatform || mmShowList) && (
           <div className="acct-cards" style={{ marginTop: 10 }}>
             {mmStatuses.map(s => (
-              <AccountCard key={s.meta.id}
+              <AccountCard key={s.meta.id} compact={pointsEntry}
                 platform="minimax" accountId={s.meta.id} defaultName={s.meta.label} sessionPwd={sessionPwd} notify={notify}
                 origin={t('MiniMax 账号')}
                 avatar="M" avatarColor="#c0272d"
@@ -766,7 +768,7 @@ export function CheckinTool({ sessionPwd, onUnlock, notify, onBack, onOpenPool, 
       </>)}
 
       {effectiveTab && TOKEN_PLATFORM_IDS.includes(effectiveTab) && (
-        <TokenPlatformSection key={effectiveTab} id={effectiveTab} sessionPwd={sessionPwd} notify={notify} onMetaChange={() => setTokenTick(t => t + 1)} bare={!!onlyPlatform} />
+        <TokenPlatformSection key={effectiveTab} id={effectiveTab} sessionPwd={sessionPwd} notify={notify} onMetaChange={() => setTokenTick(t => t + 1)} bare={!!onlyPlatform} compact={pointsEntry} />
       )}
       {!effectiveTab && (
         <div style={{ fontSize: 13, color: 'var(--text-3)', marginTop: 12 }}>没有符合筛选的平台，换个筛选试试。</div>

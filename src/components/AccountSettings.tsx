@@ -13,7 +13,7 @@ import {
 } from '../core/accountSettings'
 import { getPlatformEnabled, type CheckinPlatformId } from '../core/checkinPlatforms'
 import {
-  POINTS_JOBS, accountJobEnabled, accountJobHours, readPointsLedger, readPointsSettings, runPointsJob, savePointsSettings, type PointsJob,
+  POINTS_JOBS, accountJobEnabled, accountJobHours, readPointsLedger, readPointsSettings, runPointsJob, savePointsSettings, shanghaiDayKey, type PointsJob,
 } from '../core/pointsAuto'
 import { checkinRunIsToday, readLastCheckinRun } from '../core/checkinRun'
 import { t } from '../core/i18n'
@@ -104,6 +104,10 @@ export interface AccountSettingsProps {
   /** 小窗内平台设置（分配策略+池默认模型）拉目录/提示用 */
   sessionPwd?: string
   notify?: (msg: string) => void
+  /** 661：积分自动化入口精简小窗——删备注名区与平台设置区
+   * （分配策略/池默认模型，另含留底/设为当前），只留启用+自动化+今日收益；
+   * 账户池入口不传，完整设置不变 */
+  compact?: boolean
 }
 
 const RESERVE_PRESETS = [500, 1000, 5000]
@@ -160,6 +164,7 @@ function AccountSettingsModal(props: AccountSettingsProps & { onClose: () => voi
         </div>
 
         <div className="acct-top-grid">
+        {!props.compact && (
         <div className="set-row">
           <span className="set-label">{t('备注名')}</span>
           <span className="set-ctl">
@@ -169,8 +174,9 @@ function AccountSettingsModal(props: AccountSettingsProps & { onClose: () => voi
             <button type="button" className="btn sm" onClick={saveRemark}>{t('保存')}</button>
           </span>
         </div>
+        )}
 
-        {reserve && (
+        {!props.compact && reserve && (
           <div className="set-row">
             <span className="set-label">{t('留底积分')}</span>
             <span className="set-ctl">
@@ -200,7 +206,7 @@ function AccountSettingsModal(props: AccountSettingsProps & { onClose: () => voi
           </div>
         )}
 
-        {showPin && (
+        {!props.compact && showPin && (
           <div className="set-row">
             <span className="set-label">{t('当前账号')}</span>
             <span className="set-ctl">
@@ -224,7 +230,7 @@ function AccountSettingsModal(props: AccountSettingsProps & { onClose: () => voi
         </div>
         </div>
 
-        {(POOL_CATALOG_PLATFORMS as string[]).includes(platform) && (
+        {!props.compact && (POOL_CATALOG_PLATFORMS as string[]).includes(platform) && (
           <div className="auto-section">
             <div className="auto-section-title">{t('平台设置')}</div>
             <div className="acct-top-grid">
@@ -312,8 +318,8 @@ function AccountSettingsModal(props: AccountSettingsProps & { onClose: () => voi
             ? (last?.items.filter(i => i.label.includes(defaultName) || i.label.includes(display)) ?? [])
             : []
           const cards = [
-            ...ledger.map(e => ({ name: e.action, amount: e.ok ? (e.points ? `+${e.points}` : e.message) : t('失败'), pos: !!e.points })),
-            ...sign.map(i => ({ name: t('每日签到'), amount: i.message, pos: i.outcome === 'claimed' })),
+            ...ledger.map(e => ({ name: e.action, date: shanghaiDayKey(e.at).slice(5), amount: e.ok ? (e.points ? `+${e.points}` : e.message) : t('失败'), pos: !!e.points })),
+            ...sign.map(i => ({ name: t('每日签到'), date: shanghaiDayKey(last?.at).slice(5), amount: i.message, pos: i.outcome === 'claimed' })),
           ]
           const total = ledger.reduce((a, e) => a + (e.ok ? e.points : 0), 0)
           return (
@@ -323,7 +329,7 @@ function AccountSettingsModal(props: AccountSettingsProps & { onClose: () => voi
                 <div className="earn-strip">
                   {cards.map((c, i) => (
                     <div key={i} className={`earn-card${c.pos ? ' pos' : ''}`}>
-                      <div className="earn-name">{c.name}</div>
+                      <div className="earn-head"><span className="earn-name">{c.name}</span><span className="earn-date">{c.date}</span></div>
                       <div className="earn-amount">{c.amount}</div>
                     </div>
                   ))}

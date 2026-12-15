@@ -18,8 +18,9 @@ import { t } from '../core/i18n'
 
 /**
  * 积分自动化（656 设置下沉）：主页只展示平台状态（无自动化开关行），
- * 点进平台是账号卡（自动化开关在每账号小窗，WorkBuddy 五项）+
- * 平台设置在每账号小窗（659）；全局调度在主页唯一「设置」按钮后的统一设置页。
+ * 点进平台是账号卡（自动化开关在每账号小窗，WorkBuddy 五项）；
+ * 本入口小窗精简（661：删备注名/平台设置，只留启用+自动化+今日收益，
+ * 备注与分配策略/池默认模型去账户池入口改）；全局调度在主页唯一「设置」按钮后的统一设置页。
  * selected 由 PoolPointsTool 受控（面包屑共用）。
  */
 
@@ -171,6 +172,6 @@ export function PointsAutoTool({ sessionPwd, notify, onOpenPool, onUnlock, selec
       ]}
     />
     <CheckinTool sessionPwd={sessionPwd} onUnlock={onUnlock ?? (() => {})} notify={notify}
-      onOpenPool={onOpenPool} onlyPlatform={meta.id} />
+      onOpenPool={onOpenPool} onlyPlatform={meta.id} pointsEntry />
   </>)
 }

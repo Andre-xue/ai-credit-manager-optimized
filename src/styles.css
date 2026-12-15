@@ -4597,15 +4597,22 @@ html.pop-dragging .ai-model-pop {
 .acct-modal .set-ctl{min-width:0}
 .earn-card{flex:none;min-width:120px;border:1px solid var(--border);border-radius:14px;padding:10px 12px}
 .earn-card.pos{border-color:var(--accent,#7c3aed);background:var(--panel-2,#f7f7fb)}
+.earn-head{display:flex;align-items:center;justify-content:space-between;gap:8px}
 .earn-name{font-size:12.5px;color:var(--text-3)}
+.earn-date{flex:none;font-size:11px;color:var(--text-3);border:1px solid var(--border);border-radius:999px;padding:1px 7px}
 .earn-amount{font-size:15px;font-weight:700;margin-top:4px;white-space:nowrap}
 .earn-empty{font-size:13px;color:var(--text-3)}
 
-.acct-top-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,150px),1fr));gap:0 14px;align-items:start}
-.acct-top-grid .set-row{flex-direction:column;align-items:stretch;gap:6px;min-height:0;padding:10px 0}
-.acct-top-grid .set-label{flex:none}
-.acct-top-grid .set-ctl{justify-content:flex-start;flex-wrap:nowrap;min-width:0}
-.acct-top-grid .set-ctl textarea,.acct-top-grid .set-ctl select{flex:1;min-width:0}
-.acct-top-grid .set-ctl .btn{flex:none;white-space:nowrap}
+/* 661 顶部四列统一高度基线对齐：标签同高同基线，控件区同高 40px，
+   输入/下拉/按钮同高 40px，开关在 40px 区内垂直居中，列底边齐平。
+   备注名长名仍可多行长高（JS 自适应高度），其余列顶对齐不乱。 */
+.acct-top-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,150px),1fr));gap:0 14px;align-items:stretch}
+.acct-top-grid .set-row{flex-direction:column;align-items:stretch;gap:6px;min-height:0;padding:10px 0;height:100%;box-sizing:border-box}
+.acct-top-grid .set-label{flex:none;height:20px;line-height:20px}
+.acct-top-grid .set-ctl{justify-content:flex-start;flex-wrap:nowrap;min-width:0;min-height:40px;align-items:center}
+.acct-top-grid .set-ctl textarea,.acct-top-grid .set-ctl select,.acct-top-grid .set-ctl input{flex:1;min-width:0;height:40px;box-sizing:border-box}
+.acct-top-grid .set-ctl textarea{padding:8px 11px;line-height:1.4}
+.acct-top-grid .set-ctl select,.acct-top-grid .set-ctl input{padding-top:0;padding-bottom:0}
+.acct-top-grid .set-ctl .btn{flex:none;white-space:nowrap;height:40px;box-sizing:border-box;padding-top:0;padding-bottom:0}
 .acct-top-grid .pinned-note{min-width:0;overflow-wrap:anywhere}
 @media (max-width:760px){.acct-top-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.auto-card .auto-hour{width:76px;flex-basis:76px}.auto-card{gap:6px;padding:8px 10px}}
