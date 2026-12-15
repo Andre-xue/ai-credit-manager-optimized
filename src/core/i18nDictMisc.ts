@@ -303,6 +303,7 @@ export const PART_MISC: Record<string, Partial<Record<Lang, string>>> = {
   '今日已完成': { 'zh-TW': '今日已完成', en: 'Done today', ja: '今日は完了', ko: '오늘 완료' },
   '今日已签': { 'zh-TW': '今日已簽', en: 'Checked in today', ja: '今日チェックイン済み', ko: '오늘 출석 완료' },
   '今日收益': { 'zh-TW': '今日收益', en: 'Today\'s earnings', ja: '今日の収益', ko: '오늘 수익' },
+  '今天还没有收益记录': { 'zh-TW': '今天還沒有收益記錄', en: 'No earnings recorded today', ja: '今日の収益記録はまだありません', ko: '오늘 수익 기록이 아직 없습니다' },
   '令牌 {date} 到期': { 'zh-TW': '令牌 {date} 到期', en: 'Token expires {date}', ja: 'トークン {date} 期限', ko: '토큰 {date} 만료' },
   '任务奖励靠事件链模拟客户端行为打分，收益最大、风控风险也最高，代价是账号本身。确认开启？': { 'zh-TW': '任務獎勵靠事件鏈模擬客戶端行為打分，收益最大、風控風險也最高，代價是帳號本身。確認開啟？', en: 'Task rewards simulate client events for points: highest gain and highest risk, the account itself is at stake. Turn it on?', ja: 'タスク報酬はクライアント動作を模倣して得点します。利益もリスクも最大で、アカウント自体が代償になり得ます。有効にしますか？', ko: '작업 보상은 클라이언트 이벤트를 시뮬레이션해 점수를 얻습니다. 이익도 위험도 가장 크며 계정 자체가 대가가 될 수 있습니다. 켜시겠습니까?' },
   '全局': { 'zh-TW': '全域', en: 'Global', ja: 'グローバル', ko: '전역' },

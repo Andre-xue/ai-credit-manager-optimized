@@ -647,7 +647,7 @@ export function CheckinTool({ sessionPwd, onUnlock, notify, onBack, onOpenPool, 
                 status={s.error ? t('异常') : s.status?.state === 'claimable' ? t('待签到')
                   : s.status?.state === 'claimed' ? t('已签 ✓') : '…'}
                 statusKind={s.error ? 'warn' : s.status?.state === 'claimed' ? 'ok' : 'idle'}
-                automation={workbuddyAutoItems(s.meta.id, () => setTokenTick(x => x + 1))}
+                automation={workbuddyAutoItems(s.meta.id, () => setTokenTick(x => x + 1), sessionPwd, notify)}
                 signLine={s.error ?? (s.status
                   ? `${s.status.message}${s.status.streakDays > 0 ? ` · ${t('连签 {n} 天', { n: s.status.streakDays })}` : ''}`
                   : t('状态加载中…'))}

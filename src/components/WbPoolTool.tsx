@@ -1,13 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { CalendarCheck, Loader2, Play, RefreshCw, Send, UserPlus } from 'lucide-react'
+import { CalendarCheck, Loader2, RefreshCw, UserPlus } from 'lucide-react'
 import { LegacyMigrationBanner } from './LegacyMigrationBanner'
 import { openExternal } from '../core/openExternal'
 import { workbuddyBegin, workbuddyPoll, type WorkbuddyFlow } from '../core/checkin'
 import { recordCheckinOutcome } from '../core/checkinRun'
 import {
   listPoolMeta, addPoolAccount, removePoolAccount, poolCredBox, migrateLegacyWorkbuddyCred,
-  getPoolState, patchPoolState, poolModels, poolChat, poolAccountStatuses, poolClaimOne,
-  getPoolModelPref, orderPoolCandidates, poolCredits, runPoolKeepalive,
+  getPoolState, patchPoolState, poolModels, poolAccountStatuses, poolClaimOne,
+  orderPoolCandidates, poolCredits, runPoolKeepalive,
   type PoolAccountMeta, type PoolAccountState, type PoolAccountStatus, type PoolCreditInfo,
 } from '../core/wbPool'
 import { loadPoolLedger, summarizePoolLedger } from '../core/poolCore'
@@ -32,9 +32,6 @@ export function WbPoolPanel({ sessionPwd, onUnlock, notify }: {
   const [statuses, setStatuses] = useState<PoolAccountStatus[]>([])
   const [busy, setBusy] = useState('')
   const [authing, setAuthing] = useState(false)
-  const [testInput, setTestInput] = useState('你好，简单介绍一下你自己')
-  const [testReply, setTestReply] = useState('')
-  const [testMeta, setTestMeta] = useState('')
   const [credits, setCredits] = useState<PoolCreditInfo[]>([])
   const [breakers, setBreakers] = useState(allLaneBreakers)
   const ledger = summarizePoolLedger(loadPoolLedger())
@@ -144,19 +141,6 @@ export function WbPoolPanel({ sessionPwd, onUnlock, notify }: {
     } catch (e) { notify(e instanceof Error ? e.message : '签到失败') } finally { setBusy('') }
   }
 
-  const runTest = async () => {
-    if (!testInput.trim()) return
-    setBusy('test'); setTestReply(''); setTestMeta('')
-    try {
-      const r = await poolChat(sessionPwd, [{ role: 'user', content: testInput.trim() }], { model: getPoolModelPref() || undefined })
-      setTestReply(r.text)
-      setTestMeta(`由「${r.accountLabel}」应答 · 模型 ${r.model}`)
-    } catch (e) {
-      notify(e instanceof Error ? e.message : '调用失败')
-      reloadLocal()
-    } finally { setBusy('') }
-  }
-
   const statusOf = (id: string) => statuses.find(s => s.meta.id === id)
   // 三态展示（v0.1.488）：轮换顺序第一位 = 使用中，其余可用 = 待命，冷却中带剩余时间；
   // 停用/异常是既有真实状态，保留不藏。顺序口径与 orderPoolCandidates 一致，只做展示、不改轮换行为。
@@ -235,7 +219,7 @@ export function WbPoolPanel({ sessionPwd, onUnlock, notify }: {
               statusKind={info?.error ? 'warn' : m.id === currentId ? 'use' : 'ok'}
               current={m.id === currentId}
               showPin
-              automation={workbuddyAutoItems(m.id, reloadLocal)}
+              automation={workbuddyAutoItems(m.id, reloadLocal, sessionPwd, notify)}
               reserve={{
                 value: st.reserveCredits,
                 onChange: v => {
@@ -277,20 +261,6 @@ export function WbPoolPanel({ sessionPwd, onUnlock, notify }: {
       </div>
       {metas.length === 0 && sessionPwd && (
         <div className="ws-result" style={{ marginTop: 12 }}>{t('池子还是空的：点上方「添加 WorkBuddy 账号」，在浏览器里登录确认，账号就入池了。有多个号就重复添加（每次在浏览器里换号登录）。')}</div>
-      )}
-
-      {metas.length > 0 && (
-        <div style={{ marginTop: 16, borderTop: '1px solid var(--border)', paddingTop: 14 }}>
-          <div style={{ display: 'flex', gap: 8, marginTop: 10 }}>
-            <input className="input" style={{ flex: 1 }} value={testInput} onChange={e => setTestInput(e.target.value)}
-              onKeyDown={e => { if (e.key === 'Enter') void runTest() }} placeholder="给池子发一句话试试" />
-            <button className="btn primary" disabled={busy === 'test'} onClick={() => void runTest()}>
-              {busy === 'test' ? <Loader2 size={15} className="spin" /> : <Send size={15} />} 发送测试
-            </button>
-          </div>
-          {testMeta && <div style={{ fontSize: 12.5, color: 'var(--text-3)', marginTop: 8 }}><Play size={12} style={{ verticalAlign: -1 }} /> {testMeta}</div>}
-          {testReply && <div className="ws-result" style={{ marginTop: 8, whiteSpace: 'pre-wrap' }}>{testReply}</div>}
-        </div>
       )}
 
     </>

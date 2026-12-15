@@ -1,16 +1,17 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { X } from 'lucide-react'
+import { Loader2, Play, X } from 'lucide-react'
 import { MiniToggle } from './PlatformDetail'
 import {
   accountDisplayName, loadPinnedCurrent, loadRemarkName, savePinnedCurrent, saveRemarkName,
 } from '../core/poolCore'
 import {
-  accountAutoEnabled, accountDisabled, clearAccountSetting, setAccountAuto, setAccountDisabled,
+  accountAutoEnabled, accountDisabled, clearAccountSetting, setAccountAuto, setAccountAutoHours, setAccountDisabled,
 } from '../core/accountSettings'
 import { getPlatformEnabled, type CheckinPlatformId } from '../core/checkinPlatforms'
 import {
-  POINTS_JOBS, accountJobEnabled, readPointsSettings, savePointsSettings, type PointsJob,
+  POINTS_JOBS, accountJobEnabled, accountJobHours, readPointsLedger, readPointsSettings, runPointsJob, savePointsSettings, type PointsJob,
 } from '../core/pointsAuto'
+import { checkinRunIsToday, readLastCheckinRun } from '../core/checkinRun'
 import { t } from '../core/i18n'
 
 /**
@@ -30,6 +31,8 @@ export interface AutoItem {
   needsConfirm?: boolean
   confirmText?: string
   onConfirm?: () => void
+  /** 运行时点+立即运行（WorkBuddy 四项，每账号一份） */
+  schedule?: { hours: number[]; onHours: (h: number[]) => void; onRun: () => Promise<void> }
 }
 
 /** 签到类平台的每账号自动化开关：默认继承现平台开关值 */
@@ -43,7 +46,7 @@ export function checkinAutoItem(platform: CheckinPlatformId, accountId: string, 
 }
 
 /** WorkBuddy 五项（每日签到 + 四项积分任务），每账号一份，任务奖励风险门保留 */
-export function workbuddyAutoItems(accountId: string, onChange: () => void): AutoItem[] {
+export function workbuddyAutoItems(accountId: string, onChange: () => void, sessionPwd?: string, notify?: (m: string) => void): AutoItem[] {
   const settings = readPointsSettings()
   const items: AutoItem[] = [checkinAutoItem('workbuddy', accountId, onChange)]
   for (const j of POINTS_JOBS) {
@@ -59,6 +62,17 @@ export function workbuddyAutoItems(accountId: string, onChange: () => void): Aut
         onChange()
       },
       onToggle: (v: boolean) => { setAccountAuto('workbuddy', accountId, j.id as PointsJob, v); onChange() },
+      schedule: {
+        hours: accountJobHours(accountId, j.id, settings),
+        onHours: h => { setAccountAutoHours('workbuddy', accountId, j.id, h); onChange() },
+        onRun: async () => {
+          const r = await runPointsJob(j.id, sessionPwd || undefined, accountId)
+          notify?.(r.entries.length
+            ? `${t(j.name)}：${r.entries.map(e => e.message).join('；')}`
+            : t('没有账号开启这一项，先在账号设置里打开'))
+          onChange()
+        },
+      },
     })
   }
   return items
@@ -92,6 +106,8 @@ function AccountSettingsModal(props: AccountSettingsProps & { onClose: () => voi
   const [remark, setRemark] = useState(() => loadRemarkName(platform, accountId) ?? '')
   const [confirmRemove, setConfirmRemove] = useState(false)
   const [confirmItem, setConfirmItem] = useState<AutoItem | null>(null)
+  const [runningItem, setRunningItem] = useState<string | null>(null)
+  const notifyRun = (e: unknown) => { /* 运行失败由账本记录，窗内不弹 */ void e }
   const [customReserve, setCustomReserve] = useState(
     () => !!reserve?.value && !RESERVE_PRESETS.includes(reserve.value))
   const disabled = props.disabled ?? accountDisabled(platform, accountId)
@@ -131,6 +147,7 @@ function AccountSettingsModal(props: AccountSettingsProps & { onClose: () => voi
           </button>
         </div>
 
+        <div className="acct-top-grid">
         <div className="set-row">
           <span className="set-label">{t('备注名')}</span>
           <span className="set-ctl">
@@ -187,21 +204,51 @@ function AccountSettingsModal(props: AccountSettingsProps & { onClose: () => voi
           </div>
         )}
 
+        <div className="set-row">
+          <span className="set-label">{t('启用')}</span>
+          <span className="set-ctl">
+            <MiniToggle label={t('启用账号')} checked={!disabled} onChange={v => toggleDisabled(!v)} />
+          </span>
+        </div>
+        </div>
+
         {!!automation?.length && (
-          <div className="set-row">
-            <span className="set-label">{t('自动化')}</span>
-            <span className="set-ctl">
-              <span className="auto-pills">
-                {automation.map(it => (
-                  <span key={it.id} className="auto-pill">{it.name}
+          <div className="auto-section">
+            <div className="auto-section-title">{t('自动化')}</div>
+            <div className="auto-grid">
+              {automation.map(it => (
+                <div key={it.id} className="auto-card">
+                  <div className="auto-card-head">
+                    <span className="auto-card-name">{it.name}</span>
                     <MiniToggle label={it.name} checked={it.on} onChange={v => {
                       if (v && it.needsConfirm) { setConfirmItem(it); return }
                       it.onToggle(v)
                     }} />
-                  </span>
-                ))}
-              </span>
-            </span>
+                  </div>
+                  {it.schedule && (
+                    <div className="auto-card-ctl">
+                      <select className="input auto-hour" aria-label={t('{name}时点', { name: it.name })}
+                        value={it.schedule.hours[0]}
+                        onChange={e => {
+                          const h = Number(e.target.value)
+                          it.schedule!.onHours(it.id === 'travel' ? [h, it.schedule!.hours[1] ?? 21] : [h])
+                        }}>
+                        {Array.from({ length: 24 }, (_, h) => (
+                          <option key={h} value={h}>{String(h).padStart(2, '0')}:00</option>
+                        ))}
+                      </select>
+                      <button type="button" className="btn sm" disabled={runningItem !== null}
+                        onClick={() => {
+                          setRunningItem(it.id)
+                          void it.schedule!.onRun().catch(e => notifyRun(e)).finally(() => setRunningItem(null))
+                        }}>
+                        {runningItem === it.id ? <Loader2 size={13} className="spin" /> : <Play size={13} />} {t('立即运行')}
+                      </button>
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
           </div>
         )}
         {confirmItem && (
@@ -215,12 +262,34 @@ function AccountSettingsModal(props: AccountSettingsProps & { onClose: () => voi
           </div>
         )}
 
-        <div className="set-row">
-          <span className="set-label">{t('启用')}</span>
-          <span className="set-ctl">
-            <MiniToggle label={t('启用账号')} checked={!disabled} onChange={v => toggleDisabled(!v)} />
-          </span>
-        </div>
+        {(() => {
+          const ledger = readPointsLedger().entries.filter(e =>
+            e.platform === platform && (e.account === defaultName || e.account === display))
+          const last = readLastCheckinRun()
+          const sign = checkinRunIsToday(last)
+            ? (last?.items.filter(i => i.label.includes(defaultName) || i.label.includes(display)) ?? [])
+            : []
+          const cards = [
+            ...ledger.map(e => ({ name: e.action, amount: e.ok ? (e.points ? `+${e.points}` : e.message) : t('失败'), pos: !!e.points })),
+            ...sign.map(i => ({ name: t('每日签到'), amount: i.message, pos: i.outcome === 'claimed' })),
+          ]
+          const total = ledger.reduce((a, e) => a + (e.ok ? e.points : 0), 0)
+          return (
+            <div className="auto-section">
+              <div className="auto-section-title">{t('今日收益')}{total > 0 ? ` · +${total}` : ''}</div>
+              {cards.length ? (
+                <div className="earn-strip">
+                  {cards.map((c, i) => (
+                    <div key={i} className={`earn-card${c.pos ? ' pos' : ''}`}>
+                      <div className="earn-name">{c.name}</div>
+                      <div className="earn-amount">{c.amount}</div>
+                    </div>
+                  ))}
+                </div>
+              ) : <div className="earn-empty">{t('今天还没有收益记录')}</div>}
+            </div>
+          )
+        })()}
 
         <div className="set-row">
           <span className="set-label" />

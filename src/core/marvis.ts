@@ -503,25 +503,9 @@ export function parseMarvisModels(body: Record<string, unknown> | null): MarvisM
  * 拉到则与写死清单合并（远端在前、写死补缺，槽位不丢）；拉不到抛错由目录层回落。
  */
 export async function fetchMarvisCatalogModels(): Promise<MarvisModel[]> {
-  const accounts = listMarvisAccounts().filter(a => !a.needsRelogin)
-  if (!accounts.length) throw new Error('Marvis 账号池是空的')
-  let lastError = ''
-  for (const meta of accounts) {
-    try {
-      let secret = await ensureFresh(meta.id)
-      let res = await httpCall('GET', `${MARVIS_BASE}/v1/models`, marvisChatHeaders(secret))
-      if (res.status === 401 || res.status === 403) {
-        secret = await refreshSecret(meta.id, secret)
-        res = await httpCall('GET', `${MARVIS_BASE}/v1/models`, marvisChatHeaders(secret))
-      }
-      if (res.status !== 200) { lastError = `HTTP ${res.status}`; continue }
-      const remote = parseMarvisModels(parseJson(res.text))
-      if (!remote.length) { lastError = '目录为空'; continue }
-      const seen = new Set(remote.map(m => m.id))
-      return [...remote, ...MARVIS_MODELS.filter(m => !seen.has(m.id))]
-    } catch (e) { lastError = e instanceof Error ? e.message : String(e) }
-  }
-  throw new Error(`Marvis 模型目录没拉到（${lastError || '无可用账号'}）`)
+  // Marvis 无模型目录接口（xdpool 八槽位写死；网关 /v1/models 实测 404，
+  // 2026-12-15 核）。不假探，直接说明原因，目录层回落写死八槽位并明示日期。
+  throw new Error('Marvis 无模型目录接口，用内置清单')
 }
 
 export interface MarvisChatResult { text: string; accountLabel: string; usage?: { prompt: number; completion: number } }

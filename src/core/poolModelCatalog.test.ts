@@ -102,7 +102,7 @@ describe('654 池默认模型 per 平台', () => {
   })
 })
 
-import { parseLingxiPlans, parseXiaohuanxiongCatalog, parseQoderDocsModels, parseOpenAiCatalog } from './platformModelFetch'
+import { parseLingxiPlans, parseXiaohuanxiongCatalog, parseQoderDocsModels, parseOpenAiCatalog, parseMinimaxDocsModels } from './platformModelFetch'
 
 describe('654 增量：签到平台目录解析', () => {
   it('灵犀 plans：只收 models，plan_* 模式不收，倍率带出', () => {
@@ -148,6 +148,19 @@ describe('654 增量：签到平台目录解析', () => {
       { id: 'qwen3-embedding-4b' }, { id: 'dumate-image0.1' }, { id: 'model-routing' },
     ] })
     expect(ms).toEqual([{ id: 'glm-53', name: 'GLM-5.3', note: '0.8×' }])
+  })
+
+  it('MiniMax 文档表：只收语言模型节，视频/历史节不收', () => {
+    const md = [
+      '## 可用模型', '### 语言模型', '#### 官方模型',
+      '| 模型名称 | 描述 |', '| :- | :- |',
+      '| [MiniMax-M4](https://x) | 旗舰 |',
+      '| [MiniMax-M3.1-Flash](https://x) | 快 |',
+      '#### 三方模型', '| [DeepSeek-Flash](https://x) | 三方 |',
+      '### 视频模型', '| [MiniMax-H3](https://x) | 视频 |',
+      '## 历史模型', '| MiniMax-M2.7 | 语言模型 | 已下线 |',
+    ].join('\n')
+    expect(parseMinimaxDocsModels(md).map(m => m.id)).toEqual(['MiniMax-M4', 'MiniMax-M3.1-Flash', 'DeepSeek-Flash'])
   })
 
   it('全部 11 平台都有写死回落清单与更新时间', async () => {

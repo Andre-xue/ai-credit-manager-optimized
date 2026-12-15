@@ -1,6 +1,6 @@
 import { httpCall, parseJson, type CheckinCred } from './checkin'
 import { listPoolMeta, poolCredBox, getPoolState } from './wbPool'
-import { accountAutoEnabled, accountDisabled } from './accountSettings'
+import { accountAutoEnabled, accountAutoHours, accountDisabled } from './accountSettings'
 import { writePref } from './localStore'
 
 /**
@@ -83,6 +83,11 @@ export function accountJobEnabled(accountId: string, job: PointsJob, settings = 
 /** 某项任务是否有任一账号开启（调度 due 判断用：单账号开也该跑） */
 export function anyAccountJobEnabled(job: PointsJob, settings = readPointsSettings()): boolean {
   return listPoolMeta().some(m => accountJobEnabled(m.id, job, settings))
+}
+
+/** 每账号运行时点：没单独设过继承平台时点（657 时点下沉到账号小窗） */
+export function accountJobHours(accountId: string, job: PointsJob, settings = readPointsSettings()): number[] {
+  return accountAutoHours('workbuddy', accountId, job, settings.hours[job])
 }
 
 // ---------------- 收益账本（今日按来源 + 累计） ----------------
@@ -546,9 +551,9 @@ const RUNNERS: Record<PointsJob, (cred: CheckinCred) => Promise<{ points: number
 export interface PointsRunResult { job: PointsJob; entries: PointsLedgerEntry[]; points: number }
 
 /** 跑一轮某项（全部池账号，间隔 800ms，单号失败不中断）；结果入账本 */
-export async function runPointsJob(job: PointsJob, pwd?: string): Promise<PointsRunResult> {
-  // 只跑开启了这一项的账号（656 每账号一份开关）；手动立即运行同口径
-  const metas = listPoolMeta().filter(m => accountJobEnabled(m.id, job))
+export async function runPointsJob(job: PointsJob, pwd?: string, onlyAccountId?: string): Promise<PointsRunResult> {
+  // 只跑开启了这一项的账号（656 每账号一份开关）；onlyAccountId 时只跑该账号（小窗立即运行）
+  const metas = listPoolMeta().filter(m => accountJobEnabled(m.id, job) && (!onlyAccountId || m.id === onlyAccountId))
   const entries: PointsLedgerEntry[] = []
   const name = POINTS_JOBS.find(j => j.id === job)?.name ?? job
   for (const meta of metas) {
@@ -576,23 +581,27 @@ let tickRunning = false
 export async function pointsAutoTick(pwd?: string, notify?: (msg: string) => void): Promise<string[]> {
   if (tickRunning) return []
   const settings = readPointsSettings()
-  const effective: PointsAutoSettings = {
-    ...settings,
-    enabled: Object.fromEntries(POINTS_JOBS.map(j => [j.id, anyAccountJobEnabled(j.id, settings)])) as Record<PointsJob, boolean>,
+  const hour = shanghaiHour()
+  const consumed = consumedSlotsToday()
+  // 每账号各自时点（657）：slot 带账号 id，互不影响
+  const due: { job: PointsJob; accountId: string; slot: string }[] = []
+  for (const meta of listPoolMeta()) {
+    for (const j of POINTS_JOBS) {
+      if (!accountJobEnabled(meta.id, j.id, settings)) continue
+      for (const h of accountJobHours(meta.id, j.id, settings)) {
+        const slot = `${j.id}@${h}:${meta.id}`
+        if (hour >= h && !consumed.includes(slot)) due.push({ job: j.id, accountId: meta.id, slot })
+      }
+    }
   }
-  const due = duePointsJobs(effective, consumedSlotsToday(), shanghaiHour())
-  if (!due.length || !listPoolMeta().length) return []
+  if (!due.length) return []
   tickRunning = true
   try {
-    // 先消费 slot 再跑：跑一半关 App 也不会重复领（各动作本身幂等，双保险）
     consumeSlots(due.map(d => d.slot))
     const ran: string[] = []
-    const seen = new Set<PointsJob>()
     for (const d of due) {
-      if (seen.has(d.job)) continue
-      seen.add(d.job)
-      const r = await runPointsJob(d.job, pwd)
-      ran.push(d.job)
+      const r = await runPointsJob(d.job, pwd, d.accountId)
+      if (!ran.includes(d.job)) ran.push(d.job)
       if (notify && r.points > 0) notify(`积分自动化「${POINTS_JOBS.find(j => j.id === d.job)?.name}」+${r.points} 积分`)
     }
     return ran

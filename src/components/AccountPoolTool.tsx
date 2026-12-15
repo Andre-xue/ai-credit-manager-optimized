@@ -19,7 +19,7 @@ import {
   SummaryRow, EarningsFold, PlatformCardSection, loadPlatformLayout, savePlatformLayout,
   type CompactPlatformCard, type PlatformLayout, type PlatformRegion,
 } from './PlatformDetail'
-import { PlatformSettingsSection, WorkBuddyScheduleRows } from './PlatformSettingsSection'
+import { PlatformSettingsSection } from './PlatformSettingsSection'
 import { readPointsLedger } from '../core/pointsAuto'
 import { readLastCheckinRun, checkinRunIsToday } from '../core/checkinRun'
 import { t } from '../core/i18n'
@@ -77,7 +77,6 @@ export function AccountPoolTool({ sessionPwd, onUnlock, notify, onOpenAgents, vi
       <LegacyMigrationBanner sessionPwd={sessionPwd} onUnlock={onUnlock} />
       <WbPoolPanel sessionPwd={sessionPwd} onUnlock={onUnlock} notify={notify} />
       <PlatformSettingsSection platform="workbuddy" title="WorkBuddy" sessionPwd={sessionPwd} notify={notify}>
-        <WorkBuddyScheduleRows sessionPwd={sessionPwd} notify={notify} />
       </PlatformSettingsSection>
       {earnings('workbuddy', t('积分'))}
     </>)

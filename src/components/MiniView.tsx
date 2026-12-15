@@ -4,7 +4,7 @@ import { getBiometricPassword } from '../core/crypto'
 import { hasLegacyOperationalCreds } from '../core/credMigration'
 import {
   readLastCheckinRun, runAllCheckins, summarizeCheckinRun, checkinRunIsToday,
-  getAutoCheckinEnabled, setAutoCheckinEnabled, hasCheckinSources, clearLastCheckinRun, type CheckinRun,
+  hasCheckinSources, type CheckinRun,
 } from '../core/checkinRun'
 import {
   buildMiniBalances, miniCheckinErrors, miniCheckinPrimary,
@@ -18,7 +18,10 @@ import { inferbaseGate } from '../core/inferbase'
 import { oneAiGate } from '../core/oneai'
 import { anyApiGate } from '../core/anyapi'
 import { tokenRouterGate } from '../core/tokenrouter'
-import { hasPoolAccounts } from '../core/wbPool'
+import { getPoolState, hasPoolAccounts, listPoolMeta } from '../core/wbPool'
+import { listMarvisAccounts } from '../core/marvis'
+import { listAutoclawAccounts } from '../core/autoclaw'
+import { listDoubaoAccounts } from '../core/doubaoPool'
 import {
   POINTS_JOBS, readPointsSettings, readPointsLedger, duePointsJobs,
   consumedSlotsToday, shanghaiHour, runPointsJob,
@@ -42,60 +45,18 @@ function tauriInvoke(): InvokeFn | undefined {
 
 const REFRESH_RESULT_KEY = 'acm.mini.refreshResult.v1'
 
-type MiniTab = 'overview' | 'checkin' | 'quota' | 'workbench'
-
-function MiniJellyToggle({ checked, onChange }: { checked: boolean; onChange: (v: boolean) => void }) {
-  const [anim, setAnim] = useState<'on' | 'off' | null>(null)
-  const prev = useRef(checked)
-  useEffect(() => {
-    if (prev.current !== checked) {
-      setAnim(checked ? 'on' : 'off')
-      prev.current = checked
-      const t = window.setTimeout(() => setAnim(null), 360)
-      return () => window.clearTimeout(t)
-    }
-  }, [checked])
-  return (
-    <button role="switch" aria-checked={checked} onClick={() => onChange(!checked)}
-      className={`jelly-toggle ${checked ? 'is-on' : ''}`} aria-label={checked ? '关闭自动签到' : '开启自动签到'}
-      style={{ transform: 'scale(0.82)', transformOrigin: 'right center' }}>
-      <span className={`jelly-dot ${anim ? `anim-${anim}` : (checked ? 'static-on' : 'static-off')}`} />
-    </button>
-  )
-}
+type MiniTab = 'overview' | 'checkin' | 'workbench'
 
 export function MiniView() {
   const [state, setState] = useState<AppState>(() => loadState())
   const [lastRun, setLastRun] = useState<CheckinRun | null>(() => readLastCheckinRun())
-  const [autoOn, setAutoOn] = useState(() => getAutoCheckinEnabled())
   const [pointsLedger, setPointsLedger] = useState(() => readPointsLedger())
   const [pointsSettings, setPointsSettings] = useState(() => readPointsSettings())
   const [tab, setTab] = useState<MiniTab>('overview')
-  const [openGroups, setOpenGroups] = useState<Record<string, boolean>>({})
-  useEffect(() => { setOpenGroups({}) }, [lastRun?.at])
   const [checking, setChecking] = useState(false)
   const [checkMsg, setCheckMsg] = useState('')
   const [pwdInput, setPwdInput] = useState('')
   const [needPwd, setNeedPwd] = useState(false)
-  const [detailOpen, setDetailOpen] = useState(false)
-  const [normalOpen, setNormalOpen] = useState(false)
-  // 清除记录二次确认：点一次变「确认清除？」，5 秒内不点第二下自动撤回
-  const [confirmClear, setConfirmClear] = useState(false)
-  useEffect(() => {
-    if (!confirmClear) return
-    const t = window.setTimeout(() => setConfirmClear(false), 5000)
-    return () => window.clearTimeout(t)
-  }, [confirmClear])
-  const doClearLastRun = () => {
-    if (!confirmClear) { setConfirmClear(true); return }
-    setConfirmClear(false)
-    clearLastCheckinRun()
-    setLastRun(null)
-    setDetailOpen(false)
-    setCheckMsg(getAutoCheckinEnabled()
-      ? '签到记录已清除（自动签到开着，今天会再跑一次，各平台会显示已领）'
-      : '签到记录已清除')
-  }
   const collapseRef = useRef<number | null>(null)
   const [systemDark, setSystemDark] = useState(() => window.matchMedia('(prefers-color-scheme: dark)').matches)
   const [tasksRaw, setTasksRaw] = useState<string | null>(() => readLocalStore('agents-tasks'))
@@ -108,8 +69,6 @@ export function MiniView() {
     setState(loadState())
     const run = readLastCheckinRun()
     setLastRun(run)
-    if (run && Date.now() - run.at > 120_000 && !run.items.some(i => i.outcome === 'error')) setDetailOpen(false)
-    setAutoOn(getAutoCheckinEnabled())
     setPointsLedger(readPointsLedger())
     setPointsSettings(readPointsSettings())
     setTasksRaw(readLocalStore('agents-tasks'))
@@ -134,9 +93,8 @@ export function MiniView() {
       setLastRun(run)
       setNeedPwd(false); setPwdInput('')
       setCheckMsg(summarizeCheckinRun(run))
-      setDetailOpen(true)
       if (!run.items.some(i => i.outcome === 'error')) {
-        collapseRef.current = window.setTimeout(() => { setDetailOpen(false); setCheckMsg('') }, 6000)
+        collapseRef.current = window.setTimeout(() => { setCheckMsg('') }, 6000)
       }
     } catch (e) {
       setCheckMsg(e instanceof Error ? e.message : '签到失败')
@@ -250,19 +208,16 @@ export function MiniView() {
   const card: React.CSSProperties = { background: c.card, border: `1px solid ${c.border}`, borderRadius: 14, padding: '12px 14px' }
   const btn: React.CSSProperties = { border: `1px solid ${c.border}`, background: c.card, color: c.text, borderRadius: 10, padding: '7px 10px', fontSize: 12.5, cursor: 'pointer' }
   const primaryBtn: React.CSSProperties = { ...btn, background: 'linear-gradient(135deg,#6d28d9,#9333ea)', color: '#fff', border: 'none', fontWeight: 600 }
-  const fmt = (n: number) => n.toLocaleString('zh-CN', { maximumFractionDigits: 2 })
   const dataTime = balances.latestCapturedAt
     ? new Date(balances.latestCapturedAt).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })
     : null
 
   const tabs: Array<{ id: MiniTab; label: string; badge: number }> = [
     { id: 'overview', label: '概览', badge: 0 },
-    { id: 'checkin', label: '积分', badge: pointsBadge },
-    { id: 'quota', label: '额度', badge: balances.riskCount },
+    { id: 'checkin', label: '账号', badge: pointsBadge + balances.riskCount },
     { id: 'workbench', label: '工作台', badge: tasksSummary.pending },
   ]
 
-  const riskColor = (risk: string) => risk === 'exhausted' ? '#dc2626' : risk === 'low' ? '#d97706' : '#d97706'
 
   const overviewRow = (label: string, value: string, target: MiniTab, danger = false) => (
     <button onClick={() => setTab(target)} style={{ display: 'flex', width: '100%', alignItems: 'baseline', gap: 8, padding: '8px 2px', background: 'none', border: 'none', borderBottom: `1px solid ${c.border}`, color: c.text, cursor: 'pointer', textAlign: 'left', fontSize: 12.5 }}>
@@ -305,7 +260,7 @@ export function MiniView() {
         {tab === 'overview' && (
           <div style={card}>
             {overviewRow('积分', `今日 +${pointsTodayTotal}${pointsDue.length ? ` · 待运行 ${pointsDue.length}` : ''}${pointsFailures + (isToday ? checkinErrors : 0) > 0 ? ` · ${pointsFailures + (isToday ? checkinErrors : 0)} 项失败` : ''}`, 'checkin', pointsFailures + (isToday ? checkinErrors : 0) > 0)}
-            {overviewRow('额度风险', balances.riskCount > 0 ? `${balances.riskCount} 个需留意` : '暂无风险', 'quota', balances.riskCount > 0)}
+            {overviewRow('额度风险', balances.riskCount > 0 ? `${balances.riskCount} 个需留意` : '暂无风险', 'checkin', balances.riskCount > 0)}
             {overviewRow('工作台', tasksParsed.readError ? '读取失败' : tasksSummary.pending > 0 ? `${tasksSummary.pending} 件待放行` : tasksSummary.running > 0 ? `${tasksSummary.running} 件运行中` : '暂无待处理', 'workbench', tasksSummary.pending > 0)}
             <div style={{ display: 'flex', alignItems: 'baseline', gap: 8, padding: '8px 2px', borderBottom: `1px solid ${c.border}`, fontSize: 12.5 }}>
               <span style={{ color: c.sub, flexShrink: 0 }}>今日用量</span>
@@ -318,9 +273,8 @@ export function MiniView() {
         {tab === 'checkin' && (
           <div style={{ ...card, display: 'flex', flexDirection: 'column', maxHeight: '100%', minHeight: 0 }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-              <b style={{ fontSize: 13.5 }}>积分自动化</b>
-              <span style={{ fontSize: 11, color: autoOn ? c.sub : c.faint }}>自动签到</span>
-              <MiniJellyToggle checked={autoOn} onChange={v => { setAutoOn(v); setAutoCheckinEnabled(v) }} />
+              <b style={{ fontSize: 13.5 }}>平台余额</b>
+              <button onClick={doRefreshBalances} disabled={refreshing} style={{ ...btn, padding: '3px 9px', fontSize: 11.5, opacity: refreshing ? 0.6 : 1 }}>{refreshing ? '刷新中…' : '刷新余额'}</button>
               <span style={{ marginLeft: 'auto', fontSize: 11, color: c.faint }}>
                 {lastRun ? `${isToday ? '今天' : new Date(lastRun.at).toLocaleDateString('zh-CN', { month: 'numeric', day: 'numeric' })} ${new Date(lastRun.at).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })}` : '还没签过'}
               </span>
@@ -339,84 +293,9 @@ export function MiniView() {
                 待运行：{pointsDue.map(d => POINTS_JOBS.find(j => j.id === d.job)?.name).filter(Boolean).join('、')}
               </div>
             )}
-            {pointsLedger.entries.length > 0 && (
-              <div style={{ marginTop: 4, display: 'grid', gap: 2 }}>
-                {pointsLedger.entries.slice(-4).reverse().map((e, i) => (
-                  <div key={i} style={{ display: 'flex', gap: 6, fontSize: 12 }}>
-                    <span style={{ color: c.sub }}>{e.action} · {e.account}</span>
-                    <span style={{ marginLeft: 'auto', color: e.ok ? c.text : '#dc2626' }}>{e.ok ? (e.points ? `+${e.points}` : e.message) : `失败：${e.message}`}</span>
-                  </div>
-                ))}
-              </div>
-            )}
-            {lastRun && lastRun.items.length > 0 && !detailOpen && (
-              <div onClick={() => setDetailOpen(true)} style={{ marginTop: 6, fontSize: 12, color: c.sub, cursor: 'pointer', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                {summarizeCheckinRun(lastRun)} <span style={{ color: c.faint }}>· 看明细</span>
-              </div>
-            )}
-            {lastRun && lastRun.items.length > 0 && detailOpen && (() => {
-              const groups: { platform: string; items: CheckinRun['items']; sum: number; errors: number; done: number }[] = []
-              for (const it of lastRun.items) {
-                const platform = it.label.split(' · ')[0] || it.label
-                let g = groups.find(x => x.platform === platform)
-                if (!g) { g = { platform, items: [], sum: 0, errors: 0, done: 0 }; groups.push(g) }
-                g.items.push(it)
-                if (typeof it.points === 'number') g.sum += it.points
-                if (it.outcome === 'error') g.errors++
-                if (it.outcome !== 'error') g.done++
-              }
-              const tier = (g: typeof groups[number]) => g.errors > 0 ? 0 : g.items.some(i => i.outcome === 'claimed') ? 1 : 2
-              const ordered = groups.map((g, i) => ({ g, i })).sort((a, b) => tier(a.g) - tier(b.g) || a.i - b.i).map(x => x.g)
-              return (
-                <div style={{ marginTop: 7 }}>
-                  <div style={{ display: 'grid', gap: 2, maxHeight: 150, overflowY: 'auto' }}>
-                    {ordered.map(g => {
-                      const open = openGroups[g.platform] ?? g.errors > 0
-                      return (
-                        <div key={g.platform}>
-                          <div onClick={() => setOpenGroups(prev => ({ ...prev, [g.platform]: !open }))}
-                            style={{ display: 'flex', gap: 6, fontSize: 12, alignItems: 'baseline', cursor: 'pointer', padding: '2.5px 0' }}>
-                            <span style={{ flexShrink: 0, color: c.faint, fontSize: 10 }}>{open ? '▾' : '▸'}</span>
-                            <span style={{ fontWeight: 600, whiteSpace: 'nowrap' }}>{g.platform}</span>
-                            {g.items.length > 1 && <span style={{ color: c.faint, fontSize: 11 }}>×{g.items.length}</span>}
-                            <span style={{ marginLeft: 'auto', whiteSpace: 'nowrap', display: 'flex', gap: 7, alignItems: 'baseline' }}>
-                              {g.sum > 0 && <b style={{ color: '#7c3aed' }}>今日 +{g.sum}</b>}
-                              {g.errors > 0
-                                ? <span style={{ color: '#dc2626' }}>失败 {g.errors}</span>
-                                : <span style={{ color: c.faint }}>{g.done === g.items.length ? '全部已签 ✓' : `已签 ${g.done}/${g.items.length}`}</span>}
-                            </span>
-                          </div>
-                          {open && (
-                            <div style={{ display: 'grid', gap: 3, padding: '1px 0 4px 14px' }}>
-                              {g.items.map((it, i) => (
-                                <div key={i} style={{ display: 'flex', gap: 6, fontSize: 12, alignItems: 'baseline' }}>
-                                  <span style={{ flexShrink: 0 }}>{it.outcome === 'claimed' ? '✅' : it.outcome === 'already' ? '✓' : '⚠️'}</span>
-                                  <span style={{ color: c.sub, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{it.label.includes(' · ') ? it.label.split(' · ').slice(1).join(' · ') : '账号'}</span>
-                                  <span style={{ marginLeft: 'auto', whiteSpace: 'nowrap', color: it.outcome === 'error' ? '#dc2626' : c.text }}>{it.message}</span>
-                                </div>
-                              ))}
-                              {g.sum > 0 && g.items.length > 1 && (
-                                <div style={{ display: 'flex', fontSize: 11.5, color: c.sub, borderTop: `1px dashed ${c.border}`, paddingTop: 3 }}>
-                                  <span>本平台今日合计</span>
-                                  <b style={{ marginLeft: 'auto', color: '#7c3aed' }}>+{g.sum}</b>
-                                </div>
-                              )}
-                            </div>
-                          )}
-                        </div>
-                      )
-                    })}
-                  </div>
-                  <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 6 }}>
-                    <button onClick={doClearLastRun} style={{ ...btn, padding: '2px 8px', fontSize: 11, color: confirmClear ? '#dc2626' : c.sub }}>
-                      {confirmClear ? '确认清除？' : '清除记录'}
-                    </button>
-                  </div>
-                </div>
-              )
-            })()}
             {!lastRun && hasCheckinSources() && <div style={{ marginTop: 6, fontSize: 12, color: c.sub }}>点下面「一键立即运行」，签到与已开启的自动化项一起跑，不用打开主窗口。</div>}
             {!hasCheckinSources() && <div style={{ marginTop: 6, fontSize: 12, color: c.sub }}>还没连接签到账号（在主窗口工坊「账号/签到」里添加）。</div>}
+            {refreshMsg && <div style={{ marginTop: 6, fontSize: 12, color: c.text }}>{refreshMsg}</div>}
             {checkMsg && <div style={{ marginTop: 6, fontSize: 12, color: c.text }}>{checkMsg}</div>}
             {needPwd && (
               <div style={{ display: 'flex', gap: 6, marginTop: 8 }}>
@@ -426,10 +305,34 @@ export function MiniView() {
                 <button onClick={() => void doCheckin()} style={{ ...btn, fontWeight: 600 }}>解锁并签到</button>
               </div>
             )}
+            <div style={{ marginTop: 10, display: 'grid', gap: 2, maxHeight: 196, overflowY: 'auto' }}>
+              {(() => {
+                const wb = listPoolMeta(); const wbState = getPoolState()
+                const wbSum = wb.reduce((a, m) => a + (wbState[m.id]?.creditRemain ?? 0), 0)
+                const mv = listMarvisAccounts()
+                const mvSum = mv.reduce((a, m) => a + (m.wallet?.avail ?? 0), 0)
+                const ac = listAutoclawAccounts()
+                const acSum = ac.reduce((a, m) => a + (m.wallet?.total ?? 0), 0)
+                const plats = [
+                  { view: 'wbpool', name: 'WorkBuddy', n: wb.length, bal: wb.length ? `${Math.round(wbSum).toLocaleString()} 积分` : '' },
+                  { view: 'marvis', name: 'Marvis', n: mv.length, bal: mv.length ? `${(mvSum / 10000).toFixed(1)} 万` : '' },
+                  { view: 'autoclaw', name: 'AutoClaw', n: ac.length, bal: ac.length ? `${Math.round(acSum).toLocaleString()} 积分` : '' },
+                  { view: 'doubao', name: '豆包', n: listDoubaoAccounts().length, bal: '' },
+                ]
+                return plats.filter(pl => pl.n > 0).map(pl => (
+                  <button key={pl.view} onClick={() => goMain(`checkin:${pl.view}`)}
+                    style={{ display: 'flex', width: '100%', alignItems: 'baseline', gap: 8, padding: '7px 2px', background: 'none', border: 'none', borderTop: `1px solid ${c.border}`, color: c.text, cursor: 'pointer', textAlign: 'left', fontSize: 12.5 }}>
+                    <b>{pl.name}</b>
+                    <span style={{ color: c.faint, fontSize: 11 }}>{pl.n ? `${pl.n} 个账号` : '看明细'}</span>
+                    <span style={{ marginLeft: 'auto' }}>{pl.bal}</span>
+                    <span style={{ color: c.faint }}>›</span>
+                  </button>
+                ))
+              })()}
+            </div>
             <div style={{ display: 'flex', gap: 8, marginTop: 10 }}>
               {checkinPrimary === 'done' ? (
                 <>
-                  <button onClick={() => setDetailOpen(v => !v)} style={{ ...btn, flex: 1 }}>{detailOpen ? '收起明细' : '看明细'}</button>
                   <button onClick={() => goMain('checkin')} style={{ ...btn, flex: 1 }}>打开账号/签到</button>
                 </>
               ) : (
@@ -442,50 +345,6 @@ export function MiniView() {
               )}
             </div>
             {checkinPrimary === 'retry' && <div style={{ marginTop: 6, fontSize: 11, color: c.faint }}>重试会重新跑一遍，已签平台只会显示已领，不会重复领积分。</div>}
-          </div>
-        )}
-
-        {tab === 'quota' && (
-          <div style={card}>
-            <div style={{ display: 'flex', alignItems: 'baseline', gap: 8 }}>
-              <span style={{ fontSize: 12.5, color: c.sub }}>人民币余额合计</span>
-              <b style={{ fontSize: 17 }}>¥{fmt(balances.cnyTotal)}</b>
-              {balances.hasUsd && <span style={{ fontSize: 12, color: c.sub }}>· 美元 ${fmt(balances.usdTotal)}</span>}
-              <button onClick={doRefreshBalances} disabled={refreshing} style={{ ...btn, marginLeft: 'auto', padding: '4px 10px', fontSize: 12, opacity: refreshing ? 0.6 : 1 }}>
-                {refreshing ? '刷新中…' : '刷新余额'}
-              </button>
-            </div>
-            <div style={{ marginTop: 4, fontSize: 11, color: c.faint }}>
-              {dataTime ? `余额数据更新于 ${dataTime}` : '暂无余额数据'}
-              {balances.unknownCount > 0 ? ` · ${balances.unknownCount} 个账户币种未记录，不计入合计` : ''}
-            </div>
-            {refreshMsg && <div style={{ marginTop: 6, fontSize: 12, color: c.text }}>{refreshMsg}</div>}
-            <div style={{ marginTop: 8, display: 'grid', gap: 5 }}>
-              {balances.balances.filter(b => b.risk !== 'ok').map(b => (
-                <div key={b.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', fontSize: 12.5, gap: 8 }}>
-                  <span style={{ color: c.sub, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{b.name}</span>
-                  <span style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>
-                    <b style={{ color: riskColor(b.risk) }}>{b.symbol}{fmt(b.remaining)}</b>
-                    <span style={{ marginLeft: 6, fontSize: 10.5, color: riskColor(b.risk) }}>{b.riskLabel}</span>
-                  </span>
-                </div>
-              ))}
-              {balances.balances.length === 0 && <div style={{ fontSize: 12, color: c.faint }}>{t('暂无额度数据，去主窗口添加账户或刷新余额')}</div>}
-              {balances.balances.some(b => b.risk === 'ok') && (
-                <>
-                  <button onClick={() => setNormalOpen(v => !v)} style={{ background: 'none', border: 'none', color: c.faint, fontSize: 11.5, cursor: 'pointer', textAlign: 'left', padding: '2px 0' }}>
-                    {normalOpen ? '▾' : '▸'} 其他账户 {balances.balances.filter(b => b.risk === 'ok').length} 个
-                  </button>
-                  {normalOpen && balances.balances.filter(b => b.risk === 'ok').map(b => (
-                    <div key={b.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', fontSize: 12.5, gap: 8 }}>
-                      <span style={{ color: c.sub, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{b.name}</span>
-                      <b>{b.symbol}{fmt(b.remaining)}{b.currency === 'unknown' ? '（币种未记录）' : ''}</b>
-                    </div>
-                  ))}
-                </>
-              )}
-            </div>
-            <div style={{ marginTop: 8, fontSize: 12, color: c.sub }}>{chainText}</div>
           </div>
         )}
 
@@ -513,12 +372,6 @@ export function MiniView() {
       </div>
 
       <div>
-        <div style={{ display: 'flex', gap: 6 }}>
-          <button onClick={() => goMain('ai')} style={{ ...btn, flex: 1, padding: '6px 4px', fontSize: 12 }}>助手</button>
-          <button onClick={() => goMain('agents')} style={{ ...btn, flex: 1, padding: '6px 4px', fontSize: 12 }}>工作台</button>
-          <button onClick={() => goMain('dashboard')} style={{ ...btn, flex: 1, padding: '6px 4px', fontSize: 12 }}>额度</button>
-          <button onClick={() => goMain('checkin')} style={{ ...btn, flex: 1, padding: '6px 4px', fontSize: 12 }}>积分</button>
-        </div>
         <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 4 }}>
           <button onClick={quit} style={{ background: 'none', border: 'none', color: c.faint, fontSize: 11, cursor: 'pointer', padding: '2px 4px' }}>退出应用</button>
         </div>

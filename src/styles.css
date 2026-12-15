@@ -4541,7 +4541,7 @@ html.pop-dragging .ai-model-pop {
 .acct-actions{display:flex;gap:9px;flex-wrap:wrap;margin-top:14px}
 .acct-actions .expand-btn{flex:1;justify-content:center}
 .acct-modal-backdrop{position:fixed;inset:0;z-index:90;background:rgba(15,15,30,.46);display:flex;align-items:center;justify-content:center;padding:20px}
-.acct-modal{background:var(--panel);color:var(--text);width:min(520px,100%);max-height:min(86dvh,740px);overflow-y:auto;overscroll-behavior:contain;border:1px solid var(--border);border-radius:20px;box-shadow:0 24px 64px rgba(15,15,30,.30);padding:0 20px 14px;box-sizing:border-box;animation:acct-pop .2s cubic-bezier(.22,1,.36,1)}
+.acct-modal{background:var(--panel);color:var(--text);width:min(760px,100%);max-height:min(86dvh,740px);overflow-y:auto;overscroll-behavior:contain;border:1px solid var(--border);border-radius:20px;box-shadow:0 24px 64px rgba(15,15,30,.30);padding:0 20px 14px;box-sizing:border-box;animation:acct-pop .2s cubic-bezier(.22,1,.36,1)}
 @keyframes acct-pop{from{opacity:0;transform:translateY(8px) scale(.985)}}
 .acct-set-head{display:flex;align-items:flex-start;gap:12px;position:sticky;top:0;z-index:2;background:var(--panel);padding:16px 0 8px;border-bottom:1px solid var(--border)}
 .acct-set-head-text{flex:1;min-width:0}
@@ -4588,3 +4588,26 @@ html.pop-dragging .ai-model-pop {
 }
 @keyframes acct-sheet{from{opacity:.5;transform:translateY(28px)}}
 @media (prefers-reduced-motion:reduce){.acct-modal{animation:none}}
+
+/* 657 账号设置小窗横向排布：自动化卡片网格，每卡开关+时点+立即运行 */
+.auto-section{padding:11px 0;border-bottom:1px solid var(--border)}
+.auto-section-title{font-size:13.5px;font-weight:600;margin-bottom:10px}
+.auto-grid{display:grid;grid-template-columns:1fr;gap:8px}
+.auto-card{border:1px solid var(--border);border-radius:14px;padding:10px 12px;display:flex;flex-direction:column;gap:10px;background:var(--panel)}
+.auto-card-head{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.auto-card-name{font-size:13.5px;font-weight:600;white-space:nowrap}
+.auto-card-ctl{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.auto-hour{width:92px;flex:none}
+@media (max-width:640px){.auto-grid{grid-template-columns:1fr}}
+
+.earn-strip{display:flex;gap:10px;overflow-x:auto;padding-bottom:4px}
+.earn-card{flex:none;min-width:120px;border:1px solid var(--border);border-radius:14px;padding:10px 12px}
+.earn-card.pos{border-color:var(--accent,#7c3aed);background:var(--panel-2,#f7f7fb)}
+.earn-name{font-size:12.5px;color:var(--text-3)}
+.earn-amount{font-size:15px;font-weight:700;margin-top:4px;white-space:nowrap}
+.earn-empty{font-size:13px;color:var(--text-3)}
+
+.acct-top-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:0 18px}
+.acct-top-grid .set-row{flex-direction:column;align-items:stretch;gap:6px}
+.acct-top-grid .set-ctl{justify-content:flex-start;flex-wrap:wrap}
+@media (max-width:760px){.acct-top-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}

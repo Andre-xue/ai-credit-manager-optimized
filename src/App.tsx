@@ -349,6 +349,7 @@ function App() {
     try { return localStorage.getItem('acm.sidebar.visible') !== '0' } catch { return true }
   })
   const [settingsOpen, setSettingsOpen] = useState(false)
+  const [checkinView, setCheckinView] = useState<string | undefined>(undefined)
   // v0.1.493：设置弹窗深链（侧边栏菜单「操作历史」直达 安全隐私→审计日志、账户项直达
   // 账户与数据）：打开时把目标大类+页签作为一次性信号传给 SettingsView，普通打开为 null。
   const [settingsNav, setSettingsNav] = useState<(SettingsNavTarget & { n: number }) | null>(null)
@@ -917,6 +918,7 @@ function App() {
         if (!e.payload) return
         // v0.1.477：'workshop:<tool>' 直达工坊内某个工具（翻译小窗「打开翻译设置」用）
         if (e.payload.startsWith('workshop:')) openWorkshopTool(e.payload.slice('workshop:'.length))
+        else if (e.payload.startsWith('checkin:')) { setCheckinView(e.payload.slice('checkin:'.length)); openTab('checkin') }
         else openTab(e.payload as Tab)
       })
     })()
@@ -1675,7 +1677,7 @@ function App() {
           {/* v0.1.609：AI 工具大全整页删除，checkin 页签桌面手机统一真签到中心 */}
           {tab === 'checkin' && (
             <div className="phone-checkin">
-              <PoolPointsTool sessionPwd={sessionPwd} notify={notify} onBack={isPhone ? () => openTab('more') : () => openTab('workshop')} backLabel={isPhone ? t('更多') : t('工坊')} onOpenAgents={() => openTab('agents')} onUnlock={unlockSession} initialTab="points" />
+              <PoolPointsTool sessionPwd={sessionPwd} notify={notify} onBack={isPhone ? () => openTab('more') : () => openTab('workshop')} backLabel={isPhone ? t('更多') : t('工坊')} onOpenAgents={() => openTab('agents')} onUnlock={unlockSession} initialTab={checkinView ? 'pool' : 'points'} initialView={checkinView} key={checkinView ?? 'home'} />
             </div>
           )}
 

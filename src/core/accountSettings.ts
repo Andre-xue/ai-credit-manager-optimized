@@ -13,6 +13,8 @@ export interface AccountSetting {
   reserveCredits?: number
   /** 自动化开关 per 任务 id（checkin / report / tasks / streak / travel） */
   auto?: Record<string, boolean>
+  /** 自动化运行时点 per 任务 id（小时数组，Asia/Shanghai） */
+  autoHours?: Record<string, number[]>
 }
 
 const KEY = 'acm.accountSettings.v1'
@@ -45,6 +47,7 @@ export function patchAccountSetting(platform: string, accountId: string, patch: 
   if (!next.disabled) delete next.disabled
   if (!next.reserveCredits || next.reserveCredits <= 0) delete next.reserveCredits
   if (next.auto && !Object.keys(next.auto).length) delete next.auto
+  if (next.autoHours && !Object.keys(next.autoHours).length) delete next.autoHours
   if (Object.keys(next).length) s[k] = next
   else delete s[k]
   writeStore(s)
@@ -87,4 +90,15 @@ export function accountAutoEnabled(platform: string, accountId: string, job: str
 export function setAccountAuto(platform: string, accountId: string, job: string, on: boolean): void {
   const cur = getAccountSetting(platform, accountId)
   patchAccountSetting(platform, accountId, { auto: { ...cur.auto, [job]: on } })
+}
+
+/** 每账号自动化时点：单独设过用自己的，没设过继承平台时点（fallback） */
+export function accountAutoHours(platform: string, accountId: string, job: string, fallback: number[]): number[] {
+  const v = getAccountSetting(platform, accountId).autoHours?.[job]
+  return Array.isArray(v) && v.length ? v : fallback
+}
+
+export function setAccountAutoHours(platform: string, accountId: string, job: string, hours: number[]): void {
+  const cur = getAccountSetting(platform, accountId)
+  patchAccountSetting(platform, accountId, { autoHours: { ...cur.autoHours, [job]: hours } })
 }

@@ -17,8 +17,9 @@ import { listMmMeta } from './mmPool'
  * - WorkBuddy：既有目录接口 /console/enterprises/personal/models（poolModels）
  * - AutoClaw：GET /autoclaw-proxy/proxy/autoclaw-model-config（xdpool autoclawCatalog）
  * - 豆包：无目录接口，菜单内嵌在 /chat/ 页 modeSelectData（xdpool doubao-menu）
- * - Marvis：xdpool 无目录接口、八槽位写死；网关 OpenAI 形，试 GET /v1/models，
- *   拉不到回落写死八槽位（不假装拉到）。
+ * - Marvis：无目录接口（网关 /v1/models 实测 404），八槽位写死并明示原因。
+ * - 天翼：无公开目录接口（需桌面客户端签名），官方清单写死并明示原因。
+ * - MiniMax：官方 api.minimax.cn/v1/models，拉不到读官方文档模型列表页。
  */
 
 export type PoolCatalogPlatform =
@@ -138,11 +139,13 @@ export function poolCatalogFallback(platform: PoolCatalogPlatform): PoolCatalogM
       { id: 'Kimi-K2.8-Preview', name: 'Kimi-K2.8-Preview', note: '0.8×' },
       { id: 'MiniMax-M3.1-Flash', name: 'MiniMax-M3.1-Flash', note: '0.1×' },
     ]
+    // MiniMax：官方文档语言模型节（2026-12-15 核，M2.5/M2.7 已下线删除）
     case 'minimax': return [
+      { id: 'MiniMax-M4', name: 'MiniMax M4' },
+      { id: 'MiniMax-M4-Highspeed', name: 'MiniMax M4-Highspeed' },
+      { id: 'MiniMax-M3.1-Flash', name: 'MiniMax M3.1-Flash' },
       { id: 'MiniMax-M3', name: 'MiniMax M3' },
-      { id: 'MiniMax-M3.1-Flash', name: 'MiniMax M3.1 Flash' },
-      { id: 'MiniMax-M2.7', name: 'MiniMax M2.7' },
-      { id: 'MiniMax-M2.5', name: 'MiniMax M2.5' },
+      { id: 'DeepSeek-Flash', name: 'DeepSeek-Flash' },
     ]
   }
 }

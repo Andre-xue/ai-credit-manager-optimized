@@ -5,8 +5,9 @@ import { listMmMeta, mmCredBox } from './mmPool'
 /**
  * 签到平台模型目录拉取（v0.1.654 增量：自动获取扩到全部有凭据平台）。
  * 接口口径逐个核过（公开插件/官方文档的协议事实，独立实现）：
- * - 天翼 TeleAgent：聊天网关 OpenAI 形 /superCowork/sapi/api/v1/*，试 GET models；
- *   桌面端目录静态（dsh-connect-teleagent 实测），拉不到回落 Ethan 2026-12-15 官方清单。
+ * - 天翼 TeleAgent：无公开目录接口。聊天网关 /superCowork/sapi 需桌面客户端
+ *   双层 HMAC 签名（install_id+JWT 签名段），网页登录凭据签不了；
+ *   2026-12-15 实测旧试探地址 404。不假探，直接说明原因回落官方清单。
  * - WPS 灵犀：GET lingxi.wps.cn/api/aioffice/v1/sessions/plans → data.models[]
  *   （key/name/multiplier 智点倍率；data.plans 是 Pro/Max 模式不是模型，不收）。
  * - 百度 DuMate：cookie 换短期 token（/api/dumate/app/token/get）→
@@ -15,7 +16,8 @@ import { listMmMeta, mmCredBox } from './mmPool'
  *   data.categories[type=chat].models[]（billing_* 倍率/限免）。
  * - Qoder 国内/国际：PAT 换 jobToken 后试 openapi /api/v1/models；
  *   拉不到再读官方文档模型选择器页（docs.qoder.cn / docs.qoder.com，带倍率表）。
- * - MiniMax：设备码 OAuth token 试 agent.minimax.cn/v1/models（OpenAI 形）。
+ * - MiniMax：官方 OpenAI 形 GET api.minimax.cn/v1/models（agent.minimax.cn 下无此路由，实测 404）；
+ *   设备码 token 拉不到再读官方文档模型列表页 .md（语言模型节，公开实时）。
  * 全部拉不到由目录层回落写死清单并明示更新时间，不假装实时。
  */
 
@@ -73,40 +75,11 @@ async function firstSecret(platform: string): Promise<string> {
 // ---------------- 天翼 TeleAgent ----------------
 
 export async function fetchTeleagentModels(): Promise<FetchedModel[]> {
-  const secret = await firstSecret('teleagent')
-  const raw = secret.trim().replace(/^Bearer\s+/i, '')
-  let cookie = ''
-  let token = raw
-  if (raw.includes('=')) {
-    cookie = normalizeCookie(raw)
-    token = cookieValue(cookie, 'operationToken') || cookieValue(cookie, 'operToken')
-      || cookieValue(cookie, 'X-Token') || cookieValue(cookie, 'user_token') || ''
-  } else {
-    cookie = `operationToken=${raw}`
-  }
-  const headers: Record<string, string> = {
-    accept: 'application/json', 'accept-language': 'zh-CN,zh;q=0.9',
-    origin: 'https://agent.teleai.com.cn', referer: 'https://agent.teleai.com.cn/teleagent',
-    'user-agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
-    'x-app-version': '1.0.0', 'x-os-type': 'web', 'x-channel-id': 'web', 'x-runtime-env': 'prod',
-    cookie,
-  }
-  if (token) headers['x-token'] = token
-  const urls = [
-    'https://agent.teleai.com.cn/superCowork/sapi/api/v1/models',
-    'https://agent.teleai.com.cn/meter/super-agent/api/v1/models',
-  ]
-  let lastError = ''
-  for (const url of urls) {
-    try {
-      const res = await httpCall('GET', url, headers)
-      if (res.status !== 200) { lastError = `HTTP ${res.status}`; continue }
-      const models = parseOpenAiCatalog(parseJson(res.text))
-      if (models.length) return models
-      lastError = '目录为空'
-    } catch (e) { lastError = e instanceof Error ? e.message : String(e) }
-  }
-  throw new Error(`天翼模型目录没拉到（${lastError}）`)
+  // 天翼没有可用的公开模型目录接口：官方目录在桌面客户端内，网关请求需
+  // install_id + JWT 签名段双层 HMAC 签名，魔方拿到的网页登录凭据不含
+  // install_id，签不了。旧试探地址实测 404，继续试探只会误报，故直接
+  // 说明原因，目录层回落 Ethan 2026-12-15 官方清单并明示日期。
+  throw new Error('天翼无公开模型目录接口（需桌面客户端签名凭据），用官方清单')
 }
 
 // ---------------- WPS 灵犀 ----------------
@@ -315,24 +288,59 @@ export async function fetchQoderModels(platform: 'qoder-cn' | 'qoder-intl'): Pro
 
 // ---------------- MiniMax ----------------
 
+/** 官方文档模型列表页（Markdown）→ 语言模型节的模型行；视频/图片/语音/历史节不收 */
+export function parseMinimaxDocsModels(md: string): FetchedModel[] {
+  const out: FetchedModel[] = []
+  const seen = new Set<string>()
+  let inLang = false
+  for (const line of md.split('\n')) {
+    const h = /^(#{2,4})\s+(.+)$/.exec(line.trim())
+    if (h) {
+      // 四级标题（官方/三方模型）是语言模型节内分组，不退出
+      if (h[1].length <= 3) inLang = /语言模型/.test(h[2])
+      continue
+    }
+    if (!inLang) continue
+    const m = /^\|\s*\[?([A-Za-z][A-Za-z0-9.\-]*)\]?\s*(?:\([^)]*\))?\s*\|/.exec(line.trim())
+    if (!m) continue
+    const id = m[1]
+    if (seen.has(id) || /模型名称/.test(id)) continue
+    seen.add(id)
+    out.push({ id, name: id.replace(/^MiniMax-/, 'MiniMax ') })
+  }
+  return out
+}
+
 export async function fetchMinimaxModels(sessionPwd?: string): Promise<FetchedModel[]> {
-  const metas = listMmMeta()
-  if (!metas.length) throw new Error('MiniMax 账号池是空的')
   let lastError = ''
-  for (const meta of metas) {
+  // 1) 官方 OpenAI 形目录（api.minimax.cn / api.minimaxi.com，实测路由存在回 401；
+  //    旧 agent.minimax.cn/v1/models 实测 404，已删）
+  for (const meta of listMmMeta()) {
     try {
       const cred = await mmCredBox(meta.id, sessionPwd).load()
       if (!cred?.accessToken) { lastError = '凭据读不出'; continue }
-      for (const url of ['https://agent.minimax.cn/v1/models', 'https://agent.minimax.cn/v1/api/models']) {
+      for (const url of ['https://api.minimax.cn/v1/models', 'https://api.minimaxi.com/v1/models']) {
         const res = await httpCall('GET', url, {
           accept: 'application/json', authorization: `Bearer ${cred.accessToken}`,
         })
         if (res.status !== 200) { lastError = `HTTP ${res.status}`; continue }
         const models = parseOpenAiCatalog(parseJson(res.text))
+          .filter(m => !/hailuo|h3|speech|image|music/i.test(m.id))
         if (models.length) return models
         lastError = '目录为空'
       }
     } catch (e) { lastError = e instanceof Error ? e.message : String(e) }
   }
+  // 2) 官方文档模型列表页（公开、随上架更新，语言模型节）
+  try {
+    const res = await httpCall('GET', 'https://platform.minimax.cn/docs/faq/models.md', { accept: 'text/markdown' })
+    if (res.status === 200) {
+      const models = parseMinimaxDocsModels(res.text)
+      if (models.length >= 2) return models
+      lastError = '文档解析为空'
+    } else {
+      lastError = `文档 HTTP ${res.status}`
+    }
+  } catch (e) { lastError = e instanceof Error ? e.message : String(e) }
   throw new Error(`MiniMax 模型目录没拉到（${lastError}）`)
 }

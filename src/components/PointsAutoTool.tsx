@@ -8,7 +8,7 @@ import {
   SummaryRow, EarningsFold, PlatformCardSection, loadPlatformLayout, savePlatformLayout,
   type CompactPlatformCard, type PlatformLayout, type PlatformRegion,
 } from './PlatformDetail'
-import { PlatformSettingsSection, WorkBuddyScheduleRows } from './PlatformSettingsSection'
+import { PlatformSettingsSection } from './PlatformSettingsSection'
 import {
   readLastCheckinRun, checkinRunIsToday, runAllCheckins, accountCheckinEnabled,
 } from '../core/checkinRun'
@@ -175,7 +175,6 @@ export function PointsAutoTool({ sessionPwd, notify, onOpenPool, onUnlock, selec
     <CheckinTool sessionPwd={sessionPwd} onUnlock={onUnlock ?? (() => {})} notify={notify}
       onOpenPool={onOpenPool} onlyPlatform={meta.id} />
     <PlatformSettingsSection platform={meta.id} title={meta.name} sessionPwd={sessionPwd} notify={notify}>
-      {isWb && <WorkBuddyScheduleRows sessionPwd={sessionPwd} notify={notify} />}
     </PlatformSettingsSection>
     <EarningsFold
       totalText={`+${Math.round(todayTotal)} ${meta.unit}`}
