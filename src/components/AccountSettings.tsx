@@ -4,7 +4,10 @@ import { Loader2, Play, X } from 'lucide-react'
 import { MiniToggle } from './PlatformDetail'
 import {
   accountDisplayName, loadPinnedCurrent, loadRemarkName, savePinnedCurrent, saveRemarkName,
+  POOL_STRATEGIES, loadPoolStrategy, loadStrategyOverride, saveStrategyOverride, type PoolStrategy,
 } from '../core/poolCore'
+import { POOL_CATALOG_PLATFORMS, type PoolCatalogPlatform } from '../core/poolModelCatalog'
+import { PoolDefaultModelSelect } from './PoolModelSelect'
 import {
   accountAutoEnabled, accountDisabled, clearAccountSetting, setAccountAuto, setAccountAutoHours, setAccountDisabled,
 } from '../core/accountSettings'
@@ -98,6 +101,9 @@ export interface AccountSettingsProps {
   removeConfirmText?: string
   /** 任一设置变更后通知父级刷新 */
   onChange: () => void
+  /** 小窗内平台设置（分配策略+池默认模型）拉目录/提示用 */
+  sessionPwd?: string
+  notify?: (msg: string) => void
 }
 
 const RESERVE_PRESETS = [500, 1000, 5000]
@@ -217,6 +223,40 @@ function AccountSettingsModal(props: AccountSettingsProps & { onClose: () => voi
           </span>
         </div>
         </div>
+
+        {(POOL_CATALOG_PLATFORMS as string[]).includes(platform) && (
+          <div className="auto-section">
+            <div className="auto-section-title">{t('平台设置')}</div>
+            <div className="acct-top-grid">
+              <div className="set-row">
+                <span className="set-label">{t('分配策略')}</span>
+                <span className="set-ctl">
+                  <select className="input" aria-label={t('分配策略')}
+                    value={loadStrategyOverride(platform) ?? ''}
+                    onChange={e => {
+                      const v = e.target.value as PoolStrategy | ''
+                      saveStrategyOverride(platform, v || null)
+                      props.notify?.(v
+                        ? t('本平台策略覆盖：{label}', { label: POOL_STRATEGIES.find(x => x.id === v)?.label ?? v })
+                        : t('已恢复继承全局策略'))
+                      onChange()
+                    }}>
+                    <option value="">{t('继承全局（{label}）', {
+                      label: POOL_STRATEGIES.find(x => x.id === loadPoolStrategy())?.label ?? '',
+                    })}</option>
+                    {POOL_STRATEGIES.map(x => <option key={x.id} value={x.id}>{t(x.label)}</option>)}
+                  </select>
+                </span>
+              </div>
+              <div className="set-row">
+                <span className="set-label">{t(['workbuddy', 'marvis', 'autoclaw', 'doubao'].includes(platform) ? '池默认模型' : '默认模型')}</span>
+                <span className="set-ctl">
+                  <PoolDefaultModelSelect platform={platform as PoolCatalogPlatform} sessionPwd={props.sessionPwd} />
+                </span>
+              </div>
+            </div>
+          </div>
+        )}
 
         {!!automation?.length && (
           <div className="auto-section">

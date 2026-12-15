@@ -19,13 +19,12 @@ import {
   SummaryRow, PlatformCardSection, loadPlatformLayout, savePlatformLayout,
   type CompactPlatformCard, type PlatformLayout, type PlatformRegion,
 } from './PlatformDetail'
-import { PlatformSettingsSection } from './PlatformSettingsSection'
 import { readLastCheckinRun, checkinRunIsToday } from '../core/checkinRun'
 import { t } from '../core/i18n'
 
 /**
  * 账号/签到账户池（656 设置下沉）：主页只展示平台，点进平台展示账号卡 +
- * 平台设置区（池默认模型/模型列表/分配策略覆盖）；自动化开关在每账号
+ * 平台设置（分配策略/池默认模型）在每账号小窗（659，模型列表已去除）；自动化开关在每账号
  * 小窗里，主页/平台页不再有自动化行；全局设置在主页唯一「设置」按钮后。
  * view 由 PoolPointsTool 受控（面包屑/设置按钮/统一设置页跳转共用）。
  */
@@ -57,8 +56,6 @@ export function AccountPoolTool({ sessionPwd, onUnlock, notify, onOpenAgents, vi
       ]} />
       <LegacyMigrationBanner sessionPwd={sessionPwd} onUnlock={onUnlock} />
       <WbPoolPanel sessionPwd={sessionPwd} onUnlock={onUnlock} notify={notify} />
-      <PlatformSettingsSection platform="workbuddy" title="WorkBuddy" sessionPwd={sessionPwd} notify={notify}>
-      </PlatformSettingsSection>
     </>)
   }
 
@@ -69,7 +66,6 @@ export function AccountPoolTool({ sessionPwd, onUnlock, notify, onOpenAgents, vi
         t('策略 {label}', { label: strategyLabel('marvis') }),
       ]} />
       <MarvisPoolPanel notify={notify} />
-      <PlatformSettingsSection platform="marvis" title="Marvis" sessionPwd={sessionPwd} notify={notify} />
     </>)
   }
 
@@ -80,7 +76,6 @@ export function AccountPoolTool({ sessionPwd, onUnlock, notify, onOpenAgents, vi
         t('策略 {label}', { label: strategyLabel('autoclaw') }),
       ]} />
       <AutoclawPoolPanel notify={notify} />
-      <PlatformSettingsSection platform="autoclaw" title="AutoClaw" sessionPwd={sessionPwd} notify={notify} />
     </>)
   }
 
@@ -91,7 +86,6 @@ export function AccountPoolTool({ sessionPwd, onUnlock, notify, onOpenAgents, vi
         t('策略 {label}', { label: strategyLabel('doubao') }),
       ]} />
       <DoubaoPoolPanel notify={notify} />
-      <PlatformSettingsSection platform="doubao" title={t('豆包')} sessionPwd={sessionPwd} notify={notify} />
     </>)
   }
 
@@ -105,7 +99,6 @@ export function AccountPoolTool({ sessionPwd, onUnlock, notify, onOpenAgents, vi
       ]} />
       <CheckinTool sessionPwd={sessionPwd} onUnlock={onUnlock} notify={notify}
         onOpenPool={() => setView('wbpool')} onlyPlatform={pid} />
-      <PlatformSettingsSection platform={pid} title={name} sessionPwd={sessionPwd} notify={notify} />
     </>)
   }
 

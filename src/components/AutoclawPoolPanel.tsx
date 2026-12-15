@@ -68,7 +68,7 @@ export function AutoclawPoolPanel({ notify }: { notify: (msg: string) => void })
           const cooling = !!a.cooldownUntil && a.cooldownUntil > Date.now()
           return (
             <AccountCard key={a.id}
-              platform="autoclaw" accountId={a.id} defaultName={maskPhoneLabel(a.label)}
+              platform="autoclaw" accountId={a.id} defaultName={maskPhoneLabel(a.label)} notify={notify}
               origin={siteOf(a.site).name}
               avatar="A" avatarColor="#e0653a"
               status={a.needsRelogin ? t('需重新登录') : cooling ? t('冷却中') : isCurrent ? t('使用中') : t('正常')}

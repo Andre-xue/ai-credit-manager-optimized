@@ -46,7 +46,7 @@ export function DoubaoPoolPanel({ notify }: { notify: (msg: string) => void }) {
           const isCurrent = a.id === currentId
           return (
             <AccountCard key={a.id}
-              platform="doubao" accountId={a.id} defaultName={a.label}
+              platform="doubao" accountId={a.id} defaultName={a.label} notify={notify}
               origin={a.quota?.plan ? `${t('豆包账号')} · ${a.quota.plan}` : t('豆包账号')}
               avatar={t('豆')} avatarColor="#4a7dd4"
               status={a.error ? t('异常') : isCurrent ? t('使用中') : t('正常')}

@@ -4,7 +4,7 @@ import { t } from '../core/i18n'
 
 /**
  * 平台详情统一模板（652 定版，656 设置下沉）：一行返回按钮 + 面包屑、
- * 顶部汇总一行、账号卡网格、平台设置区。今日收益只在每账号设置小窗
+ * 顶部汇总一行、账号卡网格。今日收益只在每账号设置小窗
  * 按账号明细（658 删平台详情底部折叠区，勿再加回）。
  * 两个同款齿轮已删：全模块只剩主页右上角带文字「设置」进统一设置页，
  * 平台页/账号卡不再用齿轮（账号设置点卡上文字按钮弹小窗）。
@@ -64,7 +64,7 @@ export function SummaryRow({ title, chips, pending, onRefresh, onAdd, addLabel, 
   )
 }
 
-/** 设置行（656）：标签定宽一行，控件占满剩余宽并右对齐；小窗/平台设置区/统一设置页共用 */
+/** 设置行（656）：标签定宽一行，控件占满剩余宽并右对齐；小窗/统一设置页共用 */
 export function SettingRow({ label, children }: { label: string; children: ReactNode }) {
   return (
     <div className="set-row">

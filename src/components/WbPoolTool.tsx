@@ -211,7 +211,7 @@ export function WbPoolPanel({ sessionPwd, onUnlock, notify }: {
           ].filter(Boolean)
           return (
             <AccountCard key={m.id}
-              platform="workbuddy" accountId={m.id} defaultName={m.label}
+              platform="workbuddy" accountId={m.id} defaultName={m.label} sessionPwd={sessionPwd} notify={notify}
               origin={[t('WorkBuddy 账号'), m.uid ? `…${m.uid.slice(-6)}` : '', st.pinned ? t('置顶') : ''].filter(Boolean).join(' · ')}
               avatar="W" avatarColor="#5b8def"
               status={cooling ? t('冷却中 · 剩 {n} 分钟', { n: coolLeftMin })

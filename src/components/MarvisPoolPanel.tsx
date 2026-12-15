@@ -54,7 +54,7 @@ export function MarvisPoolPanel({ notify }: { notify: (msg: string) => void }) {
           const cooling = !!a.cooldownUntil && a.cooldownUntil > Date.now()
           return (
             <AccountCard key={a.id}
-              platform="marvis" accountId={a.id} defaultName={a.label}
+              platform="marvis" accountId={a.id} defaultName={a.label} notify={notify}
               origin={a.loginType === '1' ? t('QQ 账号') : t('微信账号')}
               avatar={a.loginType === '1' ? 'Q' : t('微')} avatarColor={a.loginType === '1' ? '#2456c8' : '#12a594'}
               status={a.needsRelogin ? t('需重新登录') : cooling ? t('冷却中') : isCurrent ? t('使用中') : t('正常')}

@@ -231,7 +231,7 @@ function TokenPlatformSection({ id, sessionPwd, notify, onMetaChange, bare }: { 
           <div className="acct-cards" style={{ marginTop: 10 }}>
             {rows.map(r => (
               <AccountCard key={r.meta.id}
-                platform={id} accountId={r.meta.id} defaultName={r.meta.label}
+                platform={id} accountId={r.meta.id} defaultName={r.meta.label} sessionPwd={sessionPwd} notify={notify}
                 origin={t('{platform}账号', { platform: meta.name })}
                 avatar={PLATFORM_AVATAR[id]?.short ?? meta.name.slice(0, 1)}
                 avatarColor={PLATFORM_AVATAR[id]?.color ?? '#7c3aed'}
@@ -641,7 +641,7 @@ export function CheckinTool({ sessionPwd, onUnlock, notify, onBack, onOpenPool, 
           <div className="acct-cards" style={{ marginTop: 10 }}>
             {poolStatuses.map(s => (
               <AccountCard key={s.meta.id}
-                platform="workbuddy" accountId={s.meta.id} defaultName={s.meta.label}
+                platform="workbuddy" accountId={s.meta.id} defaultName={s.meta.label} sessionPwd={sessionPwd} notify={notify}
                 origin={t('WorkBuddy 账号')}
                 avatar="W" avatarColor="#5b8def"
                 status={s.error ? t('异常') : s.status?.state === 'claimable' ? t('待签到')
@@ -721,7 +721,7 @@ export function CheckinTool({ sessionPwd, onUnlock, notify, onBack, onOpenPool, 
           <div className="acct-cards" style={{ marginTop: 10 }}>
             {mmStatuses.map(s => (
               <AccountCard key={s.meta.id}
-                platform="minimax" accountId={s.meta.id} defaultName={s.meta.label}
+                platform="minimax" accountId={s.meta.id} defaultName={s.meta.label} sessionPwd={sessionPwd} notify={notify}
                 origin={t('MiniMax 账号')}
                 avatar="M" avatarColor="#c0272d"
                 status={s.error ? t('异常') : s.status?.state === 'claimable' ? t('待签到')
