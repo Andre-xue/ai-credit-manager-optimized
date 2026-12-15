@@ -341,6 +341,46 @@ export const WB_FALLBACK_MODELS: WbModel[] = [
   { id: 'deepseek-v4-pro', name: 'Deepseek-V4-Pro', credits: '' },
 ]
 
+/**
+ * 官方可用清单过滤（660，Ethan 真机：接口拉到 38 个、官方才 14 个）。
+ * 目录 payload 是全量条目（含生图/视频/旧模型），官方选择器只展示
+ * agents 里 cli 的白名单（xdpool 克隆实测同口径：payload {models, agents}，
+ * cli 白名单即官方可用清单）。过滤：①disabled 删；②无 token 上限的
+ * 生图/视频条目删（字段存在时才按此过滤，防接口改形全删）；③有 cli
+ * 白名单且交集非空时只留白名单并按白名单顺序；④按 id 去重。
+ */
+export function filterWbCatalog(rawModels: unknown, rawAgents: unknown): WbModel[] {
+  const raw = Array.isArray(rawModels) ? rawModels : []
+  const entries = raw.map(m => (m && typeof m === 'object' ? m : {}) as Record<string, unknown>)
+    .filter(o => typeof o.id === 'string' && o.id && o.disabled !== true)
+  const hasLimits = entries.some(o => typeof o.maxInputTokens === 'number' && o.maxInputTokens > 0)
+  const usable = hasLimits
+    ? entries.filter(o => typeof o.maxInputTokens === 'number' && o.maxInputTokens > 0
+        && typeof o.maxOutputTokens === 'number' && o.maxOutputTokens > 0)
+    : entries
+  const byId = new Map<string, WbModel>()
+  for (const o of usable) {
+    const id = o.id as string
+    if (!byId.has(id)) byId.set(id, {
+      id,
+      name: typeof o.name === 'string' && o.name ? o.name : id,
+      credits: typeof o.credits === 'string' ? o.credits : '',
+    })
+  }
+  let cliIds: string[] = []
+  if (Array.isArray(rawAgents)) {
+    for (const a of rawAgents) {
+      const o = (a && typeof a === 'object' ? a : {}) as Record<string, unknown>
+      if (o.name === 'cli' && Array.isArray(o.models)) {
+        cliIds = o.models.filter((x): x is string => typeof x === 'string')
+        break
+      }
+    }
+  }
+  const whitelisted = cliIds.map(id => byId.get(id)).filter((m): m is WbModel => !!m)
+  return whitelisted.length ? whitelisted : [...byId.values()]
+}
+
 /** 池可用模型目录（取第一个可用账号的目录，内存缓存 5 分钟；force 跳过缓存手动拉） */
 export async function poolModels(pwd?: string, force = false): Promise<WbModel[]> {
   if (!force && modelCache && Date.now() - modelCache.at < 5 * 60 * 1000) return modelCache.models
@@ -349,29 +389,35 @@ export async function poolModels(pwd?: string, force = false): Promise<WbModel[]
   for (const meta of [...ready, ...cooling]) {
     const cred = await poolCredBox(meta.id, pwd).load()
     if (!cred) continue
-    try {
-      const res = await httpCall('GET', `${billingBase(cred)}/console/enterprises/personal/models`, {
+    // 660：先拉 xdpool 实测的官方目录口径（chatBase /v2/...，payload 带
+    // agents cli 白名单），拉不到再回落旧 /console 口径，两边同过滤。
+    const attempts: [string, Record<string, string>][] = [
+      [`${chatBase(cred)}/v2/enterprises/personal/models`, {
+        Authorization: `Bearer ${cred.accessToken}`, accept: 'application/json',
+        Origin: billingBase(cred), Referer: `${billingBase(cred)}/`, 'User-Agent': CHAT_UA,
+        ...(cred.uid ? { 'X-User-Id': cred.uid } : {}),
+        ...(cred.domain ? { 'X-Domain': cred.domain } : {}),
+      }],
+      [`${billingBase(cred)}/console/enterprises/personal/models`, {
         Authorization: `Bearer ${cred.accessToken}`, accept: 'application/json',
         ...(cred.uid ? { 'X-User-Id': cred.uid } : {}),
         ...(cred.domain ? { 'X-Domain': cred.domain } : {}),
-      })
-      if (res.status >= 400) continue
-      const body = parseJson(res.text)
-      const payload = (body?.data && typeof body.data === 'object' ? body.data : body) as { models?: unknown } | null
-      const raw = Array.isArray(payload?.models) ? payload.models : []
-      const models: WbModel[] = raw.map(m => {
-        const o = (m && typeof m === 'object' ? m : {}) as Record<string, unknown>
-        return {
-          id: typeof o.id === 'string' ? o.id : '',
-          name: typeof o.name === 'string' && o.name ? o.name : (typeof o.id === 'string' ? o.id : ''),
-          credits: typeof o.credits === 'string' ? o.credits : '',
+      }],
+    ]
+    for (const [url, headers] of attempts) {
+      try {
+        const res = await httpCall('GET', url, headers)
+        if (res.status >= 400) continue
+        const body = parseJson(res.text)
+        const payload = (body?.data && typeof body.data === 'object' ? body.data : body) as
+          { models?: unknown; agents?: unknown } | null
+        const models = filterWbCatalog(payload?.models, payload?.agents)
+        if (models.length) {
+          modelCache = { at: Date.now(), models }
+          return models
         }
-      }).filter(m => m.id)
-      if (models.length) {
-        modelCache = { at: Date.now(), models }
-        return models
-      }
-    } catch { /* 换下一个账号试 */ }
+      } catch { /* 换口径/下一个账号试 */ }
+    }
   }
   return []
 }
