@@ -33,7 +33,7 @@ describe('659 平台设置进小窗、模型列表去除', () => {
   const acct = read('src/components/AccountSettings.tsx')
   const poolSel = read('src/components/PoolModelSelect.tsx')
   it('小窗横向排分配策略+池默认模型', () => {
-    expect(acct).toContain("t('平台设置')")
+    expect(acct).toContain("t('本账号设置')")
     expect(acct).toContain("t('分配策略')")
     expect(acct).toContain('PoolDefaultModelSelect')
   })

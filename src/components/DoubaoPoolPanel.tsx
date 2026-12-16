@@ -55,21 +55,21 @@ export function DoubaoPoolPanel({ notify }: { notify: (msg: string) => void }) {
               showPin
               automation={[checkinAutoItem('doubao', a.id, bump)]}
               quota={a.quota?.windows.length
-                ? a.quota.windows.map(w => (
-                  <span key={w.label}>{w.label} {t('已用')} <b>{Math.round(w.usedPercent)}%</b>
-                    {w.resetsAt ? <span> · {new Date(w.resetsAt).toLocaleString()} {t('重置')}</span> : null}
-                  </span>
+                ? a.quota.windows.map((w, i) => (
+                  <span key={w.label} className={i === 0 ? 'big' : undefined}>{i === 0 ? t('余额') : w.label} {t('已用')} <b>{Math.round(w.usedPercent)}%</b></span>
                 ))
-                : <span>{t('额度未查询')}</span>}
-              signLine={a.error ?? undefined}
+                : <span>{t('余额未查询')}</span>}
+              signLine={a.error ?? (a.quota?.windows[0]?.resetsAt
+                ? `${new Date(a.quota.windows[0].resetsAt).toLocaleString()} ${t('重置')}`
+                : a.quota ? t('额度已更新') : t('状态加载中…'))}
               signBad={!!a.error}
               actions={<>
                 <button className="btn sm" disabled={busy === a.id}
                   onClick={() => { setBusy(a.id); void refreshDoubaoQuota(a.id)
                     .catch(e => notify(e instanceof Error ? e.message : String(e)))
                     .finally(() => { setBusy(''); bump() }) }}>{t('刷新额度')}</button>
-                {doubaoLoginSupported() && (
-                  <button className="btn sm" disabled={!!busy} onClick={() => void doLogin(a.id)}>{t('重新登录')}</button>
+                {a.error && doubaoLoginSupported() && (
+                  <button className="btn sm primary" disabled={!!busy} onClick={() => void doLogin(a.id)}>{t('重新登录')}</button>
                 )}
               </>}
               removeConfirmText={t('移除豆包账号？签到中心同账号也会移除。只从魔方移除，不影响平台账号本身。')}

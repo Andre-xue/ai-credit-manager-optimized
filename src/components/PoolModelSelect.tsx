@@ -50,20 +50,17 @@ function usePoolCatalog(platform: PoolCatalogPlatform, sessionPwd?: string) {
 
 /** 池默认模型下拉（659：进每账号设置小窗；模型列表/刷新区全去除，
  * 选项仍走目录自动获取+缓存，打开小窗即拉） */
-export function PoolDefaultModelSelect({ platform, sessionPwd }: {
+export function PoolDefaultModelSelect({ platform, accountId, sessionPwd }: {
   platform: PoolCatalogPlatform
+  /** 665 单账号口径：只改这个账号的默认模型，不影响同平台其他账号 */
+  accountId: string
   sessionPwd?: string
 }) {
   const { result } = usePoolCatalog(platform, sessionPwd)
-  const [model, setModel] = useState(() => platform === 'workbuddy' ? getPoolModelPref() : loadPoolDefaultModel(platform))
-  useEffect(() => {
-    if (platform !== 'workbuddy') return
-    return onPoolModelPrefChange(m => setModel(m))
-  }, [platform])
+  const [model, setModel] = useState(() => loadPoolDefaultModel(platform, accountId))
   const pick = (v: string) => {
     setModel(v)
-    if (platform === 'workbuddy') setPoolModelPref(v)
-    else savePoolDefaultModel(platform, v)
+    savePoolDefaultModel(platform, v, accountId)
   }
   const prefMissing = !!model && !result.models.some(m => m.id === model)
   return (

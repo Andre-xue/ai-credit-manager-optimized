@@ -207,7 +207,9 @@ function TokenPlatformSection({ id, sessionPwd, notify, onMetaChange, bare, comp
               {busy === 'login-capture' ? <Loader2 size={14} className="spin" /> : <KeyRound size={14} />} {t('登录获取')}
             </button>
           )}
-          <button className="btn sm" disabled={adding} onClick={() => setAdding(true)}><UserPlus size={14} /> 添加账号</button>
+          {!checkinLoginSupported(id) && (
+            <button className="btn sm" disabled={adding} onClick={() => setAdding(true)}><UserPlus size={14} /> 添加账号</button>
+          )}
           {rows.length > 0 && (
             <button className="btn sm" disabled={busy === 'status'} onClick={() => void refresh()}>
               {busy === 'status' ? <Loader2 size={14} className="spin" /> : <RefreshCw size={14} />} 刷新
@@ -661,9 +663,10 @@ export function CheckinTool({ sessionPwd, onUnlock, notify, onBack, onOpenPool, 
                   : s.status?.state === 'claimed' ? t('已签 ✓') : '…'}
                 statusKind={s.error ? 'warn' : s.status?.state === 'claimed' ? 'ok' : 'idle'}
                 automation={workbuddyAutoItems(s.meta.id, () => setTokenTick(x => x + 1), sessionPwd, notify)}
-                signLine={s.error ?? (s.status
-                  ? `${s.status.message}${s.status.streakDays > 0 ? ` · ${t('连签 {n} 天', { n: s.status.streakDays })}` : ''}`
-                  : t('状态加载中…'))}
+                quota={typeof s.status?.balance === 'number'
+                  ? <span className="big">{t('余额')} <b>{Math.round(s.status.balance).toLocaleString()}</b></span>
+                  : <span>{t('余额未查询')}</span>}
+                signLine={s.error ?? (s.status ? s.status.message : t('状态加载中…'))}
                 signBad={!!s.error}
                 signIdle={!s.error && !s.status}
                 actions={s.status?.state === 'claimable' ? (
@@ -742,26 +745,11 @@ export function CheckinTool({ sessionPwd, onUnlock, notify, onBack, onOpenPool, 
                 statusKind={s.error ? 'warn' : s.status?.state === 'claimed' ? 'ok' : 'idle'}
                 automation={[checkinAutoItem('minimax', s.meta.id, () => setTokenTick(x => x + 1))]}
                 quota={typeof s.status?.balance === 'number'
-                  ? <span className="big">{t('剩余')} <b>{Math.round(s.status.balance).toLocaleString()}</b></span>
-                  : undefined}
-                signLine={s.error ?? (s.status
-                  ? `${s.status.message}${s.status.streakDays > 0 ? ` · ${t('连签 {n} 天', { n: s.status.streakDays })}` : ''}`
-                  : t('状态加载中…'))}
+                  ? <span className="big">{t('余额')} <b>{Math.round(s.status.balance).toLocaleString()}</b></span>
+                  : <span>{t('余额未查询')}</span>}
+                signLine={s.error ?? (s.status ? s.status.message : t('状态加载中…'))}
                 signBad={!!s.error}
                 signIdle={!s.error && !s.status}
-                extra={s.status?.days && s.status.days.length > 0 ? (
-                  <div style={{ display: 'flex', gap: 6, marginTop: 10, flexWrap: 'wrap' }}>
-                    {s.status.days.map(d => (
-                      <span key={d.dayNo} style={{
-                        fontSize: 11, padding: '2px 7px', borderRadius: 999,
-                        border: d.isToday ? '1.5px solid var(--accent, #6c5ce7)' : '1px solid var(--border)',
-                        opacity: d.claimed ? 1 : 0.75, background: d.claimed ? 'var(--panel-2)' : 'transparent',
-                      }}>
-                        {t('第{n}天', { n: d.dayNo })} · {d.points}{d.claimed ? ' ✓' : d.isToday ? ` · ${t('今天')}` : ''}
-                      </span>
-                    ))}
-                  </div>
-                ) : undefined}
                 actions={s.status?.state === 'claimable' ? (
                   <button className="btn sm primary" disabled={busy === `mm-claim:${s.meta.id}`}
                     onClick={() => void claimMmOne(s.meta.id, s.meta.label)}>

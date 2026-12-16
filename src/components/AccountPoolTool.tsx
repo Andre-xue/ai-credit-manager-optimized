@@ -3,7 +3,7 @@ import { WbPoolPanel } from './WbPoolTool'
 import { LegacyMigrationBanner } from './LegacyMigrationBanner'
 import { listPoolMeta, getPoolState, orderPoolCandidates } from '../core/wbPool'
 import {
-  POOL_STRATEGIES, loadStrategyOverride, effectivePoolStrategy, currentAccountId, accountDisplayName,
+  POOL_STRATEGIES, effectivePoolStrategy, currentAccountId, accountDisplayName,
 } from '../core/poolCore'
 import { MarvisPoolPanel } from './MarvisPoolPanel'
 import { listMarvisAccounts } from '../core/marvis'
@@ -40,8 +40,9 @@ export function AccountPoolTool({ sessionPwd, onUnlock, notify, onOpenAgents, vi
   const [layout, setLayout] = useState<PlatformLayout>(loadPlatformLayout)
   const [, setNonce] = useState(0)
   const strategyLabel = (platform: string) => {
+    // 665 策略覆盖每账号一份，平台汇总只显全局策略
     const label = POOL_STRATEGIES.find(x => x.id === effectivePoolStrategy(platform))?.label ?? ''
-    return loadStrategyOverride(platform) ? t('{label}（覆盖）', { label: t(label) }) : t(label)
+    return t(label)
   }
   const metas = listPoolMeta()
   const state = getPoolState()
@@ -70,13 +71,14 @@ export function AccountPoolTool({ sessionPwd, onUnlock, notify, onOpenAgents, vi
     </>)
   }
 
-  if (view === 'autoclaw') {
+  if (view === 'autoclaw' || view === 'autoclaw-intl') {
+    const site = view === 'autoclaw-intl' ? 'intl' : 'cn'
     return (<>
-      <SummaryRow title="AutoClaw" chips={[
-        t('{n} 个账号', { n: listAutoclawAccounts().length }),
+      <SummaryRow title={site === 'intl' ? t('AutoClaw 国际') : 'AutoClaw'} chips={[
+        t('{n} 个账号', { n: listAutoclawAccounts().filter(a => a.site === site).length }),
         t('策略 {label}', { label: strategyLabel('autoclaw') }),
       ]} />
-      <AutoclawPoolPanel notify={notify} />
+      <AutoclawPoolPanel notify={notify} site={site} />
     </>)
   }
 
@@ -158,7 +160,7 @@ export function AccountPoolTool({ sessionPwd, onUnlock, notify, onOpenAgents, vi
       onClick: () => setView('wbpool'),
     },
     (() => {
-      const ac = listAutoclawAccounts()
+      const ac = listAutoclawAccounts().filter(a => a.site === 'cn')
       const total = ac.reduce((a, m) => a + (m.wallet?.total ?? 0), 0)
       const known = ac.some(m => m.wallet)
       const cur = ac.find(a => a.id === currentAccountId(ac, 'autoclaw'))
@@ -246,6 +248,22 @@ export function AccountPoolTool({ sessionPwd, onUnlock, notify, onOpenAgents, vi
         meta: <><b>{n}</b> {t('个账号')} · {t('每日签到')}</>,
         foot: signFoot(n > 0, pname),
         onClick: () => setView('checkin:qoder-intl'),
+      } satisfies CompactPlatformCard
+    })(),
+    (() => {
+      const ac = listAutoclawAccounts().filter(a => a.site === 'intl')
+      const total = ac.reduce((a, m) => a + (m.wallet?.total ?? 0), 0)
+      const known = ac.some(m => m.wallet)
+      const cur = ac.find(a => a.id === currentAccountId(ac, 'autoclaw'))
+      return {
+        key: 'autoclaw-intl', name: t('AutoClaw 国际'), short: 'A', color: '#e0653a',
+        joined: ac.length > 0, badge: ac.length ? t('已接入') : t('未添加'),
+        value: known ? Math.round(total).toLocaleString() : '—', unit: t('合计积分'),
+        meta: poolMeta(ac.length, 'autoclaw'),
+        foot: ac.length
+          ? poolFoot(cur ? accountDisplayName('autoclaw', cur.id, maskPhoneLabel(cur.label)) : '')
+          : <span className="pp-add">＋ {t('添加账号')}</span>,
+        onClick: () => setView('autoclaw-intl'),
       } satisfies CompactPlatformCard
     })(),
     agentCard('kimi', 'Kimi Code', 'K', '#17181d', t('工作台派活'), t('自身登录 · Plus 周额度')),

@@ -202,7 +202,7 @@ export function WbPoolPanel({ sessionPwd, onUnlock, notify }: {
           const disabled = !!st.disabled || accountDisabled('workbuddy', m.id)
           const signParts = [
             info?.error ? t('签到查询失败：{msg}', { msg: info.error })
-              : info?.status ? `${info.status.message}${info.status.streakDays > 0 ? ` · ${t('连签 {n} 天', { n: info.status.streakDays })}` : ''}` : '',
+              : info?.status ? info.status.message : '',
             exp ? t('令牌 {date} 到期', { date: new Date(exp).toLocaleDateString('zh-CN', { month: 'numeric', day: 'numeric' }) }) : '',
             st.lastUsedAt ? t('最近调用 {time}', { time: new Date(st.lastUsedAt).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' }) }) : '',
             cooling ? t('冷却至 {time}', { time: new Date(st.cooldownUntil!).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' }) }) : '',
@@ -233,10 +233,10 @@ export function WbPoolPanel({ sessionPwd, onUnlock, notify }: {
                 setAccountDisabled('workbuddy', m.id, v)
               }}
               quota={ci?.error
-                ? <span>{t('积分查询失败：{msg}', { msg: ci.error })}</span>
+                ? <span>{t('余额查询失败：{msg}', { msg: ci.error })}</span>
                 : ci?.summary
-                  ? <span className="big">{t('积分')} <b>{Math.round(ci.summary.totalRemain).toLocaleString()}</b></span>
-                  : <span>{t('积分未查询')}</span>}
+                  ? <span className="big">{t('余额')} <b>{Math.round(ci.summary.totalRemain).toLocaleString()}</b></span>
+                  : <span>{t('余额未查询')}</span>}
               signLine={signParts.length ? signParts.join(' · ') : undefined}
               signBad={!!(info?.error || st.revoked || st.lastError)}
               actions={<>

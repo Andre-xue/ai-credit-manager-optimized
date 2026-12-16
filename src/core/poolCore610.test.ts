@@ -90,12 +90,15 @@ describe('五分配策略与留底积分', () => {
     savePoolStrategy('expiry')
     expect(loadPoolStrategy()).toBe('expiry')
     expect(effectivePoolStrategy('marvis')).toBe('expiry')
-    saveStrategyOverride('marvis', 'priority')
-    expect(loadStrategyOverride('marvis')).toBe('priority')
-    expect(effectivePoolStrategy('marvis')).toBe('priority')
-    expect(effectivePoolStrategy('autoclaw')).toBe('expiry')
-    saveStrategyOverride('marvis', null)
+    // 665 单账号口径：覆盖只作用该账号，同平台其他账号不受影响
+    saveStrategyOverride('marvis', 'priority', 'a')
+    expect(loadStrategyOverride('marvis', 'a')).toBe('priority')
+    expect(loadStrategyOverride('marvis', 'b')).toBeNull()
+    expect(effectivePoolStrategy('marvis', 'a')).toBe('priority')
+    expect(effectivePoolStrategy('marvis', 'b')).toBe('expiry')
     expect(effectivePoolStrategy('marvis')).toBe('expiry')
+    saveStrategyOverride('marvis', null, 'a')
+    expect(effectivePoolStrategy('marvis', 'a')).toBe('expiry')
     bindStickyAccount('conv1', 'b')
     expect(stickyAccountFor('conv1')).toBe('b')
   })
@@ -189,5 +192,26 @@ describe('账号自定义备注名（651）', () => {
     expect(accountDisplayName('marvis', 'wx1', '微信账号')).toBe('微信账号')
     saveRemarkName('marvis', 'wx2', null)
     expect(accountDisplayName('marvis', 'wx2', '微信账号')).toBe('微信账号')
+  })
+})
+
+describe('665 分配策略/默认模型单账号作用域', () => {
+  it('默认模型按账号隔离', async () => {
+    const { loadPoolDefaultModel, savePoolDefaultModel } = await import('./poolCore')
+    savePoolDefaultModel('marvis', 'gpt-5.4', 'a')
+    expect(loadPoolDefaultModel('marvis', 'a')).toBe('gpt-5.4')
+    expect(loadPoolDefaultModel('marvis', 'b')).toBe('')
+    savePoolDefaultModel('marvis', '', 'a')
+    expect(loadPoolDefaultModel('marvis', 'a')).toBe('')
+  })
+  it('改一个账号策略只动它自己的排序位置', () => {
+    savePoolStrategy('balanced')
+    const accounts = [{ id: 'a' }, { id: 'b' }, { id: 'c' }]
+    const avail = (x: { id: string }) => ({ avail: x.id === 'a' ? 100 : x.id === 'b' ? 50 : 10 })
+    expect(orderAccountsByStrategy(accounts, 'marvis', avail).map(x => x.id)).toEqual(['a', 'b', 'c'])
+    saveStrategyOverride('marvis', 'priority', 'c')
+    // c 设优先用完靠前；a/b 仍按均衡（余额高优先）相对顺序不变
+    expect(orderAccountsByStrategy(accounts, 'marvis', avail).map(x => x.id)).toEqual(['c', 'a', 'b'])
+    saveStrategyOverride('marvis', null, 'c')
   })
 })

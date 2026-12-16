@@ -9,17 +9,17 @@ import {
 } from '../core/autoclaw'
 import { t } from '../core/i18n'
 
-/** AutoClaw 账户池管理（v0.1.639；656 统一账号卡 + 小窗）：国内短信登录、双站粘贴兜底。 */
-export function AutoclawPoolPanel({ notify }: { notify: (msg: string) => void }) {
+/** AutoClaw 账户池管理（665 国内/国际单独开模块）：国内短信登录添加；
+ *  国际站单独模块粘贴 token 添加，国内页不再有粘贴行。两站账号同池调用。 */
+export function AutoclawPoolPanel({ notify, site = 'cn' }: { notify: (msg: string) => void; site?: 'cn' | 'intl' }) {
   const [nonce, setNonce] = useState(0)
   const [busy, setBusy] = useState('')
   const [phone, setPhone] = useState('')
   const [code, setCode] = useState('')
   const [codeSent, setCodeSent] = useState(false)
-  const [pasteSite, setPasteSite] = useState<'cn' | 'intl'>('cn')
-  const [paste, setPaste] = useState('')
   const [history, setHistory] = useState<string[]>([])
-  const accounts = listAutoclawAccounts()
+  const [paste, setPaste] = useState('')
+  const accounts = listAutoclawAccounts().filter(a => a.site === site)
   void nonce
   const bump = () => setNonce(n => n + 1)
 
@@ -48,6 +48,19 @@ export function AutoclawPoolPanel({ notify }: { notify: (msg: string) => void })
 
   return (
     <div>
+      {site === 'intl' && (
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 16 }}>
+          <input className="input" placeholder={t('粘贴 access token 或 JSON')} value={paste}
+            onChange={e => setPaste(e.target.value)} style={{ flex: 1, minWidth: 200 }} />
+          <button className="btn primary" disabled={!!busy || !paste.trim()}
+            onClick={() => void run('paste', async () => {
+              const r = await autoclawAddByPaste('intl', paste)
+              setPaste('')
+              return t('AutoClaw 账号「{label}」已加入账户池', { label: r.meta.label })
+            })}>{t('粘贴添加')}</button>
+        </div>
+      )}
+      {site === 'cn' && (<>
       <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 10 }}>
         <input className="input" placeholder={t('国内手机号')} value={phone}
           onChange={e => setPhone(e.target.value)} style={{ width: 160 }} />
@@ -80,21 +93,8 @@ export function AutoclawPoolPanel({ notify }: { notify: (msg: string) => void })
           ))}
         </div>
       )}
-      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 16 }}>
-        <select className="input" value={pasteSite} onChange={e => setPasteSite(e.target.value as 'cn' | 'intl')} style={{ width: 130 }}>
-          <option value="cn">{t('国内站')}</option>
-          <option value="intl">{t('国际站')}</option>
-        </select>
-        <input className="input" placeholder={t('粘贴 access token 或 JSON')} value={paste}
-          onChange={e => setPaste(e.target.value)} style={{ flex: 1, minWidth: 200 }} />
-        <button className="btn" disabled={!!busy || !paste.trim()}
-          onClick={() => void run('paste', async () => {
-            const r = await autoclawAddByPaste(pasteSite, paste)
-            setPaste('')
-            return t('AutoClaw 账号「{label}」已加入账户池', { label: r.meta.label })
-          })}>{t('粘贴添加')}</button>
-      </div>
-      {!accounts.length && <div style={{ fontSize: 13, color: 'var(--text-3)' }}>{t('还没有 AutoClaw 账号。')}</div>}
+      </>)}
+      {!accounts.length && <div style={{ fontSize: 13, color: 'var(--text-3)' }}>{site === 'intl' ? t('还没有 AutoClaw 国际站账号，粘贴 token 添加。') : t('还没有 AutoClaw 账号。')}</div>}
       <div className="acct-cards">
         {accounts.map(a => {
           const isCurrent = a.id === currentId
@@ -113,9 +113,9 @@ export function AutoclawPoolPanel({ notify }: { notify: (msg: string) => void })
                 onChange: v => setAccountReserveCredits('autoclaw', a.id, v),
               }}
               quota={a.wallet
-                ? <span className="big">{t('总积分')} <b>{Math.round(a.wallet.total).toLocaleString()}</b></span>
-                : <span>{t('额度未查询')}</span>}
-              signLine={(a.walletError || a.lastError) ?? undefined}
+                ? <span className="big">{t('余额')} <b>{Math.round(a.wallet.total).toLocaleString()}</b></span>
+                : <span>{t('余额未查询')}</span>}
+              signLine={(a.walletError || a.lastError) ?? (a.wallet ? t('额度已更新') : t('状态加载中…'))}
               signBad={!!(a.walletError || a.lastError)}
               actions={<>
                 <button className="btn sm" disabled={busy === a.id}

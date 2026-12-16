@@ -3,7 +3,7 @@ import { encryptLocalSecret, decryptStoredSecret, isLegacyCipher, migrateCipherV
 import {
   effectivePoolStrategy, nextRoundRobinCursor, stickyAccountFor, bindStickyAccount,
   parseCreditPackages, classifyPoolError, parseRateLimitReset, sanitizePoolMessages,
-  orderByStrategy, planKeepalive, recordPoolUsage, loadPinnedCurrent, type CreditSummary,
+  orderByStrategy, planKeepalive, recordPoolUsage, loadPinnedCurrent, loadPoolDefaultModel, type CreditSummary,
 } from './poolCore'
 import {
   httpCall, parseJson, workbuddyRefresh, getWorkbuddyStatus, claimWorkbuddy,
@@ -534,26 +534,30 @@ export async function poolChat(
 ): Promise<PoolChatResult> {
   const metas = listPoolMeta()
   if (!metas.length) throw new Error('账号池是空的，先添加 WorkBuddy 账号')
-  let model = opts?.model || getPoolModelPref()
-  if (!model) {
+  // 665 默认模型/分配策略每账号一份：显式选的模型优先，其次该账号自己的默认模型，
+  // 再其次全局偏好（翻译面板那份），都没有走目录第一个
+  let fallbackModel = opts?.model || getPoolModelPref()
+  if (!fallbackModel) {
     const models = await poolModels(pwd).catch(() => [])
-    model = models[0]?.id ?? ''
+    fallbackModel = models[0]?.id ?? ''
   }
-  if (!model) throw new Error('拿不到 WorkBuddy 的模型目录（账号可能未登录或目录接口变更）')
+  if (!fallbackModel) throw new Error('拿不到 WorkBuddy 的模型目录（账号可能未登录或目录接口变更）')
   const strategy = effectivePoolStrategy('workbuddy')
   const { ready, resting } = orderByStrategy(metas, readPoolState(), {
-    strategy, model, now: Date.now(),
+    strategy, strategyFor: id => effectivePoolStrategy('workbuddy', id),
+    model: fallbackModel, now: Date.now(),
     stickyId: opts?.conversationKey ? stickyAccountFor(opts.conversationKey) : undefined,
-    rrCursor: strategy === 'round-robin' ? nextRoundRobinCursor() : 0,
+    rrCursor: nextRoundRobinCursor(),
     pinnedId: loadPinnedCurrent('workbuddy'),
   })
   const candidates = [...ready, ...resting.map(r => r.meta)]
   if (!candidates.length) throw new Error('账号池里的账号都被停用了')
-  const body = JSON.stringify({ model, messages: sanitizePoolMessages(messages), stream: true })
   const errors: string[] = []
   let attemptNo = 0
   for (const meta of candidates) {
     attemptNo++
+    const model = opts?.model || loadPoolDefaultModel('workbuddy', meta.id) || fallbackModel
+    const body = JSON.stringify({ model, messages: sanitizePoolMessages(messages), stream: true })
     const box = poolCredBox(meta.id, pwd)
     let cred = await box.load()
     if (!cred) { errors.push(`${meta.label}：凭据解不开（旧版凭据还没迁移或凭据损坏）`); continue }

@@ -375,12 +375,12 @@ export async function doubaoChat(
   messages: { role: string; content: string }[],
   opts: { model?: string; onDelta?: (d: string) => void },
 ): Promise<{ text: string; accountLabel: string }> {
-  const model = opts.model || loadPoolDefaultModel('doubao') || DOUBAO_MODELS[0].id
   const metas = pinnedFirst(listTokenMeta('doubao'), 'doubao')
   if (!metas.length) throw new Error('豆包账号池是空的，先到 账号/签到登录豆包')
   const prompt = messages.map(m => (m.role === 'user' ? m.content : `[${m.role}] ${m.content}`)).join('\n\n')
   let lastError = ''
   for (const meta of metas) {
+    const model = opts.model || loadPoolDefaultModel('doubao', meta.id) || DOUBAO_MODELS[0].id
     try {
       const cookie = await loadTokenSecret('doubao', meta.id)
       if (!cookie) { lastError = `豆包 ${meta.label} 凭据读不出`; continue }

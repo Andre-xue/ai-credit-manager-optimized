@@ -65,7 +65,7 @@ import {
   currentPoolModels, refreshPoolModels, POOL_MODELS_EVENT,
   type PoolCatalogModel, type PoolCatalogPlatform,
 } from '../core/poolModelCatalog'
-import { loadPoolDefaultModel, POOL_DEFAULT_MODEL_EVENT } from '../core/poolCore'
+import { POOL_DEFAULT_MODEL_EVENT } from '../core/poolCore'
 import { defaultChatEngine } from '../core/workshopChat'
 import { collectMcpTools, loadToolCallingEnabled, runToolChatLoop } from '../core/toolChat'
 import { buildSearchContextCached, loadWebSearchEnabled, saveWebSearchEnabled } from '../core/webSearch'
@@ -831,7 +831,7 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
   }, [wbPoolModels, wbPoolPhase])
   const poolOptions = (platform: PoolCatalogPlatform, label: string, has: boolean) => {
     if (!has) return []
-    const def = platform === 'workbuddy' ? getPoolModelPref() : loadPoolDefaultModel(platform)
+    const def = platform === 'workbuddy' ? getPoolModelPref() : '' // 665 默认模型每账号一份，平台层不标默认
     const models = [...(poolCatalog[platform] ?? [])]
       .sort((a, b) => (b.id === def ? 1 : 0) - (a.id === def ? 1 : 0))
     return models.map(m => ({

@@ -92,6 +92,7 @@ import { loadWebdavConfig, saveWebdavConfig, loadIcloudSyncConfig, saveIcloudSyn
 import { saveBackupToIcloudDrive } from './core/cloudSnapshots'
 import { autoCheckinTick, resolveAutoCheckinPassword, countPendingCheckins } from './core/checkinRun'
 import { pointsAutoTick } from './core/pointsAuto'
+import { marvisKeepaliveTick } from './core/marvis'
 import { freeGamesCheckDue, runFreeGamesAutoRefresh, summarizeCheckResult } from './core/freeGames'
 import { migrateAllOperationalCreds } from './core/credMigration'
 import {
@@ -1061,6 +1062,17 @@ function App() {
     const t = window.setInterval(() => { void tick() }, 60 * 1000)
     return () => window.clearInterval(t)
   }, [notify, sessionPwd])
+
+  // ---- Marvis 登录态保活（v0.1.665）：微信 access token 只有 2 小时，凌晨登录、
+  // App 闲置到晚上没人续期，refresh token 跟着死透只能重登。App 运行期间（含桌面
+  // 菜单栏常驻）每分钟检查一轮，到期账号提前续期；不需要解锁（凭据设备密钥加密）。
+  // App 完全关闭期间无法保活，启动时立即补一轮。 ----
+  useEffect(() => {
+    const run = () => { void marvisKeepaliveTick().catch(() => 0) }
+    run()
+    const t = window.setInterval(run, 60 * 1000)
+    return () => window.clearInterval(t)
+  }, [])
 
   // ---- v0.1.486 本机长期解锁（桌面托管 v0.1.525 改本机文件副本）：启动时若
   // 「保持解锁」开且托管副本里有能通过保险箱校验的主密码，静默恢复 Key 使用

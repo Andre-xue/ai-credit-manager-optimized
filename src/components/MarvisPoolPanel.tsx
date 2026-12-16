@@ -66,14 +66,12 @@ export function MarvisPoolPanel({ notify }: { notify: (msg: string) => void }) {
                 onChange: v => setAccountReserveCredits('marvis', a.id, v),
               }}
               quota={a.wallet ? (<>
-                <span className="big">{t('可用')} <b>{fmt(a.wallet.avail)}</b></span>
+                <span className="big">{t('余额')} <b>{fmt(a.wallet.avail)}</b></span>
                 <span>{t('已用')} <b>{fmt(a.wallet.used)}</b></span>
                 <span>{t('总量')} <b>{fmt(a.wallet.total)}</b></span>
-              </>) : <span>{t('额度未查询')}</span>}
-              resetLine={a.wallet
-                ? `${a.wallet.resetEstimated ? t('预计') : ''} ${new Date(a.wallet.resetAt).toLocaleString()} ${t('重置')}`
-                : undefined}
-              signLine={(a.walletError || a.lastError) ?? undefined}
+              </>) : <span>{t('余额未查询')}</span>}
+              signLine={(a.walletError || a.lastError)
+                ?? (a.wallet ? `${a.wallet.resetEstimated ? t('预计') : ''} ${new Date(a.wallet.resetAt).toLocaleString()} ${t('重置')}` : t('状态加载中…'))}
               signBad={!!(a.walletError || a.lastError)}
               actions={<>
                 <button className="btn sm" disabled={busy === a.id} onClick={() => void refresh(a.id)}>{t('刷新额度')}</button>

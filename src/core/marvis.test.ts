@@ -92,3 +92,52 @@ describe('parseMarvisExpiry / isMarvisAuthFailure（654 登录态误判修复）
     expect(isMarvisAuthFailure(200, { code: 0 })).toBe(false)
   })
 })
+
+describe('Marvis 续期保活（665 凌晨登录晚上失效）', () => {
+  const now = 1_800_000_000_000
+  const secret = {
+    openid: 'oid', accessToken: 'old-access', refreshToken: 'old-refresh', nickname: '',
+    loginType: '2' as const, guid: 'a'.repeat(32), expiresAt: now + 30 * 24 * 3600 * 1000,
+  }
+  it('expires_in 字符串秒数解析，空 refresh 保留旧值', async () => {
+    const { parseMarvisRefresh } = await import('./marvis')
+    const r = parseMarvisRefresh({ code: 0, user_info: { access_token: 'new-access', refresh_token: '', expires_in: '7200' } }, secret, now)
+    expect(r.next?.accessToken).toBe('new-access')
+    expect(r.next?.refreshToken).toBe('old-refresh')
+    expect(r.next?.expiresAt).toBe(now + 7200_000)
+    expect(r.next?.lastRefreshAt).toBe(now)
+  })
+  it('没给有效期按 2 小时封顶，不沿用 QQ 30 天高估', async () => {
+    const { parseMarvisRefresh } = await import('./marvis')
+    const r = parseMarvisRefresh({ code: 0, user_info: {} }, secret, now)
+    expect(r.next?.expiresAt).toBe(now + 2 * 3600 * 1000)
+  })
+  it('驼峰字段与绝对过期时间都认', async () => {
+    const { parseMarvisRefresh } = await import('./marvis')
+    const r = parseMarvisRefresh({ code: 0, user_info: { accessToken: 'a2', refreshToken: 'r2', access_token_expire_time: String(now / 1000 + 7200) } }, secret, now)
+    expect(r.next?.accessToken).toBe('a2')
+    expect(r.next?.refreshToken).toBe('r2')
+    expect(r.next?.expiresAt).toBe(now + 7200_000)
+  })
+  it('-107/-101 终态，非终态码不判终态', async () => {
+    const { parseMarvisRefresh } = await import('./marvis')
+    expect(parseMarvisRefresh({ code: -107 }, secret, now).terminal).toBe(true)
+    expect(parseMarvisRefresh({ code: -101 }, secret, now).terminal).toBe(true)
+    expect(parseMarvisRefresh({ code: -109 }, secret, now).terminal).toBe(false)
+    expect(parseMarvisRefresh({ code: 500 }, secret, now).next).toBeUndefined()
+  })
+  it('保活到期判定：快过期/超周期/无记录都到期，新鲜不到期', async () => {
+    const { marvisKeepaliveDue, MARVIS_KEEPALIVE_MS } = await import('./marvis')
+    expect(marvisKeepaliveDue({ expiresAt: now + 10 * 60 * 1000, lastRefreshAt: now }, now)).toBe(true)
+    expect(marvisKeepaliveDue({ expiresAt: now + 30 * 24 * 3600 * 1000, lastRefreshAt: now - MARVIS_KEEPALIVE_MS }, now)).toBe(true)
+    expect(marvisKeepaliveDue({ expiresAt: now + 30 * 24 * 3600 * 1000 }, now)).toBe(true)
+    expect(marvisKeepaliveDue({ expiresAt: now + 2 * 3600 * 1000, lastRefreshAt: now }, now)).toBe(false)
+  })
+  it('跨端错峰抖动在 0–20 分钟内且同设备稳定', async () => {
+    const { marvisKeepaliveJitterMs } = await import('./marvis')
+    const j = marvisKeepaliveJitterMs('mv-1', 'a'.repeat(32))
+    expect(j).toBeGreaterThanOrEqual(0)
+    expect(j).toBeLessThan(20 * 60 * 1000)
+    expect(marvisKeepaliveJitterMs('mv-1', 'a'.repeat(32))).toBe(j)
+  })
+})

@@ -472,7 +472,6 @@ export async function autoclawChat(
   messages: { role: string; content: string }[],
   opts: { model?: string; onDelta?: (d: string) => void },
 ): Promise<{ text: string; accountLabel: string }> {
-  const model = opts.model || loadPoolDefaultModel('autoclaw') || AUTOCLAW_MODELS[0].id
   const accounts = listAutoclawAccounts().filter(a => !a.needsRelogin)
   if (!accounts.length) throw new Error('AutoClaw 账号池是空的，先到 账号/签到添加 AutoClaw 账号')
   const now = Date.now()
@@ -480,6 +479,7 @@ export async function autoclawChat(
   let lastError = ''
   for (const meta of ordered) {
     if (meta.id !== loadPinnedCurrent('autoclaw') && (meta.cooldownUntil ?? 0) > now && ordered.some(a => (a.cooldownUntil ?? 0) <= now)) continue
+    const model = opts.model || loadPoolDefaultModel('autoclaw', meta.id) || AUTOCLAW_MODELS[0].id
     try {
       let secret = await ensureFresh(meta.id)
       const body = JSON.stringify({ model: model, messages: buildAutoclawMessages(messages), stream: true })

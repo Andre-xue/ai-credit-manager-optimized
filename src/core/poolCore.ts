@@ -32,44 +32,56 @@ export function savePoolStrategy(s: PoolStrategy): void {
   try { localStorage.setItem(STRATEGY_KEY, s) } catch { /* 忽略 */ }
 }
 
-/** 单平台策略覆盖（645）：缺省继承全局 loadPoolStrategy */
+/**
+ * 单账号策略覆盖（665，Ethan 定：只作用单平台单账号，不影响同平台其他账号）：
+ * 存储键 platform:accountId；缺省继承全局 loadPoolStrategy。
+ * 旧版 per 平台键（无冒号）不再读取——它会同时作用全平台账号，与单账号口径冲突。
+ */
 const STRATEGY_OVERRIDE_KEY = 'acm.pool.strategyOverride.v1'
-export function loadStrategyOverride(platform: string): PoolStrategy | null {
+export function loadStrategyOverride(platform: string, accountId?: string): PoolStrategy | null {
+  if (!accountId) return null
   try {
     const map = JSON.parse(localStorage.getItem(STRATEGY_OVERRIDE_KEY) ?? '{}') as Record<string, string>
-    const v = map[platform]
+    const v = map[`${platform}:${accountId}`]
     return POOL_STRATEGIES.some(x => x.id === v) ? (v as PoolStrategy) : null
   } catch { return null }
 }
-export function saveStrategyOverride(platform: string, s: PoolStrategy | null): void {
+export function saveStrategyOverride(platform: string, s: PoolStrategy | null, accountId?: string): void {
+  if (!accountId) return
   try {
     const map = JSON.parse(localStorage.getItem(STRATEGY_OVERRIDE_KEY) ?? '{}') as Record<string, string>
-    if (s) map[platform] = s; else delete map[platform]
+    const key = `${platform}:${accountId}`
+    if (s) map[key] = s; else delete map[key]
     localStorage.setItem(STRATEGY_OVERRIDE_KEY, JSON.stringify(map))
   } catch { /* 忽略 */ }
 }
-export function effectivePoolStrategy(platform: string): PoolStrategy {
-  return loadStrategyOverride(platform) ?? loadPoolStrategy()
+/** 某账号的生效策略：本账号覆盖 ?? 全局；不传 accountId 只回全局（平台汇总展示用） */
+export function effectivePoolStrategy(platform: string, accountId?: string): PoolStrategy {
+  return loadStrategyOverride(platform, accountId) ?? loadPoolStrategy()
 }
 
-/** 池默认模型（654）：per 平台一份，只在各平台详情齿轮里改，不放全局。
- * WorkBuddy 沿用既有 acm.wbpool.model（wbPool.getPoolModelPref），此处管其余池平台。 */
+/**
+ * 池默认模型（665 单账号口径）：存储键 platform:accountId，在每账号设置小窗里改，
+ * 只决定该账号被选中调用时用的模型；同平台其他账号各用各的（没设走清单第一个）。
+ * 不传 accountId 时读写旧 per 平台键，仅供兼容调用方，账号小窗/聊天一律传 accountId。
+ */
 const POOL_DEFAULT_MODEL_KEY = 'acm.pool.defaultModel.v1'
 export const POOL_DEFAULT_MODEL_EVENT = 'acm-pool-default-model'
-export function loadPoolDefaultModel(platform: string): string {
+export function loadPoolDefaultModel(platform: string, accountId?: string): string {
   try {
     const map = JSON.parse(localStorage.getItem(POOL_DEFAULT_MODEL_KEY) ?? '{}') as Record<string, string>
-    return map[platform] ?? ''
+    return map[accountId ? `${platform}:${accountId}` : platform] ?? ''
   } catch { return '' }
 }
-export function savePoolDefaultModel(platform: string, model: string): void {
+export function savePoolDefaultModel(platform: string, model: string, accountId?: string): void {
+  const key = accountId ? `${platform}:${accountId}` : platform
   try {
     const map = JSON.parse(localStorage.getItem(POOL_DEFAULT_MODEL_KEY) ?? '{}') as Record<string, string>
-    if (model) map[platform] = model; else delete map[platform]
+    if (model) map[key] = model; else delete map[key]
     localStorage.setItem(POOL_DEFAULT_MODEL_KEY, JSON.stringify(map))
   } catch { /* 忽略 */ }
   try {
-    if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent(POOL_DEFAULT_MODEL_EVENT, { detail: { platform, model } }))
+    if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent(POOL_DEFAULT_MODEL_EVENT, { detail: { platform, accountId, model } }))
   } catch { /* 忽略 */ }
 }
 
@@ -317,7 +329,7 @@ export interface PoolOrderResult<M> {
 export function orderByStrategy<M extends { id: string }>(
   metas: M[],
   state: Record<string, PoolOrderState>,
-  opts: { strategy: PoolStrategy; model?: string; now: number; stickyId?: string; rrCursor?: number; pinnedId?: string | null },
+  opts: { strategy: PoolStrategy; strategyFor?: (id: string) => PoolStrategy; model?: string; now: number; stickyId?: string; rrCursor?: number; pinnedId?: string | null },
 ): PoolOrderResult<M> {
   const { strategy, model, now } = opts
   const enabled = metas.filter(m => !state[m.id]?.disabled)
@@ -338,32 +350,29 @@ export function orderByStrategy<M extends { id: string }>(
     ready.push(m)
   }
   const pinFirst = (a: M, b: M) => (state[a.id]?.pinned ? 0 : 1) - (state[b.id]?.pinned ? 0 : 1)
-  switch (strategy) {
-    case 'priority':
-      ready.sort(pinFirst) // 稳定排序保池内顺序
-      break
-    case 'round-robin': {
-      ready.sort(pinFirst)
-      if (ready.length > 1) {
-        const shift = ((opts.rrCursor ?? 0) % ready.length + ready.length) % ready.length
-        ready.push(...ready.splice(0, shift))
-      }
-      break
-    }
-    case 'sticky': {
-      ready.sort((a, b) => pinFirst(a, b) || (state[a.id]?.lastUsedAt ?? 0) - (state[b.id]?.lastUsedAt ?? 0))
-      const i = ready.findIndex(m => m.id === opts.stickyId)
-      if (i > 0) ready.unshift(...ready.splice(i, 1))
-      break
-    }
-    case 'expiry':
-      ready.sort((a, b) => pinFirst(a, b)
-        || (state[a.id]?.creditNearestExpiry ?? Infinity) - (state[b.id]?.creditNearestExpiry ?? Infinity)
+  // 665 每账号策略：账号按自己的策略参与排序。统一策略时与旧行为一致；
+  // 混合时按层级排：优先用完最靠前，其次先花快过期的、均衡、轮流、会话绑定，
+  // 层内按该策略自己的键排（轮流在层内轮换）。改一个账号的策略只动它自己的位置。
+  const stratOf = (m: M): PoolStrategy => opts.strategyFor?.(m.id) ?? strategy
+  const tier: Record<PoolStrategy, number> = { priority: 0, expiry: 1, balanced: 2, 'round-robin': 3, sticky: 4 }
+  ready.sort((a, b) => pinFirst(a, b)
+    || tier[stratOf(a)] - tier[stratOf(b)]
+    || (stratOf(a) === 'expiry'
+      ? ((state[a.id]?.creditNearestExpiry ?? Infinity) - (state[b.id]?.creditNearestExpiry ?? Infinity)
         || (state[a.id]?.lastUsedAt ?? 0) - (state[b.id]?.lastUsedAt ?? 0))
-      break
-    default:
-      ready.sort((a, b) => pinFirst(a, b) || (state[a.id]?.lastUsedAt ?? 0) - (state[b.id]?.lastUsedAt ?? 0))
+      : stratOf(a) === 'balanced' || stratOf(a) === 'sticky'
+        ? (state[a.id]?.lastUsedAt ?? 0) - (state[b.id]?.lastUsedAt ?? 0)
+        : 0))
+  // 轮流层内轮换（统一轮流时即全池轮换，与旧行为一致）
+  const rrIdx = ready.map((m, i) => stratOf(m) === 'round-robin' ? i : -1).filter(i => i >= 0)
+  if (rrIdx.length > 1) {
+    const shift = ((opts.rrCursor ?? 0) % rrIdx.length + rrIdx.length) % rrIdx.length
+    const group = rrIdx.map(i => ready[i])
+    rrIdx.forEach((pos, k) => { ready[pos] = group[(k + shift) % group.length] })
   }
+  // 会话绑定账号置首（统一会话绑定时与旧行为一致）
+  const si = ready.findIndex(m => m.id === opts.stickyId)
+  if (si > 0 && stratOf(ready[si]) === 'sticky') ready.unshift(...ready.splice(si, 1))
   if (opts.pinnedId) {
     const i = ready.findIndex(m => m.id === opts.pinnedId)
     if (i > 0) ready.unshift(...ready.splice(i, 1))
@@ -459,12 +468,13 @@ export function summarizePoolLedger(list: PoolLedgerEntry[]): PoolLedgerSummary 
   }
 }
 
-/** Marvis/AutoClaw 等池的账号排序（645 全局策略生效）：冷却中沉底，手动固定置首 */
+/** Marvis/AutoClaw 等池的账号排序：冷却中沉底，手动固定置首。
+ *  665 每账号策略：账号按自己的策略（本账号覆盖 ?? 全局）参与排序，层级同
+ *  orderByStrategy；统一策略时与旧行为一致，改一个账号只动它自己的位置。 */
 export function orderAccountsByStrategy<T extends { id: string; cooldownUntil?: number }>(
   accounts: T[], platform: string,
   key: (a: T) => { avail?: number; resetAt?: number },
 ): T[] {
-  const strategy = effectivePoolStrategy(platform)
   const now = Date.now()
   const pinned = loadPinnedCurrent(platform)
   // 656 每账号停用/留底：停用沉底不派活；已知余额达留底沉底（固定当前覆盖留底、不覆盖停用）
@@ -473,12 +483,17 @@ export function orderAccountsByStrategy<T extends { id: string; cooldownUntil?: 
       || key(a).avail === undefined || key(a).avail! > accountReserveCredits(platform, a.id)!)
   const ready = accounts.filter(a => usable(a) && ((a.cooldownUntil ?? 0) <= now || a.id === pinned))
   const resting = accounts.filter(a => !ready.includes(a))
-  let ordered = [...ready]
-  if (strategy === 'balanced') ordered.sort((a, b) => (key(b).avail ?? 0) - (key(a).avail ?? 0))
-  else if (strategy === 'expiry') ordered.sort((a, b) => (key(a).resetAt ?? Infinity) - (key(b).resetAt ?? Infinity))
-  else if (strategy === 'round-robin' && ordered.length > 1) {
-    const cur = nextRoundRobinCursor() % ordered.length
-    ordered = [...ordered.slice(cur), ...ordered.slice(0, cur)]
+  const stratOf = (a: T): PoolStrategy => effectivePoolStrategy(platform, a.id)
+  const tier: Record<PoolStrategy, number> = { priority: 0, expiry: 1, balanced: 2, 'round-robin': 3, sticky: 4 }
+  const ordered = [...ready].sort((a, b) => tier[stratOf(a)] - tier[stratOf(b)]
+    || (stratOf(a) === 'balanced' ? (key(b).avail ?? 0) - (key(a).avail ?? 0)
+      : stratOf(a) === 'expiry' ? (key(a).resetAt ?? Infinity) - (key(b).resetAt ?? Infinity)
+        : 0))
+  const rrIdx = ordered.map((a, i) => stratOf(a) === 'round-robin' ? i : -1).filter(i => i >= 0)
+  if (rrIdx.length > 1) {
+    const cur = nextRoundRobinCursor() % rrIdx.length
+    const group = rrIdx.map(i => ordered[i])
+    rrIdx.forEach((pos, k) => { ordered[pos] = group[(k + cur) % group.length] })
   }
   return pinnedFirst([...ordered, ...resting], platform)
 }

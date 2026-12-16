@@ -232,18 +232,18 @@ function AccountSettingsModal(props: AccountSettingsProps & { onClose: () => voi
 
         {!props.compact && (POOL_CATALOG_PLATFORMS as string[]).includes(platform) && (
           <div className="auto-section">
-            <div className="auto-section-title">{t('平台设置')}</div>
+            <div className="auto-section-title">{t('本账号设置')}</div>
             <div className="acct-top-grid">
               <div className="set-row">
                 <span className="set-label">{t('分配策略')}</span>
                 <span className="set-ctl">
                   <select className="input" aria-label={t('分配策略')}
-                    value={loadStrategyOverride(platform) ?? ''}
+                    value={loadStrategyOverride(platform, accountId) ?? ''}
                     onChange={e => {
                       const v = e.target.value as PoolStrategy | ''
-                      saveStrategyOverride(platform, v || null)
+                      saveStrategyOverride(platform, v || null, accountId)
                       props.notify?.(v
-                        ? t('本平台策略覆盖：{label}', { label: POOL_STRATEGIES.find(x => x.id === v)?.label ?? v })
+                        ? t('本账号策略：{label}', { label: POOL_STRATEGIES.find(x => x.id === v)?.label ?? v })
                         : t('已恢复继承全局策略'))
                       onChange()
                     }}>
@@ -257,7 +257,7 @@ function AccountSettingsModal(props: AccountSettingsProps & { onClose: () => voi
               <div className="set-row">
                 <span className="set-label">{t(['workbuddy', 'marvis', 'autoclaw', 'doubao'].includes(platform) ? '池默认模型' : '默认模型')}</span>
                 <span className="set-ctl">
-                  <PoolDefaultModelSelect platform={platform as PoolCatalogPlatform} sessionPwd={props.sessionPwd} />
+                  <PoolDefaultModelSelect platform={platform as PoolCatalogPlatform} accountId={accountId} sessionPwd={props.sessionPwd} />
                 </span>
               </div>
             </div>

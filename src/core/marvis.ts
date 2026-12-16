@@ -27,6 +27,8 @@ export interface MarvisSecret {
   loginType: '1' | '2'
   guid: string
   expiresAt: number
+  /** 上次成功续期（或登录）时间；保活按它判断是否到期刷新，旧账号无此字段视为待刷新 */
+  lastRefreshAt?: number
 }
 
 export interface MarvisWallet {
@@ -306,7 +308,7 @@ export async function exchangeMarvisCode(kind: 'qq' | 'wx', code: string, state:
     openid, accessToken, refreshToken,
     nickname: cookies.nickname ?? '',
     loginType: kind === 'qq' ? '1' : '2',
-    guid, expiresAt,
+    guid, expiresAt, lastRefreshAt: Date.now(),
   }
 }
 
@@ -381,6 +383,62 @@ export function parseMarvisWallet(body: Record<string, unknown> | null, now = Da
   }
 }
 
+/** 到期前多久开始续期（微信 access token 只有 2 小时，5 分钟余量太薄） */
+export const MARVIS_REFRESH_MARGIN_MS = 30 * 60 * 1000
+/** 保活周期：App 运行期间每个账号至少这么久续期一次，refresh token 不等 access 过期才用 */
+export const MARVIS_KEEPALIVE_MS = 90 * 60 * 1000
+
+/**
+ * 解析续期响应（纯函数，可测）。
+ * - token 字段蛇形/驼峰都认，空串保留旧值（只重置有效期的响应不换 token）；
+ * - expires_in 可能是字符串秒数，也可能回 access_token_expire_time 绝对时间；
+ * - 没给有效期时按 2 小时封顶，绝不沿用旧 expiresAt 高估（QQ 登录回 30 天、
+ *   续期后实际 access 可能只有 2 小时，高估会拖到 refresh token 也死透才发现）。
+ */
+export function parseMarvisRefresh(
+  json: Record<string, unknown> | null,
+  secret: MarvisSecret,
+  now = Date.now(),
+): { terminal: boolean; code: number; next?: MarvisSecret } {
+  const data = (json?.user_info && typeof json.user_info === 'object' ? json.user_info
+    : json?.data && typeof json.data === 'object' ? json.data : json) as Record<string, unknown> | null
+  const code = Number(json?.code ?? json?.ret ?? 0)
+  const msg = typeof json?.msg === 'string' ? json.msg : typeof json?.message === 'string' ? json.message : ''
+  const terminal = code === -107 || code === -101 || /refresh.{0,20}(expired|invalid)/i.test(msg)
+  if (code !== 0) return { terminal, code }
+  const pick = (...keys: string[]): string => {
+    for (const k of keys) { const v = data?.[k]; if (typeof v === 'string' && v) return v }
+    return ''
+  }
+  const access = pick('access_token', 'accessToken') || secret.accessToken
+  const refresh = pick('refresh_token', 'refreshToken') || secret.refreshToken
+  const rawExp = Number(data?.expires_in ?? data?.expiresIn ?? data?.access_token_expire_time ?? data?.expire_time ?? 0)
+  const expiresAt = rawExp > 1e12 ? rawExp
+    : rawExp > 1e9 ? rawExp * 1000
+    : rawExp > 0 ? now + rawExp * 1000
+    : now + 2 * 3600 * 1000
+  return { terminal: false, code, next: { ...secret, accessToken: access, refreshToken: refresh, expiresAt, lastRefreshAt: now } }
+}
+
+/** 保活是否到期：快过期、或距上次续期超过保活周期（旧账号无记录视为到期，先续一次验活） */
+export function marvisKeepaliveDue(
+  secret: Pick<MarvisSecret, 'expiresAt' | 'lastRefreshAt'>,
+  now = Date.now(),
+  jitterMs = 0,
+): boolean {
+  if (secret.expiresAt - now < MARVIS_REFRESH_MARGIN_MS) return true
+  if (!secret.lastRefreshAt) return true
+  return now - secret.lastRefreshAt + jitterMs >= MARVIS_KEEPALIVE_MS
+}
+
+/** 跨端错峰：同一账号在不同设备（guid 不同）保活时点错开，避免两端同分钟轮换 refresh token 互相作废 */
+export function marvisKeepaliveJitterMs(id: string, guid: string): number {
+  let h = 0
+  const seed = `${guid}:${id}`
+  for (let i = 0; i < seed.length; i++) h = (h * 31 + seed.charCodeAt(i)) >>> 0
+  return (h % 20) * 60 * 1000
+}
+
 const refreshInflight = new Map<string, Promise<MarvisSecret>>()
 function refreshSecret(id: string, secret: MarvisSecret): Promise<MarvisSecret> {
   // 同号并发续期去重：refresh token 轮换时并发刷新会互相作废（-107 误判需重登）
@@ -391,38 +449,67 @@ function refreshSecret(id: string, secret: MarvisSecret): Promise<MarvisSecret> 
   return run
 }
 
-async function doRefreshSecret(id: string, secret: MarvisSecret): Promise<MarvisSecret> {
-  const body = JSON.stringify({ userInfo: { openId: secret.openid, refreshToken: secret.refreshToken, accessToken: secret.accessToken, loginType: 'Marvis' } })
-  const res = await httpCall('POST', `${MARVIS_BASE}/marvis_client_login/marvis_refresh_token`, marvisBusinessHeaders(secret, body), body)
-  const json = parseJson(res.text)
-  // 续期响应 token 在 user_info 里（xdpool marvis-refresh 口径），data/顶层作兜底
-  const data = (json?.user_info && typeof json.user_info === 'object' ? json.user_info
-    : json?.data && typeof json.data === 'object' ? json.data : json) as Record<string, unknown> | null
-  const code = Number(json?.code ?? json?.ret ?? 0)
-  if (code === -107 || code === -101) {
-    patchMeta(id, { needsRelogin: true, lastError: '登录态已失效，请重新登录' })
-    throw new Error('Marvis 登录态已失效，请重新登录')
+async function doRefreshSecret(id: string, passed: MarvisSecret): Promise<MarvisSecret> {
+  // 以存储里最新一份为准：调用方手里的可能是保活/跨端同步刚轮换前的旧 refresh token，
+  // 拿旧的去续必吃 -107 并误标失效。终态时再回读一次，token 已被别人换新就用新 token 重试，
+  // 两次都终态才标 needsRelogin。
+  let secret = (await loadSecret(id)) ?? passed
+  const tried = new Set<string>()
+  for (;;) {
+    tried.add(secret.refreshToken)
+    const body = JSON.stringify({ userInfo: { openId: secret.openid, refreshToken: secret.refreshToken, accessToken: secret.accessToken, loginType: 'Marvis' } })
+    let res: { status: number; text: string }
+    try {
+      res = await httpCall('POST', `${MARVIS_BASE}/marvis_client_login/marvis_refresh_token`, marvisBusinessHeaders(secret, body), body)
+    } catch (e) {
+      // 网络瞬时失败重试一次，不标失效
+      await new Promise(r => setTimeout(r, 1500))
+      try {
+        res = await httpCall('POST', `${MARVIS_BASE}/marvis_client_login/marvis_refresh_token`, marvisBusinessHeaders(secret, body), body)
+      } catch { throw e }
+    }
+    const parsed = parseMarvisRefresh(parseJson(res.text), secret)
+    if (parsed.next) {
+      await upsertMarvisAccount(parsed.next)
+      return parsed.next
+    }
+    if (parsed.terminal) {
+      const latest = await loadSecret(id)
+      if (latest && !tried.has(latest.refreshToken)) { secret = latest; continue }
+      patchMeta(id, { needsRelogin: true, lastError: '登录态已失效，请重新登录' })
+      throw new Error('Marvis 登录态已失效，请重新登录')
+    }
+    // 非终态失败（5xx/限流/参数等）只报错不标失效，下轮保活再试
+    throw new Error(`Marvis 续期失败（HTTP ${res.status}，码 ${parsed.code}）：${res.text.trim().slice(0, 200) || '响应体为空'}`)
   }
-  if (code !== 0) throw new Error(`Marvis 续期失败（HTTP ${res.status}，码 ${code}）：${res.text.trim().slice(0, 200) || '响应体为空'}`)
-  // access_token 可能与旧值相同或回空（只重置有效期），保留旧值不判失败
-  const access = typeof data?.access_token === 'string' && data.access_token ? data.access_token
-    : typeof data?.accessToken === 'string' && data.accessToken ? data.accessToken : secret.accessToken
-  const refresh = typeof data?.refresh_token === 'string' && data.refresh_token ? data.refresh_token : secret.refreshToken
-  const rawExp = Number(data?.expires_in ?? 0)
-  const nowMs = Date.now()
-  const expiresAt = rawExp > 1e12 ? rawExp
-    : rawExp > 1e9 ? rawExp * 1000
-    : rawExp > 0 ? nowMs + rawExp * 1000
-    : Math.max(secret.expiresAt, nowMs + 2 * 3600 * 1000)
-  const next: MarvisSecret = { ...secret, accessToken: access, refreshToken: refresh, expiresAt }
-  await upsertMarvisAccount(next)
-  return next
+}
+
+/**
+ * 保活一轮（App 运行期间每分钟调用）：到期账号逐个续期，串行防同设备并发撞上游。
+ * 已标需重登的跳过（refresh 已终态，反复撞只会触发风控）；单号失败不拖垮整轮，
+ * 非终态失败不标失效，下轮再试。
+ */
+let keepaliveRunning = false
+export async function marvisKeepaliveTick(now = Date.now()): Promise<number> {
+  if (keepaliveRunning) return 0
+  keepaliveRunning = true
+  let renewed = 0
+  try {
+    for (const meta of listMarvisAccounts()) {
+      if (meta.needsRelogin) continue
+      const secret = await loadSecret(meta.id)
+      if (!secret) continue
+      if (!marvisKeepaliveDue(secret, now, marvisKeepaliveJitterMs(meta.id, secret.guid))) continue
+      try { await refreshSecret(meta.id, secret); renewed++ } catch { /* 已按终态/非终态分别标注 */ }
+    }
+  } finally { keepaliveRunning = false }
+  return renewed
 }
 
 async function ensureFresh(id: string): Promise<MarvisSecret> {
   const secret = await loadSecret(id)
   if (!secret) throw new Error('Marvis 凭据读不出，请重新登录')
-  if (secret.expiresAt - Date.now() < 5 * 60 * 1000) return refreshSecret(id, secret)
+  if (secret.expiresAt - Date.now() < MARVIS_REFRESH_MARGIN_MS) return refreshSecret(id, secret)
   return secret
 }
 
@@ -535,7 +622,6 @@ export async function marvisChat(
   messages: { role: string; content: string }[],
   opts: { model?: string; onDelta?: (d: string) => void },
 ): Promise<MarvisChatResult> {
-  const model = opts.model || loadPoolDefaultModel('marvis') || MARVIS_MODELS[0].id
   const accounts = listMarvisAccounts().filter(a => !a.needsRelogin)
   if (!accounts.length) throw new Error('Marvis 账号池是空的，先到 账号/签到添加 Marvis 账号')
   const now = Date.now()
@@ -543,6 +629,8 @@ export async function marvisChat(
   let lastError = ''
   for (const meta of ordered) {
     if (meta.id !== loadPinnedCurrent('marvis') && (meta.cooldownUntil ?? 0) > now && ordered.some(a => (a.cooldownUntil ?? 0) <= now)) continue
+    // 665 默认模型每账号一份：该账号被选中时用它自己的，没设走清单第一个
+    const model = opts.model || loadPoolDefaultModel('marvis', meta.id) || MARVIS_MODELS[0].id
     try {
       let secret = await ensureFresh(meta.id)
       const body = JSON.stringify({ model: model, messages, stream: true })
@@ -561,7 +649,9 @@ export async function marvisChat(
         return { text: parsed.content, accountLabel: meta.label, usage: { prompt: parsed.prompt, completion: parsed.completion } }
       }
       const code = parsed.errorCode
-      if (code === '4100403' || res.status === 401) patchMeta(meta.id, { needsRelogin: true, lastError: '登录态过期，请重新登录' })
+      // 续期已成功（或未到续期点）仍 401/4100403：多半风控或上游抖动，不误标需重登，
+      // 冷却后下轮保活/调用再验；只有续期终态失败才标 needsRelogin（doRefreshSecret 内）
+      if (code === '4100403' || res.status === 401) patchMeta(meta.id, { cooldownUntil: Date.now() + 30 * 60 * 1000, lastError: '上游鉴权拒绝，已冷却 30 分钟后自动重试' })
       else if (code === '4100404') patchMeta(meta.id, { cooldownUntil: Date.now() + 30 * 60 * 1000, lastError: '风控校验，冷却 30 分钟' })
       else if (res.status === 429 || /额度|积分不足|余额不足|quota|insufficient/i.test(res.text)) patchMeta(meta.id, { cooldownUntil: Date.now() + 30 * 60 * 1000, lastError: '额度耗尽或限流，冷却 30 分钟' })
       lastError = `Marvis ${meta.label} 失败（HTTP ${res.status}${code ? `，码 ${code}` : ''}）：${res.text.slice(0, 200)}`

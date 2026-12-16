@@ -77,7 +77,6 @@ export const CHECKIN_PLATFORMS: CheckinPlatformMeta[] = [
     id: 'doubao', name: '豆包', regionLabel: '国内', category: 'AI 助手', unit: '额度',
     guide: [
       '每天签到 +200 体验额度（个人账号，飞书/工作版没有签到任务）。点「登录获取」在官方页登录即可，凭据自动保存。',
-      '兜底：也可浏览器登录 doubao.com 后 F12 复制整行 Cookie，点「添加账号」粘贴。',
       COOKIE_GUIDE_TAIL,
     ],
     login: { loginUrl: 'https://www.doubao.com/chat/', cookieUrl: 'https://www.doubao.com/chat/', cookieUrls: ['https://www.doubao.com/', 'https://www.doubao.com/chat/', 'https://doubao.com/', 'https://www.doubao.com/passport/', 'https://passport.bytedance.com/', 'https://www.bytedance.com/', 'https://zijieapi.com/'], mode: 'whole', requiredAny: ['sessionid', 'sessionid_ss', 'sid_tt', 'sid_guard', 'uid_tt', 'uid_tt_ss'], allowedHosts: ['doubao.com', 'bytedance.com', 'zijieapi.com', 'feishu.cn', 'larksuite.com', 'snssdk.com'] },
