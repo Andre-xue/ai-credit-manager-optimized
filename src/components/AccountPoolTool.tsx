@@ -5,7 +5,7 @@ import { listPoolMeta, getPoolState, orderPoolCandidates } from '../core/wbPool'
 import {
   POOL_STRATEGIES, effectivePoolStrategy, currentAccountId, accountDisplayName,
 } from '../core/poolCore'
-import { MarvisPoolPanel } from './MarvisPoolPanel'
+import { MarvisPoolPanel, type MarvisPage } from './MarvisPoolPanel'
 import { listMarvisAccounts } from '../core/marvis'
 import { AutoclawPoolPanel } from './AutoclawPoolPanel'
 import { listAutoclawAccounts, maskPhoneLabel } from '../core/autoclaw'
@@ -28,13 +28,15 @@ import { t } from '../core/i18n'
  * 小窗里，主页/平台页不再有自动化行；全局设置在主页唯一「设置」按钮后。
  * view 由 PoolPointsTool 受控（面包屑/设置按钮/统一设置页跳转共用）。
  */
-export function AccountPoolTool({ sessionPwd, onUnlock, notify, onOpenAgents, view, setView }: {
+export function AccountPoolTool({ sessionPwd, onUnlock, notify, onOpenAgents, view, setView, marvisPage, setMarvisPage }: {
   sessionPwd: string
   onUnlock: (pwd: string) => void
   notify: (msg: string) => void
   onOpenAgents: () => void
   view: string
   setView: (v: string) => void
+  marvisPage: MarvisPage
+  setMarvisPage: (p: MarvisPage) => void
 }) {
   const [region, setRegion] = useState<PlatformRegion>('cn')
   const [layout, setLayout] = useState<PlatformLayout>(loadPlatformLayout)
@@ -64,10 +66,12 @@ export function AccountPoolTool({ sessionPwd, onUnlock, notify, onOpenAgents, vi
   if (view === 'marvis') {
     return (<>
       <SummaryRow title="Marvis" chips={[
-        t('{n} 个账号', { n: listMarvisAccounts().length }),
+        marvisPage === 'qq'
+          ? t('{n} 个 QQ 账号', { n: listMarvisAccounts().filter(a => a.loginType === '1').length })
+          : t('{n} 个微信账号', { n: listMarvisAccounts().filter(a => a.loginType !== '1').length }),
         t('策略 {label}', { label: strategyLabel('marvis') }),
       ]} />
-      <MarvisPoolPanel notify={notify} />
+      <MarvisPoolPanel notify={notify} page={marvisPage} onPage={setMarvisPage} />
     </>)
   }
 

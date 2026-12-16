@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { Settings } from 'lucide-react'
 import { AccountPoolTool } from './AccountPoolTool'
+import type { MarvisPage } from './MarvisPoolPanel'
 import { PointsAutoTool } from './PointsAutoTool'
 import { CrumbBar, SettingRow, MiniToggle } from './PlatformDetail'
 import {
@@ -87,6 +88,7 @@ export function PoolPointsTool({ sessionPwd, onUnlock, notify, onBack, backLabel
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [poolView, setPoolView] = useState(initialView ?? 'home')
   const [pointsSelected, setPointsSelected] = useState<string | null>(null)
+  const [marvisPage, setMarvisPage] = useState<MarvisPage>('qq')
   const rootLabel = backLabel ?? t('工坊')
   const isHome = tab === 'pool' ? poolView === 'home' : !pointsSelected
   const detailName = tab === 'pool'
@@ -135,8 +137,10 @@ export function PoolPointsTool({ sessionPwd, onUnlock, notify, onBack, backLabel
           crumbs={[
             { label: rootLabel, onClick: onBack },
             { label: t('账号/签到'), onClick: goHome },
+            ...(tab === 'pool' && poolView === 'marvis' ? [{ label: 'Marvis' }] : []),
           ]}
-          current={detailName} />
+          current={tab === 'pool' && poolView === 'marvis'
+            ? (marvisPage === 'qq' ? t('QQ 账号') : t('微信账号')) : detailName} />
       )}
       <div role="tablist" aria-label={t('账户池与积分自动化')}
         style={{ display: 'flex', gap: 9, flexWrap: 'wrap', alignItems: 'center' }}>
@@ -160,7 +164,8 @@ export function PoolPointsTool({ sessionPwd, onUnlock, notify, onBack, backLabel
       </>)}
       {tab === 'pool'
         ? <AccountPoolTool sessionPwd={sessionPwd} onUnlock={onUnlock ?? (() => {})}
-            notify={notify} onOpenAgents={onOpenAgents} view={poolView} setView={setPoolView} />
+            notify={notify} onOpenAgents={onOpenAgents} view={poolView} setView={setPoolView}
+            marvisPage={marvisPage} setMarvisPage={setMarvisPage} />
         : <PointsAutoTool sessionPwd={sessionPwd} notify={notify} onUnlock={onUnlock}
             onOpenPool={() => { setTab('pool'); setPoolView('wbpool') }}
             selected={pointsSelected} setSelected={setPointsSelected} />}

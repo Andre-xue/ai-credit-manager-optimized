@@ -4616,3 +4616,34 @@ html.pop-dragging .ai-model-pop {
 .acct-top-grid .set-ctl .btn{flex:none;white-space:nowrap;height:40px;box-sizing:border-box;padding-top:0;padding-bottom:0}
 .acct-top-grid .pinned-note{min-width:0;overflow-wrap:anywhere}
 @media (max-width:760px){.acct-top-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.auto-card .auto-hour{width:76px;flex-basis:76px}.auto-card{gap:6px;padding:8px 10px}}
+
+/* 666 Marvis QQ/微信各占整页（预览 marvis-qq-wei-xin-fen-zu-yu-lan 原封不动）：
+   等宽双半页签选中整块填本类色（QQ 蓝/微信青），每页分组头汇总+三列等高卡
+   +底部翻页行；手机单列、页签隐藏计数、警告换行、汇总整宽换行。 */
+.marvis-pagetabs{display:flex;gap:0;background:var(--panel-2,#e9ebf1);border-radius:16px;padding:5px}
+.marvis-pagetab{flex:1;min-width:0;display:flex;align-items:center;justify-content:center;gap:8px;flex-wrap:wrap;border:none;background:transparent;border-radius:12px;padding:10px 8px;font:inherit;font-size:15px;font-weight:700;color:var(--text-3);cursor:pointer;min-height:48px}
+.marvis-pagetab.selected{color:#fff}
+.marvis-pagetab-icon{flex:none;width:28px;height:28px;border-radius:8px;display:inline-flex;align-items:center;justify-content:center;color:#fff;font-weight:800;font-size:14px}
+.marvis-pagetab.selected .marvis-pagetab-icon{background:rgba(255,255,255,.28)}
+.marvis-pagetab-count{font-size:13px;opacity:.65;font-weight:600}
+.marvis-pagetab-warn{font-size:12px;font-weight:700;color:#d92d20;background:rgba(217,45,32,.12);border-radius:999px;padding:2px 9px;white-space:nowrap}
+.marvis-pagetab.selected .marvis-pagetab-warn{background:#fff}
+.marvis-page{display:flex;flex-direction:column;min-height:540px}
+.marvis-group-head{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:12px 0;border-bottom:1px solid var(--border);margin-bottom:14px}
+.marvis-group-icon{flex:none;width:30px;height:30px;border-radius:9px;display:inline-flex;align-items:center;justify-content:center;color:#fff;font-weight:800;font-size:15px}
+.marvis-group-head h2{font-size:18px;margin:0}
+.marvis-group-sum{margin-left:auto;font-size:13.5px;color:var(--text-3);font-weight:600}
+.marvis-sum-bad{color:#d92d20}
+.marvis-cards{grid-template-columns:repeat(3,minmax(0,1fr));gap:18px;align-items:stretch}
+.marvis-cards .acct-card{display:flex;flex-direction:column;border-radius:20px;padding:20px}
+.marvis-cards .acct-actions{margin-top:auto;padding-top:14px}
+.marvis-cards .acct-actions .btn{flex:1;justify-content:center}
+.marvis-pager{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-top:auto;padding-top:16px;color:var(--text-3);font-size:13px;font-weight:600}
+@media (max-width:1080px){.marvis-cards{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media (max-width:720px){
+  .marvis-cards{grid-template-columns:1fr}
+  .marvis-page{min-height:0}
+  .marvis-pagetab{font-size:15px}
+  .marvis-pagetab-count{display:none}
+  .marvis-group-sum{flex-basis:100%;margin-left:0}
+}
