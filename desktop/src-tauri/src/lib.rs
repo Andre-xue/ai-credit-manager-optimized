@@ -7557,9 +7557,20 @@ fn open_checkin_login(app: tauri::AppHandle, platform: String) -> Result<String,
     }
     let parsed: tauri::Url = cfg.login_url.parse().map_err(|_| "登录地址不正确".to_string())?;
     let allowed: Vec<String> = cfg.allowed_hosts.iter().map(|s| s.to_string()).collect();
+    // 680：DuMate（百度云控制台）登录页是宽版双栏，右侧扫码区在 1080 窗宽
+    // 下被裁切看不到；该平台开 1320 宽并设最小尺寸，其余平台保持原尺寸。
+    // 全部登录窗居中打开并允许 Cmd/Ctrl +/- 缩放，页面再宽也能缩完整。
+    let (win_w, win_h, min_w, min_h) = if platform == "dumate" {
+        (1320.0, 840.0, 1180.0, 700.0)
+    } else {
+        (1080.0, 760.0, 880.0, 600.0)
+    };
     let win = tauri::WebviewWindowBuilder::new(&app, CHECKIN_LOGIN_LABEL, tauri::WebviewUrl::External(parsed))
         .title(cfg.title)
-        .inner_size(1080.0, 760.0)
+        .inner_size(win_w, win_h)
+        .min_inner_size(min_w, min_h)
+        .center()
+        .zoom_hotkeys_enabled(true)
         .incognito(true)
         .on_navigation(move |url| {
             url.scheme() == "https"
