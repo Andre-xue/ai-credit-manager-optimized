@@ -12,6 +12,16 @@ import {
   CHECKIN_SCHEDULE_TIMES, getCheckinScheduleTime, setCheckinScheduleTime,
 } from '../core/checkinRun'
 import { CHECKIN_PLATFORMS, platformMeta, type CheckinPlatformId } from '../core/checkinPlatforms'
+import {
+  SELECTOR_PLATFORMS, isSelectorPlatformVisible, setSelectorPlatformVisible,
+  type SelectorPlatformId,
+} from '../core/modelSelectorVisibility'
+import { listPoolMeta } from '../core/wbPool'
+import { listMarvisAccounts } from '../core/marvis'
+import { listAutoclawAccounts } from '../core/autoclaw'
+import { listDoubaoAccounts } from '../core/doubaoPool'
+import { listTokenMeta } from '../core/tokenPool'
+import { listMmMeta } from '../core/mmPool'
 import { t } from '../core/i18n'
 
 /**
@@ -25,6 +35,19 @@ const POOL_VIEW_NAMES: Record<string, string> = {
   wbpool: 'WorkBuddy', marvis: 'Marvis', autoclaw: 'AutoClaw', doubao: '豆包',
   antigravity: 'Antigravity', codex: 'Codex', kimi: 'Kimi Code',
   qwen: 'Qwen Code', claude: 'Claude Code',
+}
+
+/** 设置卡每平台账号数（真值，未登录明示；与主页平台卡同一数据源） */
+function selectorAccountCount(id: SelectorPlatformId): number {
+  switch (id) {
+    case 'workbuddy': return listPoolMeta().length
+    case 'marvis': return listMarvisAccounts().length
+    case 'autoclaw': return listAutoclawAccounts().filter(a => a.site === 'cn').length
+    case 'autoclaw-intl': return listAutoclawAccounts().filter(a => a.site === 'intl').length
+    case 'doubao': return listDoubaoAccounts().length
+    case 'minimax': return listMmMeta().length
+    default: return listTokenMeta(id as CheckinPlatformId).length
+  }
 }
 
 function UnifiedSettings({ notify }: { notify: (msg: string) => void }) {
@@ -67,6 +90,41 @@ function UnifiedSettings({ notify }: { notify: (msg: string) => void }) {
             {CHECKIN_SCHEDULE_TIMES.map(time => <option key={time} value={time}>{time}</option>)}
           </select>
         </SettingRow>
+      </section>
+      {/* v0.1.672 模型选择器显示（预览定版）：整宽卡，国内左列/国外右列横向
+          并排中间分隔线，手机纵向；每平台开关+账号数，组头 n/m 显示计数联动 */}
+      <section className="set-panel sel-vis-panel" aria-label={t('模型选择器显示')}>
+        <h4>{t('模型选择器显示')}</h4>
+        <div className="sel-vis-sub">{t('关掉的平台不在 AI 助手模型选择器的「账号池」里出现，账号与签到不受影响')}</div>
+        <div className="sel-vis-regions">
+          {(['cn', 'intl'] as const).map(region => {
+            const plats = SELECTOR_PLATFORMS.filter(p => p.region === region)
+            const shown = plats.filter(p => isSelectorPlatformVisible(p.id)).length
+            return (
+              <div key={region} className="sel-vis-col">
+                <div className="sel-vis-region">
+                  <span className="sel-vis-region-pill">{t(region === 'cn' ? '国内' : '国外')}</span>
+                  <span className="sel-vis-count">{t('{n} / {m} 显示', { n: String(shown), m: String(plats.length) })}</span>
+                </div>
+                {plats.map(p => {
+                  const on = isSelectorPlatformVisible(p.id)
+                  const n = selectorAccountCount(p.id)
+                  return (
+                    <div key={p.id} className={`sel-vis-row${on ? '' : ' off'}`}>
+                      <span className="sel-vis-ava" style={{ background: p.color }}>{t(p.short)}</span>
+                      <span className="sel-vis-grow">
+                        <span className="sel-vis-name">{t(p.name)}</span>
+                        <span className="sel-vis-meta">{n ? t('{n} 个账号', { n }) : t('未登录')}</span>
+                      </span>
+                      <MiniToggle label={t(p.name)} checked={on}
+                        onChange={v => { setSelectorPlatformVisible(p.id, v); bump() }} />
+                    </div>
+                  )
+                })}
+              </div>
+            )
+          })}
+        </div>
       </section>
     </div>
 

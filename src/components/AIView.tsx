@@ -68,6 +68,7 @@ import {
 } from '../core/poolModelCatalog'
 import { POOL_DEFAULT_MODEL_EVENT, loadPinnedCurrent, savePinnedCurrent, PINNED_CURRENT_EVENT } from '../core/poolCore'
 import { poolPickerPlatformOf, listPoolPickerAccounts, poolPickerUsableCount, type PoolPickerAccount } from '../core/poolAccountPicker'
+import { isOptionHiddenBySelector, SELECTOR_VISIBILITY_EVENT } from '../core/modelSelectorVisibility'
 import { defaultChatEngine } from '../core/workshopChat'
 import { collectMcpTools, loadToolCallingEnabled, runToolChatLoop } from '../core/toolChat'
 import { buildSearchContextCached, loadWebSearchEnabled, saveWebSearchEnabled } from '../core/webSearch'
@@ -253,6 +254,21 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
   const poolAcctPopRef = useRef(poolAcctPop)
   poolAcctPopRef.current = poolAcctPop
   useEffect(() => { if (!modelOpen) setPoolAcctPop(null) }, [modelOpen])
+  // v0.1.672：设置页平台显示开关——关掉的账号池平台不在选择器出现
+  // （已选模型保留原位）；开关变更广播即时刷新。悬停介绍卡状态同挂此处：
+  // 桌面悬停/聚焦模型行浮卡跟随切换，移出保留最后一个，关弹窗清除。
+  const [selectorVisNonce, setSelectorVisNonce] = useState(0)
+  useEffect(() => {
+    const f = () => setSelectorVisNonce(n => n + 1)
+    window.addEventListener(SELECTOR_VISIBILITY_EVENT, f)
+    return () => window.removeEventListener(SELECTOR_VISIBILITY_EVENT, f)
+  }, [])
+  const [hoverModel, setHoverModel] = useState<{
+    key: string; name: string; platform: string
+    latencyMs: number | null; probeOk: boolean | null
+    rate?: string; context?: string; tags: string[]
+  } | null>(null)
+  useEffect(() => { if (!modelOpen) setHoverModel(null) }, [modelOpen])
   // v0.1.547：手机端历史会话底部抽屉（手机无侧边栏，历史入口收进顶栏按钮 + 此抽屉；
   // 数据/打开/新建/删除全走 chatSessions 与边栏同一通道，不是只读简版）
   const [historySheetOpen, setHistorySheetOpen] = useState(false)
@@ -880,7 +896,12 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [modelOpen, poolCatalog])
   const allOptions = useMemo(() => [...upstreamOptions, ...apisFreeOptions, ...wbPoolOptions, ...marvisOptions, ...autoclawOptions, ...doubaoOptions, ...teleagentOptions, ...minimaxOptions, ...freeOwnOptions, ...ownOptions, ...localOptions], [upstreamOptions, apisFreeOptions, wbPoolOptions, freeOwnOptions, ownOptions, localOptions, marvisOptions, autoclawOptions, doubaoOptions, teleagentOptions, minimaxOptions])
-  const visibleOptions = useMemo(() => allOptions.filter(o => bucketOfOption(o) === category), [category, allOptions])
+  // v0.1.672：显示开关关掉的账号池平台整组不进选择器；已选模型保留原位
+  // （不静默换模型），其余平台/分类不受影响
+  const visibleOptions = useMemo(() => allOptions.filter(o =>
+    bucketOfOption(o) === category && (o.key === model || !isOptionHiddenBySelector(o.key))),
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  [category, allOptions, model, selectorVisNonce])
   const selectedOption = allOptions.find(o => o.key === model) ?? null
   // 三段选择器（v0.1.496）：当前分类的选项按平台分组（第二段的数据来源，纯视图分组）
   const platformGroups = useMemo(() => groupOptionsByPlatform(visibleOptions), [visibleOptions])
@@ -2519,7 +2540,7 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
         <button key={c} className={`ai-pop-cat ${c === category ? 'active' : ''}`}
           onClick={() => {
             setCategory(c)
-            const list = allOptions.filter(o => bucketOfOption(o) === c)
+            const list = allOptions.filter(o => bucketOfOption(o) === c && (o.key === model || !isOptionHiddenBySelector(o.key)))
             if (list.length && !list.some(o => o.key === model)) { setModel(list[0].key); saveModel(list[0].key) }
           }}>
           <span>{t(c)}</span>
@@ -2536,7 +2557,7 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
         <button key={c} className={`ai-pop-cat ${c === category ? 'active' : ''}`}
           onClick={() => {
             setCategory(c)
-            const list = allOptions.filter(o => bucketOfOption(o) === c)
+            const list = allOptions.filter(o => bucketOfOption(o) === c && (o.key === model || !isOptionHiddenBySelector(o.key)))
             if (list.length && !list.some(o => o.key === model)) { setModel(list[0].key); saveModel(list[0].key) }
           }}>
           <span>{t(label)}</span>
@@ -2855,9 +2876,96 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
   const pinnedOption = !platformIsAccount && model && currentPlatform
     && !optionRows.some(o => o.key === model) && !unavailRows.some(x => x.target.id === model)
     ? currentPlatform.options.find(o => o.key === model) : undefined
+  // v0.1.672 模型悬停介绍：只用已有真值（测活延迟/倍率/上下文/功能标签），
+  // 没有的字段不显示不编造；悬停/聚焦只换介绍卡，不改已选，点击才选中。
+  const hoverProbeOf = (id: string) => {
+    const r = probeStore.results[id]
+    if (!r) return { latencyMs: null, probeOk: null as boolean | null }
+    return { latencyMs: r.ok ? medianSamples(r.latencySamples) : null, probeOk: r.ok }
+  }
+  const contextOf = (...texts: (string | undefined)[]) => {
+    for (const s of texts) {
+      const m = s?.match(/(\d+(?:\.\d+)?\s*[KM])\b/i)
+      if (m) return m[1].replace(/\s+/g, '').toUpperCase()
+    }
+    return undefined
+  }
+  const showHoverEngine = (e: (typeof engines)[number]) => {
+    const id = `own:${currentAccount?.id}:${e.id}`
+    const fn = classifyModelFunction(currentAccount?.providerId, e.id).fn
+    setHoverModel({
+      key: id, name: e.name, platform: currentPlatform?.platformName ?? '',
+      ...hoverProbeOf(id),
+      rate: e.multiplier === 0 ? 'x0.00' : `x${e.multiplier.toFixed(2)}`,
+      context: contextOf(e.name, e.id),
+      tags: [t(FUNCTION_LABEL[fn]), ...(e.multiplier === 0 ? [t('免费')] : []),
+        ...(e.reasoning ? [t('推理')] : []), ...(isVisionModelId(e.id) ? [t('看图理解')] : [])],
+    })
+  }
+  const showHoverOption = (o: (typeof orderedPlatformOptions)[number]) => {
+    const name = modelNameOf(o)
+    const fn = classifyModelFunction(o.account?.providerId, o.localModel ?? freeModelIdOf(o)).fn
+    // 倍率/备注真值：WorkBuddy 目录 credits、池目录 note、免费通道标免费
+    let rate: string | undefined
+    let note: string | undefined
+    if (o.wbpool) {
+      const m = wbPoolModels.find(x => x.id === o.wbpool)
+      note = m?.credits || undefined
+      rate = name.match(/\(x([\d.]+)\)/)?.[0].slice(1, -1) ?? (note && /×|x/.test(note) ? note : undefined)
+    } else {
+      const plat = (['marvis', 'autoclaw', 'doubao', 'teleagent', 'minimax'] as const)
+        .find(p => o.key.startsWith(`${p}:`))
+      if (plat) note = poolCatalog[plat]?.find(x => x.id === o.key.slice(plat.length + 1))?.note
+      rate = note && (/×/.test(note) || note === '免费' || note === '限时免费') ? note : undefined
+    }
+    if (!rate && (o.free || optionIsFree(o))) rate = t('免费')
+    setHoverModel({
+      key: o.key, name, platform: platformNameOf(o),
+      ...hoverProbeOf(o.key),
+      rate,
+      context: contextOf(note, name),
+      tags: [t(FUNCTION_LABEL[fn]), ...((o.free || optionIsFree(o)) ? [t('免费')] : []),
+        ...(isVisionModelId(freeModelIdOf(o)) ? [t('看图理解')] : [])],
+    })
+  }
+  const fmtLatency = (ms: number) => ms >= 1000 ? `${(ms / 1000).toFixed(1)}s` : `${Math.round(ms)}ms`
+  const hoverCardBody = hoverModel ? (<>
+    <div className="ai-hover-kicker">{t('模型介绍')}</div>
+    <div className="ai-hover-name">{hoverModel.name}</div>
+    <div className="ai-hover-plat">{hoverModel.platform}</div>
+    <div className="ai-hover-stats">
+      <div className="ai-hover-stat">
+        <div className="ai-hover-stat-l">{t('测活延迟')}</div>
+        <div className="ai-hover-stat-v">{hoverModel.latencyMs !== null ? fmtLatency(hoverModel.latencyMs) : t('未测')}</div>
+        {hoverModel.latencyMs !== null && (
+          <div className="ai-hover-bar"><i style={{ width: `${Math.max(6, Math.min(100, 100 - Math.log10(Math.max(hoverModel.latencyMs, 50) / 50) * 45))}%` }} /></div>
+        )}
+      </div>
+      {hoverModel.rate && (
+        <div className="ai-hover-stat">
+          <div className="ai-hover-stat-l">{t('倍率')}</div>
+          <div className="ai-hover-stat-v">{hoverModel.rate}</div>
+        </div>
+      )}
+      {hoverModel.context && (
+        <div className="ai-hover-stat">
+          <div className="ai-hover-stat-l">{t('上下文')}</div>
+          <div className="ai-hover-stat-v">{hoverModel.context}</div>
+        </div>
+      )}
+      <div className="ai-hover-stat">
+        <div className="ai-hover-stat-l">{t('状态')}</div>
+        <div className="ai-hover-stat-v">{hoverModel.probeOk === null ? t('未测') : hoverModel.probeOk ? t('可用') : t('暂时不可用')}</div>
+      </div>
+    </div>
+    {hoverModel.tags.length > 0 && (
+      <div className="ai-hover-tags">{hoverModel.tags.map(tag => <span key={tag} className="ai-hover-tag">{tag}</span>)}</div>
+    )}
+  </>) : null
   const engineRowBtn = (e: (typeof engines)[number], pinned: boolean) => (
-    <button key={`eng-${e.id}`} className={`ai-model-option ${e.id === engineId ? 'active' : ''}`}
-      onClick={() => {
+    <button key={`eng-${e.id}`} className={`ai-model-option ${e.id === engineId ? 'active' : ''} ${hoverModel?.key === `own:${currentAccount?.id}:${e.id}` ? 'hovering' : ''}`}
+      onMouseEnter={() => showHoverEngine(e)} onFocus={() => showHoverEngine(e)}
+      onClick={() => { showHoverEngine(e)
         // v0.1.520：选中立即生效（不阻塞），未测则后台顺手单测；MoMA 合作模型先过扣费确认
         pickEngine(e.id, e.name); closePop(); setClickProbeNotice(null); notify(t('已选引擎：{name}', { name: e.name }))
         maybeClickProbe(targetForEngine(e), isMomaAccount && !isMomaSelfOperated(e.id), engines.map(x => targetForEngine(x)))
@@ -2868,8 +2976,9 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
     </button>
   )
   const optionRowBtn = (o: (typeof orderedPlatformOptions)[number], pinned: boolean) => (
-    <button key={`opt-${o.key}`} className={`ai-model-option ${o.key === model ? 'active' : ''}`}
-      onClick={() => {
+    <button key={`opt-${o.key}`} className={`ai-model-option ${o.key === model ? 'active' : ''} ${hoverModel?.key === o.key ? 'hovering' : ''}`}
+      onMouseEnter={() => showHoverOption(o)} onFocus={() => showHoverOption(o)}
+      onClick={() => { showHoverOption(o)
         if (o.free) selectFreeModel(o); else { setModel(o.key); saveModel(o.key); if (o.wbpool) setPoolModelPref(o.wbpool); closePop() }
         // v0.1.520：同引擎行——选中不阻塞，未测后台单测（平台选项无按量风险，不弹确认）
         setClickProbeNotice(null)
@@ -2984,6 +3093,7 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
     const out: SuggestEntry[] = []
     for (const o of allOptions) {
       if (o.account) continue
+      if (o.key !== model && isOptionHiddenBySelector(o.key)) continue
       const mid = o.localModel ?? freeModelIdOf(o)
       out.push({ id: `${o.key}:${o.category}`, name: modelNameOf(o), modelId: mid, platformName: platformNameOf(o), category: /^(wbpool|marvis|autoclaw|doubao|teleagent|minimax):/.test(o.key) ? '账号池' : o.category, optionKey: o.key, platformKey: platformKeyOf(o) })
     }
@@ -2998,7 +3108,7 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
     }
     return out
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [allOptions, ownOptions])
+  }, [allOptions, ownOptions, model, selectorVisNonce])
   const suggestList = popSearchOpen ? suggestModels(suggestIndex, modelQuery) : []
   const pickSuggest = (e: SuggestEntry) => {
     setCategory(bucketOfOption({ key: e.optionKey, category: e.category }))
@@ -3184,7 +3294,16 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
       <ChevronRight size={16} />
     </button>
   ) : null
-  const modelPop = modelOpen ? (
+  const hoverCardPos = (() => {
+    const W = 340
+    const right = popGeomEff.x + popGeomEff.w + 12
+    const left = right + W <= window.innerWidth - 8 ? right
+      : popGeomEff.x - W - 12 >= 8 ? popGeomEff.x - W - 12
+      : Math.max(8, window.innerWidth - W - 8)
+    const top = Math.max(8, Math.min(popGeomEff.y, window.innerHeight - 320))
+    return { left, top }
+  })()
+  const modelPop = modelOpen ? (<>
     <div className="ai-model-pop" ref={popElRef}
       // 折叠只改变窗内布局形式，不改变弹窗外框尺寸（2026-12-05 Ethan 录屏定案）：
       // 平台列/模型列收成窄轨后，另一列在原宽高内展开填满；展开/折叠都不改写记忆几何。
@@ -3214,7 +3333,12 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
       {poolAccountFoot}
       <div className="ai-model-pop-resize" onPointerDown={onPopResizePointerDown} />
     </div>
-  ) : null
+    {hoverCardBody && (
+      <aside className="ai-model-hover-card" style={hoverCardPos} aria-label={t('模型介绍')}>
+        {hoverCardBody}
+      </aside>
+    )}
+  </>) : null
 
   // ---- v0.1.547：手机端模型选择改底部上拉面板（替代悬浮窗形态） ----
   // 无置顶/复位/拖动/缩放等窗口控件；类型标签换行全显；平台竖列整行大热区，
@@ -3284,6 +3408,11 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
         <div className="ai-model-sheet-plats">{platformListSheet}</div>
         <div className="ai-model-sheet-models">{modelListBody}</div>
       </div>
+      {hoverCardBody && (
+        <aside className="ai-model-hover-card in-sheet" aria-label={t('模型介绍')}>
+          {hoverCardBody}
+        </aside>
+      )}
       {poolAccountFoot}
     </div>
   ) : null

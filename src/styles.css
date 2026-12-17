@@ -4674,3 +4674,40 @@ html.pop-dragging .ai-model-pop {
   .marvis-pagetab-count{display:none}
   .marvis-group-sum{flex-basis:100%;margin-left:0}
 }
+
+/* 672 设置页模型选择器显示（预览 zhang-hao-qian-dao-she-zhi-ping-tai-xian-shi-yu-lan）：
+   整宽卡，国内左列/国外右列横向并排中间分隔线，手机纵向；关行变灰。 */
+.sel-vis-panel{grid-column:1/-1}
+.sel-vis-sub{font-size:12.5px;color:var(--text-3);margin:2px 0 6px;line-height:1.6}
+.sel-vis-regions{display:grid;grid-template-columns:1fr 1fr;gap:0 28px}
+.sel-vis-col{min-width:0}
+.sel-vis-col+.sel-vis-col{border-left:1px solid var(--border);padding-left:28px}
+.sel-vis-region{display:flex;align-items:center;gap:8px;margin:14px 0 4px}
+.sel-vis-region-pill{font-size:12px;padding:4px 12px;border-radius:999px;background:var(--primary-soft,#efe9ff);color:var(--primary,#6a3df0);font-weight:700}
+.sel-vis-count{margin-left:auto;font-size:12px;color:var(--text-3);font-weight:600}
+.sel-vis-row{display:flex;align-items:center;gap:12px;padding:10px 0;border-top:1px solid var(--border)}
+.sel-vis-row:first-of-type{border-top:0}
+.sel-vis-row.off{opacity:.45}
+.sel-vis-ava{width:36px;height:36px;border-radius:10px;color:#fff;font-weight:800;display:flex;align-items:center;justify-content:center;flex:none;font-size:14px}
+.sel-vis-grow{flex:1;min-width:0;display:flex;flex-direction:column}
+.sel-vis-name{font-weight:700;font-size:14.5px;overflow-wrap:anywhere}
+.sel-vis-meta{font-size:12px;color:var(--text-3);margin-top:2px}
+@media (max-width:760px){.sel-vis-regions{grid-template-columns:1fr}.sel-vis-col+.sel-vis-col{border-left:0;padding-left:0}}
+
+/* 672 模型悬停介绍（预览 mo-xing-xuan-ze-qi-xuan-ting-jie-shao-yu-lan）：
+   桌面悬停/聚焦模型行，弹窗旁浮介绍卡跟随切换；手机抽屉内贴底紧凑卡。
+   只显示真值字段（测活延迟/倍率/上下文/状态/标签），没有的不编。 */
+.ai-model-hover-card{position:fixed;z-index:130;width:340px;max-width:calc(100vw - 16px);box-sizing:border-box;background:var(--panel);border:1px solid var(--border);border-radius:18px;padding:18px;box-shadow:0 16px 44px rgba(15,18,30,.16);pointer-events:none;animation:ai-pop-in .14s ease}
+.ai-model-hover-card.in-sheet{position:static;width:auto;max-width:none;box-shadow:none;border-radius:14px;padding:12px 14px;margin-top:10px;flex:none;pointer-events:auto}
+.ai-hover-kicker{font-size:12px;color:var(--primary,#6a3df0);font-weight:800;letter-spacing:.04em}
+.ai-hover-name{font-size:20px;font-weight:800;margin:6px 0 4px;overflow-wrap:anywhere;line-height:1.3}
+.ai-hover-plat{color:var(--text-3);font-size:12.5px;margin-bottom:12px}
+.ai-hover-stats{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.ai-hover-stat{background:var(--panel-2,#f7f7fa);border-radius:12px;padding:10px 12px;min-width:0}
+.ai-hover-stat-l{font-size:11.5px;color:var(--text-3)}
+.ai-hover-stat-v{font-size:16px;font-weight:800;margin-top:3px;overflow-wrap:anywhere}
+.ai-hover-bar{height:6px;background:var(--border);border-radius:999px;margin-top:7px;overflow:hidden}
+.ai-hover-bar i{display:block;height:100%;background:#35c759;border-radius:999px;transition:width .25s}
+.ai-hover-tags{display:flex;gap:6px;flex-wrap:wrap;margin-top:12px}
+.ai-hover-tag{font-size:11.5px;padding:3px 10px;border-radius:999px;background:var(--panel-2,#ececf1);color:var(--text-2,var(--text-3));font-weight:600}
+.ai-model-option.hovering{background:var(--primary-soft,#f3efff)}

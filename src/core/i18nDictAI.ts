@@ -368,4 +368,14 @@ export const PART_AI: Record<string, Partial<Record<Lang, string>>> = {
   '已失效': { 'zh-TW': '已失效', en: 'Expired', ja: '失効済み', ko: '만료됨' },
   '余额未知': { 'zh-TW': '餘額未知', en: 'Balance unknown', ja: '残高不明', ko: '잔액 알 수 없음' },
   '已用 {n}%': { 'zh-TW': '已用 {n}%', en: '{n}% used', ja: '{n}% 使用済み', ko: '{n}% 사용됨' },
+  // v0.1.672 设置页平台显示开关 + 模型悬停介绍
+  '模型选择器显示': { 'zh-TW': '模型選擇器顯示', en: 'Model selector display', ja: 'モデル選択に表示', ko: '모델 선택기 표시' },
+  '关掉的平台不在 AI 助手模型选择器的「账号池」里出现，账号与签到不受影响': { 'zh-TW': '關掉的平台不在 AI 助手模型選擇器的「帳號池」裡出現，帳號與簽到不受影響', en: 'Platforms turned off do not appear in the AI assistant model selector’s account pool; accounts and check-ins are unaffected', ja: 'オフにしたプラットフォームは AI アシスタントのモデル選択「アカウントプール」に表示されません。アカウントとチェックインには影響しません', ko: '꺼진 플랫폼은 AI 어시스턴트 모델 선택기의 계정 풀에 표시되지 않으며, 계정과 출석에는 영향이 없습니다' },
+  '{n} / {m} 显示': { 'zh-TW': '{n} / {m} 顯示', en: '{n} / {m} shown', ja: '{n} / {m} 表示', ko: '{n} / {m} 표시' },
+  '模型介绍': { 'zh-TW': '模型介紹', en: 'Model details', ja: 'モデル紹介', ko: '모델 소개' },
+  '测活延迟': { 'zh-TW': '測活延遲', en: 'Probe latency', ja: 'プローブ遅延', ko: '탐지 지연' },
+  '倍率': { 'zh-TW': '倍率', en: 'Multiplier', ja: '倍率', ko: '배율' },
+  '上下文': { 'zh-TW': '上下文', en: 'Context', ja: 'コンテキスト', ko: '컨텍스트' },
+  '状态': { 'zh-TW': '狀態', en: 'Status', ja: '状態', ko: '상태' },
+  '暂时不可用': { 'zh-TW': '暫時不可用', en: 'Temporarily unavailable', ja: '一時的に利用不可', ko: '일시적으로 사용 불가' },
 }
