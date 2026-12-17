@@ -85,8 +85,10 @@ export function savePoolDefaultModel(platform: string, model: string, accountId?
   } catch { /* 忽略 */ }
 }
 
-/** 手动固定当前账号（650）：每平台一份，覆盖分配策略；取消后恢复自动 */
+/** 手动固定当前账号（650）：每平台一份，覆盖分配策略；取消后恢复自动。
+ * 669 模型弹窗选单独账户复用同一份，变更广播事件供弹窗/账号页同步。 */
 const PINNED_CURRENT_KEY = 'acm.pool.pinnedCurrent.v1'
+export const PINNED_CURRENT_EVENT = 'acm-pool-pinned-current'
 export function loadPinnedCurrent(platform: string): string | null {
   try {
     const map = JSON.parse(localStorage.getItem(PINNED_CURRENT_KEY) ?? '{}') as Record<string, string>
@@ -98,6 +100,9 @@ export function savePinnedCurrent(platform: string, id: string | null): void {
     const map = JSON.parse(localStorage.getItem(PINNED_CURRENT_KEY) ?? '{}') as Record<string, string>
     if (id) map[platform] = id; else delete map[platform]
     localStorage.setItem(PINNED_CURRENT_KEY, JSON.stringify(map))
+  } catch { /* 忽略 */ }
+  try {
+    if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent(PINNED_CURRENT_EVENT, { detail: { platform, id } }))
   } catch { /* 忽略 */ }
 }
 /** 固定账号置首（不存在则原序） */

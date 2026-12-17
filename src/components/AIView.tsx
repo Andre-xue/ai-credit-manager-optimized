@@ -65,7 +65,8 @@ import {
   currentPoolModels, refreshPoolModels, POOL_MODELS_EVENT,
   type PoolCatalogModel, type PoolCatalogPlatform,
 } from '../core/poolModelCatalog'
-import { POOL_DEFAULT_MODEL_EVENT } from '../core/poolCore'
+import { POOL_DEFAULT_MODEL_EVENT, loadPinnedCurrent, savePinnedCurrent, PINNED_CURRENT_EVENT } from '../core/poolCore'
+import { poolPickerPlatformOf, listPoolPickerAccounts, poolPickerUsableCount, type PoolPickerAccount } from '../core/poolAccountPicker'
 import { defaultChatEngine } from '../core/workshopChat'
 import { collectMcpTools, loadToolCallingEnabled, runToolChatLoop } from '../core/toolChat'
 import { buildSearchContextCached, loadWebSearchEnabled, saveWebSearchEnabled } from '../core/webSearch'
@@ -1299,9 +1300,12 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
     const onDefault = () => setPoolDefaultNonce(n => n + 1)
     window.addEventListener(POOL_MODELS_EVENT, onModels)
     window.addEventListener(POOL_DEFAULT_MODEL_EVENT, onDefault)
+    // 669：固定账号变更（弹窗内选/账号设置小窗设为当前）即时同步账户行
+    window.addEventListener(PINNED_CURRENT_EVENT, onDefault)
     return () => {
       window.removeEventListener(POOL_MODELS_EVENT, onModels)
       window.removeEventListener(POOL_DEFAULT_MODEL_EVENT, onDefault)
+      window.removeEventListener(PINNED_CURRENT_EVENT, onDefault)
     }
   }, [loadWbPoolModels])
   const hasCredential = !!getBiometricPassword() || !!aiPwd
@@ -3000,12 +3004,71 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
       <Search size={14} />{modelQuery.trim() && <span className="ai-search-dot" />}
     </button>
   )
+  // 669 账号池选单独账户（照预览还原）：选平台后平台行下加账户行——
+  // 自动分配（按策略）+ 各账号胶囊（状态点+账号名+余额，失效/停用置灰），
+  // 底部明示已固定/自动分配并可切回自动；每平台固定各自记住（pinnedCurrent，
+  // 与账号设置小窗「设为当前」同一份）。非账号池分类不出现。
+  const poolPickerPlatform = category === '账号池' && currentPlatform
+    && visiblePlatformGroups.some(g => g.platformKey === currentPlatform.platformKey)
+    ? poolPickerPlatformOf(currentPlatform.platformKey) : null
+  const poolPickerAccounts = poolPickerPlatform ? listPoolPickerAccounts(poolPickerPlatform) : []
+  const poolPinnedId = poolPickerPlatform ? loadPinnedCurrent(poolPickerPlatform) : null
+  const poolPinnedAccount = poolPickerAccounts.find(a => a.id === poolPinnedId) ?? null
+  const poolBalanceLabel = (a: PoolPickerAccount) => a.balanceKey === '已用 {n}%'
+    ? t('已用 {n}%', { n: String(a.balancePct ?? 0) })
+    : [a.balanceValue, a.balanceKey ? t(a.balanceKey) : ''].filter(Boolean).join(' ')
+  const choosePoolAccount = (id: string | null) => {
+    if (poolPickerPlatform) savePinnedCurrent(poolPickerPlatform, id)
+  }
+  const poolAccountRow = poolPickerPlatform && poolPickerAccounts.length ? (
+    <div className="ai-pool-acct-row">
+      <span className="ai-pool-acct-label">{t('账户')}</span>
+      <button type="button" className={`ai-pool-acct ${!poolPinnedAccount ? 'active' : ''}`}
+        onClick={() => choosePoolAccount(null)}>
+        <span className={`ai-pool-acct-dot ${!poolPinnedAccount ? 'ok' : 'off'}`} />
+        <span>{t('自动分配')}</span>
+        <span className="ai-pool-acct-bal">{t('（按策略）')}</span>
+      </button>
+      {poolPickerAccounts.map(a => (
+        <button key={a.id} type="button" disabled={a.disabled}
+          className={`ai-pool-acct ${poolPinnedAccount?.id === a.id ? 'active' : ''} ${a.disabled ? 'dis' : ''}`}
+          onClick={() => choosePoolAccount(a.id)}>
+          <span className={`ai-pool-acct-dot ${a.status}`} />
+          <span>{a.name}</span>
+          <span className="ai-pool-acct-bal">{poolBalanceLabel(a)}</span>
+        </button>
+      ))}
+    </div>
+  ) : null
+  const poolAccountFoot = poolPickerPlatform && poolPickerAccounts.length && currentPlatform ? (
+    <div className="ai-pool-acct-foot">
+      {poolPinnedAccount ? (<>
+        <span className="ai-pool-fixed-pill pin">
+          <span className={`ai-pool-acct-dot ${poolPinnedAccount.status}`} />
+          {t('已固定：{name} · {bal}', { name: poolPinnedAccount.name, bal: poolBalanceLabel(poolPinnedAccount) })}
+        </span>
+        <button type="button" className="ai-pool-back-auto" onClick={() => choosePoolAccount(null)}>{t('切回自动')}</button>
+      </>) : (
+        <span className="ai-pool-fixed-pill">
+          <span className="ai-pool-acct-dot off" />
+          {t('自动分配 · {platform}', { platform: currentPlatform.platformName })}
+        </span>
+      )}
+    </div>
+  ) : null
+  // 669：账号池平台胶囊带可用账号数（预览「N 个可用」）
+  const poolUsableBadge = (g: (typeof sortedPlatformGroups)[number]) => {
+    if (category !== '账号池') return null
+    const p = poolPickerPlatformOf(g.platformKey)
+    return p ? <span className="ai-pool-usable-n">{t('{n} 个可用', { n: String(poolPickerUsableCount(p)) })}</span> : null
+  }
   // 平台横向胶囊（v0.1.605：免费分类国内/国外各一排、左端小字组标、排内横滚；
   // 非免费分类保持一排）
   const platCapsule = (g: (typeof sortedPlatformGroups)[number]) => (
     <button key={g.platformKey} className={`ai-pop-cat ai-plat-cap ${g.platformKey === platformKey ? 'active' : ''}`}
       onClick={() => { setPlatformKey(g.platformKey); const first = g.options[0]; if (first?.account) { setModel(first.key); saveModel(first.key) } }}>
       <span>{g.platformName}</span>
+      {poolUsableBadge(g)}
       {(category === '免费型' || category === '账号池') && g.options[0]?.freeKind && <span className="ai-model-tag">{t(FREE_KIND_LABEL[g.options[0].freeKind])}</span>}
       {g.options[0]?.account && !isAccountEnabled(g.options[0].account) && <span className="off-badge">{t('已停用')}</span>}
     </button>
@@ -3064,6 +3127,7 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
       {suggestDropdown}
       <div className="ai-model-pop-cats">{categoryChips}</div>
       {platformCapsules}
+      {poolAccountRow}
       {/* v0.1.605：清单说明/计数/复测/可添加平台与模型列表同进主体滚动区，
           标题/分类/平台行固定；此前说明区在滚动区外撑破弹窗画到窗外 */}
       <div className="ai-model-pop-body ai-model-pop-body-full">
@@ -3072,6 +3136,7 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
           {modelListBody}
         </div>
       </div>
+      {poolAccountFoot}
       <div className="ai-model-pop-resize" onPointerDown={onPopResizePointerDown} />
     </div>
   ) : null
@@ -3116,6 +3181,7 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
                   if (first?.account) { setModel(first.key); saveModel(first.key) }
                 }}>
                 <span className="ai-plat-name">{g.platformName}</span>
+                {poolUsableBadge(g)}
                 {(category === '免费型' || category === '账号池') && g.options[0]?.freeKind && <span className="ai-model-tag">{t(FREE_KIND_LABEL[g.options[0].freeKind])}</span>}
                 {g.options[0]?.account && !isAccountEnabled(g.options[0].account) && <span className="off-badge">{t('已停用')}</span>}
                 {ms !== null && <span className="ai-plat-ms">{ms >= 1000 ? `${(ms / 1000).toFixed(1)}s` : `${ms}ms`}</span>}
@@ -3145,8 +3211,10 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
       {suggestDropdown}
       <div className="ai-model-sheet-body">
         <div className="ai-model-sheet-plats">{platformListSheet}</div>
+        {poolAccountRow}
         <div className="ai-model-sheet-models">{modelListBody}</div>
       </div>
+      {poolAccountFoot}
     </div>
   ) : null
 

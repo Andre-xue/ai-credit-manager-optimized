@@ -357,4 +357,14 @@ export const PART_AI: Record<string, Partial<Record<Lang, string>>> = {
   'Zen 免费池按网络出口限额，代理共享出口易耗尽，换节点/直连后点复测。': { 'zh-TW': 'Zen 免費池按網路出口限額，代理共享出口易耗盡，換節點/直連後點複測。', en: 'The Zen free pool is limited per network exit; shared proxy exits run out easily. Switch node or go direct, then retest.', ja: 'Zen の無料プールはネットワーク出口ごとに制限され、共有プロキシ出口は枯渇しやすいです。ノード変更/直接接続後に再テストしてください。', ko: 'Zen 무료 풀은 네트워크 출구별로 제한되며 공유 프록시 출구는 쉽게 소진됩니다. 노드를 바꾸거나 직접 연결한 뒤 재테스트하세요.' },
   '查看原始报错': { 'zh-TW': '查看原始報錯', en: 'View raw error', ja: '元のエラーを表示', ko: '원본 오류 보기' },
   '探测时间': { 'zh-TW': '探測時間', en: 'Probed at', ja: '探測時刻', ko: '탐지 시간' },
+  // v0.1.669 模型弹窗账号池选单独账户
+  '自动分配': { 'zh-TW': '自動分配', en: 'Auto-assign', ja: '自動割当', ko: '자동 할당' },
+  '（按策略）': { 'zh-TW': '（按策略）', en: '(by strategy)', ja: '（戦略に従う）', ko: '(전략대로)' },
+  '已固定：{name} · {bal}': { 'zh-TW': '已固定：{name} · {bal}', en: 'Pinned: {name} · {bal}', ja: '固定済み：{name} · {bal}', ko: '고정됨: {name} · {bal}' },
+  '切回自动': { 'zh-TW': '切回自動', en: 'Back to auto', ja: '自動に戻す', ko: '자동으로 전환' },
+  '自动分配 · {platform}': { 'zh-TW': '自動分配 · {platform}', en: 'Auto-assign · {platform}', ja: '自動割当 · {platform}', ko: '자동 할당 · {platform}' },
+  '{n} 个可用': { 'zh-TW': '{n} 個可用', en: '{n} available', ja: '{n}件利用可能', ko: '{n}개 사용 가능' },
+  '已失效': { 'zh-TW': '已失效', en: 'Expired', ja: '失効済み', ko: '만료됨' },
+  '余额未知': { 'zh-TW': '餘額未知', en: 'Balance unknown', ja: '残高不明', ko: '잔액 알 수 없음' },
+  '已用 {n}%': { 'zh-TW': '已用 {n}%', en: '{n}% used', ja: '{n}% 使用済み', ko: '{n}% 사용됨' },
 }
