@@ -20,7 +20,8 @@ import {
 import { getAutoCheckinEnabled, readLastCheckinRun, summarizeCheckinRun, recordCheckinOutcome, recordAlreadyClaimed, clearLastCheckinRun, type CheckinRun } from '../core/checkinRun'
 import { platformMeta, TOKEN_PLATFORM_IDS, type CheckinPlatformId } from '../core/checkinPlatforms'
 import { CHECKIN_TAB_LABELS, checkinTabCategories, visibleCheckinTabs, readSavedCheckinTab, saveCheckinTab, resolveCheckinTab, type CheckinRegionFilter } from '../core/checkinTabs'
-import { listTokenMeta, addTokenAccount, upsertTokenAccount, removeTokenAccount, loadTokenSecret, cacheTokenBalance, exportTokenCredentials, importTokenCredentials, type TokenAccountMeta } from '../core/tokenPool'
+import { listTokenMeta, addTokenAccount, upsertTokenAccount, removeTokenAccount, loadTokenSecret, cacheTokenBalance, updateTokenAccountSecret, exportTokenCredentials, importTokenCredentials, type TokenAccountMeta } from '../core/tokenPool'
+import { isQoderPlatform, beginQoderDeviceLogin, pollQoderDeviceLogin } from '../core/qoderLogin'
 import { captureCheckinCredential, checkinLoginSupported } from '../core/checkinLogin'
 import { t } from '../core/i18n'
 import { AccountCard, checkinAutoItem, workbuddyAutoItems } from './AccountSettings'
@@ -76,6 +77,10 @@ function TokenPlatformSection({ id, sessionPwd, notify, onMetaChange, bare, comp
   const [adding, setAdding] = useState(false)
   const [labelInput, setLabelInput] = useState('')
   const [secretInput, setSecretInput] = useState('')
+  const [qoderAuthUrl, setQoderAuthUrl] = useState('')
+  const qoderPollRef = useRef<number | null>(null)
+  useEffect(() => () => { if (qoderPollRef.current) window.clearInterval(qoderPollRef.current) }, [])
+  const loginSupported = checkinLoginSupported(id) || isQoderPlatform(id)
 
   const refreshGen = useRef(0)
   const refresh = useCallback(async () => {
@@ -90,7 +95,7 @@ function TokenPlatformSection({ id, sessionPwd, notify, onMetaChange, bare, comp
       try {
         const secret = await loadTokenSecret(id, m.id, sessionPwd)
         if (!secret) { out.push({ meta: m, status: null, error: '凭据解不开' }); continue }
-        const st = await getTokenStatus(id, secret)
+        const st = await getTokenStatus(id, secret, { onSecretRotated: ns => updateTokenAccountSecret(id, m.id, ns).then(() => undefined) })
         cacheTokenBalance(id, m.id, st.balance) // 674 余额落缓存，账号小窗可读
         out.push({ meta: m, status: st.state === 'unknown' ? null : st, error: st.state === 'unknown' ? st.message : undefined })
       } catch (e) {
@@ -127,7 +132,7 @@ function TokenPlatformSection({ id, sessionPwd, notify, onMetaChange, bare, comp
     try {
       const secret = await loadTokenSecret(id, row.meta.id, sessionPwd)
       if (!secret) throw new Error('凭据解不开')
-      const r = await claimToken(id, secret)
+      const r = await claimToken(id, secret, { onSecretRotated: ns => updateTokenAccountSecret(id, row.meta.id, ns).then(() => undefined) })
       recordCheckinOutcome({ label: `${meta.name} · ${row.meta.label}`, outcome: 'claimed', message: r.message, points: r.points })
       notify(`${row.meta.label}：${r.message}`)
       void refresh()
@@ -143,7 +148,7 @@ function TokenPlatformSection({ id, sessionPwd, notify, onMetaChange, bare, comp
       try {
         const secret = await loadTokenSecret(id, row.meta.id, sessionPwd)
         if (!secret) continue
-        const r = await claimToken(id, secret)
+        const r = await claimToken(id, secret, { onSecretRotated: ns => updateTokenAccountSecret(id, row.meta.id, ns).then(() => undefined) })
         recordCheckinOutcome({ label: `${meta.name} · ${row.meta.label}`, outcome: 'claimed', message: r.message, points: r.points })
         n++
       } catch { /* 单个失败不阻塞其余 */ }
@@ -171,6 +176,46 @@ function TokenPlatformSection({ id, sessionPwd, notify, onMetaChange, bare, comp
   const loginCapture = async (existing?: TokenRow) => {
     setBusy(existing ? `relogin:${existing.meta.id}` : 'login-capture')
     try {
+      // 679 Qoder 便捷登录：官方设备授权页登录确认，轮询自动入池，不用生成粘贴 PAT
+      if (isQoderPlatform(id)) {
+        const flow = await beginQoderDeviceLogin(id)
+        setQoderAuthUrl(flow.authUrl)
+        await openExternal(flow.authUrl)
+        notify(t('已打开 Qoder 官方登录页，登录授权后自动添加'))
+        const deadline = Date.now() + 5 * 60_000
+        await new Promise<void>((resolve, reject) => {
+          const timer = window.setInterval(() => {
+            if (Date.now() > deadline) {
+              window.clearInterval(timer); qoderPollRef.current = null
+              reject(new Error(t('登录超时（5 分钟），请重试'))); return
+            }
+            void pollQoderDeviceLogin(id, flow).then(async got => {
+              if (!got) return
+              window.clearInterval(timer); qoderPollRef.current = null
+              try {
+                const st = await getTokenStatus(id, got.secret)
+                if (st.state === 'unknown') { reject(new Error(t('登录凭据验证没通过，未保存：{msg}', { msg: st.message }))); return }
+                const label = existing?.meta.label || labelInput.trim() || got.label || `${meta.name}账号`
+                const r = await upsertTokenAccount(id, label, got.secret, existing?.meta.id)
+                if (!listTokenMeta(id).some(m => m.id === r.meta.id)) { reject(new Error(t('账号没存进去，请重试'))); return }
+                setAdding(false); setLabelInput('')
+                notify(r.updated ? t('已更新「{label}」的登录凭据', { label: r.meta.label }) : t('已添加{platform}账号：{label}', { platform: meta.name, label: r.meta.label }))
+                onMetaChange?.()
+                setRows(prev => {
+                  const row: TokenRow = { meta: r.meta, status: st, error: undefined }
+                  return prev.some(x => x.meta.id === r.meta.id) ? prev.map(x => x.meta.id === r.meta.id ? row : x) : [...prev, row]
+                })
+                setOpen(true)
+                await refresh()
+                resolve()
+              } catch (e) { reject(e instanceof Error ? e : new Error(t('登录获取失败，请重试'))) }
+            }).catch(() => { /* 瞬时失败继续轮询到超时 */ })
+          }, 2000)
+          qoderPollRef.current = timer
+        }).finally(() => setQoderAuthUrl(''))
+        setBusy('')
+        return
+      }
       const cred = await captureCheckinCredential(id)
       const st = await getTokenStatus(id, cred)
       if (st.state === 'unknown') { notify(t('登录凭据验证没通过，未保存：{msg}', { msg: st.message })); return }
@@ -200,15 +245,18 @@ function TokenPlatformSection({ id, sessionPwd, notify, onMetaChange, bare, comp
           {!bare && <PlatformIcon id={id} />}
           {!bare && <div style={{ flex: 1 }}>
             <div style={{ fontWeight: 700, fontSize: 15 }}>{meta.name}</div>
-            <div style={{ fontSize: 12.5, color: 'var(--text-3)' }}>{agg || (checkinLoginSupported(id) ? t('还没有账号：点「登录获取」登录官方页即可') : '还没有账号：点「添加账号」，按使用说明粘贴凭据')}</div>
+            <div style={{ fontSize: 12.5, color: 'var(--text-3)' }}>{agg || (loginSupported ? t('还没有账号：点「登录获取」登录官方页即可') : '还没有账号：点「添加账号」，按使用说明粘贴凭据')}</div>
           </div>}
           {!bare && rows.length > 0 && <button className="btn sm ghost" onClick={() => setOpen(!showList)}>{showList ? '收起' : '展开'}</button>}
-          {!hideLogin && checkinLoginSupported(id) && (
-            <button className="btn sm primary" disabled={busy === 'login-capture'} onClick={() => void loginCapture()}>
-              {busy === 'login-capture' ? <Loader2 size={14} className="spin" /> : <KeyRound size={14} />} {t('登录获取')}
+          {!hideLogin && loginSupported && (
+            <button className="btn sm primary" disabled={busy === 'login-capture' || !!qoderAuthUrl} onClick={() => void loginCapture()}>
+              {busy === 'login-capture' || qoderAuthUrl ? <Loader2 size={14} className="spin" /> : <KeyRound size={14} />} {qoderAuthUrl ? t('等待 Qoder 登录…') : t('登录获取')}
             </button>
           )}
-          {!hideLogin && !checkinLoginSupported(id) && (
+          {!hideLogin && isQoderPlatform(id) && (
+            <button className="btn sm ghost" disabled={adding} onClick={() => setAdding(true)}>{t('粘贴 PAT')}</button>
+          )}
+          {!hideLogin && !loginSupported && (
             <button className="btn sm" disabled={adding} onClick={() => setAdding(true)}><UserPlus size={14} /> 添加账号</button>
           )}
           {rows.length > 0 && (
@@ -222,6 +270,15 @@ function TokenPlatformSection({ id, sessionPwd, notify, onMetaChange, bare, comp
             </button>
           )}
         </div>
+
+        {!hideLogin && qoderAuthUrl && (
+          <div className="ws-result" style={{ marginTop: 10 }}>
+            <Loader2 size={14} className="spin" /> {t('在浏览器里登录 Qoder 并确认授权，本页会自动完成添加（约 5 分钟内有效）。要加另一个号，先在浏览器里切换成那个账号再确认。')}
+            <div style={{ marginTop: 8, display: 'flex', gap: 8 }}>
+              <button className="btn sm" onClick={() => void openExternal(qoderAuthUrl)}>{t('重新打开登录页')}</button>
+            </div>
+          </div>
+        )}
 
         {!hideLogin && adding && (
           <div className="ws-result" style={{ marginTop: 10 }}>
@@ -269,7 +326,7 @@ function TokenPlatformSection({ id, sessionPwd, notify, onMetaChange, bare, comp
                       {t('签到')}{r.status.points ? ` +${r.status.points}` : ''}
                     </button>
                   )}
-                  {r.error && !hideLogin && checkinLoginSupported(id) && (
+                  {r.error && !hideLogin && loginSupported && (
                     <button className="btn sm primary" disabled={busy === `relogin:${r.meta.id}`}
                       onClick={() => void loginCapture(r)}>
                       {busy === `relogin:${r.meta.id}` ? <Loader2 size={14} className="spin" /> : <KeyRound size={14} />} {t('重新登录')}

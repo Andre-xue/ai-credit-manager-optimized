@@ -14,10 +14,11 @@ const doubao = read('src/components/DoubaoPoolPanel.tsx')
 describe('676 积分自动化无添加/登录按钮', () => {
   it('令牌类平台（含 Qoder 国内/国际粘贴添加）登录/添加/粘贴表单/重新登录受 hideLogin 守卫', () => {
     expect(checkin).toContain('hideLogin={pointsEntry}')
-    expect(checkin).toContain('{!hideLogin && checkinLoginSupported(id) && (')
-    expect(checkin).toContain('{!hideLogin && !checkinLoginSupported(id) && (')
+    expect(checkin).toContain('{!hideLogin && loginSupported && (') // 679 起含 Qoder 设备登录
+    expect(checkin).toContain('{!hideLogin && !loginSupported && (')
+    expect(checkin).toContain('{!hideLogin && isQoderPlatform(id) && (') // 粘贴 PAT 兜底同受守卫
     expect(checkin).toContain('{!hideLogin && adding && (')
-    expect(checkin).toContain('{r.error && !hideLogin && checkinLoginSupported(id) && (')
+    expect(checkin).toContain('{r.error && !hideLogin && loginSupported && (')
     // Qoder 国际版走令牌类通用区块，同一守卫覆盖，不单独放行
     expect(checkin).not.toContain("id === 'qoder-intl'")
   })

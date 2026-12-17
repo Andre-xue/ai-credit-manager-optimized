@@ -53,7 +53,8 @@ export const CHECKIN_PLATFORMS: CheckinPlatformMeta[] = [
   {
     id: 'qoder-cn', name: 'Qoder（国内版）', regionLabel: '国内', category: 'AI 编程工具', unit: 'Credits',
     guide: [
-      '打开 Qoder 客户端（或 qoder.com.cn）登录你的账号，在设置里找到「个人访问令牌（PAT）」，生成一个，复制后粘到下面的添加框里。',
+      '点「登录获取」会打开 Qoder 官方登录页，登录并确认授权后账号自动添加，不用生成令牌。',
+      '兜底：也可点「粘贴 PAT」，把在 qoder.com.cn 设置里生成的个人访问令牌（PAT）粘贴添加。',
       '每日签到 100 Credits；活动每天北京时间 10:00 换新一轮，10 点前显示的是上一轮的状态，到点后自动签会补上。',
       '国内版与国际版是两套账号，令牌不能混用。',
     ],
@@ -61,7 +62,8 @@ export const CHECKIN_PLATFORMS: CheckinPlatformMeta[] = [
   {
     id: 'qoder-intl', name: 'Qoder（国际版）', regionLabel: '国外', category: 'AI 编程工具', unit: 'Credits',
     guide: [
-      '打开 Qoder 国际版客户端（或 qoder.sh）登录，在设置里生成「个人访问令牌（PAT）」，复制后粘到下面的添加框里。',
+      '点「登录获取」会打开 Qoder 官方登录页，登录并确认授权后账号自动添加，不用生成令牌。',
+      '兜底：也可点「粘贴 PAT」，把在 qoder.com 设置里生成的个人访问令牌（PAT）粘贴添加。',
       '每日签到领 Credits；活动每天北京时间 10:00 换新一轮。',
       '国际版与国内版是两套账号，令牌不能混用。',
     ],

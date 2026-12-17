@@ -1,5 +1,12 @@
 import { httpCall, parseJson, type CheckinStatus } from './checkin'
 import { doubaoABogus } from './doubaoSign'
+import {
+  parseQoderDeviceCred, refreshQoderDeviceCred,
+  serializeQoderDeviceCred, type QoderDeviceCred, type QoderPlatformId,
+} from './qoderLogin'
+
+/** 凭据轮换回写（Qoder 设备登录 refresh 单次使用，续期后必须存新包） */
+export interface TokenSecretOpts { onSecretRotated?: (secret: string) => Promise<void> | void }
 
 /**
  * 令牌类平台的签到适配（v0.1.367）：豆包 / WPS 灵犀 / 百度 DuMate / 商汤小浣熊 /
@@ -504,15 +511,40 @@ function qoderRoundStart(now = Date.now()): number {
   return utc8.getUTCHours() >= 10 ? dayStart + 10 * 3600_000 : dayStart - 86_400_000 + 10 * 3600_000
 }
 
-interface QoderState { kind: 'claimable' | 'claimed' | 'not-refreshed' | 'none'; campaign?: Json; amount: number }
+interface QoderState { kind: 'claimable' | 'claimed' | 'not-refreshed' | 'none'; campaign?: Json; amount: number; token: string }
 
-async function qoderState(platform: string, pat: string): Promise<QoderState> {
-  const base = QODER_BASES[platform]
-  const token = await qoderExchange(base, pat)
-  const { status, json } = await callJson('GET', `${base}/sash/api/v1/me/campaigns`, {
+/**
+ * 解析活动接口的 Bearer：设备登录包直接用 device token（679 便捷登录），
+ * 快过期先续期并回写新包；粘贴的 PAT 照旧换 job token。
+ */
+async function qoderBearer(platform: QoderPlatformId, secret: string, opts?: TokenSecretOpts): Promise<{ token: string; cred: QoderDeviceCred | null }> {
+  const cred = parseQoderDeviceCred(secret)
+  if (!cred) return { token: await qoderExchange(QODER_BASES[platform], secret.trim()), cred: null }
+  if (cred.refresh && cred.expiresAt > 0 && cred.expiresAt - Date.now() < 5 * 60_000) {
+    const next = await refreshQoderDeviceCred(platform, cred)
+    await opts?.onSecretRotated?.(serializeQoderDeviceCred(next))
+    return { token: next.token, cred: next }
+  }
+  return { token: cred.token, cred }
+}
+
+async function qoderCampaigns(platform: QoderPlatformId, token: string): Promise<{ status: number; json: Json | null }> {
+  return callJson('GET', `${QODER_BASES[platform]}/sash/api/v1/me/campaigns`, {
     accept: 'application/json', authorization: `Bearer ${token}`, 'cosy-clienttype': '10', 'user-agent': 'Qoder',
   })
-  if (status === 401 || status === 403) throw new Error(`Qoder 登录无效（HTTP ${status}）`)
+}
+
+async function qoderState(platform: QoderPlatformId, secret: string, opts?: TokenSecretOpts): Promise<QoderState> {
+  let { token, cred } = await qoderBearer(platform, secret, opts)
+  let { status, json } = await qoderCampaigns(platform, token)
+  if ((status === 401 || status === 403) && cred?.refresh) {
+    // 本地过期时刻高估/被撤权：强制续期一次再查，续不上才算登录失效
+    const next = await refreshQoderDeviceCred(platform, cred)
+    await opts?.onSecretRotated?.(serializeQoderDeviceCred(next))
+    token = next.token
+    ;({ status, json } = await qoderCampaigns(platform, token))
+  }
+  if (status === 401 || status === 403) throw new Error(cred ? 'Qoder 登录已失效，请重新登录' : `Qoder 登录无效（HTTP ${status}）`)
   if (status >= 400 || !json) throw new Error(`Qoder 活动列表 HTTP ${status}`)
   const list = ((json.campaigns ?? (json.data as Json)?.campaigns) ?? []) as Json[]
   const now = Date.now()
@@ -525,31 +557,31 @@ async function qoderState(platform: string, pat: string): Promise<QoderState> {
     return true
   }
   const claimable = list.find(c => inWindow(c) && (!c.claimStatus || c.claimStatus === 'CLAIMABLE'))
-  if (claimable) return { kind: 'claimable', campaign: claimable, amount: num((claimable.benefit as Json)?.amount) }
+  if (claimable) return { kind: 'claimable', campaign: claimable, amount: num((claimable.benefit as Json)?.amount), token }
   const today = list.find(inWindow)
   if (today) {
     const start = qoderEpoch(today.startAt ?? today.beginAt)
-    if (start !== undefined && start < qoderRoundStart(now)) return { kind: 'not-refreshed', amount: 0 }
-    return { kind: 'claimed', campaign: today, amount: num((today.benefit as Json)?.amount) }
+    if (start !== undefined && start < qoderRoundStart(now)) return { kind: 'not-refreshed', amount: 0, token }
+    return { kind: 'claimed', campaign: today, amount: num((today.benefit as Json)?.amount), token }
   }
-  return { kind: 'none', amount: 0 }
+  return { kind: 'none', amount: 0, token }
 }
 
-async function qoderStatus(platform: string, pat: string): Promise<CheckinStatus> {
-  const st = await qoderState(platform, pat)
+async function qoderStatus(platform: QoderPlatformId, secret: string, opts?: TokenSecretOpts): Promise<CheckinStatus> {
+  const st = await qoderState(platform, secret, opts)
   if (st.kind === 'claimable') return { state: 'claimable', message: `可领取 +${st.amount || 100} Credits`, points: st.amount || 100, streakDays: 0 }
   if (st.kind === 'claimed') return { state: 'claimed', message: '今日已领取', points: st.amount, streakDays: 0 }
   if (st.kind === 'not-refreshed') return { state: 'unavailable', message: '今日活动 10:00 后刷新，到点自动签', points: 0, streakDays: 0 }
   return { state: 'unavailable', message: '这个账号没有可领取的签到活动（先在 Qoder 客户端登录一次该账号）', points: 0, streakDays: 0 }
 }
 
-async function qoderClaim(platform: string, pat: string): Promise<ClaimResult> {
+async function qoderClaim(platform: QoderPlatformId, secret: string, opts?: TokenSecretOpts): Promise<ClaimResult> {
   const base = QODER_BASES[platform]
-  const st = await qoderState(platform, pat)
+  const st = await qoderState(platform, secret, opts)
   if (st.kind === 'claimed') return { message: '今日已领取', points: 0 }
   if (st.kind === 'not-refreshed') throw new Error('Qoder 今天的活动还没开始（每天 10:00 换新一轮），到点后会自动签')
   if (st.kind === 'none' || !st.campaign) throw new Error('这个 Qoder 账号没有可领取的签到活动')
-  const token = await qoderExchange(base, pat)
+  const token = st.token
   const id = encodeURIComponent(str(st.campaign.campaignId ?? st.campaign.id))
   const { status, json } = await callJson('POST', `${base}/sash/api/v1/me/campaigns/${id}/claim`, {
     accept: 'application/json', authorization: `Bearer ${token}`, 'cosy-clienttype': '10', 'user-agent': 'Qoder', 'content-type': 'application/json',
@@ -564,42 +596,42 @@ async function qoderClaim(platform: string, pat: string): Promise<ClaimResult> {
 
 // ---------------- 分发 ----------------
 
-const STATUS_FNS: Record<string, (secret: string) => Promise<CheckinStatus>> = {
+const STATUS_FNS: Record<string, (secret: string, opts?: TokenSecretOpts) => Promise<CheckinStatus>> = {
   doubao: doubaoStatus,
   lingxi: lingxiStatus,
   dumate: dumateStatus,
   xiaohuanxiong: xhxStatus,
   teleagent: taStatus,
-  'qoder-cn': s => qoderStatus('qoder-cn', s),
-  'qoder-intl': s => qoderStatus('qoder-intl', s),
+  'qoder-cn': (s, o) => qoderStatus('qoder-cn', s, o),
+  'qoder-intl': (s, o) => qoderStatus('qoder-intl', s, o),
 }
 
-const CLAIM_FNS: Record<string, (secret: string) => Promise<ClaimResult>> = {
+const CLAIM_FNS: Record<string, (secret: string, opts?: TokenSecretOpts) => Promise<ClaimResult>> = {
   doubao: doubaoClaim,
   lingxi: lingxiClaim,
   dumate: dumateClaim,
   xiaohuanxiong: xhxClaim,
   teleagent: taClaim,
-  'qoder-cn': s => qoderClaim('qoder-cn', s),
-  'qoder-intl': s => qoderClaim('qoder-intl', s),
+  'qoder-cn': (s, o) => qoderClaim('qoder-cn', s, o),
+  'qoder-intl': (s, o) => qoderClaim('qoder-intl', s, o),
 }
 
 export function isTokenPlatform(platform: string): boolean {
   return platform in STATUS_FNS
 }
 
-export async function getTokenStatus(platform: string, secret: string): Promise<CheckinStatus> {
+export async function getTokenStatus(platform: string, secret: string, opts?: TokenSecretOpts): Promise<CheckinStatus> {
   const fn = STATUS_FNS[platform]
   if (!fn) return { state: 'unknown', message: '未知平台', points: 0, streakDays: 0 }
   try {
-    return await fn(secret)
+    return await fn(secret, opts)
   } catch (e) {
     return { state: 'unknown', message: e instanceof Error ? e.message : '查询失败', points: 0, streakDays: 0 }
   }
 }
 
-export async function claimToken(platform: string, secret: string): Promise<ClaimResult> {
+export async function claimToken(platform: string, secret: string, opts?: TokenSecretOpts): Promise<ClaimResult> {
   const fn = CLAIM_FNS[platform]
   if (!fn) throw new Error('未知平台')
-  return fn(secret)
+  return fn(secret, opts)
 }

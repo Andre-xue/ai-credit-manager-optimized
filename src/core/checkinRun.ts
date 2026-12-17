@@ -5,7 +5,7 @@ import {
 import { listPoolMeta, poolCredBox, migrateLegacyWorkbuddyCred, poolAccountStatuses, getPoolState } from './wbPool'
 import { listMmMeta, mmCredBox, migrateLegacyMinimaxCred, mmAccountStatuses } from './mmPool'
 import { getPlatformEnabled, platformMeta, TOKEN_PLATFORM_IDS } from './checkinPlatforms'
-import { listTokenMeta, loadTokenSecret, hasAnyTokenAccounts, cacheTokenBalance } from './tokenPool'
+import { listTokenMeta, loadTokenSecret, hasAnyTokenAccounts, cacheTokenBalance, updateTokenAccountSecret } from './tokenPool'
 import { getTokenStatus, claimToken } from './tokenCheckin'
 import { getBiometricPassword } from './crypto'
 import { hasLegacyOperationalCreds } from './credMigration'
@@ -148,7 +148,7 @@ export async function countPendingCheckins(pwd?: string): Promise<number> {
       try {
         const secret = await loadTokenSecret(pid, meta.id, pwd)
         if (!secret) continue
-        const st = await getTokenStatus(pid, secret)
+        const st = await getTokenStatus(pid, secret, { onSecretRotated: ns => updateTokenAccountSecret(pid, meta.id, ns).then(() => undefined) })
         cacheTokenBalance(pid, meta.id, st.balance)
         if (st.state === 'claimable') n++
       } catch { /* 单个账号状态失败不计 */ }
@@ -257,10 +257,11 @@ export async function runAllCheckins(pwd?: string): Promise<CheckinRun> {
       try {
         const secret = await loadTokenSecret(pid, meta.id, pwd)
         if (!secret) { items.push({ label, outcome: 'error', message: '凭据解不开（主密码不对或凭据损坏）' }); continue }
-        const st = await getTokenStatus(pid, secret)
+        const rotate = { onSecretRotated: (ns: string) => updateTokenAccountSecret(pid, meta.id, ns).then(() => undefined) }
+        const st = await getTokenStatus(pid, secret, rotate)
         cacheTokenBalance(pid, meta.id, st.balance)
         if (st.state === 'claimable') {
-          const r = await claimToken(pid, secret)
+          const r = await claimToken(pid, await loadTokenSecret(pid, meta.id, pwd) ?? secret, rotate)
           items.push({ label, outcome: 'claimed', message: r.message, points: r.points })
         } else if (st.state === 'claimed') {
           items.push({ label, outcome: 'already', message: st.message })
