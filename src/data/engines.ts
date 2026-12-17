@@ -21,6 +21,8 @@ export interface Engine {
   flagship?: boolean
   /** 官方下线日期（YYYY-MM-DD），仅作提示、不影响可用性 */
   sunset?: string
+  /** 目录接口自带的用途介绍（动态目录带回时填，悬停卡优先展示；无则按功能分类生成） */
+  description?: string
 }
 
 /** 按 providerId 索引的引擎目录；未收录的平台返回空数组，UI 提示手动输入引擎名 */

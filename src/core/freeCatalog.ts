@@ -81,6 +81,8 @@ export function freeKindOfAccountModel(
 export interface OpenRouterFreeModel {
   id: string
   name: string
+  /** OpenRouter 目录自带介绍（真值，悬停卡用途优先展示） */
+  description?: string
 }
 
 /**
@@ -97,7 +99,7 @@ export function parseOpenRouterFreeModels(json: unknown): OpenRouterFreeModel[] 
   const seen = new Set<string>()
   for (const m of list) {
     const rec = m as {
-      id?: unknown; name?: unknown
+      id?: unknown; name?: unknown; description?: unknown
       pricing?: { prompt?: unknown; completion?: unknown }
       architecture?: { output_modalities?: unknown }
     }
@@ -109,7 +111,7 @@ export function parseOpenRouterFreeModels(json: unknown): OpenRouterFreeModel[] 
     if (Array.isArray(outputs) && outputs.length && !outputs.includes('text')) continue
     if (rec.id.includes('toolcall')) continue
     seen.add(rec.id)
-    out.push({ id: rec.id, name: typeof rec.name === 'string' && rec.name.trim() ? rec.name.trim() : rec.id })
+    out.push({ id: rec.id, name: typeof rec.name === 'string' && rec.name.trim() ? rec.name.trim() : rec.id, description: typeof rec.description === 'string' && rec.description.trim() ? rec.description.trim() : undefined })
   }
   return out
 }

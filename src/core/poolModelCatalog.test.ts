@@ -124,7 +124,7 @@ describe('654 增量：签到平台目录解析', () => {
       ] },
     ] } })
     expect(ms).toEqual([
-      { id: 'sn-a', name: 'A 模型', note: '限时免费' },
+      { id: 'sn-a', name: 'A 模型', note: '限时免费', desc: 'A 模型' },
       { id: 'sn-b', name: 'sn-b', note: '0.75×' },
     ])
   })

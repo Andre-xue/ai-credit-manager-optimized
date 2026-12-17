@@ -94,6 +94,7 @@ import {
   classifyModelFunction, groupByFunction, functionForAccountCategory, loadFunctionOverrides,
   FUNCTION_LABEL, type ModelFunction,
 } from '../core/modelFunctions'
+import { modelUsageParts } from '../core/modelUsage'
 import { saveAccountModels, accountModelsOf, manualModelsOf } from '../core/accountModels'
 import {
   clampModelPopGeom, defaultModelPopGeom, popGeomAfterSidebarRestore, loadModelPopGeom, saveModelPopGeom, clearModelPopGeom,
@@ -256,7 +257,7 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
   useEffect(() => { if (!modelOpen) setPoolAcctPop(null) }, [modelOpen])
   // v0.1.672：设置页平台显示开关——关掉的账号池平台不在选择器出现
   // （已选模型保留原位）；开关变更广播即时刷新。悬停介绍卡状态同挂此处：
-  // 桌面悬停/聚焦模型行浮卡跟随切换，移出保留最后一个，关弹窗清除。
+  // 桌面悬停/聚焦模型行浮卡跟随切换，鼠标移出模型列表自动隐藏不常驻（673），关弹窗清除。
   const [selectorVisNonce, setSelectorVisNonce] = useState(0)
   useEffect(() => {
     const f = () => setSelectorVisNonce(n => n + 1)
@@ -266,7 +267,7 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
   const [hoverModel, setHoverModel] = useState<{
     key: string; name: string; platform: string
     latencyMs: number | null; probeOk: boolean | null
-    rate?: string; context?: string; tags: string[]
+    rate?: string; context?: string; tags: string[]; usage: string[]
   } | null>(null)
   useEffect(() => { if (!modelOpen) setHoverModel(null) }, [modelOpen])
   // v0.1.547：手机端历史会话底部抽屉（手机无侧边栏，历史入口收进顶栏按钮 + 此抽屉；
@@ -1422,7 +1423,7 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
     // v0.1.602：OpenRouter 免费分类用公开清单实时筛出的零价模型（调用走账户 Key）；
     // 其他分类仍走账户目录/预置，付费模型不被零价清单覆盖
     if ((category === '免费型' || category === '账号池') && currentAccount.providerId === 'openrouter' && freeCatalog?.openRouterModels.length) {
-      return { engines: freeCatalog.openRouterModels.map(m => ({ id: m.id, name: m.name, multiplier: 0 }) as Engine), source: 'remote' as EngineListSource }
+      return { engines: freeCatalog.openRouterModels.map(m => ({ id: m.id, name: m.name, multiplier: 0, description: m.description }) as Engine), source: 'remote' as EngineListSource }
     }
     // v0.1.541：手动添加模型合入——缓存路径已由 accountModelsOf 合并；实时拉取
     // 路径（remote 优先于缓存）也要并入，否则刚拉完目录手动模型反而消失
@@ -2898,6 +2899,7 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
       ...hoverProbeOf(id),
       rate: e.multiplier === 0 ? 'x0.00' : `x${e.multiplier.toFixed(2)}`,
       context: contextOf(e.name, e.id),
+      usage: modelUsageParts({ id: e.id, name: e.name, fn, catalogDesc: e.description, reasoning: e.reasoning }),
       tags: [t(FUNCTION_LABEL[fn]), ...(e.multiplier === 0 ? [t('免费')] : []),
         ...(e.reasoning ? [t('推理')] : []), ...(isVisionModelId(e.id) ? [t('看图理解')] : [])],
     })
@@ -2908,6 +2910,7 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
     // 倍率/备注真值：WorkBuddy 目录 credits、池目录 note、免费通道标免费
     let rate: string | undefined
     let note: string | undefined
+    let catalogDesc: string | undefined
     if (o.wbpool) {
       const m = wbPoolModels.find(x => x.id === o.wbpool)
       note = m?.credits || undefined
@@ -2915,7 +2918,7 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
     } else {
       const plat = (['marvis', 'autoclaw', 'doubao', 'teleagent', 'minimax'] as const)
         .find(p => o.key.startsWith(`${p}:`))
-      if (plat) note = poolCatalog[plat]?.find(x => x.id === o.key.slice(plat.length + 1))?.note
+      if (plat) { const cm = poolCatalog[plat]?.find(x => x.id === o.key.slice(plat.length + 1)); note = cm?.note; catalogDesc = cm?.desc }
       rate = note && (/×/.test(note) || note === '免费' || note === '限时免费') ? note : undefined
     }
     if (!rate && (o.free || optionIsFree(o))) rate = t('免费')
@@ -2924,6 +2927,7 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
       ...hoverProbeOf(o.key),
       rate,
       context: contextOf(note, name),
+      usage: modelUsageParts({ id: o.localModel ?? freeModelIdOf(o), name, fn, catalogDesc }),
       tags: [t(FUNCTION_LABEL[fn]), ...((o.free || optionIsFree(o)) ? [t('免费')] : []),
         ...(isVisionModelId(freeModelIdOf(o)) ? [t('看图理解')] : [])],
     })
@@ -2933,6 +2937,7 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
     <div className="ai-hover-kicker">{t('模型介绍')}</div>
     <div className="ai-hover-name">{hoverModel.name}</div>
     <div className="ai-hover-plat">{hoverModel.platform}</div>
+    <div className="ai-hover-usage"><span className="ai-hover-usage-l">{t('用途')}</span>{hoverModel.usage.map(part => t(part)).join('')}</div>
     <div className="ai-hover-stats">
       <div className="ai-hover-stat">
         <div className="ai-hover-stat-l">{t('测活延迟')}</div>
@@ -3007,7 +3012,9 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
   // 模型列表主体（v0.1.541：原第三段下拉的菜单内容整体搬进悬浮弹窗的模型列；
   // 搜索框移到弹窗搜索行，这里只剩列表/功能分组/不可用折叠组，口径与旧菜单一致）
   const modelListBody = (
-    <>
+    <div className="ai-model-list-wrap"
+      onMouseLeave={() => setHoverModel(null)}
+      onBlur={e => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setHoverModel(null) }}>
       {/* v0.1.448：433 的「免费路线切换」模式块已摘除——模式切换全 App 只保留右上角「···」菜单一处（v0.1.439），这里回归纯选择列表 */}
       {/* v0.1.454：APIsFreeLLM 兜底通道控制块（开关/测活/剩余量/详情）也已摘除——通道控制全 App 只留工坊 RouteSelect 一处；通道开启且测通时 free-ai 仍作为普通模型条目出现在这里（apisFreeOptions） */}
       {/* v0.1.504：菜单顶部「一键检测」卡已删除——检测移入功能图标栏的探测中心（全局一份结果），菜单回归纯选择列表 */}
@@ -3067,7 +3074,7 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
           </div>
         ))}
       </>}
-    </>
+    </div>
   )
 
   // v0.1.603 定版：思考下拉 + 搜索图标展开（标题行）；Esc/关闭收起并清空关键词，有词图标带状态点

@@ -21,7 +21,7 @@ import { listMmMeta, mmCredBox } from './mmPool'
  * 全部拉不到由目录层回落写死清单并明示更新时间，不假装实时。
  */
 
-export interface FetchedModel { id: string; name: string; note?: string }
+export interface FetchedModel { id: string; name: string; note?: string; desc?: string }
 type Json = Record<string, unknown>
 
 function cookieValue(cookie: string, name: string): string {
@@ -59,7 +59,8 @@ export function parseOpenAiCatalog(body: Json | null): FetchedModel[] {
     const name = String(r.display_name ?? r.displayName ?? r.name ?? id)
     const note = rateNote(r.multiplier ?? r.credit_multiplier ?? r.creditMultiplier ?? r.billing_multiplier ?? r.rate)
       ?? (r.free === true ? '免费' : undefined)
-    out.push({ id, name: name || id, note })
+    const descRaw = String(r.description ?? r.display_description ?? r.desc ?? '').trim()
+    out.push({ id, name: name || id, note, desc: descRaw && descRaw !== id && descRaw !== name ? descRaw : undefined })
   }
   return out
 }
@@ -168,7 +169,7 @@ export function parseXiaohuanxiongCatalog(body: Json | null): FetchedModel[] {
     if (status === 'limited_free' || effective === 0) note = '限时免费'
     else note = rateNote(effective ?? r.billing_multiplier)
     const desc = String(r.display_description ?? r.description ?? '')
-    out.push({ id, name: desc && desc !== id ? desc : id, note })
+    out.push({ id, name: desc && desc !== id ? desc : id, note, desc: desc && desc !== id ? desc : undefined })
   }
   return out
 }

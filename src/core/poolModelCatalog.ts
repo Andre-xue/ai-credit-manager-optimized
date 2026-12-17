@@ -33,7 +33,7 @@ export const POOL_CATALOG_PLATFORMS: PoolCatalogPlatform[] = [
 /** 有聊天路由进 AI 助手的池平台（其余平台目录只在平台详情展示/选默认，不造假发送入口） */
 export const POOL_CHAT_PLATFORMS: PoolCatalogPlatform[] = ['workbuddy', 'marvis', 'autoclaw', 'doubao', 'teleagent', 'minimax']
 
-export interface PoolCatalogModel { id: string; name: string; note?: string }
+export interface PoolCatalogModel { id: string; name: string; note?: string; desc?: string }
 export interface PoolCatalogResult {
   models: PoolCatalogModel[]
   /** live=本次/缓存的真目录；fallback=写死清单（拉不到或池空） */
