@@ -357,7 +357,8 @@ export const PART_AI: Record<string, Partial<Record<Lang, string>>> = {
   'Zen 免费池按网络出口限额，代理共享出口易耗尽，换节点/直连后点复测。': { 'zh-TW': 'Zen 免費池按網路出口限額，代理共享出口易耗盡，換節點/直連後點複測。', en: 'The Zen free pool is limited per network exit; shared proxy exits run out easily. Switch node or go direct, then retest.', ja: 'Zen の無料プールはネットワーク出口ごとに制限され、共有プロキシ出口は枯渇しやすいです。ノード変更/直接接続後に再テストしてください。', ko: 'Zen 무료 풀은 네트워크 출구별로 제한되며 공유 프록시 출구는 쉽게 소진됩니다. 노드를 바꾸거나 직접 연결한 뒤 재테스트하세요.' },
   '查看原始报错': { 'zh-TW': '查看原始報錯', en: 'View raw error', ja: '元のエラーを表示', ko: '원본 오류 보기' },
   '探测时间': { 'zh-TW': '探測時間', en: 'Probed at', ja: '探測時刻', ko: '탐지 시간' },
-  // v0.1.669 模型弹窗账号池选单独账户
+  // v0.1.669 模型弹窗账号池选单独账户；670 点平台胶囊弹账号选择小窗
+  '选择账号': { 'zh-TW': '選擇帳號', en: 'Choose account', ja: 'アカウントを選択', ko: '계정 선택' },
   '自动分配': { 'zh-TW': '自動分配', en: 'Auto-assign', ja: '自動割当', ko: '자동 할당' },
   '（按策略）': { 'zh-TW': '（按策略）', en: '(by strategy)', ja: '（戦略に従う）', ko: '(전략대로)' },
   '已固定：{name} · {bal}': { 'zh-TW': '已固定：{name} · {bal}', en: 'Pinned: {name} · {bal}', ja: '固定済み：{name} · {bal}', ko: '고정됨: {name} · {bal}' },

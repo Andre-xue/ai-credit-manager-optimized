@@ -1,8 +1,7 @@
 /**
- * 模型弹窗账号池选单独账户（v0.1.669，照预览
- * mo-xing-xuan-ze-zhang-hao-chi-yu-lan 还原）：
- * 账号池分类选平台后，平台胶囊行下方出现账户行——自动分配（按策略）
- * 或固定某个单独账户；固定选择每平台一份，复用既有 pinnedCurrent
+ * 模型弹窗账号池选单独账户（v0.1.669 照预览还原；v0.1.670 改默认
+ * 隐藏——点平台胶囊才弹账号选择小窗）：
+ * 自动分配（按策略）或固定某个单独账户；固定选择每平台一份，复用既有 pinnedCurrent
  * （与账号设置小窗「设为当前」同一份，调用排序固定置首、覆盖策略与冷却）。
  * 这里只汇总各池已缓存的账号名/余额/状态，不发网络请求、不编造余额。
  */
@@ -30,7 +29,7 @@ export interface PoolPickerAccount {
   disabled: boolean
 }
 
-/** 模型弹窗平台键 → 账号池平台（非池平台回 null，账户行不出现） */
+/** 模型弹窗平台键 → 账号池平台（非池平台回 null，账号小窗不弹） */
 export function poolPickerPlatformOf(platformKey: string): PoolPickerPlatform | null {
   if (platformKey === 'wbpool') return 'workbuddy'
   if (platformKey === 'pool:marvis') return 'marvis'
