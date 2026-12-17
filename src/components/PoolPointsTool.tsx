@@ -11,7 +11,7 @@ import {
   getAutoCheckinEnabled, setAutoCheckinEnabled,
   CHECKIN_SCHEDULE_TIMES, getCheckinScheduleTime, setCheckinScheduleTime,
 } from '../core/checkinRun'
-import { CHECKIN_PLATFORMS, platformMeta, type CheckinPlatformId } from '../core/checkinPlatforms'
+import { POINTS_PLATFORMS, platformMeta, type CheckinPlatformId } from '../core/checkinPlatforms'
 import {
   SELECTOR_PLATFORMS, isSelectorPlatformVisible, setSelectorPlatformVisible,
   type SelectorPlatformId,
@@ -153,7 +153,7 @@ export function PoolPointsTool({ sessionPwd, onUnlock, notify, onBack, backLabel
     ? (poolView.startsWith('checkin:')
         ? platformMeta(poolView.slice(8) as CheckinPlatformId).name
         : t(POOL_VIEW_NAMES[poolView] ?? poolView))
-    : (CHECKIN_PLATFORMS.find(p => p.id === pointsSelected)?.name ?? pointsSelected ?? '')
+    : (POINTS_PLATFORMS.find(p => p.id === pointsSelected)?.name ?? pointsSelected ?? '')
   const goHome = () => {
     setSettingsOpen(false)
     if (tab === 'pool') setPoolView('home')
@@ -212,8 +212,8 @@ export function PoolPointsTool({ sessionPwd, onUnlock, notify, onBack, backLabel
             <span className="home-pill">{t('国内')} 10</span>
             <span className="home-pill">{t('国外')} 6</span>
           </>) : (<>
-            <span className="home-pill">{t('国内')} {CHECKIN_PLATFORMS.filter(p => p.regionLabel === '国内').length}</span>
-            <span className="home-pill">{t('国外')} {CHECKIN_PLATFORMS.filter(p => p.regionLabel === '国外').length}</span>
+            <span className="home-pill">{t('国内')} {POINTS_PLATFORMS.filter(p => p.regionLabel === '国内').length}</span>
+            <span className="home-pill">{t('国外')} {POINTS_PLATFORMS.filter(p => p.regionLabel === '国外').length}</span>
           </>)}
           <button type="button" className="settings-btn" onClick={() => setSettingsOpen(true)}>
             <Settings size={17} /> {t('设置')}

@@ -1,7 +1,7 @@
 // 每日签到页的横向页签组织（v0.1.403，同看剧 394 页签样式）：
 // 9 个平台各一个页签 + 国内外 × 功能两维筛选，页签切换状态本机记忆。
 // 纯函数，便于单测；组件只负责渲染与状态。
-import { CHECKIN_PLATFORMS, type CheckinPlatformId, type CheckinPlatformMeta } from './checkinPlatforms'
+import { POINTS_PLATFORMS, type CheckinPlatformId, type CheckinPlatformMeta } from './checkinPlatforms'
 
 export const CHECKIN_TAB_KEY = 'acm.checkin.tab'
 
@@ -22,12 +22,12 @@ export type CheckinRegionFilter = '全部' | '国内' | '国外'
 
 /** 功能分类（注册表里实际出现的，去重后按注册表顺序） */
 export function checkinTabCategories(): string[] {
-  return [...new Set(CHECKIN_PLATFORMS.map(p => p.category))]
+  return [...new Set(POINTS_PLATFORMS.map(p => p.category))]
 }
 
 /** 两维筛选后可见的平台页签（注册表顺序） */
 export function visibleCheckinTabs(region: CheckinRegionFilter, category: string): CheckinPlatformMeta[] {
-  return CHECKIN_PLATFORMS.filter(p =>
+  return POINTS_PLATFORMS.filter(p =>
     (region === '全部' || p.regionLabel === region) &&
     (category === '全部' || p.category === category),
   )
@@ -37,7 +37,7 @@ export function visibleCheckinTabs(region: CheckinRegionFilter, category: string
 export function readSavedCheckinTab(): CheckinPlatformId {
   try {
     const v = localStorage.getItem(CHECKIN_TAB_KEY)
-    if (v && CHECKIN_PLATFORMS.some(p => p.id === v)) return v as CheckinPlatformId
+    if (v && POINTS_PLATFORMS.some(p => p.id === v)) return v as CheckinPlatformId
   } catch { /* 忽略 */ }
   return 'workbuddy'
 }

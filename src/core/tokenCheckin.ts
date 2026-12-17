@@ -1,7 +1,7 @@
 import { httpCall, parseJson, type CheckinStatus } from './checkin'
 import { doubaoABogus } from './doubaoSign'
 import {
-  parseQoderDeviceCred, refreshQoderDeviceCred,
+  parseQoderDeviceCred, qoderClientId, refreshQoderDeviceCred,
   serializeQoderDeviceCred, type QoderDeviceCred, type QoderPlatformId,
 } from './qoderLogin'
 
@@ -534,21 +534,79 @@ interface QoderState { kind: 'claimable' | 'claimed' | 'not-refreshed' | 'none';
  * 解析活动接口的 Bearer：设备登录包直接用 device token（679 便捷登录），
  * 快过期先续期并回写新包；粘贴的 PAT 照旧换 job token。
  */
+/**
+ * 设备 token 换 job token（jt-）：活动/签到接口认的是 job token，
+ * 设备 token 直连 campaigns 会回 200 空列表，误报「无活动」（683 根因）。
+ * 官方 CLI 同款 POST /api/v1/me/jobToken { clientId }，device token 作 Bearer。
+ * 4xx 拒绝时回落设备 token（国内 CLI 本就直连），其余失败抛错不装无活动。
+ */
+async function qoderTradeJobToken(platform: QoderPlatformId, deviceToken: string): Promise<string | null> {
+  const { status, json } = await callJson('POST', `${QODER_BASES[platform]}/api/v1/me/jobToken`, {
+    accept: 'application/json', 'content-type': 'application/json',
+    authorization: `Bearer ${deviceToken}`, 'cosy-clienttype': '10', 'user-agent': 'Qoder',
+  }, JSON.stringify({ clientId: qoderClientId(platform) }))
+  const token = str(json?.token ?? (json?.data as Json)?.token)
+  if (status < 400 && token) return token
+  if (status >= 400 && status < 500) return null
+  throw new Error(`Qoder 登录换取活动令牌失败（HTTP ${status}），稍后再试`)
+}
+
 async function qoderBearer(platform: QoderPlatformId, secret: string, opts?: TokenSecretOpts): Promise<{ token: string; cred: QoderDeviceCred | null }> {
   const cred = parseQoderDeviceCred(secret)
   if (!cred) return { token: await qoderExchange(QODER_BASES[platform], secret.trim()), cred: null }
+  let current = cred
   if (cred.refresh && cred.expiresAt > 0 && cred.expiresAt - Date.now() < 5 * 60_000) {
-    const next = await refreshQoderDeviceCred(platform, cred)
-    await opts?.onSecretRotated?.(serializeQoderDeviceCred(next))
-    return { token: next.token, cred: next }
+    current = await refreshQoderDeviceCred(platform, cred)
+    await opts?.onSecretRotated?.(serializeQoderDeviceCred(current))
   }
-  return { token: cred.token, cred }
+  const job = await qoderTradeJobToken(platform, current.token)
+  return { token: job ?? current.token, cred: current }
+}
+
+/** 活动列表地址：必须 forceRefresh=true，否则服务端回缓存空列表（实测协议） */
+export function qoderCampaignsUrl(platform: QoderPlatformId): string {
+  return `${QODER_BASES[platform]}/sash/api/v1/me/campaigns?forceRefresh=true`
+}
+
+function qoderCampaignHeaders(platform: QoderPlatformId, token: string): Record<string, string> {
+  return {
+    accept: 'application/json', authorization: `Bearer ${token}`,
+    'cosy-clienttype': '10', 'user-agent': 'Qoder',
+    'accept-language': platform === 'qoder-cn' ? 'zh-CN' : 'en-US',
+    origin: platform === 'qoder-cn' ? 'https://qoder.com.cn' : 'https://qoder.com',
+  }
 }
 
 async function qoderCampaigns(platform: QoderPlatformId, token: string): Promise<{ status: number; json: Json | null }> {
-  return callJson('GET', `${QODER_BASES[platform]}/sash/api/v1/me/campaigns`, {
-    accept: 'application/json', authorization: `Bearer ${token}`, 'cosy-clienttype': '10', 'user-agent': 'Qoder',
-  })
+  return callJson('GET', qoderCampaignsUrl(platform), qoderCampaignHeaders(platform, token))
+}
+
+/** 活动列表容错提取：顶层 campaigns / data.campaigns / data 数组 */
+export function qoderCampaignList(json: Json | null): Json[] {
+  if (!json) return []
+  if (Array.isArray(json.campaigns)) return json.campaigns as Json[]
+  const data = json.data
+  if (Array.isArray(data)) return data as Json[]
+  if (data && typeof data === 'object' && Array.isArray((data as Json).campaigns)) return (data as Json).campaigns as Json[]
+  return []
+}
+
+/**
+ * 活动识别（683）：服务端 claimStatus 是权威——CLAIMABLE 即使 startAt/endAt
+ * 不在本轮窗口内也照认（此前窗口过滤把可领活动滤成「无活动」）；
+ * CLAIMED 且 startAt 在本轮起点前 = 上一轮已领、今日 10:00 未刷新。
+ */
+export function qoderPickCampaign(list: Json[], now = Date.now()): { kind: 'claimable' | 'claimed' | 'not-refreshed' | 'none'; campaign?: Json; amount: number } {
+  const benefits = list.filter(c => c && (!c.actionType || c.actionType === 'CLAIM_BENEFIT'))
+  const claimable = benefits.find(c => !c.claimStatus || String(c.claimStatus).toUpperCase() === 'CLAIMABLE')
+  if (claimable) return { kind: 'claimable', campaign: claimable, amount: num((claimable.benefit as Json)?.amount) }
+  const claimed = benefits.find(c => String(c.claimStatus).toUpperCase() === 'CLAIMED')
+  if (claimed) {
+    const start = qoderEpoch(claimed.startAt ?? claimed.beginAt)
+    if (start !== undefined && start < qoderRoundStart(now)) return { kind: 'not-refreshed', amount: 0 }
+    return { kind: 'claimed', campaign: claimed, amount: num((claimed.benefit as Json)?.amount) }
+  }
+  return { kind: 'none', amount: 0 }
 }
 
 async function qoderState(platform: QoderPlatformId, secret: string, opts?: TokenSecretOpts): Promise<QoderState> {
@@ -558,37 +616,20 @@ async function qoderState(platform: QoderPlatformId, secret: string, opts?: Toke
     // 本地过期时刻高估/被撤权：强制续期一次再查，续不上才算登录失效
     const next = await refreshQoderDeviceCred(platform, cred)
     await opts?.onSecretRotated?.(serializeQoderDeviceCred(next))
-    token = next.token
+    token = (await qoderTradeJobToken(platform, next.token)) ?? next.token
     ;({ status, json } = await qoderCampaigns(platform, token))
   }
   if (status === 401 || status === 403) throw new Error(cred ? 'Qoder 登录已失效，请重新登录' : `Qoder 登录无效（HTTP ${status}）`)
   if (status >= 400 || !json) throw new Error(`Qoder 活动列表 HTTP ${status}`)
-  const list = ((json.campaigns ?? (json.data as Json)?.campaigns) ?? []) as Json[]
-  const now = Date.now()
-  const inWindow = (c: Json) => {
-    if (c?.actionType !== 'CLAIM_BENEFIT') return false
-    const start = qoderEpoch(c.startAt ?? c.beginAt)
-    const end = qoderEpoch(c.endAt)
-    if (start !== undefined && now < start) return false
-    if (end !== undefined && now > end) return false
-    return true
-  }
-  const claimable = list.find(c => inWindow(c) && (!c.claimStatus || c.claimStatus === 'CLAIMABLE'))
-  if (claimable) return { kind: 'claimable', campaign: claimable, amount: num((claimable.benefit as Json)?.amount), token }
-  const today = list.find(inWindow)
-  if (today) {
-    const start = qoderEpoch(today.startAt ?? today.beginAt)
-    if (start !== undefined && start < qoderRoundStart(now)) return { kind: 'not-refreshed', amount: 0, token }
-    return { kind: 'claimed', campaign: today, amount: num((today.benefit as Json)?.amount), token }
-  }
-  return { kind: 'none', amount: 0, token }
+  const pick = qoderPickCampaign(qoderCampaignList(json))
+  return { ...pick, token }
 }
 
 async function qoderStatus(platform: QoderPlatformId, secret: string, opts?: TokenSecretOpts): Promise<CheckinStatus> {
   const st = await qoderState(platform, secret, opts)
   if (st.kind === 'claimable') return { state: 'claimable', message: `可领取 +${st.amount || 100} Credits`, points: st.amount || 100, streakDays: 0 }
   if (st.kind === 'claimed') return { state: 'claimed', message: '今日已领取', points: st.amount, streakDays: 0 }
-  if (st.kind === 'not-refreshed') return { state: 'unavailable', message: '今日活动 10:00 后刷新，到点自动签', points: 0, streakDays: 0 }
+  if (st.kind === 'not-refreshed') return { state: 'unavailable', message: '今日活动还没刷新（每天 10:00 换新一轮），稍后自动签', points: 0, streakDays: 0 }
   return { state: 'unavailable', message: '这个账号没有可领取的签到活动（先在 Qoder 客户端登录一次该账号）', points: 0, streakDays: 0 }
 }
 
@@ -601,11 +642,12 @@ async function qoderClaim(platform: QoderPlatformId, secret: string, opts?: Toke
   const token = st.token
   const id = encodeURIComponent(str(st.campaign.campaignId ?? st.campaign.id))
   const { status, json } = await callJson('POST', `${base}/sash/api/v1/me/campaigns/${id}/claim`, {
-    accept: 'application/json', authorization: `Bearer ${token}`, 'cosy-clienttype': '10', 'user-agent': 'Qoder', 'content-type': 'application/json',
+    ...qoderCampaignHeaders(platform, token), 'content-type': 'application/json',
   }, '{}')
+  if (status === 409) return { message: '今日已领取', points: 0 }
   if (status >= 400 || !json) throw new Error(`Qoder 领取失败（HTTP ${status}）`)
   const body = (typeof json.data === 'object' && json.data !== null ? json.data : json) as Json
-  if (body.replayed === true) return { message: '今日已领取', points: 0 }
+  if (body.replayed === true || body.result === 'ALREADY_CLAIMED' || json.result === 'ALREADY_CLAIMED') return { message: '今日已领取', points: 0 }
   if (body.status !== 'CLAIMED' && body.success !== true) throw new Error(`Qoder 签到返回异常：${JSON.stringify(json).slice(0, 120)}`)
   const amount = num((body.benefit as Json)?.amount) || st.amount
   return { message: `签到成功 +${amount} Credits`, points: amount }

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { CheckinTool } from './CheckinTool'
-import { CHECKIN_PLATFORMS, type CheckinPlatformId } from '../core/checkinPlatforms'
+import { POINTS_PLATFORMS, type CheckinPlatformId } from '../core/checkinPlatforms'
 import { listPoolMeta } from '../core/wbPool'
 import { listMmMeta } from '../core/mmPool'
 import { listTokenMeta } from '../core/tokenPool'
@@ -9,7 +9,7 @@ import {
   type CompactPlatformCard, type PlatformLayout, type PlatformRegion,
 } from './PlatformDetail'
 import {
-  readLastCheckinRun, checkinRunIsToday, runAllCheckins, accountCheckinEnabled,
+  readLastCheckinRun, checkinRunIsToday, runAllCheckins, accountCheckinEnabled, countPendingCheckins,
 } from '../core/checkinRun'
 import {
   POINTS_JOBS, POINTS_AUTO_EVENT, readPointsLedger, anyAccountJobEnabled,
@@ -44,6 +44,15 @@ export function PointsAutoTool({ sessionPwd, notify, onOpenPool, onUnlock, selec
   const [running, setRunning] = useState<string | null>(null)
   const [, setNonce] = useState(0)
 
+  // 683 状态同步：进主页先实测一轮各平台状态（已签补记留痕），
+  // 不然只读留痕时小浣熊详情已签 +300、主页仍待签 0/1
+  useEffect(() => {
+    let dead = false
+    void countPendingCheckins(sessionPwd || undefined)
+      .then(() => { if (!dead) setNonce(n => n + 1) }).catch(() => {})
+    return () => { dead = true }
+  }, [sessionPwd])
+
   useEffect(() => {
     const refresh = () => { setLedger(readPointsLedger()); setNonce(n => n + 1) }
     window.addEventListener(POINTS_AUTO_EVENT, refresh)
@@ -54,13 +63,13 @@ export function PointsAutoTool({ sessionPwd, notify, onOpenPool, onUnlock, selec
     const last = readLastCheckinRun()
     const today = checkinRunIsToday(last) ? (last?.items ?? []) : []
     const failed = today.filter(i => i.outcome === 'error').length
-    const pending = CHECKIN_PLATFORMS.filter(pl =>
+    const pending = POINTS_PLATFORMS.filter(pl =>
       accountIdsOf(pl.id).some(id => accountCheckinEnabled(pl.id, id))
       && !today.some(i => i.label.startsWith(pl.name))).length
     const byUnit = new Map<string, number>()
     byUnit.set(t('积分'), ledger.todayPoints)
     for (const i of today) {
-      const pl = CHECKIN_PLATFORMS.find(x => i.label.startsWith(x.name))
+      const pl = POINTS_PLATFORMS.find(x => i.label.startsWith(x.name))
       const m = i.message.match(/\+([\d.]+)/)
       if (pl && m) byUnit.set(pl.unit, (byUnit.get(pl.unit) ?? 0) + Number(m[1]))
     }
@@ -77,7 +86,7 @@ export function PointsAutoTool({ sessionPwd, notify, onOpenPool, onUnlock, selec
       lingxi: { short: 'W', color: '#e03e2d' },
       dumate: { short: '百', color: '#306eff' },
     }
-    const compact = (meta: typeof CHECKIN_PLATFORMS[number]): CompactPlatformCard => {
+    const compact = (meta: typeof POINTS_PLATFORMS[number]): CompactPlatformCard => {
       const accountIds = accountIdsOf(meta.id)
       const joined = accountIds.length > 0
       const items = today.filter(i => i.label.startsWith(meta.name))
@@ -116,7 +125,7 @@ export function PointsAutoTool({ sessionPwd, notify, onOpenPool, onUnlock, selec
         onClick: () => setSelected(meta.id),
       }
     }
-    const regionCards = CHECKIN_PLATFORMS
+    const regionCards = POINTS_PLATFORMS
       .filter(p => (region === 'cn') === (p.regionLabel === '国内')).map(compact)
     return (<>
       <div style={{
@@ -142,8 +151,8 @@ export function PointsAutoTool({ sessionPwd, notify, onOpenPool, onUnlock, selec
       <PlatformCardSection
         region={region} onRegion={setRegion}
         counts={{
-          cn: CHECKIN_PLATFORMS.filter(p => p.regionLabel === '国内').length,
-          global: CHECKIN_PLATFORMS.filter(p => p.regionLabel === '国外').length,
+          cn: POINTS_PLATFORMS.filter(p => p.regionLabel === '国内').length,
+          global: POINTS_PLATFORMS.filter(p => p.regionLabel === '国外').length,
         }}
         joinedCount={regionCards.filter(c => c.joined).length}
         layout={layout}
@@ -153,7 +162,7 @@ export function PointsAutoTool({ sessionPwd, notify, onOpenPool, onUnlock, selec
     </>)
   }
 
-  const meta = CHECKIN_PLATFORMS.find(p => p.id === selected)
+  const meta = POINTS_PLATFORMS.find(p => p.id === selected)
   if (!meta) return null
   const isWb = selected === 'workbuddy'
   const lastRun = readLastCheckinRun()

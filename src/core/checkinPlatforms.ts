@@ -43,6 +43,9 @@ export interface CheckinPlatformMeta {
   guide: string[]
   /** 一键登录抓凭据配置；缺省=形态不适合（如 PAT），不提供按钮 */
   login?: CheckinLoginConfig
+  /** 683：免费签到核实结论。false = 每日积分只给试用/付费用户（Qoder 国内+国际
+   * 2026-11-19 起免费用户不可领），不进积分自动化，只留账户池；缺省 true */
+  freeCheckin?: boolean
 }
 
 const COOKIE_GUIDE_TAIL = '凭据只加密存在本机保险箱里，不上传、不云同步；失效了点「重新登录」即可。'
@@ -57,20 +60,20 @@ export const CHECKIN_PLATFORMS: CheckinPlatformMeta[] = [
     ],
   },
   {
-    id: 'qoder-cn', name: 'Qoder（国内版）', regionLabel: '国内', category: 'AI 编程工具', unit: 'Credits',
+    id: 'qoder-cn', name: 'Qoder（国内版）', regionLabel: '国内', category: 'AI 编程工具', unit: 'Credits', freeCheckin: false,
     guide: [
       '点「登录获取」会打开 Qoder 官方登录页，登录并确认授权后账号自动添加，不用生成令牌。',
       '兜底：也可点「粘贴 PAT」，把在 qoder.com.cn 设置里生成的个人访问令牌（PAT）粘贴添加。',
-      '每日签到 100 Credits；活动每天北京时间 10:00 换新一轮，10 点前显示的是上一轮的状态，到点后自动签会补上。',
+      '每日 100 Credits 活动只对 Pro 试用与付费个人用户开放，免费账号领不了，所以不在积分自动化里，只在账户池管理账号。',
       '国内版与国际版是两套账号，令牌不能混用。',
     ],
   },
   {
-    id: 'qoder-intl', name: 'Qoder（国际版）', regionLabel: '国外', category: 'AI 编程工具', unit: 'Credits',
+    id: 'qoder-intl', name: 'Qoder（国际版）', regionLabel: '国外', category: 'AI 编程工具', unit: 'Credits', freeCheckin: false,
     guide: [
       '点「登录获取」会打开 Qoder 官方登录页，登录并确认授权后账号自动添加，不用生成令牌。',
       '兜底：也可点「粘贴 PAT」，把在 qoder.com 设置里生成的个人访问令牌（PAT）粘贴添加。',
-      '每日签到领 Credits；活动每天北京时间 10:00 换新一轮。',
+      '每日 100 Credits 活动自 2026-11-19 起只对 Pro 试用与付费个人用户开放，免费账号领不了，所以不在积分自动化里，只在账户池管理账号。',
       '国际版与国内版是两套账号，令牌不能混用。',
     ],
   },
@@ -136,6 +139,13 @@ export const CHECKIN_PLATFORMS: CheckinPlatformMeta[] = [
 export const TOKEN_PLATFORM_IDS: CheckinPlatformId[] = [
   'doubao', 'lingxi', 'dumate', 'xiaohuanxiong', 'teleagent', 'qoder-cn', 'qoder-intl',
 ]
+
+/** 积分自动化平台：只留免费可签到领积分的（683 核实，Qoder 国内/国际剔除） */
+export const POINTS_PLATFORMS: CheckinPlatformMeta[] = CHECKIN_PLATFORMS.filter(p => p.freeCheckin !== false)
+
+/** 积分自动化里的令牌类平台（自动签到/待签计数只跑这些） */
+export const POINTS_TOKEN_PLATFORM_IDS: CheckinPlatformId[] =
+  TOKEN_PLATFORM_IDS.filter(id => platformMeta(id).freeCheckin !== false)
 
 export function platformMeta(id: CheckinPlatformId): CheckinPlatformMeta {
   return CHECKIN_PLATFORMS.find(p => p.id === id) ?? CHECKIN_PLATFORMS[0]

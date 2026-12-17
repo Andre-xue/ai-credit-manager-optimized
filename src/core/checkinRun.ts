@@ -4,7 +4,7 @@ import {
 } from './checkin'
 import { listPoolMeta, poolCredBox, migrateLegacyWorkbuddyCred, poolAccountStatuses, getPoolState } from './wbPool'
 import { listMmMeta, mmCredBox, migrateLegacyMinimaxCred, mmAccountStatuses } from './mmPool'
-import { getPlatformEnabled, platformMeta, TOKEN_PLATFORM_IDS } from './checkinPlatforms'
+import { getPlatformEnabled, platformMeta, POINTS_TOKEN_PLATFORM_IDS, TOKEN_PLATFORM_IDS } from './checkinPlatforms'
 import { listTokenMeta, loadTokenSecret, hasAnyTokenAccounts, cacheTokenBalance, updateTokenAccountSecret } from './tokenPool'
 import { getTokenStatus, claimToken } from './tokenCheckin'
 import { getBiometricPassword } from './crypto'
@@ -143,7 +143,7 @@ export async function countPendingCheckins(pwd?: string): Promise<number> {
       else if (s.status?.state === 'claimed') recordAlreadyClaimed(`MiniMax · ${s.meta.label}`, s.status.message)
     }
   } catch { /* 该来源不可用时不计 */ }
-  for (const pid of TOKEN_PLATFORM_IDS) {
+  for (const pid of POINTS_TOKEN_PLATFORM_IDS) {
     for (const meta of listTokenMeta(pid)) {
       try {
         const secret = await loadTokenSecret(pid, meta.id, pwd)
@@ -151,6 +151,7 @@ export async function countPendingCheckins(pwd?: string): Promise<number> {
         const st = await getTokenStatus(pid, secret, { onSecretRotated: ns => updateTokenAccountSecret(pid, meta.id, ns).then(() => undefined) })
         cacheTokenBalance(pid, meta.id, st.balance)
         if (st.state === 'claimable') n++
+        else if (st.state === 'claimed') recordAlreadyClaimed(`${platformMeta(pid).name} · ${meta.label}`, st.message)
       } catch { /* 单个账号状态失败不计 */ }
     }
   }
@@ -248,8 +249,8 @@ export async function runAllCheckins(pwd?: string): Promise<CheckinRun> {
       items.push({ label, outcome: 'error', message: e instanceof Error ? e.message : '签到失败' })
     }
   }
-  // 令牌类平台（豆包 / 灵犀 / DuMate / 小浣熊 / 天翼 AI / Qoder 等）
-  for (const pid of TOKEN_PLATFORM_IDS) {
+  // 令牌类平台（豆包 / 灵犀 / DuMate / 小浣熊 / 天翼 AI；Qoder 免费不可领不跑）
+  for (const pid of POINTS_TOKEN_PLATFORM_IDS) {
     const meta0 = platformMeta(pid)
     for (const meta of listTokenMeta(pid)) {
       if (!accountCheckinEnabled(pid, meta.id)) continue

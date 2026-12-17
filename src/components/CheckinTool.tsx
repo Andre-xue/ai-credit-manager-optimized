@@ -97,6 +97,9 @@ function TokenPlatformSection({ id, sessionPwd, notify, onMetaChange, bare, comp
         if (!secret) { out.push({ meta: m, status: null, error: '凭据解不开' }); continue }
         const st = await getTokenStatus(id, secret, { onSecretRotated: ns => updateTokenAccountSecret(id, m.id, ns).then(() => undefined) })
         cacheTokenBalance(id, m.id, st.balance) // 674 余额落缓存，账号小窗可读
+        // 683 状态同步：详情实测已签（如小浣熊今日已到账 +300）补记今日留痕，
+        // 积分自动化主页读留痕算待签，不补记会主页仍待签 0/1 与详情打架
+        if (st.state === 'claimed' && !hideCheckin) recordAlreadyClaimed(`${meta.name} · ${m.label}`, st.message)
         out.push({ meta: m, status: st.state === 'unknown' ? null : st, error: st.state === 'unknown' ? st.message : undefined })
       } catch (e) {
         out.push({ meta: m, status: null, error: e instanceof Error ? e.message : '状态查询失败' })
@@ -106,7 +109,7 @@ function TokenPlatformSection({ id, sessionPwd, notify, onMetaChange, bare, comp
     if (gen !== refreshGen.current) return
     setRows(out)
     setBusy('')
-  }, [id, sessionPwd])
+  }, [id, sessionPwd, hideCheckin])
 
   useEffect(() => { void refresh() }, [refresh])
   useEffect(() => {

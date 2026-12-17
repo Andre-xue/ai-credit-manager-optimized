@@ -31,21 +31,21 @@ describe('checkinTabs（v0.1.403 签到页横向页签）', () => {
     expect(checkinTabCategories()).toEqual(['AI 编程工具', '大模型平台', 'AI 助手', 'AI 办公'])
   })
 
-  it('不筛选时 9 个页签全可见（注册表顺序）', () => {
+  it('不筛选时 7 个免费签到页签可见（683：Qoder 国内/国际免费不可领，已剔除）', () => {
     const ids = visibleCheckinTabs('全部', '全部').map(p => p.id)
-    expect(ids).toEqual(['workbuddy', 'qoder-cn', 'qoder-intl', 'minimax', 'doubao', 'xiaohuanxiong', 'teleagent', 'lingxi', 'dumate'])
+    expect(ids).toEqual(['workbuddy', 'minimax', 'doubao', 'xiaohuanxiong', 'teleagent', 'lingxi', 'dumate'])
   })
 
-  it('国外筛选只剩 Qoder 国际', () => {
-    expect(visibleCheckinTabs('国外', '全部').map(p => p.id)).toEqual(['qoder-intl'])
+  it('国外筛选一个不剩（Qoder 国际已剔除）', () => {
+    expect(visibleCheckinTabs('国外', '全部')).toEqual([])
   })
 
   it('AI 助手筛选出豆包 / 商汤小浣熊 / 天翼 AI', () => {
     expect(visibleCheckinTabs('全部', 'AI 助手').map(p => p.id)).toEqual(['doubao', 'xiaohuanxiong', 'teleagent'])
   })
 
-  it('国内 × AI 编程工具筛选出 WorkBuddy 与 Qoder 国内', () => {
-    expect(visibleCheckinTabs('国内', 'AI 编程工具').map(p => p.id)).toEqual(['workbuddy', 'qoder-cn'])
+  it('国内 × AI 编程工具筛选只剩 WorkBuddy', () => {
+    expect(visibleCheckinTabs('国内', 'AI 编程工具').map(p => p.id)).toEqual(['workbuddy'])
   })
 
   it('国外 × AI 助手组合筛选一个不剩', () => {
@@ -73,8 +73,8 @@ describe('checkinTabs（v0.1.403 签到页横向页签）', () => {
   })
 
   it('选中的页签被筛掉时落到第一个可见页签', () => {
-    const visible = visibleCheckinTabs('国外', '全部')
-    expect(resolveCheckinTab('doubao', visible)).toBe('qoder-intl')
+    const visible = visibleCheckinTabs('国内', 'AI 编程工具')
+    expect(resolveCheckinTab('doubao', visible)).toBe('workbuddy')
   })
 
   it('筛后一个不剩时返回 null', () => {

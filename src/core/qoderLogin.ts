@@ -36,6 +36,10 @@ export function qoderOpenapiBase(id: QoderPlatformId): string {
   return SITES[id].openapi
 }
 
+export function qoderClientId(id: QoderPlatformId): string {
+  return SITES[id].clientId
+}
+
 // ---------------- 凭据包（存进 tokenPool 的 secret 字符串） ----------------
 
 const BUNDLE_PREFIX = 'qoder-device:'
