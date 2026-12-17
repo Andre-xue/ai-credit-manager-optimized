@@ -18,11 +18,12 @@ describe('661 积分自动化小窗精简', () => {
     expect(acct).toContain('{!props.compact && (POOL_CATALOG_PLATFORMS as string[]).includes(platform) && (')
   })
 
-  it('启用+自动化+今日收益不守卫，精简窗仍在', () => {
+  it('启用两入口都在；自动化+今日收益只在积分入口（675 账户池不见积分签到）', () => {
     expect(acct).toContain("t('启用')")
     expect(acct).toContain("t('自动化')")
     expect(acct).toContain("t('今日收益')")
-    expect(acct).not.toContain('!props.compact && !!automation')
+    expect(acct).toContain('props.compact && !!automation?.length')
+    expect(acct).toContain('props.compact && (() => {')
   })
 
   it('只有积分自动化入口传 pointsEntry，账户池入口不传', () => {
@@ -30,7 +31,7 @@ describe('661 积分自动化小窗精简', () => {
     expect(pool).not.toContain('pointsEntry')
     // CheckinTool 三处账号卡（token/WorkBuddy/MiniMax）都透传
     expect(checkin.match(/compact=\{(compact|pointsEntry)\}/g)).toHaveLength(4) // 三处账号卡 + TokenPlatformSection 透传
-    expect(checkin).toContain('compact={pointsEntry} />')
+    expect(checkin).toContain('compact={pointsEntry} hideCheckin={poolEntry} />')
   })
 })
 

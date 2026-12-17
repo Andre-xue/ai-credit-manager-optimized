@@ -63,7 +63,7 @@ interface TokenRow { meta: TokenAccountMeta; status: CheckinStatus | null; error
 
 /** 令牌类平台的通用区块：粘贴凭据添加账号，状态/签到/移除都走同一套。
  * onMetaChange：增删账号后通知父级刷新页签上的账号数。 */
-function TokenPlatformSection({ id, sessionPwd, notify, onMetaChange, bare, compact }: { id: CheckinPlatformId; sessionPwd: string; notify: (m: string) => void; onMetaChange?: () => void; bare?: boolean; compact?: boolean }) {
+function TokenPlatformSection({ id, sessionPwd, notify, onMetaChange, bare, compact, hideCheckin }: { id: CheckinPlatformId; sessionPwd: string; notify: (m: string) => void; onMetaChange?: () => void; bare?: boolean; compact?: boolean; hideCheckin?: boolean }) {
   const meta = platformMeta(id)
   const [rows, setRows] = useState<TokenRow[]>([])
   const [busy, setBusy] = useState('')
@@ -216,7 +216,7 @@ function TokenPlatformSection({ id, sessionPwd, notify, onMetaChange, bare, comp
               {busy === 'status' ? <Loader2 size={14} className="spin" /> : <RefreshCw size={14} />} 刷新
             </button>
           )}
-          {claimable > 0 && (
+          {!hideCheckin && claimable > 0 && (
             <button className="btn sm primary" disabled={busy === 'claim-all'} onClick={() => void claimAll()}>
               {busy === 'claim-all' ? <Loader2 size={14} className="spin" /> : <CalendarCheck size={14} />} 全部签到（{claimable}）
             </button>
@@ -247,18 +247,22 @@ function TokenPlatformSection({ id, sessionPwd, notify, onMetaChange, bare, comp
                 origin={t('{platform}账号', { platform: meta.name })}
                 avatar={PLATFORM_AVATAR[id]?.short ?? meta.name.slice(0, 1)}
                 avatarColor={PLATFORM_AVATAR[id]?.color ?? '#7c3aed'}
-                status={r.error ? t('异常') : r.status?.state === 'claimable' ? t('待签到')
-                  : r.status?.state === 'claimed' ? t('已签 ✓') : r.status?.state === 'unavailable' ? t('不可签') : '…'}
-                statusKind={r.error ? 'warn' : r.status?.state === 'claimed' ? 'ok' : 'idle'}
-                automation={[checkinAutoItem(id, r.meta.id, () => setRows(rs => [...rs]))]}
+                status={hideCheckin
+                  ? (r.error ? t('异常') : r.status ? t('可用') : '…')
+                  : (r.error ? t('异常') : r.status?.state === 'claimable' ? t('待签到')
+                    : r.status?.state === 'claimed' ? t('已签 ✓') : r.status?.state === 'unavailable' ? t('不可签') : '…')}
+                statusKind={r.error ? 'warn' : (hideCheckin ? !!r.status : r.status?.state === 'claimed') ? 'ok' : 'idle'}
+                automation={hideCheckin ? undefined : [checkinAutoItem(id, r.meta.id, () => setRows(rs => [...rs]))]}
                 quota={typeof r.status?.balance === 'number'
                   ? <span className="big">{t('余额')} <b>{Math.round(r.status.balance).toLocaleString()}</b> {meta.unit}</span>
                   : undefined}
-                signLine={r.error ?? (r.status ? r.status.message : t('状态加载中…'))}
+                signLine={r.error ?? (hideCheckin
+                  ? (r.status ? (typeof r.status.balance === 'number' ? t('额度已更新') : t('可用')) : t('状态加载中…'))
+                  : (r.status ? r.status.message : t('状态加载中…')))}
                 signBad={!!r.error}
                 signIdle={!r.error && !r.status}
                 actions={<>
-                  {r.status?.state === 'claimable' && (
+                  {!hideCheckin && r.status?.state === 'claimable' && (
                     <button className="btn sm primary" disabled={busy === `claim:${r.meta.id}`}
                       onClick={() => void claimOne(r)}>
                       {busy === `claim:${r.meta.id}` ? <Loader2 size={14} className="spin" /> : <CalendarCheck size={14} />}
@@ -296,7 +300,7 @@ function PlatformGroupHead({ id }: { id: CheckinPlatformId }) {
   )
 }
 
-export function CheckinTool({ sessionPwd, onUnlock, notify, onBack, onOpenPool, onlyPlatform, pointsEntry, onMetaChange }: {
+export function CheckinTool({ sessionPwd, onUnlock, notify, onBack, onOpenPool, onlyPlatform, pointsEntry, poolEntry, onMetaChange }: {
   sessionPwd: string
   onUnlock: (pwd: string) => void
   notify: (msg: string) => void
@@ -308,6 +312,10 @@ export function CheckinTool({ sessionPwd, onUnlock, notify, onBack, onOpenPool, 
   onlyPlatform?: CheckinPlatformId
   /** 661：积分自动化入口——账号小窗精简（删备注名/平台设置，只留启用+自动化+今日收益）；账户池入口不传 */
   pointsEntry?: boolean
+  /** 675：账户池入口——积分签到不出现在账户池：待签到/可签到/签到按钮/
+   * 全部签到/自动化/今日收益全隐藏，只留账号管理+余额+可用状态；
+   * 签到只在积分自动化入口（pointsEntry）出现，全平台同口径 */
+  poolEntry?: boolean
   /** 663：增删账号后通知父级（积分自动化/账户池汇总计数同步刷新） */
   onMetaChange?: () => void
 }) {
@@ -647,7 +655,7 @@ export function CheckinTool({ sessionPwd, onUnlock, notify, onBack, onOpenPool, 
               {busy === 'wb-status' ? <Loader2 size={14} className="spin" /> : <RefreshCw size={14} />} 刷新
             </button>
           )}
-          {wbClaimable > 0 && (
+          {!poolEntry && wbClaimable > 0 && (
             <button className="btn sm primary" disabled={busy === 'wb-claim-all'} onClick={() => void claimPoolAll()}>
               {busy === 'wb-claim-all' ? <Loader2 size={14} className="spin" /> : <CalendarCheck size={14} />} 全部签到（{wbClaimable}）
             </button>
@@ -667,17 +675,21 @@ export function CheckinTool({ sessionPwd, onUnlock, notify, onBack, onOpenPool, 
                 platform="workbuddy" accountId={s.meta.id} defaultName={s.meta.label} sessionPwd={sessionPwd} notify={notify}
                 origin={t('WorkBuddy 账号')}
                 avatar="W" avatarColor="#5b8def"
-                status={s.error ? t('异常') : s.status?.state === 'claimable' ? t('待签到')
-                  : s.status?.state === 'claimed' ? t('已签 ✓') : '…'}
-                statusKind={s.error ? 'warn' : s.status?.state === 'claimed' ? 'ok' : 'idle'}
-                automation={workbuddyAutoItems(s.meta.id, () => setTokenTick(x => x + 1), sessionPwd, notify)}
+                status={poolEntry
+                  ? (s.error ? t('异常') : s.status ? t('可用') : '…')
+                  : (s.error ? t('异常') : s.status?.state === 'claimable' ? t('待签到')
+                    : s.status?.state === 'claimed' ? t('已签 ✓') : '…')}
+                statusKind={s.error ? 'warn' : (poolEntry ? !!s.status : s.status?.state === 'claimed') ? 'ok' : 'idle'}
+                automation={poolEntry ? undefined : workbuddyAutoItems(s.meta.id, () => setTokenTick(x => x + 1), sessionPwd, notify)}
                 quota={typeof s.status?.balance === 'number'
                   ? <span className="big">{t('余额')} <b>{Math.round(s.status.balance).toLocaleString()}</b></span>
                   : <span>{t('余额未查询')}</span>}
-                signLine={s.error ?? (s.status ? s.status.message : t('状态加载中…'))}
+                signLine={s.error ?? (poolEntry
+                  ? (s.status ? (typeof s.status.balance === 'number' ? t('额度已更新') : t('可用')) : t('状态加载中…'))
+                  : (s.status ? s.status.message : t('状态加载中…')))}
                 signBad={!!s.error}
                 signIdle={!s.error && !s.status}
-                actions={s.status?.state === 'claimable' ? (
+                actions={!poolEntry && s.status?.state === 'claimable' ? (
                   <button className="btn sm primary" disabled={busy === `wb-claim:${s.meta.id}`}
                     onClick={() => void claimPoolOne(s.meta.id, s.meta.label)}>
                     {busy === `wb-claim:${s.meta.id}` ? <Loader2 size={14} className="spin" /> : <CalendarCheck size={14} />}
@@ -716,7 +728,7 @@ export function CheckinTool({ sessionPwd, onUnlock, notify, onBack, onOpenPool, 
               {busy === 'mm-status' ? <Loader2 size={14} className="spin" /> : <RefreshCw size={14} />} 刷新
             </button>
           )}
-          {mmClaimable > 0 && (
+          {!poolEntry && mmClaimable > 0 && (
             <button className="btn sm primary" disabled={busy === 'mm-claim-all'} onClick={() => void claimMmAll()}>
               {busy === 'mm-claim-all' ? <Loader2 size={14} className="spin" /> : <CalendarCheck size={14} />} 全部签到（{mmClaimable}）
             </button>
@@ -748,17 +760,21 @@ export function CheckinTool({ sessionPwd, onUnlock, notify, onBack, onOpenPool, 
                 platform="minimax" accountId={s.meta.id} defaultName={s.meta.label} sessionPwd={sessionPwd} notify={notify}
                 origin={t('MiniMax 账号')}
                 avatar="M" avatarColor="#c0272d"
-                status={s.error ? t('异常') : s.status?.state === 'claimable' ? t('待签到')
-                  : s.status?.state === 'claimed' ? t('已签 ✓') : '…'}
-                statusKind={s.error ? 'warn' : s.status?.state === 'claimed' ? 'ok' : 'idle'}
-                automation={[checkinAutoItem('minimax', s.meta.id, () => setTokenTick(x => x + 1))]}
+                status={poolEntry
+                  ? (s.error ? t('异常') : s.status ? t('可用') : '…')
+                  : (s.error ? t('异常') : s.status?.state === 'claimable' ? t('待签到')
+                    : s.status?.state === 'claimed' ? t('已签 ✓') : '…')}
+                statusKind={s.error ? 'warn' : (poolEntry ? !!s.status : s.status?.state === 'claimed') ? 'ok' : 'idle'}
+                automation={poolEntry ? undefined : [checkinAutoItem('minimax', s.meta.id, () => setTokenTick(x => x + 1))]}
                 quota={typeof s.status?.balance === 'number'
                   ? <span className="big">{t('余额')} <b>{Math.round(s.status.balance).toLocaleString()}</b></span>
                   : <span>{t('余额未查询')}</span>}
-                signLine={s.error ?? (s.status ? s.status.message : t('状态加载中…'))}
+                signLine={s.error ?? (poolEntry
+                  ? (s.status ? (typeof s.status.balance === 'number' ? t('额度已更新') : t('可用')) : t('状态加载中…'))
+                  : (s.status ? s.status.message : t('状态加载中…')))}
                 signBad={!!s.error}
                 signIdle={!s.error && !s.status}
-                actions={s.status?.state === 'claimable' ? (
+                actions={!poolEntry && s.status?.state === 'claimable' ? (
                   <button className="btn sm primary" disabled={busy === `mm-claim:${s.meta.id}`}
                     onClick={() => void claimMmOne(s.meta.id, s.meta.label)}>
                     {busy === `mm-claim:${s.meta.id}` ? <Loader2 size={14} className="spin" /> : <CalendarCheck size={14} />}
@@ -775,7 +791,7 @@ export function CheckinTool({ sessionPwd, onUnlock, notify, onBack, onOpenPool, 
       </>)}
 
       {effectiveTab && TOKEN_PLATFORM_IDS.includes(effectiveTab) && (
-        <TokenPlatformSection key={effectiveTab} id={effectiveTab} sessionPwd={sessionPwd} notify={notify} onMetaChange={() => { setTokenTick(t => t + 1); onMetaChange?.() }} bare={!!onlyPlatform} compact={pointsEntry} />
+        <TokenPlatformSection key={effectiveTab} id={effectiveTab} sessionPwd={sessionPwd} notify={notify} onMetaChange={() => { setTokenTick(t => t + 1); onMetaChange?.() }} bare={!!onlyPlatform} compact={pointsEntry} hideCheckin={poolEntry} />
       )}
       {!effectiveTab && (
         <div style={{ fontSize: 13, color: 'var(--text-3)', marginTop: 12 }}>没有符合筛选的平台，换个筛选试试。</div>

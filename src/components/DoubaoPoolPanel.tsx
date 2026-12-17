@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { currentAccountId } from '../core/poolCore'
-import { AccountCard, checkinAutoItem } from './AccountSettings'
+import { AccountCard } from './AccountSettings'
 import {
   listDoubaoAccounts, loginDoubao, refreshDoubaoQuota, refreshAllDoubaoQuotas,
   removeDoubaoAccount, doubaoLoginSupported,
@@ -53,7 +53,6 @@ export function DoubaoPoolPanel({ notify }: { notify: (msg: string) => void }) {
               statusKind={a.error ? 'warn' : isCurrent ? 'use' : 'ok'}
               current={isCurrent}
               showPin
-              automation={[checkinAutoItem('doubao', a.id, bump)]}
               quota={a.quota?.windows.length
                 ? a.quota.windows.map((w, i) => (
                   <span key={w.label} className={i === 0 ? 'big' : undefined}>{i === 0 ? t('余额') : w.label} {t('已用')} <b>{Math.round(w.usedPercent)}%</b></span>
@@ -72,7 +71,7 @@ export function DoubaoPoolPanel({ notify }: { notify: (msg: string) => void }) {
                   <button className="btn sm primary" disabled={!!busy} onClick={() => void doLogin(a.id)}>{t('重新登录')}</button>
                 )}
               </>}
-              removeConfirmText={t('移除豆包账号？签到中心同账号也会移除。只从魔方移除，不影响平台账号本身。')}
+              removeConfirmText={t('移除豆包账号？积分自动化里同账号也会移除。只从魔方移除，不影响平台账号本身。')}
               onRemove={() => { removeDoubaoAccount(a.id); bump() }}
               onChange={bump}
             />

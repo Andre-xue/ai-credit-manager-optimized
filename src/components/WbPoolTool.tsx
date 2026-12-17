@@ -1,17 +1,16 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { CalendarCheck, Loader2, RefreshCw, UserPlus } from 'lucide-react'
+import { Loader2, RefreshCw, UserPlus } from 'lucide-react'
 import { LegacyMigrationBanner } from './LegacyMigrationBanner'
 import { openExternal } from '../core/openExternal'
 import { workbuddyBegin, workbuddyPoll, type WorkbuddyFlow } from '../core/checkin'
-import { recordCheckinOutcome } from '../core/checkinRun'
 import {
   listPoolMeta, addPoolAccount, removePoolAccount, poolCredBox, migrateLegacyWorkbuddyCred,
-  getPoolState, patchPoolState, poolModels, poolAccountStatuses, poolClaimOne,
+  getPoolState, patchPoolState, poolModels, poolAccountStatuses,
   orderPoolCandidates, poolCredits, runPoolKeepalive,
   type PoolAccountMeta, type PoolAccountState, type PoolAccountStatus, type PoolCreditInfo,
 } from '../core/wbPool'
 import { loadPoolLedger, summarizePoolLedger } from '../core/poolCore'
-import { AccountCard, workbuddyAutoItems } from './AccountSettings'
+import { AccountCard } from './AccountSettings'
 import { accountDisabled, setAccountDisabled } from '../core/accountSettings'
 import { t } from '../core/i18n'
 import { allLaneBreakers, clearLaneBreaker } from '../core/freeLane'
@@ -131,16 +130,6 @@ export function WbPoolPanel({ sessionPwd, onUnlock, notify }: {
     } finally { setBusy('') }
   }
 
-  const claim = async (id: string, label: string) => {
-    setBusy(`claim:${id}`)
-    try {
-      const r = await poolClaimOne(sessionPwd, id)
-      recordCheckinOutcome({ label: `WorkBuddy · ${label}`, outcome: 'claimed', message: r.message, points: r.points })
-      notify(`${label}：${r.message}`)
-      void refreshStatuses()
-    } catch (e) { notify(e instanceof Error ? e.message : '签到失败') } finally { setBusy('') }
-  }
-
   const statusOf = (id: string) => statuses.find(s => s.meta.id === id)
   // 三态展示（v0.1.488）：轮换顺序第一位 = 使用中，其余可用 = 待命，冷却中带剩余时间；
   // 停用/异常是既有真实状态，保留不藏。顺序口径与 orderPoolCandidates 一致，只做展示、不改轮换行为。
@@ -200,9 +189,10 @@ export function WbPoolPanel({ sessionPwd, onUnlock, notify }: {
           const coolLeftMin = cooling ? Math.max(1, Math.ceil((st.cooldownUntil! - Date.now()) / 60000)) : 0
           const ci = credits.find(c => c.meta.id === m.id)
           const disabled = !!st.disabled || accountDisabled('workbuddy', m.id)
+          // 675：账户池不见积分签到——状态行只留令牌/调用/冷却/异常，
+          // 签到状态与签到按钮只在积分自动化
           const signParts = [
-            info?.error ? t('签到查询失败：{msg}', { msg: info.error })
-              : info?.status ? info.status.message : '',
+            info?.error ?? '',
             exp ? t('令牌 {date} 到期', { date: new Date(exp).toLocaleDateString('zh-CN', { month: 'numeric', day: 'numeric' }) }) : '',
             st.lastUsedAt ? t('最近调用 {time}', { time: new Date(st.lastUsedAt).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' }) }) : '',
             cooling ? t('冷却至 {time}', { time: new Date(st.cooldownUntil!).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' }) }) : '',
@@ -219,7 +209,6 @@ export function WbPoolPanel({ sessionPwd, onUnlock, notify }: {
               statusKind={info?.error ? 'warn' : m.id === currentId ? 'use' : 'ok'}
               current={m.id === currentId}
               showPin
-              automation={workbuddyAutoItems(m.id, reloadLocal, sessionPwd, notify)}
               reserve={{
                 value: st.reserveCredits,
                 onChange: v => {
@@ -240,13 +229,6 @@ export function WbPoolPanel({ sessionPwd, onUnlock, notify }: {
               signLine={signParts.length ? signParts.join(' · ') : undefined}
               signBad={!!(info?.error || st.revoked || st.lastError)}
               actions={<>
-                {info?.status?.state === 'claimable' && (
-                  <button className="btn sm primary" disabled={busy === `claim:${m.id}`}
-                    onClick={() => void claim(m.id, m.label)}>
-                    {busy === `claim:${m.id}` ? <Loader2 size={14} className="spin" /> : <CalendarCheck size={14} />}
-                    {t('签到')}{info.status.points ? ` +${info.status.points}` : ''}
-                  </button>
-                )}
                 {cooling && (
                   <button className="btn sm" onClick={() => { patchPoolState(m.id, { cooldownUntil: undefined }); reloadLocal() }}>
                     {t('清除冷却')}

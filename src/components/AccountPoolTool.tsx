@@ -19,7 +19,6 @@ import {
   SummaryRow, PlatformCardSection, loadPlatformLayout, savePlatformLayout,
   type CompactPlatformCard, type PlatformLayout, type PlatformRegion,
 } from './PlatformDetail'
-import { readLastCheckinRun, checkinRunIsToday } from '../core/checkinRun'
 import { t } from '../core/i18n'
 
 /**
@@ -102,10 +101,10 @@ export function AccountPoolTool({ sessionPwd, onUnlock, notify, onOpenAgents, vi
     return (<>
       <SummaryRow title={name} chips={[
         t('{n} 个账号', { n: pid === 'minimax' ? listMmMeta().length : listTokenMeta(pid).length }),
-        t('每日签到'),
+        t('策略 {label}', { label: strategyLabel(pid) }),
       ]} />
       <CheckinTool sessionPwd={sessionPwd} onUnlock={onUnlock} notify={notify}
-        onOpenPool={() => setView('wbpool')} onlyPlatform={pid}
+        onOpenPool={() => setView('wbpool')} onlyPlatform={pid} poolEntry
         onMetaChange={() => setNonce(n => n + 1)} />
     </>)
   }
@@ -134,21 +133,12 @@ export function AccountPoolTool({ sessionPwd, onUnlock, notify, onOpenAgents, vi
   }
 
   // 主页：国内/国外分页、横滑一排/网格一屏、紧凑平台卡（只展示状态，无自动化开关行）
-  const lastRun = readLastCheckinRun()
-  // 全部账号都签了才算已签（671：多账号只签一个不能报已签，补记留痕后也不误报待签）
-  const signedToday = (pname: string, total = 1) => {
-    if (!checkinRunIsToday(lastRun) || !lastRun) return false
-    const done = new Set(lastRun.items.filter(i => i.label.startsWith(pname) && i.outcome !== 'error').map(i => i.label))
-    return done.size >= Math.max(1, total)
-  }
+  // 675：账户池卡不见积分签到（待签/已签/每日签到全删），只留余额真值+当前账号；
+  // 签到状态只在积分自动化主页/详情
   const poolFoot = (current: string) => (
     <><span className="pp-dot" /><span className="pp-dim">{t('当前使用')}</span>
       <span style={{ fontWeight: 600, overflowWrap: 'anywhere' }}>{current || '—'}</span></>
   )
-  const signFoot = (joined: boolean, pname: string, total = 1) => joined
-    ? <><span className={`pp-dot ${signedToday(pname, total) ? 'ok' : 'todo'}`} /><span className="pp-dim">{t('今日')}</span>
-        <span style={{ fontWeight: 600 }}>{signedToday(pname, total) ? t('已签') : t('待签')}</span></>
-    : <span className="pp-add">＋ {t('添加账号')}</span>
   const poolMeta = (n: number, platform: string) => (
     <><b>{n}</b> {t('个账号')} · {t('策略')} <b>{strategyLabel(platform)}</b></>
   )
@@ -203,12 +193,10 @@ export function AccountPoolTool({ sessionPwd, onUnlock, notify, onOpenAgents, vi
     (() => {
       const db = listDoubaoAccounts()
       const cur = db.find(a => a.id === currentAccountId(db, 'doubao'))
-      const pending = db.length && !signedToday('豆包', db.length) ? db.length : 0
       return {
         key: 'doubao', name: t('豆包'), short: t('豆'), color: '#4a7dd4',
         joined: db.length > 0, badge: db.length ? t('已接入') : t('未添加'),
         value: db.some(a => a.quota) ? t('已查询') : '—', unit: t('额度'),
-        chip: pending ? t('{n} 待签到', { n: pending }) : undefined,
         meta: poolMeta(db.length, 'doubao'),
         foot: db.length
           ? poolFoot(cur ? accountDisplayName('doubao', cur.id, cur.label) : '')
@@ -217,21 +205,25 @@ export function AccountPoolTool({ sessionPwd, onUnlock, notify, onOpenAgents, vi
       } satisfies CompactPlatformCard
     })(),
     ...([
-      ['teleagent', '天', '#d6455b', '余额'],
-      ['minimax', 'M', '#c0272d', '今日积分'],
-      ['lingxi', 'W', '#e03e2d', '每日签到'],
-      ['dumate', '百', '#306eff', '每日签到'],
-      ['xiaohuanxiong', '小', '#7a5af8', '每日签到'],
-      ['qoder-cn', 'Q', '#3c404c', '每日签到'],
-    ] as [CheckinPlatformId, string, string, string][]).map(([pid, short, color, unit]) => {
-      const n = pid === 'minimax' ? listMmMeta().length : listTokenMeta(pid).length
-      const pname = platformMeta(pid).name
+      ['teleagent', '天', '#d6455b'],
+      ['minimax', 'M', '#c0272d'],
+      ['lingxi', 'W', '#e03e2d'],
+      ['dumate', '百', '#306eff'],
+      ['xiaohuanxiong', '小', '#7a5af8'],
+      ['qoder-cn', 'Q', '#3c404c'],
+    ] as [CheckinPlatformId, string, string][]).map(([pid, short, color]) => {
+      const accts = pid === 'minimax' ? listMmMeta() : listTokenMeta(pid)
+      const known = accts.some(a => typeof a.balance === 'number')
+      const total = accts.reduce((a, m) => a + (m.balance ?? 0), 0)
+      const cur = accts.find(a => a.id === currentAccountId(accts, pid))
       return {
-        key: pid, name: pname, short, color,
-        joined: n > 0, badge: n ? t('已接入') : t('未添加'),
-        value: '—', unit: t(unit),
-        meta: <><b>{n}</b> {t('个账号')} · {t('每日签到')}</>,
-        foot: signFoot(n > 0, pname, n),
+        key: pid, name: platformMeta(pid).name, short, color,
+        joined: accts.length > 0, badge: accts.length ? t('已接入') : t('未添加'),
+        value: known ? Math.round(total).toLocaleString() : '—', unit: t('合计积分'),
+        meta: poolMeta(accts.length, pid),
+        foot: accts.length
+          ? poolFoot(cur ? accountDisplayName(pid, cur.id, cur.label) : '')
+          : <span className="pp-add">＋ {t('添加账号')}</span>,
         onClick: () => setView(`checkin:${pid}`),
       } satisfies CompactPlatformCard
     }),
@@ -247,14 +239,18 @@ export function AccountPoolTool({ sessionPwd, onUnlock, notify, onOpenAgents, vi
   })
   const globalCards: CompactPlatformCard[] = [
     (() => {
-      const n = listTokenMeta('qoder-intl').length
-      const pname = platformMeta('qoder-intl').name
+      const accts = listTokenMeta('qoder-intl')
+      const known = accts.some(a => typeof a.balance === 'number')
+      const total = accts.reduce((a, m) => a + (m.balance ?? 0), 0)
+      const cur = accts.find(a => a.id === currentAccountId(accts, 'qoder-intl'))
       return {
-        key: 'qoder-intl', name: pname, short: 'Q', color: '#3c404c',
-        joined: n > 0, badge: n ? t('已接入') : t('未添加'),
-        value: '—', unit: t('每日签到'),
-        meta: <><b>{n}</b> {t('个账号')} · {t('每日签到')}</>,
-        foot: signFoot(n > 0, pname, n),
+        key: 'qoder-intl', name: platformMeta('qoder-intl').name, short: 'Q', color: '#3c404c',
+        joined: accts.length > 0, badge: accts.length ? t('已接入') : t('未添加'),
+        value: known ? Math.round(total).toLocaleString() : '—', unit: t('合计积分'),
+        meta: poolMeta(accts.length, 'qoder-intl'),
+        foot: accts.length
+          ? poolFoot(cur ? accountDisplayName('qoder-intl', cur.id, cur.label) : '')
+          : <span className="pp-add">＋ {t('添加账号')}</span>,
         onClick: () => setView('checkin:qoder-intl'),
       } satisfies CompactPlatformCard
     })(),

@@ -394,7 +394,7 @@ export const PART_MISC: Record<string, Partial<Record<Lang, string>>> = {
   '积分未查询': { 'zh-TW': '積分未查詢', en: 'Points not queried', ja: 'ポイント未照会', ko: '포인트 조회 안 됨' },
   '积分查询失败：{msg}': { 'zh-TW': '積分查詢失敗：{msg}', en: 'Points query failed: {msg}', ja: 'ポイント照会失敗：{msg}', ko: '포인트 조회 실패: {msg}' },
   '移除「{name}」？只从魔方移除，不影响平台账号本身。': { 'zh-TW': '移除「{name}」？只從魔方移除，不影響平台帳號本身。', en: 'Remove "{name}"? Only from Cube; the platform account is unaffected.', ja: '「{name}」を削除しますか？Cube から外すだけで、プラットフォームのアカウントには影響しません。', ko: '「{name}」을(를) 제거할까요? Cube에서만 제거되며 플랫폼 계정에는 영향이 없습니다.' },
-  '移除豆包账号？签到中心同账号也会移除。只从魔方移除，不影响平台账号本身。': { 'zh-TW': '移除豆包帳號？簽到中心同帳號也會移除。只從魔方移除，不影響平台帳號本身。', en: 'Remove this Doubao account? The same check-in account is removed too. Only from Cube; the platform account is unaffected.', ja: '豆包アカウントを削除しますか？チェックイン側の同じアカウントも削除されます。Cube から外すだけです。', ko: '더우바오 계정을 제거할까요? 출석 센터의 같은 계정도 제거됩니다. Cube에서만 제거됩니다.' },
+  '移除豆包账号？积分自动化里同账号也会移除。只从魔方移除，不影响平台账号本身。': { 'zh-TW': '移除豆包帳號？積分自動化裡同帳號也會移除。只從魔方移除，不影響平台帳號本身。', en: 'Remove this Doubao account? The same account in Points Automation is removed too. Only from Cube; the platform account is unaffected.', ja: '豆包アカウントを削除しますか？ポイント自動化側の同じアカウントも削除されます。Cube から外すだけです。', ko: '더우바오 계정을 제거할까요? 포인트 자동화의 같은 계정도 제거됩니다. Cube에서만 제거됩니다.' },
   '移除账号': { 'zh-TW': '移除帳號', en: 'Remove account', ja: 'アカウントを削除', ko: '계정 제거' },
   '立即运行': { 'zh-TW': '立即運行', en: 'Run now', ja: '今すぐ実行', ko: '지금 실행' },
   '立即运行全部': { 'zh-TW': '立即運行全部', en: 'Run all now', ja: '全て今すぐ実行', ko: '모두 지금 실행' },

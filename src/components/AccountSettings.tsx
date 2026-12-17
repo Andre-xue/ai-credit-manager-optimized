@@ -106,7 +106,8 @@ export interface AccountSettingsProps {
   notify?: (msg: string) => void
   /** 661：积分自动化入口精简小窗——删备注名区与平台设置区
    * （分配策略/池默认模型，另含留底/设为当前），只留启用+自动化+今日收益；
-   * 账户池入口不传，完整设置不变 */
+   * 675：自动化+今日收益只在积分自动化入口（compact）出现，
+   * 账户池入口不传 compact，小窗只留账号/策略设置，不见积分签到 */
   compact?: boolean
 }
 
@@ -264,7 +265,7 @@ function AccountSettingsModal(props: AccountSettingsProps & { onClose: () => voi
           </div>
         )}
 
-        {!!automation?.length && (
+        {props.compact && !!automation?.length && (
           <div className="auto-section">
             <div className="auto-section-title">{t('自动化')}</div>
             <div className="auto-grid">
@@ -299,7 +300,7 @@ function AccountSettingsModal(props: AccountSettingsProps & { onClose: () => voi
             </div>
           </div>
         )}
-        {confirmItem && (
+        {props.compact && confirmItem && (
           <div className="acct-confirm">
             {confirmItem.confirmText}
             <div className="row">
@@ -310,7 +311,7 @@ function AccountSettingsModal(props: AccountSettingsProps & { onClose: () => voi
           </div>
         )}
 
-        {(() => {
+        {props.compact && (() => {
           const ledger = readPointsLedger().entries.filter(e =>
             e.platform === platform && (e.account === defaultName || e.account === display))
           const last = readLastCheckinRun()

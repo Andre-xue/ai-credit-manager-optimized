@@ -34,15 +34,12 @@ export function CrumbBar({ backLabel, onBack, crumbs, current }: {
   )
 }
 
-export function SummaryRow({ title, chips, pending, onRefresh, onAdd, addLabel, claimLabel, onClaimAll }: {
+export function SummaryRow({ title, chips, onRefresh, onAdd, addLabel }: {
   title: string
   chips: string[]
-  pending?: number
   onRefresh?: () => void
   onAdd?: () => void
   addLabel?: string
-  claimLabel?: string
-  onClaimAll?: () => void
 }) {
   return (
     <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', margin: '8px 0 14px' }}>
@@ -50,15 +47,9 @@ export function SummaryRow({ title, chips, pending, onRefresh, onAdd, addLabel, 
       {chips.map(c => (
         <span key={c} className="home-pill">{c}</span>
       ))}
-      {pending !== undefined && (
-        <span style={{ fontSize: 12, padding: '3px 10px', borderRadius: 999, fontWeight: 700, background: pending > 0 ? 'rgba(124,58,237,.14)' : 'rgba(22,163,74,.14)', color: pending > 0 ? '#7c3aed' : '#16a34a' }}>
-          {pending > 0 ? t('{n} 待签到', { n: pending }) : t('今日已全部签到')}
-        </span>
-      )}
       <span style={{ marginLeft: 'auto', display: 'inline-flex', gap: 6, flexWrap: 'wrap' }}>
         {onRefresh && <button className="btn sm ghost" title={t('刷新')} aria-label={t('刷新')} onClick={onRefresh}><RefreshCw size={14} /></button>}
         {onAdd && <button className="btn sm" onClick={onAdd}>+ {addLabel ?? t('添加账号')}</button>}
-        {claimLabel && <button className="btn sm primary" disabled={!onClaimAll} onClick={onClaimAll}>{claimLabel}</button>}
       </span>
     </div>
   )
