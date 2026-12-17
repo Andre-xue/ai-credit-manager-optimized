@@ -1,4 +1,5 @@
 import { httpCall, parseJson, type CheckinStatus } from './checkin'
+import { doubaoABogus } from './doubaoSign'
 
 /**
  * 令牌类平台的签到适配（v0.1.367）：豆包 / WPS 灵犀 / 百度 DuMate / 商汤小浣熊 /
@@ -82,8 +83,8 @@ async function doubaoState(secret: string): Promise<DoubaoState> {
   if (code !== 0) throw new Error(`豆包任务面板返回异常：${str(body.msg ?? body.message)}（code ${code}）`)
   const data = (body.data ?? {}) as Json
   const tasks = Array.isArray(data.tasks) ? (data.tasks as Json[]) : []
-  const task = tasks.find(t => t?.task_kind === 'daily_signin')
-  if (!task) throw new Error('这个豆包账号没有「每日签到」任务（工作版/飞书企业账号没有这个玩法，换个人账号）')
+  const task = tasks.find(t => t?.campaign_code === 'daily_signin' || t?.task_kind === 'daily_signin')
+  if (!task) throw new Error('这个豆包账号当前没有「每日签到」任务（活动可能已结束，或该账号不在活动范围内）')
   const c = (task.daily_checkin ?? task.daily_signin ?? {}) as Json
   const reward = (c.reward ?? {}) as Json
   const progress = (data.progress ?? {}) as Json
@@ -106,15 +107,51 @@ async function doubaoStatus(secret: string): Promise<CheckinStatus> {
   return { state: 'claimable', message: `可签到 +${st.reward || 200} 额度`, points: st.reward || 200, streakDays: st.streak, balance: st.total || undefined }
 }
 
+/**
+ * 领取必须带字节安全 SDK 的 msToken/a_bogus 签名（677）：不带签名领取接口一律回
+ * 710010702「系统错误」，与飞书/个人账号无关（此前误读成没有可领活动）。
+ * 请求形状照官方活动页：query 参数顺序、web_id/tea_uuid 同值、UA 带 SamanExplorer，
+ * msToken 取 Cookie 里已有的（登录捕获时带上），签名覆盖含 msToken 的完整 query。
+ * 只发一次不重试（失败尝试可能让账号被短暂锁定）；失败后回查状态，真签上按成功。
+ */
 async function doubaoClaim(secret: string): Promise<ClaimResult> {
   const st = await doubaoState(secret)
   if (st.checked) return { message: '今日已签到', points: 0 }
-  const body = await doubaoPost(secret, 'https://www.doubao.com/alice/ug/campaign/landing/checkin', { scene: DOUBAO_GROUP })
-  const code = num(body.code)
-  if (code === 710012001) throw new Error('豆包登录已过期（Cookie 失效），重新复制一次 Cookie')
-  if (code === 710010702) throw new Error('豆包说这个账号没有可领的签到活动（企业 / 飞书登录的账号没有这个活动；个人账号请在豆包电脑版「免费用豆包」里确认活动还在）')
-  if (code !== 0) throw new Error(`豆包签到失败：${str(body.msg ?? body.message)}（code ${code}）`)
-  const d = (body.data ?? {}) as Json
+  const cookie = normalizeCookie(secret)
+  const ua = `${DOUBAO_UA} SamanExplorer`
+  const h = String(hashStr(secret)).padStart(16, '7')
+  const webId = `76${h}${String(hashStr(secret + ':web')).padStart(16, '3')}`.slice(0, 19)
+  const enc = (v: string) => encodeURIComponent(v)
+  const params: [string, string][] = [
+    ['version_code', '20800'], ['language', 'zh'], ['device_platform', 'web'],
+    ['doubao_device_platform', 'web'], ['aid', '497858'], ['os', ''], ['real_aid', '497858'],
+    ['pkg_type', 'release_version'], ['device_id', ''], ['pc_version', '2.32.6'],
+    ['doubao_pc_version', '5.72.66'], ['web_id', webId], ['tea_uuid', webId],
+    ['region', ''], ['sys_region', ''], ['samantha_web', '1'], ['web_platform', 'desktop'],
+    ['use-olympus-account', '1'], ['web_tab_id', crypto.randomUUID()],
+    ['runtime_version', '5.72.66'], ['runtime', 'web'],
+  ]
+  let query = params.map(([k, v]) => `${k}=${enc(v)}`).join('&')
+  const msToken = cookieValue(cookie, 'msToken')
+  if (msToken) query += `&msToken=${enc(msToken)}`
+  const bodyText = JSON.stringify({ scene: DOUBAO_GROUP })
+  const aBogus = doubaoABogus(ua, query, bodyText)
+  const { json } = await callJson('POST', `https://www.doubao.com/alice/ug/campaign/landing/checkin?${query}&a_bogus=${enc(aBogus)}`, {
+    Cookie: cookie, 'Content-Type': 'application/json', Accept: 'application/json, text/plain, */*',
+    Referer: 'https://www.doubao.com/pc/agent-explore?enter_method=fixed_entry',
+    Origin: 'https://www.doubao.com', 'User-Agent': ua, 'Agw-Js-Conv': 'str',
+  }, bodyText)
+  if (!json) throw new Error('豆包接口返回无法解析')
+  const code = num(json.code)
+  if (code === 710012001) throw new Error('豆包登录已过期（Cookie 失效），重新登录一次')
+  if (code !== 0) {
+    // 报错不代表没签上：回查一次状态
+    const after = await doubaoState(secret).catch(() => null)
+    if (after?.checked) return { message: '今日已签到', points: after.reward }
+    if (code === 710010702) throw new Error('豆包签到被服务端拒绝（系统错误，签名校验未过或账号被短暂锁定）；过 1～2 小时再试，或先在豆包客户端手动点一次签到')
+    throw new Error(`豆包签到失败：${str(json.msg ?? json.message)}（code ${code}）`)
+  }
+  const d = (json.data ?? {}) as Json
   if (d.idempotent === true) return { message: '今日已签到', points: 0 }
   const credit = num(d.reward_amount) || st.reward
   return { message: `签到成功 +${credit} 额度`, points: credit }
