@@ -59,7 +59,7 @@ describe('upsert 更新而非重复添加', () => {
     const { upsertTokenAccount, listTokenMeta, loadTokenSecret } = await import('./tokenPool')
     const a = await upsertTokenAccount('teleagent', 'andre', 'old')
     expect(a.updated).toBe(false)
-    const b = await upsertTokenAccount('teleagent', 'andre', 'new')
+    const b = await upsertTokenAccount('teleagent', 'andre', 'new', undefined, { dedupeByLabel: true }) // 681:真实/自填名同名才更新，默认名撞名新增
     expect(b.updated).toBe(true)
     expect(listTokenMeta('teleagent')).toHaveLength(1)
     expect(await loadTokenSecret('teleagent', a.meta.id)).toBe('new')

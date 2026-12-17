@@ -134,7 +134,7 @@ export async function loginDoubao(existingId?: string): Promise<{ label: string;
     const name = (json?.data as { name?: string } | undefined)?.name
     if (name) label = name
   } catch { /* 用默认名 */ }
-  const saved = await upsertTokenAccount('doubao', label, cookie, existingId)
+  const saved = await upsertTokenAccount('doubao', label, cookie, existingId, { dedupeByLabel: label !== '豆包账号' })
   try { await refreshDoubaoQuota(saved.meta.id) } catch { /* 额度错误已标注，账号保留待重试 */ }
   return { label: saved.meta.label, updated: saved.updated }
 }

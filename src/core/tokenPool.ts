@@ -71,12 +71,40 @@ export async function updateTokenAccountSecret(platform: string, id: string, sec
   return true
 }
 
-/** 登录获取保存：指定账号 id 或同名账号存在则更新凭据，不重复添加 */
-export async function upsertTokenAccount(platform: string, label: string, secret: string, existingId?: string): Promise<{ meta: TokenAccountMeta; updated: boolean }> {
+/**
+ * 登录获取保存（681 修多账号添加不上）：此前一律按备注名去重，小浣熊等
+ * 平台登录拿不到账号名、默认名都是「商汤小浣熊账号」，第二个账号登录
+ * 直接覆盖第一个，列表永远只有 1 个。改为：
+ * - 指定账号 id（重新登录）→ 更新该账号；
+ * - 凭据与已有账号完全相同 → 更新该账号，不重复添加；
+ * - 真实账号名/用户自填备注名同名（dedupeByLabel）→ 视为同一账号更新；
+ * - 其余（默认名撞名但凭据不同）→ 新增账号，备注名自动加序号区分。
+ */
+export async function upsertTokenAccount(
+  platform: string, label: string, secret: string, existingId?: string,
+  opts?: { dedupeByLabel?: boolean },
+): Promise<{ meta: TokenAccountMeta; updated: boolean }> {
   const metas = listTokenMeta(platform)
-  const target = (existingId ? metas.find(m => m.id === existingId) : undefined) ?? metas.find(m => m.label === label.trim())
-  if (target && await updateTokenAccountSecret(platform, target.id, secret)) return { meta: target, updated: true }
-  return { meta: await addTokenAccount(platform, label, secret), updated: false }
+  const byId = existingId ? metas.find(m => m.id === existingId) : undefined
+  if (byId && await updateTokenAccountSecret(platform, byId.id, secret)) return { meta: byId, updated: true }
+  for (const m of metas) {
+    const old = await loadTokenSecret(platform, m.id).catch(() => null)
+    if (old && old.trim() === secret.trim()) {
+      await updateTokenAccountSecret(platform, m.id, secret)
+      return { meta: m, updated: true }
+    }
+  }
+  if (opts?.dedupeByLabel) {
+    const byLabel = metas.find(m => m.label === label.trim())
+    if (byLabel && await updateTokenAccountSecret(platform, byLabel.id, secret)) return { meta: byLabel, updated: true }
+  }
+  let finalLabel = label.trim() || '未命名账号'
+  if (metas.some(m => m.label === finalLabel)) {
+    let n = 2
+    while (metas.some(m => m.label === `${finalLabel} ${n}`)) n++
+    finalLabel = `${finalLabel} ${n}`
+  }
+  return { meta: await addTokenAccount(platform, finalLabel, secret), updated: false }
 }
 
 export function removeTokenAccount(platform: string, id: string): void {

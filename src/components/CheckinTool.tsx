@@ -196,7 +196,7 @@ function TokenPlatformSection({ id, sessionPwd, notify, onMetaChange, bare, comp
                 const st = await getTokenStatus(id, got.secret)
                 if (st.state === 'unknown') { reject(new Error(t('登录凭据验证没通过，未保存：{msg}', { msg: st.message }))); return }
                 const label = existing?.meta.label || labelInput.trim() || got.label || `${meta.name}账号`
-                const r = await upsertTokenAccount(id, label, got.secret, existing?.meta.id)
+                const r = await upsertTokenAccount(id, label, got.secret, existing?.meta.id, { dedupeByLabel: !!(labelInput.trim() || got.label) })
                 if (!listTokenMeta(id).some(m => m.id === r.meta.id)) { reject(new Error(t('账号没存进去，请重试'))); return }
                 setAdding(false); setLabelInput('')
                 notify(r.updated ? t('已更新「{label}」的登录凭据', { label: r.meta.label }) : t('已添加{platform}账号：{label}', { platform: meta.name, label: r.meta.label }))
@@ -220,7 +220,7 @@ function TokenPlatformSection({ id, sessionPwd, notify, onMetaChange, bare, comp
       const st = await getTokenStatus(id, cred)
       if (st.state === 'unknown') { notify(t('登录凭据验证没通过，未保存：{msg}', { msg: st.message })); return }
       const label = existing?.meta.label || labelInput.trim() || `${meta.name}账号`
-      const r = await upsertTokenAccount(id, label, cred, existing?.meta.id)
+      const r = await upsertTokenAccount(id, label, cred, existing?.meta.id, { dedupeByLabel: !!labelInput.trim() })
       // 663：落盘后回读确认入列，没存进去当场报错，不发假「已添加」
       if (!listTokenMeta(id).some(m => m.id === r.meta.id)) throw new Error(t('账号没存进去，请重试'))
       setAdding(false); setLabelInput('')
