@@ -229,10 +229,31 @@ async function lingxiClaim(secret: string): Promise<ClaimResult> {
 const DUMATE_HOST = 'https://console.bce.baidu.com'
 const DUMATE_UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) DuMate/1.0.89 Chrome/150.0.7871.114 Electron/43.1.1 Safari/537.36'
 
+/** bce-user-info 兼 csrftoken：cookie 值可能带引号或 URL 编码，先解码再去引号，
+ * 否则 csrftoken 头与服务端期望不一致，接口回 success=false「未知错误」（682）。 */
+export function dumateCsrfToken(cookie: string): string {
+  let v = cookieValue(normalizeCookie(cookie), 'bce-user-info')
+  try { v = decodeURIComponent(v) } catch { /* 原样 */ }
+  return v.replace(/^["']+|["']+$/g, '')
+}
+
+/** DuMate 失败文案：message 可能是字符串或对象，别一律报「未知错误」吞掉原文。 */
+export function dumateErrorText(json: Json, status: number): string {
+  const m = json.message
+  const obj = (m && typeof m === 'object' ? m : {}) as Json
+  const text = (typeof m === 'string' ? m : '')
+    || str(obj.global) || str(obj.message) || str(obj.msg) || str(obj.error)
+    || str(json.msg) || str(json.error)
+  const code = str(json.code ?? obj.code)
+  if (text) return code ? `${text}（code ${code}）` : text
+  return `DuMate 接口返回异常（HTTP ${status}${code ? `，code ${code}` : ''}），登录可能已失效，请重新登录`
+}
+
 function dumateSession(secret: string): { cookie: string; csrf: string } {
   const cookie = normalizeCookie(secret)
-  const csrf = cookieValue(cookie, 'bce-user-info').replace(/^["']+|["']+$/g, '')
+  const csrf = dumateCsrfToken(cookie)
   if (!csrf) throw new Error('这个 Cookie 里没有 bce-user-info，领不了（复制时要带上它）')
+  if (!cookieValue(cookie, 'bce-sessionid')) throw new Error('这个 Cookie 里没有 bce-sessionid（登录会话），请重新登录获取或复制整行 Cookie')
   return { cookie, csrf }
 }
 
@@ -243,11 +264,7 @@ async function dumateCall(secret: string, method: string, path: string, body?: s
     origin: DUMATE_HOST, referer: `${DUMATE_HOST}/`, 'user-agent': DUMATE_UA, cookie, csrftoken: csrf,
   }, body)
   if (!json) throw new Error(`DuMate 接口返回 HTTP ${status}`)
-  if (json.success === false) {
-    const m = json.message
-    const text = typeof m === 'string' ? m : str((m as Json)?.global) || '未知错误'
-    throw new Error(text)
-  }
+  if (json.success === false) throw new Error(dumateErrorText(json, status))
   return json
 }
 

@@ -34,7 +34,10 @@ class LoginCapturePlugin : Plugin() {
             putExtra("callbackPath", call.getString("callbackPath") ?: "")
             putStringArrayListExtra("allowedHosts", ArrayList(jsonArrayToList(call, "allowedHosts")))
             putStringArrayListExtra("cookieNames", ArrayList(jsonArrayToList(call, "cookieNames")))
+            putStringArrayListExtra("cookieNameSuffixes", ArrayList(jsonArrayToList(call, "cookieNameSuffixes")))
+            putStringArrayListExtra("successPathPrefixes", ArrayList(jsonArrayToList(call, "successPathPrefixes")))
             putStringArrayListExtra("requiredAny", ArrayList(jsonArrayToList(call, "requiredAny")))
+            putStringArrayListExtra("requiredAll", ArrayList(jsonArrayToList(call, "requiredAll")))
             putStringArrayListExtra("cookieUrls", ArrayList(jsonArrayToList(call, "cookieUrls")))
             putStringArrayListExtra("storageKeys", ArrayList(jsonArrayToList(call, "storageKeys")))
         }

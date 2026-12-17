@@ -20,8 +20,14 @@ export interface CheckinLoginConfig {
   mode: 'value' | 'whole'
   /** value 模式按序找的目标 cookie 名 */
   cookieNames?: string[]
+  /** value 模式目标 cookie 名后缀（旧版带前缀的 token 名，如 <前缀>raccoon_token） */
+  cookieNameSuffixes?: string[]
+  /** 凭据只在当前页路径命中其一后才算抓到（防登录页游客 token 抢先关窗） */
+  successPathPrefixes?: string[]
   /** whole 模式必须包含其一才算登录成功 */
   requiredAny?: string[]
+  /** whole 模式必须全部包含才算登录成功（防只抓到半套 cookie 就关窗） */
+  requiredAll?: string[]
   /** 内嵌窗口允许跳转的域名后缀（官方登录及必要跳转域） */
   allowedHosts: string[]
 }
@@ -86,11 +92,14 @@ export const CHECKIN_PLATFORMS: CheckinPlatformMeta[] = [
   {
     id: 'xiaohuanxiong', name: '商汤小浣熊', regionLabel: '国内', category: 'AI 助手', unit: '积分',
     guide: [
-      '每日积分登录发放，「签到」确认到账并续期。点「登录获取」在官方页登录即可。',
-      '兜底：也可 F12 复制 Cookie 里的 xhx_token 粘贴添加。',
+      '每日积分登录发放，「签到」确认到账并续期。点「登录获取」在官方页用微信扫码或手机号登录，跳回工作台后自动保存。',
+      '兜底：也可 F12 复制 Cookie 里的 xhx_token / raccoon_token 粘贴添加。',
       COOKIE_GUIDE_TAIL,
     ],
-    login: { loginUrl: 'https://xiaohuanxiong.com/', cookieUrl: 'https://xiaohuanxiong.com/', mode: 'value', cookieNames: ['xhx_token'], allowedHosts: ['xiaohuanxiong.com', 'sensetime.com'] },
+    // 682：微信扫码必须直达官方登录页（product_code=work，登完回 /work/home）；
+    // 首页入口会先下发游客 xhx_token，只认 cookie 存在会在扫码前抢先关窗，
+    // 故等跳回 /work 工作台才抓；微信授权域放行，旧版 raccoon_token 一并认。
+    login: { loginUrl: 'https://xiaohuanxiong.com/login?product_code=work&redirect_url=%2Fwork%2Fhome', cookieUrl: 'https://xiaohuanxiong.com/work/home', cookieUrls: ['https://xiaohuanxiong.com/', 'https://xiaohuanxiong.com/login?product_code=work&redirect_url=%2Fwork%2Fhome', 'https://xiaohuanxiong.com/work/home'], mode: 'value', cookieNames: ['xhx_token', 'raccoon_token'], cookieNameSuffixes: ['raccoon_token'], successPathPrefixes: ['/work'], allowedHosts: ['xiaohuanxiong.com', 'sensetime.com', 'weixin.qq.com', 'qq.com'] },
   },
   {
     id: 'teleagent', name: '天翼 AI', regionLabel: '国内', category: 'AI 助手', unit: '积分',
@@ -114,10 +123,12 @@ export const CHECKIN_PLATFORMS: CheckinPlatformMeta[] = [
     id: 'dumate', name: '百度 DuMate', regionLabel: '国内', category: 'AI 办公', unit: '积分',
     guide: [
       '每天签到领积分。点「登录获取」在官方页登录即可。',
-      '兜底：也可 F12 复制整行 Cookie（须含 bce-user-info）粘贴添加。',
+      '兜底：也可 F12 复制整行 Cookie（须含 bce-sessionid 与 bce-user-info）粘贴添加。',
       COOKIE_GUIDE_TAIL,
     ],
-    login: { loginUrl: 'https://console.bce.baidu.com/', cookieUrl: 'https://console.bce.baidu.com/', cookieUrls: ['https://console.bce.baidu.com/', 'https://www.baidu.com/'], mode: 'whole', requiredAny: ['bce-user-info'], allowedHosts: ['baidu.com'] },
+    // 682：DuMate 最小凭据是 bce-sessionid（HttpOnly 会话）+ bce-user-info（兼 csrftoken），
+    // 只认后者会在扫码登录完成前抢先关窗，验证回 success=false「未知错误」。
+    login: { loginUrl: 'https://console.bce.baidu.com/', cookieUrl: 'https://console.bce.baidu.com/', cookieUrls: ['https://console.bce.baidu.com/', 'https://www.baidu.com/'], mode: 'whole', requiredAll: ['bce-sessionid', 'bce-user-info'], allowedHosts: ['baidu.com'] },
   },
 ]
 

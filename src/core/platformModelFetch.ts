@@ -126,7 +126,9 @@ export async function fetchLingxiModels(): Promise<FetchedModel[]> {
 export async function fetchDumateModels(): Promise<FetchedModel[]> {
   const secret = await firstSecret('dumate')
   const cookie = normalizeCookie(secret)
-  const csrf = cookieValue(cookie, 'bce-user-info').replace(/^["']+|["']+$/g, '')
+  let csrfRaw = cookieValue(cookie, 'bce-user-info')
+  try { csrfRaw = decodeURIComponent(csrfRaw) } catch { /* 原样 */ }
+  const csrf = csrfRaw.replace(/^["']+|["']+$/g, '')
   const headers: Record<string, string> = {
     accept: 'application/json', 'content-type': 'application/json', 'x-dumate-client-type': 'web',
     origin: 'https://console.bce.baidu.com', referer: 'https://console.bce.baidu.com/',

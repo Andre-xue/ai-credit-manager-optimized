@@ -7514,17 +7514,23 @@ struct CheckinLoginCfg {
     storage_keys: &'static [&'static str],
     mode_whole: bool,
     cookie_names: &'static [&'static str],
+    /// 旧版带前缀的 token cookie 名后缀（如 <前缀>raccoon_token）
+    cookie_name_suffixes: &'static [&'static str],
+    /// 凭据只在当前页路径命中其一后才抓（防登录页游客 token 抢先关窗）
+    success_path_prefixes: &'static [&'static str],
     required_any: &'static [&'static str],
+    /// whole 模式必须全部包含才抓（DuMate 半套 cookie 会验证失败）
+    required_all: &'static [&'static str],
     allowed_hosts: &'static [&'static str],
 }
 
 fn checkin_login_cfg(platform: &str) -> Option<CheckinLoginCfg> {
     Some(match platform {
-        "doubao" => CheckinLoginCfg { title: "豆包登录 · AI 魔方", login_url: "https://www.doubao.com/chat/", cookie_url: "https://www.doubao.com/chat/", cookie_urls: &["https://www.doubao.com/", "https://www.doubao.com/chat/", "https://doubao.com/", "https://www.doubao.com/passport/", "https://passport.bytedance.com/", "https://www.bytedance.com/", "https://zijieapi.com/"], storage_keys: &[], mode_whole: true, cookie_names: &[], required_any: &["sessionid", "sessionid_ss", "sid_tt", "sid_guard", "uid_tt", "uid_tt_ss"], allowed_hosts: &["doubao.com", "bytedance.com", "zijieapi.com", "feishu.cn", "larksuite.com", "snssdk.com"] },
-        "xiaohuanxiong" => CheckinLoginCfg { title: "商汤小浣熊登录 · AI 魔方", login_url: "https://xiaohuanxiong.com/", cookie_url: "https://xiaohuanxiong.com/", cookie_urls: &["https://xiaohuanxiong.com/"], storage_keys: &[], mode_whole: false, cookie_names: &["xhx_token"], required_any: &[], allowed_hosts: &["xiaohuanxiong.com", "sensetime.com"] },
-        "teleagent" => CheckinLoginCfg { title: "天翼 AI 登录 · AI 魔方", login_url: "https://agent.teleai.com.cn/meter/teleagent-login/login", cookie_url: "https://agent.teleai.com.cn/teleagent", cookie_urls: &["https://agent.teleai.com.cn/", "https://agent.teleai.com.cn/teleagent", "https://agent.teleai.com.cn/meter/teleagent-login/login"], storage_keys: &["user_token", "sso_token", "console_token"], mode_whole: false, cookie_names: &["operationToken", "operToken", "x-token", "X-Token"], required_any: &[], allowed_hosts: &["teleai.com.cn", "189.cn", "chinatelecom.com.cn"] },
-        "lingxi" => CheckinLoginCfg { title: "WPS 灵犀登录 · AI 魔方", login_url: "https://lingxi.wps.cn/", cookie_url: "https://lingxi.wps.cn/", cookie_urls: &["https://lingxi.wps.cn/", "https://www.wps.cn/"], storage_keys: &[], mode_whole: false, cookie_names: &["wps_sid"], required_any: &[], allowed_hosts: &["wps.cn", "wps.com", "kingsoft.com"] },
-        "dumate" => CheckinLoginCfg { title: "百度 DuMate 登录 · AI 魔方", login_url: "https://console.bce.baidu.com/", cookie_url: "https://console.bce.baidu.com/", cookie_urls: &["https://console.bce.baidu.com/", "https://www.baidu.com/"], storage_keys: &[], mode_whole: true, cookie_names: &[], required_any: &["bce-user-info"], allowed_hosts: &["baidu.com"] },
+        "doubao" => CheckinLoginCfg { title: "豆包登录 · AI 魔方", login_url: "https://www.doubao.com/chat/", cookie_url: "https://www.doubao.com/chat/", cookie_urls: &["https://www.doubao.com/", "https://www.doubao.com/chat/", "https://doubao.com/", "https://www.doubao.com/passport/", "https://passport.bytedance.com/", "https://www.bytedance.com/", "https://zijieapi.com/"], storage_keys: &[], mode_whole: true, cookie_names: &[], cookie_name_suffixes: &[], success_path_prefixes: &[], required_any: &["sessionid", "sessionid_ss", "sid_tt", "sid_guard", "uid_tt", "uid_tt_ss"], required_all: &[], allowed_hosts: &["doubao.com", "bytedance.com", "zijieapi.com", "feishu.cn", "larksuite.com", "snssdk.com"] },
+        "xiaohuanxiong" => CheckinLoginCfg { title: "商汤小浣熊登录 · AI 魔方", login_url: "https://xiaohuanxiong.com/login?product_code=work&redirect_url=%2Fwork%2Fhome", cookie_url: "https://xiaohuanxiong.com/work/home", cookie_urls: &["https://xiaohuanxiong.com/", "https://xiaohuanxiong.com/login?product_code=work&redirect_url=%2Fwork%2Fhome", "https://xiaohuanxiong.com/work/home"], storage_keys: &[], mode_whole: false, cookie_names: &["xhx_token", "raccoon_token"], cookie_name_suffixes: &["raccoon_token"], success_path_prefixes: &["/work"], required_any: &[], required_all: &[], allowed_hosts: &["xiaohuanxiong.com", "sensetime.com", "weixin.qq.com", "qq.com"] },
+        "teleagent" => CheckinLoginCfg { title: "天翼 AI 登录 · AI 魔方", login_url: "https://agent.teleai.com.cn/meter/teleagent-login/login", cookie_url: "https://agent.teleai.com.cn/teleagent", cookie_urls: &["https://agent.teleai.com.cn/", "https://agent.teleai.com.cn/teleagent", "https://agent.teleai.com.cn/meter/teleagent-login/login"], storage_keys: &["user_token", "sso_token", "console_token"], mode_whole: false, cookie_names: &["operationToken", "operToken", "x-token", "X-Token"], cookie_name_suffixes: &[], success_path_prefixes: &[], required_any: &[], required_all: &[], allowed_hosts: &["teleai.com.cn", "189.cn", "chinatelecom.com.cn"] },
+        "lingxi" => CheckinLoginCfg { title: "WPS 灵犀登录 · AI 魔方", login_url: "https://lingxi.wps.cn/", cookie_url: "https://lingxi.wps.cn/", cookie_urls: &["https://lingxi.wps.cn/", "https://www.wps.cn/"], storage_keys: &[], mode_whole: false, cookie_names: &["wps_sid"], cookie_name_suffixes: &[], success_path_prefixes: &[], required_any: &[], required_all: &[], allowed_hosts: &["wps.cn", "wps.com", "kingsoft.com"] },
+        "dumate" => CheckinLoginCfg { title: "百度 DuMate 登录 · AI 魔方", login_url: "https://console.bce.baidu.com/", cookie_url: "https://console.bce.baidu.com/", cookie_urls: &["https://console.bce.baidu.com/", "https://www.baidu.com/"], storage_keys: &[], mode_whole: true, cookie_names: &[], cookie_name_suffixes: &[], success_path_prefixes: &[], required_any: &[], required_all: &["bce-sessionid", "bce-user-info"], allowed_hosts: &["baidu.com"] },
         _ => return None,
     })
 }
@@ -7608,8 +7614,10 @@ fn open_checkin_login(app: tauri::AppHandle, platform: String) -> Result<String,
             };
             // 当前页 + 配置探测地址一起读（cookie 可能按 Path 下发）
             let mut urls = probe_urls.clone();
+            let mut cur_path = String::new();
             if let Ok(cur) = w.url() {
                 last_path = format!("{}{}", cur.host_str().unwrap_or(""), cur.path());
+                cur_path = cur.path().to_string();
                 if cur.scheme() == "https" { urls.push(cur); }
             }
             let mut pairs: Vec<(String, String)> = Vec::new();
@@ -7647,14 +7655,22 @@ fn open_checkin_login(app: tauri::AppHandle, platform: String) -> Result<String,
                 let _ = w.eval(&js);
             }
             let credential: Option<String> = if cfg.mode_whole {
-                if cfg.required_any.iter().any(|n| pairs.iter().any(|(name, _)| name == n)) {
+                if (cfg.required_any.is_empty() || cfg.required_any.iter().any(|n| pairs.iter().any(|(name, _)| name == n)))
+                    && cfg.required_all.iter().all(|n| pairs.iter().any(|(name, _)| name == n)) {
                     Some(pairs.iter().filter(|(n, _)| n != "acm_ls_capture" && n != "acm_doc_cookie")
                         .map(|(n, v)| format!("{n}={v}")).collect::<Vec<_>>().join("; "))
                 } else { None }
             } else {
                 cfg.cookie_names.iter().find_map(|n| pairs.iter().find(|(name, _)| name == n).map(|(_, v)| v.clone()))
+                    .or_else(|| cfg.cookie_name_suffixes.iter().find_map(|suffix| pairs.iter().find(|(name, _)| name.ends_with(suffix)).map(|(_, v)| v.clone())))
                     .or_else(|| pairs.iter().find(|(name, _)| name == "acm_ls_capture").map(|(_, v)| percent_decode(v)))
             };
+            // 682 小浣熊：登录页先有游客 token，只认 cookie 会在微信扫码前抢先
+            // 关窗且验证不过；等扫码后跳回 /work 工作台才算抓到。
+            let credential = if cfg.success_path_prefixes.is_empty()
+                || cfg.success_path_prefixes.iter().any(|prefix| cur_path.starts_with(prefix)) {
+                credential
+            } else { None };
             if let Some(cred) = credential {
                 if let Some(main) = handle.get_webview_window("main") {
                     let _ = main.emit(CHECKIN_LOGIN_EVENT, serde_json::json!({

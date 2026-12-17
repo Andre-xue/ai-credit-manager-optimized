@@ -27,6 +27,10 @@ export function extractCredential(cfg: CheckinLoginConfig, cookies: CapturedCook
       const hit = clean.find(c => c.name === name)
       if (hit) return hit.value
     }
+    for (const suffix of cfg.cookieNameSuffixes ?? []) {
+      const hit = clean.find(c => c.name.endsWith(suffix))
+      if (hit) return hit.value
+    }
     // localStorage 桥接回传（桌面注入脚本写 acm_ls_capture cookie）
     const bridge = clean.find(c => c.name === 'acm_ls_capture')
     if (bridge && cfg.storageKeys?.length) {
@@ -35,6 +39,7 @@ export function extractCredential(cfg: CheckinLoginConfig, cookies: CapturedCook
     return null
   }
   if (cfg.requiredAny?.length && !cfg.requiredAny.some(n => clean.some(c => c.name === n))) return null
+  if (cfg.requiredAll?.length && !cfg.requiredAll.every(n => clean.some(c => c.name === n))) return null
   return clean.map(c => `${c.name}=${c.value}`).join('; ')
 }
 
@@ -53,7 +58,7 @@ export function checkinLoginSupported(id: CheckinPlatformId): boolean {
 }
 
 interface AcmLoginCapturePlugin {
-  capture(options: { url: string; cookieUrl: string; cookieUrls: string[]; storageKeys: string[]; allowedHosts: string[]; cookieNames: string[]; requiredAny: string[]; mode: string; title: string }): Promise<{ cookie: string }>
+  capture(options: { url: string; cookieUrl: string; cookieUrls: string[]; storageKeys: string[]; allowedHosts: string[]; cookieNames: string[]; cookieNameSuffixes: string[]; successPathPrefixes: string[]; requiredAny: string[]; requiredAll: string[]; mode: string; title: string }): Promise<{ cookie: string }>
 }
 const AcmLoginCapture = registerPlugin<AcmLoginCapturePlugin>('AcmLoginCapture')
 
@@ -66,7 +71,7 @@ export async function captureCheckinCredential(id: CheckinPlatformId): Promise<s
     const r = await AcmLoginCapture.capture({
       url: cfg.loginUrl, cookieUrl: cfg.cookieUrl, cookieUrls: cfg.cookieUrls ?? [cfg.cookieUrl],
       storageKeys: cfg.storageKeys ?? [], allowedHosts: cfg.allowedHosts,
-      cookieNames: cfg.cookieNames ?? [], requiredAny: cfg.requiredAny ?? [], mode: cfg.mode,
+      cookieNames: cfg.cookieNames ?? [], cookieNameSuffixes: cfg.cookieNameSuffixes ?? [], successPathPrefixes: cfg.successPathPrefixes ?? [], requiredAny: cfg.requiredAny ?? [], requiredAll: cfg.requiredAll ?? [], mode: cfg.mode,
       title: `${meta.name}登录`,
     })
     const cred = extractCredentialFromString(cfg, r.cookie || '')

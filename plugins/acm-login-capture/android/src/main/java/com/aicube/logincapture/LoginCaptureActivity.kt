@@ -33,7 +33,10 @@ class LoginCaptureActivity : Activity() {
         val cookieUrl = intent.getStringExtra("cookieUrl") ?: url
         val allowed = intent.getStringArrayListExtra("allowedHosts") ?: arrayListOf()
         val cookieNames = intent.getStringArrayListExtra("cookieNames") ?: arrayListOf()
+        val cookieNameSuffixes = intent.getStringArrayListExtra("cookieNameSuffixes") ?: arrayListOf()
+        val successPathPrefixes = intent.getStringArrayListExtra("successPathPrefixes") ?: arrayListOf()
         val requiredAny = intent.getStringArrayListExtra("requiredAny") ?: arrayListOf()
+        val requiredAll = intent.getStringArrayListExtra("requiredAll") ?: arrayListOf()
         val cookieUrls = intent.getStringArrayListExtra("cookieUrls") ?: arrayListOf(cookieUrl)
         val storageKeys = intent.getStringArrayListExtra("storageKeys") ?: arrayListOf()
         val mode = intent.getStringExtra("mode") ?: "value"
@@ -109,7 +112,11 @@ class LoginCaptureActivity : Activity() {
                 }
                 seenNames = merged.keys.filter { it != "acm_ls_capture" && it != "acm_doc_cookie" }
                 val raw = merged.entries.joinToString("; ") { "${it.key}=${it.value}" }
-                if (raw.isNotBlank() && credentialReady(raw, mode, cookieNames, requiredAny)) {
+                val curPath = if (cur.isNotBlank()) Uri.parse(cur).path ?: "" else ""
+                // 682 小浣熊：登录页先有游客 token，必须等微信扫码后跳回 /work 才抓，
+                // 否则扫码前就关窗、验证不过，用户根本登不上。
+                val onSuccessPage = successPathPrefixes.isEmpty() || successPathPrefixes.any { curPath.startsWith(it) }
+                if (raw.isNotBlank() && onSuccessPage && credentialReady(raw, mode, cookieNames, cookieNameSuffixes, requiredAny, requiredAll)) {
                     finishWith(raw); return
                 }
                 // localStorage 兜底（天翼 user_token 等）
@@ -123,7 +130,7 @@ class LoginCaptureActivity : Activity() {
                     }
                 }
                 // 落错页（如应用广场）久等无凭据：自动导航回登录入口换票一次
-                if (!navigated && ticks >= 10 && seenNames.isNotEmpty() && cur.isNotBlank()
+                if (!navigated && successPathPrefixes.isEmpty() && ticks >= 10 && seenNames.isNotEmpty() && cur.isNotBlank()
                     && Uri.parse(cur).path != Uri.parse(loginUrl).path) {
                     navigated = true
                     webView?.loadUrl(loginUrl)
@@ -141,12 +148,12 @@ class LoginCaptureActivity : Activity() {
         return allowed.any { host == it || host.endsWith(".$it") }
     }
 
-    private fun credentialReady(raw: String, mode: String, cookieNames: List<String>, requiredAny: List<String>): Boolean {
+    private fun credentialReady(raw: String, mode: String, cookieNames: List<String>, cookieNameSuffixes: List<String>, requiredAny: List<String>, requiredAll: List<String>): Boolean {
         val names = raw.split(";").mapNotNull {
             val i = it.indexOf('=')
             if (i > 0 && it.substring(i + 1).trim().isNotEmpty()) it.substring(0, i).trim() else null
         }.toSet()
-        return if (mode == "whole") requiredAny.any { it in names } else cookieNames.any { it in names }
+        return if (mode == "whole") (requiredAny.isEmpty() || requiredAny.any { it in names }) && requiredAll.all { it in names } else cookieNames.any { it in names } || cookieNameSuffixes.any { suffix -> names.any { it.endsWith(suffix) } }
     }
 
     private fun finishWith(cookie: String) {
