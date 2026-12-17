@@ -93,6 +93,7 @@ import { saveBackupToIcloudDrive } from './core/cloudSnapshots'
 import { autoCheckinTick, resolveAutoCheckinPassword, countPendingCheckins } from './core/checkinRun'
 import { pointsAutoTick } from './core/pointsAuto'
 import { marvisKeepaliveTick } from './core/marvis'
+import { autoclawKeepaliveTick } from './core/autoclaw'
 import { freeGamesCheckDue, runFreeGamesAutoRefresh, summarizeCheckResult } from './core/freeGames'
 import { migrateAllOperationalCreds } from './core/credMigration'
 import {
@@ -1068,7 +1069,14 @@ function App() {
   // 菜单栏常驻）每分钟检查一轮，到期账号提前续期；不需要解锁（凭据设备密钥加密）。
   // App 完全关闭期间无法保活，启动时立即补一轮。 ----
   useEffect(() => {
-    const run = () => { void marvisKeepaliveTick().catch(() => 0) }
+    // 674：保活必须等文件层 hydrate 完成再跑，否则读到 localStorage 旧镜像里的
+    // 旧 refresh token 去续期，终态误标失效并把旧名单写回去（Marvis/AutoClaw 同病）。
+    // AutoClaw 674 新增保活（此前无保活，闲置过期三账号一起误报）。
+    const run = () => {
+      void hydrateLocalStore()
+        .then(() => Promise.allSettled([marvisKeepaliveTick(), autoclawKeepaliveTick()]))
+        .catch(() => undefined)
+    }
     run()
     const t = window.setInterval(run, 60 * 1000)
     return () => window.clearInterval(t)

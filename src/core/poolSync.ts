@@ -11,6 +11,7 @@
 
 import { encryptSecret, decryptSecret } from './crypto'
 import { encryptLocalSecret, decryptStoredSecret, isLocalCipher, isLegacyCipher } from './deviceKey'
+import { writePref, PREFS_KEYS } from './localStore'
 
 /** 纳入平台账户同步的本机存储键（账号凭据 + 账号级设置；运行时账本/冷却不带） */
 export const POOL_SYNC_KEYS = [
@@ -142,7 +143,10 @@ export async function applyPoolSyncBundle(bundle: PoolSyncBundle, masterPwd: str
   for (const k of POOL_SYNC_KEYS) {
     try {
       const w = writes.find(([key]) => key === k)
-      if (w) localStorage.setItem(k, w[1])
+      // 674：纳入文件层备份的键必须经 writePref 落盘，只写 localStorage 镜像
+      // 会让重启 hydrate 时文件里的旧 token/旧失效标记把同步来的新凭据盖回去
+      if ((PREFS_KEYS as readonly string[]).includes(k)) writePref(k, w ? w[1] : null)
+      else if (w) localStorage.setItem(k, w[1])
       else localStorage.removeItem(k)
     } catch { /* 忽略单键失败 */ }
   }

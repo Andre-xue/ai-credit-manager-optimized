@@ -12,7 +12,7 @@ import { TOKEN_PLATFORM_IDS } from './checkinPlatforms'
 
 const KEY = 'acm.tokenpool.v1'
 
-export interface TokenAccountMeta { id: string; label: string }
+export interface TokenAccountMeta { id: string; label: string; /** 最近一次状态查询到的积分余额缓存（674 账号小窗读） */ balance?: number; balanceAt?: number }
 interface TokenEntry extends TokenAccountMeta { cipher: string }
 type TokenFile = Partial<Record<string, TokenEntry[]>>
 
@@ -28,7 +28,19 @@ function writeFile(f: TokenFile): void {
 }
 
 export function listTokenMeta(platform: string): TokenAccountMeta[] {
-  return (readFile()[platform] ?? []).map(({ id, label }) => ({ id, label }))
+  return (readFile()[platform] ?? []).map(({ id, label, balance, balanceAt }) => ({ id, label, balance, balanceAt }))
+}
+
+/** 状态查询到余额时落缓存（674）：账号选择小窗只读缓存不发请求，此前天翼余额
+ *  只活在签到页内存里，小窗永远显示余额未知。 */
+export function cacheTokenBalance(platform: string, id: string, balance: number | undefined): void {
+  if (typeof balance !== 'number' || !Number.isFinite(balance)) return
+  const f = readFile()
+  const entry = (f[platform] ?? []).find(a => a.id === id)
+  if (!entry || entry.balance === balance) return
+  entry.balance = balance
+  entry.balanceAt = Date.now()
+  writeFile(f)
 }
 
 export function hasTokenAccounts(platform: string): boolean {

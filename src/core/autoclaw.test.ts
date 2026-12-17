@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { autoclawSign, buildAutoclawMessages, jwtExpiryMs, parseAutoclawPaste, parseAutoclawWallet, AUTOCLAW_MODELS, maskPhoneLabel, mergePhoneHistory, parseAutoclawChatResponse, classifyAutoclawFailure, pickAutoclawFailure } from './autoclaw'
+import { autoclawSign, buildAutoclawMessages, jwtExpiryMs, parseAutoclawPaste, parseAutoclawWallet, AUTOCLAW_MODELS, maskPhoneLabel, mergePhoneHistory, parseAutoclawChatResponse, classifyAutoclawFailure, pickAutoclawFailure, parseAutoclawRefresh, autoclawKeepaliveDue, autoclawKeepaliveJitterMs, type AutoclawSecret } from './autoclaw'
 import { md5Hex } from './marvis'
 
 describe('autoclaw protocol', () => {
@@ -75,5 +75,30 @@ describe('测活误判修复（668）', () => {
     ])
     expect(picked?.kind).toBe('quota')
     expect(pickAutoclawFailure([{ label: 'a', kind: 'auth', message: 'x' }])?.kind).toBe('auth')
+  })
+})
+
+describe('续期误判修复（674）', () => {
+  const now = 1_700_000_000_000
+  const secret: AutoclawSecret = { site: 'cn', accessToken: 'old', refreshToken: 'r1', expiresAt: now, lastRefreshAt: now - 1000 }
+  it('续期响应蛇形/驼峰/嵌套/字符串时长都认', () => {
+    expect(parseAutoclawRefresh({ code: 0, data: { access_token: 'a2', refresh_token: 'r2', expires_in: 3600 } }, secret, now).next)
+      .toMatchObject({ accessToken: 'a2', refreshToken: 'r2', expiresAt: now + 3600_000, lastRefreshAt: now })
+    expect(parseAutoclawRefresh({ code: 200, data: { accessToken: 'Bearer a3', expiresIn: '7200' } }, secret, now).next)
+      .toMatchObject({ accessToken: 'a3', refreshToken: 'r1', expiresAt: now + 7200_000 })
+    expect(parseAutoclawRefresh({ code: 0, data: { data: { access_token: 'a4', expires_at: now / 1000 + 60 } } }, secret, now).next?.accessToken).toBe('a4')
+  })
+  it('业务码非 0/200 或无新 token 不是成功', () => {
+    expect(parseAutoclawRefresh({ code: 40101, data: { access_token: 'a' } }, secret, now).ok).toBe(false)
+    expect(parseAutoclawRefresh({ code: 0, data: {} }, secret, now).ok).toBe(false)
+    expect(parseAutoclawRefresh(null, secret, now).ok).toBe(false)
+  })
+  it('保活到期：快过期/超周期/旧账号无记录到期，无 refresh 不保活', () => {
+    expect(autoclawKeepaliveDue({ ...secret, expiresAt: now + 10 * 60_000, lastRefreshAt: now }, now)).toBe(true)
+    expect(autoclawKeepaliveDue({ ...secret, expiresAt: now + 24 * 3600_000, lastRefreshAt: now - 91 * 60_000 }, now)).toBe(true)
+    expect(autoclawKeepaliveDue({ ...secret, expiresAt: now + 24 * 3600_000, lastRefreshAt: undefined }, now)).toBe(true)
+    expect(autoclawKeepaliveDue({ ...secret, expiresAt: now + 24 * 3600_000, lastRefreshAt: now }, now)).toBe(false)
+    expect(autoclawKeepaliveDue({ ...secret, refreshToken: undefined, expiresAt: now }, now)).toBe(false)
+    expect(autoclawKeepaliveJitterMs('ac-1', 'dev-a')).toBeLessThan(20 * 60_000)
   })
 })

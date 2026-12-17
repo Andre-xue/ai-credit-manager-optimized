@@ -79,16 +79,20 @@ export function marvisGuid(): string {
     const bytes = new Uint8Array(16)
     crypto.getRandomValues(bytes)
     g = Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('')
-    try { localStorage.setItem(GUID_KEY, g) } catch { /* 忽略 */ }
+    // 674：guid 进文件层备份，localStorage 被更新重置时不换设备身份
+    try { writePref(GUID_KEY, g) } catch { /* 忽略 */ }
   }
   return g
 }
 
 export async function upsertMarvisAccount(secret: MarvisSecret): Promise<{ meta: MarvisAccountMeta; updated: boolean }> {
-  const list = readFile()
   const label = secret.nickname || (secret.loginType === '1' ? 'QQ 账号' : '微信账号')
-  const existing = list.find(a => a.id === `mv-${secret.openid}`)
   const cipher = await encryptLocalSecret(JSON.stringify(secret))
+  // 674：加密 await 期间别的账号可能刚续期/登录落盘，必须回读最新名单再写，
+  // 否则整表回写旧名单把别人的新 token 回滚成旧的，下次续期必吃 -107 误标失效
+  // （6 账号一起误报失效的共同根因之一，AutoClaw 同修）。
+  const list = readFile()
+  const existing = list.find(a => a.id === `mv-${secret.openid}`)
   if (existing) {
     existing.cipher = cipher
     existing.label = label
@@ -515,8 +519,8 @@ async function doRefreshSecret(id: string, passed: MarvisSecret): Promise<Marvis
  * 非终态失败不标失效，下轮再试。
  */
 let keepaliveRunning = false
-/** 已对哪一版凭据做过失效标记复核（id -> lastRefreshAt），同版只复核一次防风控 */
-const reloginRechecked = new Map<string, number>()
+/** 已对哪一版凭据做过失效标记复核（id -> 版本指纹），同版只复核一次防风控 */
+const reloginRechecked = new Map<string, string>()
 export async function marvisKeepaliveTick(now = Date.now()): Promise<number> {
   if (keepaliveRunning) return 0
   keepaliveRunning = true
@@ -526,14 +530,13 @@ export async function marvisKeepaliveTick(now = Date.now()): Promise<number> {
       const secret = await loadSecret(meta.id)
       if (!secret) continue
       if (meta.needsRelogin) {
-        // 失效标记可能是旧续期竞态/跨端同步盖回来的陈旧状态，而存储里已是
-        // 刚登录的新凭据（671：登录成功卡片一直标失效、保活又跳过永不自愈）。
-        // 凭据新鲜（未过期且近期登录/续期）时用钱包实测复核一次：通了清标记，
-        // 不通保持标记；同版凭据只复核一次，不反复撞上游。
-        const fresh = secret.expiresAt - now >= MARVIS_REFRESH_MARGIN_MS
-          && !!secret.lastRefreshAt && now - secret.lastRefreshAt < MARVIS_KEEPALIVE_MS
-        if (fresh && reloginRechecked.get(meta.id) !== secret.lastRefreshAt) {
-          reloginRechecked.set(meta.id, secret.lastRefreshAt!)
+        // 失效标记可能是旧续期竞态/整表回写回滚/跨端同步盖回来的陈旧状态
+        // （671 登录成功仍标失效；674 六账号一起误报）。671 只复核新鲜凭据，
+        // 标记盖上时凭据已不新鲜就永不自愈。674 改：每版凭据用钱包实测复核
+        // 一次（钱包内部会先续期），通了清标记，不通保持；同版只复核一次防风控。
+        const version = `${secret.lastRefreshAt ?? 0}:${secret.expiresAt}:${secret.accessToken.slice(-8)}`
+        if (reloginRechecked.get(meta.id) !== version) {
+          reloginRechecked.set(meta.id, version)
           try { await refreshMarvisWallet(meta.id); renewed++ } catch { /* 标记保持 */ }
         }
         continue

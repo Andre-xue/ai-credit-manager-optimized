@@ -20,7 +20,7 @@ import {
 import { getAutoCheckinEnabled, readLastCheckinRun, summarizeCheckinRun, recordCheckinOutcome, recordAlreadyClaimed, clearLastCheckinRun, type CheckinRun } from '../core/checkinRun'
 import { platformMeta, TOKEN_PLATFORM_IDS, type CheckinPlatformId } from '../core/checkinPlatforms'
 import { CHECKIN_TAB_LABELS, checkinTabCategories, visibleCheckinTabs, readSavedCheckinTab, saveCheckinTab, resolveCheckinTab, type CheckinRegionFilter } from '../core/checkinTabs'
-import { listTokenMeta, addTokenAccount, upsertTokenAccount, removeTokenAccount, loadTokenSecret, exportTokenCredentials, importTokenCredentials, type TokenAccountMeta } from '../core/tokenPool'
+import { listTokenMeta, addTokenAccount, upsertTokenAccount, removeTokenAccount, loadTokenSecret, cacheTokenBalance, exportTokenCredentials, importTokenCredentials, type TokenAccountMeta } from '../core/tokenPool'
 import { captureCheckinCredential, checkinLoginSupported } from '../core/checkinLogin'
 import { t } from '../core/i18n'
 import { AccountCard, checkinAutoItem, workbuddyAutoItems } from './AccountSettings'
@@ -91,6 +91,7 @@ function TokenPlatformSection({ id, sessionPwd, notify, onMetaChange, bare, comp
         const secret = await loadTokenSecret(id, m.id, sessionPwd)
         if (!secret) { out.push({ meta: m, status: null, error: '凭据解不开' }); continue }
         const st = await getTokenStatus(id, secret)
+        cacheTokenBalance(id, m.id, st.balance) // 674 余额落缓存，账号小窗可读
         out.push({ meta: m, status: st.state === 'unknown' ? null : st, error: st.state === 'unknown' ? st.message : undefined })
       } catch (e) {
         out.push({ meta: m, status: null, error: e instanceof Error ? e.message : '状态查询失败' })

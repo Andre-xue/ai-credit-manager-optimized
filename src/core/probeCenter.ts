@@ -315,6 +315,35 @@ export function probeState(r: ProbeResult | undefined, now = Date.now()): 'ok' |
   if (r.ok) return 'ok'
   return isProbeStale(r, now) ? 'stale' : 'bad'
 }
+/**
+ * 悬停介绍卡状态真值（674）：此前介绍卡直接读原始 ok 字段——失败超过 24h
+ * 已降级待复测、模型回到可用主列表，卡片还写「暂时不可用」；账号池模型
+ * 每轮只测一个（608 护栏），没轮到的同池模型卡片写「未测」，与可用列表
+ * 口径打架。口径：自身结果走 probeState（过期失败=待复测）；自身无结果/
+ * 待复测且同池已有测通证据时按池可用展示（608 原定口径）；真无证据回
+ * none，界面不显示测活/状态格，不拿「未测」冒充结论。
+ */
+export function resolveHoverProbe(
+  targets: readonly ProbeTarget[],
+  results: Record<string, ProbeResult>,
+  id: string,
+  now = Date.now(),
+): { state: 'ok' | 'bad' | 'stale' | 'none'; latencyMs: number | null } {
+  const own = results[id]
+  const ownState = probeState(own, now)
+  if (ownState === 'ok') return { state: 'ok', latencyMs: medianSamples(own.latencySamples) }
+  if (ownState === 'bad') return { state: 'bad', latencyMs: null }
+  const poolKey = targets.find(t => t.id === id)?.poolKey
+  if (poolKey) {
+    for (const t of targets) {
+      if (t.poolKey !== poolKey || t.id === id) continue
+      const r = results[t.id]
+      if (probeState(r, now) === 'ok') return { state: 'ok', latencyMs: medianSamples(r.latencySamples) }
+    }
+  }
+  return { state: ownState, latencyMs: null }
+}
+
 export interface ProbeAvailSummary { ok: number; stale: number; bad: number; untested: number }
 export function probeAvailSummary(targets: readonly ProbeTarget[], results: Record<string, ProbeResult>, now = Date.now()): ProbeAvailSummary {
   const out: ProbeAvailSummary = { ok: 0, stale: 0, bad: 0, untested: 0 }

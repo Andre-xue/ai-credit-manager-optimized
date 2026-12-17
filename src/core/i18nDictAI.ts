@@ -325,6 +325,7 @@ export const PART_AI: Record<string, Partial<Record<Lang, string>>> = {
   '视觉不可用': { 'zh-TW': '視覺不可用', en: 'Vision unavailable', ja: '視覚利用不可', ko: '시각 사용 불가' },
   '视觉未测': { 'zh-TW': '視覺未測', en: 'Vision untested', ja: '視覚未テスト', ko: '시각 미검사' },
   '未测': { 'zh-TW': '未測', en: 'Untested', ja: '未テスト', ko: '미검사' },
+  '待复测': { 'zh-TW': '待複測', en: 'To retest', ja: '再テスト待ち', ko: '재테스트 대기' },
   '搜索模型…': { 'zh-TW': '搜尋模型…', en: 'Search models…', ja: 'モデルを検索…', ko: '모델 검색…' },
   '没有匹配的模型': { 'zh-TW': '沒有符合的模型', en: 'No matching models', ja: '一致するモデルがありません', ko: '일치하는 모델이 없습니다' },
   '免费': { 'zh-TW': '免費', en: 'Free', ja: '無料', ko: '무료' },

@@ -67,7 +67,7 @@ import {
   type PoolCatalogModel, type PoolCatalogPlatform,
 } from '../core/poolModelCatalog'
 import { POOL_DEFAULT_MODEL_EVENT, loadPinnedCurrent, savePinnedCurrent, PINNED_CURRENT_EVENT } from '../core/poolCore'
-import { poolPickerPlatformOf, listPoolPickerAccounts, poolPickerUsableCount, type PoolPickerAccount } from '../core/poolAccountPicker'
+import { poolPickerPlatformOf, listPoolPickerAccounts, poolPickerUsableCount, refreshPoolPickerBalances, type PoolPickerAccount } from '../core/poolAccountPicker'
 import { isOptionHiddenBySelector, SELECTOR_VISIBILITY_EVENT } from '../core/modelSelectorVisibility'
 import { defaultChatEngine } from '../core/workshopChat'
 import { collectMcpTools, loadToolCallingEnabled, runToolChatLoop } from '../core/toolChat'
@@ -83,7 +83,7 @@ import { groupOptionsByPlatform, platformKeyOf, platformNameOf, modelNameOf, isF
 import { suggestModels, type SuggestEntry } from '../core/modelSuggest'
 import {
   loadProbeStore, syncProbeTargets, recordProbeOutcome, seedProbeOutcome, classifyProbeError,
-  probeSummary, probeAvailSummary, probeState, unavailableTargets, rankProbeGroup, selectProbeBatch, medianSamples, decideClickProbe,
+  probeSummary, probeAvailSummary, probeState, unavailableTargets, rankProbeGroup, selectProbeBatch, medianSamples, decideClickProbe, resolveHoverProbe,
   purgeUnverifiedVisionResults, purgeStaleAutoclawProbeResults, PROBE_FRESH_MS,
   PROBE_CHANGED_EVENT, PROBE_FAIL_LABEL, type ProbeTarget, type ProbeGroup,
 } from '../core/probeCenter'
@@ -252,6 +252,7 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
   // v0.1.670：账号池账户选择默认隐藏——点平台胶囊才弹账号选择小窗
   // （669 的常驻账户行 Ethan 圈改），选完/点遮罩/Esc 只关小窗不关模型弹窗
   const [poolAcctPop, setPoolAcctPop] = useState<{ platformKey: string; platformName: string } | null>(null)
+  const [, setPoolBalanceTick] = useState(0) // 674 小窗补查余额后重读缓存
   const poolAcctPopRef = useRef(poolAcctPop)
   poolAcctPopRef.current = poolAcctPop
   useEffect(() => { if (!modelOpen) setPoolAcctPop(null) }, [modelOpen])
@@ -266,7 +267,7 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
   }, [])
   const [hoverModel, setHoverModel] = useState<{
     key: string; name: string; platform: string
-    latencyMs: number | null; probeOk: boolean | null
+    latencyMs: number | null; probeLabel?: string
     rate?: string; context?: string; tags: string[]; usage: string[]
   } | null>(null)
   useEffect(() => { if (!modelOpen) setHoverModel(null) }, [modelOpen])
@@ -2880,9 +2881,12 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
   // v0.1.672 模型悬停介绍：只用已有真值（测活延迟/倍率/上下文/功能标签），
   // 没有的字段不显示不编造；悬停/聚焦只换介绍卡，不改已选，点击才选中。
   const hoverProbeOf = (id: string) => {
-    const r = probeStore.results[id]
-    if (!r) return { latencyMs: null, probeOk: null as boolean | null }
-    return { latencyMs: r.ok ? medianSamples(r.latencySamples) : null, probeOk: r.ok }
+    // 674 状态真值：走 probeState 过期降级 + 同池测通证据，无证据不显示
+    const r = resolveHoverProbe(probeTargets, probeStore.results, id)
+    return {
+      latencyMs: r.latencyMs,
+      probeLabel: r.state === 'ok' ? '可用' : r.state === 'bad' ? '暂时不可用' : r.state === 'stale' ? '待复测' : undefined,
+    }
   }
   const contextOf = (...texts: (string | undefined)[]) => {
     for (const s of texts) {
@@ -2939,13 +2943,13 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
     <div className="ai-hover-plat">{hoverModel.platform}</div>
     <div className="ai-hover-usage"><span className="ai-hover-usage-l">{t('用途')}</span>{hoverModel.usage.map(part => t(part)).join('')}</div>
     <div className="ai-hover-stats">
+      {hoverModel.latencyMs !== null && (
       <div className="ai-hover-stat">
         <div className="ai-hover-stat-l">{t('测活延迟')}</div>
-        <div className="ai-hover-stat-v">{hoverModel.latencyMs !== null ? fmtLatency(hoverModel.latencyMs) : t('未测')}</div>
-        {hoverModel.latencyMs !== null && (
-          <div className="ai-hover-bar"><i style={{ width: `${Math.max(6, Math.min(100, 100 - Math.log10(Math.max(hoverModel.latencyMs, 50) / 50) * 45))}%` }} /></div>
-        )}
+        <div className="ai-hover-stat-v">{fmtLatency(hoverModel.latencyMs)}</div>
+        <div className="ai-hover-bar"><i style={{ width: `${Math.max(6, Math.min(100, 100 - Math.log10(Math.max(hoverModel.latencyMs, 50) / 50) * 45))}%` }} /></div>
       </div>
+      )}
       {hoverModel.rate && (
         <div className="ai-hover-stat">
           <div className="ai-hover-stat-l">{t('倍率')}</div>
@@ -2958,10 +2962,12 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
           <div className="ai-hover-stat-v">{hoverModel.context}</div>
         </div>
       )}
+      {hoverModel.probeLabel && (
       <div className="ai-hover-stat">
         <div className="ai-hover-stat-l">{t('状态')}</div>
-        <div className="ai-hover-stat-v">{hoverModel.probeOk === null ? t('未测') : hoverModel.probeOk ? t('可用') : t('暂时不可用')}</div>
+        <div className="ai-hover-stat-v">{t(hoverModel.probeLabel)}</div>
       </div>
+      )}
     </div>
     {hoverModel.tags.length > 0 && (
       <div className="ai-hover-tags">{hoverModel.tags.map(tag => <span key={tag} className="ai-hover-tag">{tag}</span>)}</div>
@@ -3190,6 +3196,8 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
     const p = category === '账号池' ? poolPickerPlatformOf(g.platformKey) : null
     if (p && listPoolPickerAccounts(p).length) {
       setPoolAcctPop({ platformKey: g.platformKey, platformName: g.platformName })
+      // 674：天翼/MiniMax 余额缓存缺失/过期时打开小窗即补查，查到刷新小窗
+      void refreshPoolPickerBalances(p).then(changed => { if (changed) setPoolBalanceTick(n => n + 1) }).catch(() => undefined)
     } else {
       setPoolAcctPop(null)
     }

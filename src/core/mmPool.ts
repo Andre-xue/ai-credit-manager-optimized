@@ -14,7 +14,7 @@ import {
 
 const MM_KEY = 'acm.mmpool.v1'
 
-export interface MmAccountMeta { id: string; label: string; uid: string }
+export interface MmAccountMeta { id: string; label: string; uid: string; /** 最近一次状态查询到的积分余额缓存（674 账号小窗读） */ balance?: number; balanceAt?: number }
 interface MmEntry extends MmAccountMeta { cipher: string }
 interface MmFile { accounts: MmEntry[] }
 
@@ -30,7 +30,7 @@ function writeFile(f: MmFile): void {
 }
 
 export function listMmMeta(): MmAccountMeta[] {
-  return readFile().accounts.map(({ id, label, uid }) => ({ id, label, uid }))
+  return readFile().accounts.map(({ id, label, uid, balance, balanceAt }) => ({ id, label, uid, balance, balanceAt }))
 }
 
 export async function addMmAccount(cred: CheckinCred, _pwd?: string): Promise<MmAccountMeta> {
@@ -39,7 +39,7 @@ export async function addMmAccount(cred: CheckinCred, _pwd?: string): Promise<Mm
   const meta: MmAccountMeta = { id, label: cred.label || 'MiniMax 账号', uid: cred.uid }
   const cipher = await encryptLocalSecret(JSON.stringify(cred))
   const existing = f.accounts.findIndex(a => a.id === id)
-  if (existing >= 0) f.accounts[existing] = { ...meta, cipher }
+  if (existing >= 0) f.accounts[existing] = { ...meta, balance: f.accounts[existing].balance, balanceAt: f.accounts[existing].balanceAt, cipher }
   else f.accounts.push({ ...meta, cipher })
   writeFile(f)
   return meta
@@ -91,11 +91,24 @@ export async function migrateLegacyMinimaxCred(pwd?: string): Promise<boolean> {
 
 export interface MmAccountStatus { meta: MmAccountMeta; status?: CheckinStatus; error?: string }
 
+/** 状态查询到余额时落缓存（674，账号小窗读；此前 MiniMax 余额只活在内存） */
+export function cacheMmBalance(id: string, balance: number | undefined): void {
+  if (typeof balance !== 'number' || !Number.isFinite(balance)) return
+  const f = readFile()
+  const entry = f.accounts.find(a => a.id === id)
+  if (!entry || entry.balance === balance) return
+  entry.balance = balance
+  entry.balanceAt = Date.now()
+  writeFile(f)
+}
+
 export async function mmAccountStatuses(pwd?: string): Promise<MmAccountStatus[]> {
   const out: MmAccountStatus[] = []
   for (const meta of listMmMeta()) {
     try {
-      out.push({ meta, status: await getMinimaxStatus(mmCredBox(meta.id, pwd)) })
+      const status = await getMinimaxStatus(mmCredBox(meta.id, pwd))
+      cacheMmBalance(meta.id, status.balance)
+      out.push({ meta: { ...meta, balance: status.balance ?? meta.balance }, status })
     } catch (e) {
       out.push({ meta, error: e instanceof Error ? e.message : '查询失败' })
     }

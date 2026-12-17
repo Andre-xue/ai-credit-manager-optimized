@@ -62,6 +62,19 @@ describe('模型弹窗账号池选单独账户（v0.1.669）', () => {
     expect(list[1]).toMatchObject({ name: 'intl-user · 国际', balanceKey: '余额未知', status: 'ok' })
   })
 
+  it('天翼/MiniMax：读余额缓存，不再写死余额未知（674）', () => {
+    localStorage.setItem('acm.tokenpool.v1', JSON.stringify({ teleagent: [
+      { id: 't1', label: '天翼主号', cipher: 'x', balance: 8100, balanceAt: 1 },
+      { id: 't2', label: '天翼小号', cipher: 'x' },
+    ] }))
+    localStorage.setItem('acm.mmpool.v1', JSON.stringify({ accounts: [
+      { id: 'mm1', label: 'MiniMax 主号', uid: '1', cipher: 'x', balance: 12345, balanceAt: 1 },
+    ] }))
+    expect(listPoolPickerAccounts('teleagent')[0]).toMatchObject({ balanceValue: '8,100', balanceKey: '积分' })
+    expect(listPoolPickerAccounts('teleagent')[1]).toMatchObject({ balanceKey: '余额未知' })
+    expect(listPoolPickerAccounts('minimax')[0]).toMatchObject({ balanceValue: '12,345', balanceKey: '积分' })
+  })
+
   it('固定选择每平台一份、互不串（复用 pinnedCurrent）', () => {
     savePinnedCurrent('workbuddy', 'a')
     savePinnedCurrent('marvis', 'm1')

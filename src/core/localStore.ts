@@ -47,6 +47,7 @@ export const PREFS_KEYS = [
   'acm.lang', // 界面语言（仅本机定版）
   // v0.1.655 账号池/签到凭据文件层备份：更新重置 localStorage 时恢复，账号不丢
   'acm.marvispool.v1', 'acm.autoclawpool.v1', 'acm.autoclaw.phoneHistory.v1', 'acm.tokenpool.v1',
+  'acm.marvis.guid', 'acm.autoclaw.device', // 674 设备身份进文件层，重置 localStorage 不换身份误判过期
   'acm.mmpool.v1', 'acm.wbpool.v1', 'acm.wbpool.state.v1',
 ] as const
 

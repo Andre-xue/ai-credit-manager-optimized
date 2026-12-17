@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach } from 'vitest'
 import {
   medianSamples, successRate, effectivePrice, probeBackoffMs, isProbeFresh,
   classifyProbeError, recordProbeOutcome, seedProbeOutcome, loadProbeStore, saveProbeStore,
-  probeSummary, unavailableTargets, rankProbeGroup, selectProbeBatch, probeOrderIds, decideClickProbe,
+  probeSummary, unavailableTargets, rankProbeGroup, selectProbeBatch, probeOrderIds, decideClickProbe, resolveHoverProbe,
   purgeUnverifiedVisionResults,
   type ProbeTarget, type ProbeResult,
 } from './probeCenter'
@@ -239,5 +239,29 @@ describe('结构化分类优先（668）', () => {
     const e = Object.assign(new Error('AutoClaw x 失败（HTTP 403）：forbidden'), { probeKind: 'quota' })
     expect(classifyProbeError(e).kind).toBe('quota')
     expect(classifyProbeError(new Error('HTTP 403 forbidden')).kind).toBe('auth')
+  })
+})
+
+describe('悬停介绍卡状态真值（674）', () => {
+  const now = Date.now()
+  const targets = [
+    { id: 'marvis:a', name: 'A', platformName: 'Marvis', platformKey: 'pool:marvis', group: 'free' as const, vision: false, price: 0, autoProbe: true, poolKey: 'marvis' },
+    { id: 'marvis:b', name: 'B', platformName: 'Marvis', platformKey: 'pool:marvis', group: 'free' as const, vision: false, price: 0, autoProbe: true, poolKey: 'marvis' },
+    { id: 'up:x', name: 'X', platformName: 'Zen', platformKey: 'up:zen', group: 'free' as const, vision: false, price: 0, autoProbe: true },
+  ]
+  it('过期失败降级待复测，不再暂时不可用', () => {
+    const results = { 'up:x': R({ ok: false, checkedAt: now - 25 * 3600_000 }) }
+    expect(resolveHoverProbe(targets, results, 'up:x', now).state).toBe('stale')
+    const fresh = { 'up:x': R({ ok: false, checkedAt: now - 3600_000 }) }
+    expect(resolveHoverProbe(targets, fresh, 'up:x', now).state).toBe('bad')
+  })
+  it('同池已有测通证据：没轮到的池模型按可用展示带延迟', () => {
+    const results = { 'marvis:a': R({ ok: true, checkedAt: now, latencySamples: [800, 1000] }) }
+    expect(resolveHoverProbe(targets, results, 'marvis:b', now)).toEqual({ state: 'ok', latencyMs: 900 })
+  })
+  it('真无证据回 none（界面不显示），自身测通优先', () => {
+    expect(resolveHoverProbe(targets, {}, 'up:x', now)).toEqual({ state: 'none', latencyMs: null })
+    const results = { 'marvis:b': R({ ok: true, checkedAt: now, latencySamples: [500] }) }
+    expect(resolveHoverProbe(targets, results, 'marvis:b', now)).toEqual({ state: 'ok', latencyMs: 500 })
   })
 })

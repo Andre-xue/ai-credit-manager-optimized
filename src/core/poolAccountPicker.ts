@@ -11,8 +11,9 @@ import { listPoolMeta, getPoolState } from './wbPool'
 import { listMarvisAccounts } from './marvis'
 import { listAutoclawAccounts, maskPhoneLabel } from './autoclaw'
 import { listDoubaoAccounts } from './doubaoPool'
-import { listTokenMeta } from './tokenPool'
-import { listMmMeta } from './mmPool'
+import { listTokenMeta, loadTokenSecret, cacheTokenBalance } from './tokenPool'
+import { listMmMeta, mmAccountStatuses } from './mmPool'
+import { getTokenStatus } from './tokenCheckin'
 
 export type PoolPickerPlatform = 'workbuddy' | 'marvis' | 'autoclaw' | 'doubao' | 'teleagent' | 'minimax'
 export type PoolPickerStatus = 'ok' | 'warn' | 'bad' | 'off'
@@ -119,7 +120,15 @@ export function listPoolPickerAccounts(platform: PoolPickerPlatform, now = Date.
       if (accountDisabled(platform, m.id)) {
         return { id: m.id, name, balanceKey: '已停用', status: 'off' as const, disabled: true }
       }
-      return { id: m.id, name, balanceKey: '余额未知', status: 'ok' as const, disabled: false }
+      // 674：读状态查询落下的余额缓存（天翼/MiniMax 此前写死余额未知）
+      const warn = lowBalance(platform, m.id, m.balance)
+      return {
+        id: m.id, name,
+        ...(typeof m.balance === 'number'
+          ? { balanceValue: fmtNum(m.balance), balanceKey: '积分' }
+          : { balanceKey: '余额未知' }),
+        status: warn ? 'warn' as const : 'ok' as const, disabled: false,
+      }
     })
   }
   return listDoubaoAccounts().map(m => {
@@ -142,4 +151,29 @@ export function listPoolPickerAccounts(platform: PoolPickerPlatform, now = Date.
 /** 平台胶囊上的可用账号数（预览「N 个可用」，失效/停用不计） */
 export function poolPickerUsableCount(platform: PoolPickerPlatform): number {
   return listPoolPickerAccounts(platform).filter(a => !a.disabled).length
+}
+
+/**
+ * 小窗打开时补查天翼/MiniMax 余额（674）：缓存没有或超过 10 分钟才发请求，
+ * 查到落缓存供 listPoolPickerAccounts 读；失败静默保留旧缓存/未知，不编造。
+ */
+export async function refreshPoolPickerBalances(platform: PoolPickerPlatform): Promise<boolean> {
+  if (platform === 'minimax') {
+    const stale = listMmMeta().some(m => typeof m.balance !== 'number' || Date.now() - (m.balanceAt ?? 0) > 10 * 60 * 1000)
+    if (!stale) return false
+    await mmAccountStatuses().catch(() => [])
+    return true
+  }
+  if (platform !== 'teleagent') return false
+  let changed = false
+  for (const m of listTokenMeta('teleagent')) {
+    if (typeof m.balance === 'number' && Date.now() - (m.balanceAt ?? 0) <= 10 * 60 * 1000) continue
+    try {
+      const secret = await loadTokenSecret('teleagent', m.id)
+      if (!secret) continue
+      const st = await getTokenStatus('teleagent', secret)
+      if (typeof st.balance === 'number') { cacheTokenBalance('teleagent', m.id, st.balance); changed = true }
+    } catch { /* 保留旧缓存 */ }
+  }
+  return changed
 }
