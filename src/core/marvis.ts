@@ -76,13 +76,25 @@ export function marvisGuid(): string {
   let g = ''
   try { g = localStorage.getItem(GUID_KEY) ?? '' } catch { /* 忽略 */ }
   if (!/^[0-9a-f]{32}$/.test(g)) {
-    const bytes = new Uint8Array(16)
-    crypto.getRandomValues(bytes)
-    g = Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('')
+    g = newMarvisGuid()
     // 674：guid 进文件层备份，localStorage 被更新重置时不换设备身份
     try { writePref(GUID_KEY, g) } catch { /* 忽略 */ }
   }
   return g
+}
+
+/**
+ * 每账号独立设备 guid（686）：此前 6 个账号共用同一个本机 guid，服务端按
+ * 设备维护单会话，后登录的账号把先登录的踢下线——真机两次都是 QQ3+微信2
+ * 失效、只剩最后登录的 1 个微信号活着，重登十分钟就又失效，保活根本
+ * 来不及（90 分钟周期）也不是保活的问题。每次登录生成新 guid 并存进该
+ * 账号凭据，此后续期/钱包/聊天都用账号自己的 guid，账号间不再互踢；
+ * 存量共用旧 guid 的账号需在新版各重登一次换独立 guid。
+ */
+export function newMarvisGuid(): string {
+  const bytes = new Uint8Array(16)
+  crypto.getRandomValues(bytes)
+  return Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('')
 }
 
 export async function upsertMarvisAccount(secret: MarvisSecret): Promise<{ meta: MarvisAccountMeta; updated: boolean }> {
@@ -329,7 +341,8 @@ export async function exchangeMarvisCode(kind: 'qq' | 'wx', code: string, state:
 
 /** 桌面：Rust 内嵌窗口拦截回调；安卓：WebView 插件拦截回调。返回 code/state。 */
 export async function captureMarvisCallback(kind: 'qq' | 'wx'): Promise<{ code: string; state: string; guid: string }> {
-  const guid = marvisGuid()
+  // 686：每账号独立 guid，不再共用本机 guid（共用会被服务端按设备单会话互踢）
+  const guid = newMarvisGuid()
   const url = marvisAuthorizeUrl(kind, guid)
   if (isTauri()) {
     const { listen } = await import('@tauri-apps/api/event')

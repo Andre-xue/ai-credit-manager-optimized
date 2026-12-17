@@ -67,11 +67,25 @@ describe('skillLib 622', () => {
   })
 })
 
-describe('685 Skill 适用工具标注保真', () => {
-  it('只按仓库明文证据标注，无证据为空不编造', async () => {
+describe('686 Skill 适用工具标注保真', () => {
+  it('anthropics/skills 官方 README 是 Claude Code + Claude.ai，不只标 Claude', async () => {
+    const { skillFitTools } = await import('./skillLib')
+    expect(skillFitTools({ repo: 'anthropics/skills', desc: 'Anthropic 官方 Agent Skills 合集' }).map(p => p.id))
+      .toEqual(['claude-code', 'claude'])
+    expect(skillFitTools({ repo: 'ComposioHQ/awesome-claude-skills', desc: 'x' }).map(p => p.id))
+      .toEqual(['claude-code', 'claude', 'codex', 'cursor', 'antigravity', 'windsurf'])
+    expect(skillFitTools({ repo: 'alirezarezvani/claude-skills', desc: 'x' }).map(p => p.id))
+      .toEqual(['claude-code', 'codex', 'cursor', 'windsurf', 'opencode', 'antigravity'])
+    expect(skillFitTools({ repo: 'zhuyansen/awesome-claude-video-skills', desc: 'x' }).map(p => p.id))
+      .toEqual(['claude-code', 'codex'])
+    expect(skillFitTools({ repo: 'davepoon/buildwithclaude', desc: 'x' }).map(p => p.id)).toEqual(['claude-code'])
+  })
+  it('裸 claude/anthropic 不推断成 Claude 聊天版，只认明文产品名', async () => {
     const { skillFitTools } = await import('./skillLib')
     expect(skillFitTools({ repo: 'davila7/claude-code-templates', desc: 'Claude Code 组件' }).map(p => p.id)).toEqual(['claude-code'])
-    expect(skillFitTools({ repo: 'anthropics/skills', desc: 'Anthropic 官方 Agent Skills 合集' }).map(p => p.id)).toEqual(['claude'])
+    expect(skillFitTools({ repo: 'someone/claude-skills', desc: 'Claude 技能合集' })).toEqual([])
+    expect(skillFitTools({ repo: 'anthropics/unknown', desc: 'Anthropic 官方' })).toEqual([])
+    expect(skillFitTools({ repo: 'someone/skill', desc: '在 Claude.ai 里用' }).map(p => p.id)).toEqual(['claude'])
     expect(skillFitTools({ repo: 'obra/superpowers', desc: '开发工作法' })).toEqual([])
     expect(skillFitTools({ repo: 'github/awesome-copilot', desc: 'Copilot 社区技能' })).toEqual([])
   })

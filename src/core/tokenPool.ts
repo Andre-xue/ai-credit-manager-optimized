@@ -23,8 +23,14 @@ function readFile(): TokenFile {
   } catch { return {} }
 }
 
-function writeFile(f: TokenFile): void {
-  try { writePref(KEY, JSON.stringify(f)) } catch { /* 忽略 */ }
+/** 落盘并回读校验：镜像写失败（空间不足等）此前被静默吞掉，登录成功却
+ * 「账号没存进去」（686 DuMate 整罐 cookie 凭据最大，最先撞上）。 */
+function writeFile(f: TokenFile): boolean {
+  try {
+    const text = JSON.stringify(f)
+    if (!writePref(KEY, text)) return false
+    return localStorage.getItem(KEY) === text
+  } catch { return false }
 }
 
 export function listTokenMeta(platform: string): TokenAccountMeta[] {
@@ -52,23 +58,28 @@ export function hasAnyTokenAccounts(): boolean {
 }
 
 export async function addTokenAccount(platform: string, label: string, secret: string, _pwd?: string): Promise<TokenAccountMeta> {
+  const cipher = await encryptLocalSecret(secret.trim())
+  // 686：加密 await 后回读最新名单再写，防整表旧快照覆盖期间的新写入；
+  // 落盘回读确认账号真在列，没存进去当场抛明因，不再假成功后报没存进去。
   const f = readFile()
   const list = f[platform] ?? []
   const id = `tk-${Date.now().toString(36)}-${Math.floor(Math.random() * 1e6).toString(36)}`
   const meta: TokenAccountMeta = { id, label: label.trim() || '未命名账号' }
-  list.push({ ...meta, cipher: await encryptLocalSecret(secret.trim()) })
+  list.push({ ...meta, cipher })
   f[platform] = list
-  writeFile(f)
+  if (!writeFile(f) || !listTokenMeta(platform).some(m => m.id === id)) {
+    throw new Error('账号保存失败：本地存储写入未生效（可能空间不足），请清理后重试登录')
+  }
   return meta
 }
 
 export async function updateTokenAccountSecret(platform: string, id: string, secret: string): Promise<boolean> {
+  const cipher = await encryptLocalSecret(secret.trim())
   const f = readFile()
   const entry = (f[platform] ?? []).find(a => a.id === id)
   if (!entry) return false
-  entry.cipher = await encryptLocalSecret(secret.trim())
-  writeFile(f)
-  return true
+  entry.cipher = cipher
+  return writeFile(f)
 }
 
 /**

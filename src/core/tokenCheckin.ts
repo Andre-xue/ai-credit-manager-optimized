@@ -172,13 +172,16 @@ const LINGXI_HEADERS: Record<string, string> = {
   'user-agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) WPSLingxi/1.3.31 Chrome/120.0.0.0 Safari/537.36',
 }
 
-function lingxiSid(secret: string): string {
-  const v = cookieValue(normalizeCookie(secret), 'wps_sid')
-  return v || secret.trim()
+/** 686：整罐 Cookie 凭据（kdocs 登录的 kso_sid 等）整串带上交服务端裁决；
+ * 裸 wps_sid 值（粘贴兜底）仍按 wps_sid= 拼。 */
+export function lingxiCookieHeader(secret: string): string {
+  const s = normalizeCookie(secret)
+  if (s.includes('=')) return s
+  return `wps_sid=${s}`
 }
 
 async function lingxiCall(secret: string, method: string, path: string, body?: string): Promise<Json> {
-  const { status, json } = await callJson(method, `${LINGXI_HOST}${path}`, { ...LINGXI_HEADERS, cookie: `wps_sid=${lingxiSid(secret)}` }, body)
+  const { status, json } = await callJson(method, `${LINGXI_HOST}${path}`, { ...LINGXI_HEADERS, cookie: lingxiCookieHeader(secret) }, body)
   if (!json) throw new Error(`灵犀接口返回 HTTP ${status}`)
   if (json.result && json.result !== 'ok') throw new Error(str(json.hint || json.msg) || `灵犀接口报错（${str(json.result)}）`)
   return json

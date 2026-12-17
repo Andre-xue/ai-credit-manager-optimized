@@ -146,7 +146,7 @@ export function SkillLibTool({ notify, onBack }: { notify: (m: string, kind?: 'o
                 <span className="sk-fit">
                   {skillFitTools(it).length
                     ? skillFitTools(it).map(p => <span key={p.id} className="sk-fit-chip"><i className="sk-dot native" />{p.name}</span>)
-                    : <span className="sk-fit-none">适用工具未核实</span>}
+                    : <span className="sk-fit-none">适用绿色工具未核实</span>}
                 </span>
                 <span className="gr-meta">
                   <span><Star size={13} /> {fmt(it.stars)}</span>
@@ -219,7 +219,7 @@ function SkillDetail({ item, product, scoped, notify, onBack }: {
             {item.license && <span>许可证 {item.license}</span>}
             {item.updatedAt && <span>最近更新 {item.updatedAt.slice(0, 10)}</span>}
             <span>触发词：{item.trigger}</span>
-            <span>适用工具：{skillFitTools(item).length ? skillFitTools(item).map(p => p.name).join('、') : '未核实（仓库未明示，不编造）'}</span>
+            <span>适用工具：{skillFitTools(item).length ? skillFitTools(item).map(p => p.name).join('、') : '未核实到绿色产品（不编造）'}</span>
           </div>
           <ReadmeView repo={item.repo} defaultBranch={item.defaultBranch} fallbackDesc={item.desc} />
         </div>

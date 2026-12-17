@@ -122,7 +122,10 @@ export const CHECKIN_PLATFORMS: CheckinPlatformMeta[] = [
     ],
     // 684：灵犀国内版入口是 lingxi.kdocs.cn，lingxi.wps.cn 是海外版，
     // 国内打开白屏/跳 kdocs 又被白名单拦。改直达国内入口并放行 kdocs.cn。
-    login: { loginUrl: 'https://lingxi.kdocs.cn/', cookieUrl: 'https://lingxi.kdocs.cn/', cookieUrls: ['https://lingxi.kdocs.cn/', 'https://lingxi.wps.cn/', 'https://www.wps.cn/', 'https://www.kdocs.cn/'], mode: 'value', cookieNames: ['wps_sid'], allowedHosts: ['kdocs.cn', 'wps.cn', 'wps.com', 'kingsoft.com'] },
+    // 686：真机登录成功仍未捕获——kdocs 登录下发的是 kso_sid 等会话 cookie，
+    // wps_sid 在 .wps.cn 域、cookies_for_url 探不到就永远等不到。改整罐
+    // 抓取（wps_sid/kso_sid 任一即算登录），签到请求整串 Cookie 交服务端裁决。
+    login: { loginUrl: 'https://lingxi.kdocs.cn/', cookieUrl: 'https://lingxi.kdocs.cn/', cookieUrls: ['https://lingxi.kdocs.cn/', 'https://lingxi.wps.cn/', 'https://www.wps.cn/', 'https://www.kdocs.cn/', 'https://account.wps.cn/', 'https://lingxi.kdocs.cn/api/public/v1/tasks'], mode: 'whole', requiredAny: ['wps_sid', 'kso_sid'], allowedHosts: ['kdocs.cn', 'wps.cn', 'wps.com', 'kingsoft.com'] },
   },
   {
     id: 'dumate', name: '百度 DuMate', regionLabel: '国内', category: 'AI 办公', unit: '积分',

@@ -41,17 +41,17 @@ const S = (repo: string, func: SkillFunc, desc: string, trigger: string, seedSta
 
 export const SKILL_CATALOG: SkillSeed[] = [
   S('obra/superpowers', '开发编程', '头脑风暴、计划、TDD、审查一整套开发工作法', '用 superpowers 先做计划再动手', 337034, 30084),
-  S('anthropics/skills', '开发编程', 'Anthropic 官方 Agent Skills 合集', '装官方 skills 干活', 207584, 24313),
+  S('anthropics/skills', '开发编程', 'Anthropic 官方 Agent Skills 合集（Claude Code / Claude.ai / API）', '装官方 skills 干活', 207584, 24313),
   S('addyosmani/agent-skills', '开发编程', '生产级工程技能：规格、测试、性能、安全', '按工程技能流程做这个功能', 124446, 12966),
   S('garrytan/gstack', '代码审查', '审查、QA 与危险命令守卫，代码可信交付', '用 gstack 审查这次改动', 143828, 21358),
   S('DietrichGebert/ponytail', '开发编程', '让 Agent 像老练工程师一样少写代码', '用最省代码的方式实现', 211098, 12607),
   S('wshobson/agents', '开发编程', '插件、Agent、Skill 与命令大合集', '找个现成 agent 来做', 43532, 4608),
   S('davila7/claude-code-templates', '开发编程', 'Claude Code 组件注册表与 CLI', '装个模板组件', 34978, 4366),
   S('hesreallyhim/awesome-claude-code', '学习研究', 'Claude Code 资源精选清单', '查 Claude Code 有什么好工具', 59949, 5078),
-  S('ComposioHQ/awesome-claude-skills', '学习研究', 'Claude Skills 精选清单', '找现成 skill', 81558, 10275),
+  S('ComposioHQ/awesome-claude-skills', '学习研究', 'Claude Code / Claude.ai 等多工具 Skill 精选清单', '找现成 skill', 81558, 10275),
   S('sickn33/agentic-awesome-skills', '开发编程', '三千多个可复用 Agent Skill', '从技能库挑一个装', 51420, 7491),
   S('VoltAgent/claude-code-skills', '开发编程', '一千多个 Claude Code Skill 精选', '挑个 skill 装上', 38050, 4471),
-  S('alirezarezvani/claude-skills', '办公效率', '四百多个 Skill 与插件，覆盖多岗位', '找办公类 skill', 31220, 4281),
+  S('alirezarezvani/claude-skills', '办公效率', 'Claude Code 等多工具四百多个 Skill 与插件', '找办公类 skill', 31220, 4281),
   S('github/awesome-copilot', '开发编程', '社区指令、Agent、Skill 与配置合集', '装 Copilot 社区技能', 42087, 5564),
   S('trailofbits/skills', '安全审计', 'Trail of Bits 安全审计技能市场', '用安全技能审这份代码', 8793, 770),
   S('NVIDIA/SkillSpector', '安全审计', '扫描 Skill 本身的恶意模式与漏洞', '装前先扫这个 skill', 29594, 2698),
@@ -70,7 +70,7 @@ export const SKILL_CATALOG: SkillSeed[] = [
   S('zenstory-ai/drama-skills', '视频制作', 'AI 短剧漫剧：剧本分镜生图生视频剪辑', '做一集 AI 短剧', 5702, 913),
   S('UnderleveledBuilder/awesome-short-drama-skills', '视频制作', '短剧漫剧 Skill 精选与提示词', '找短剧技能', 3337, 404),
   S('alchaincyf/huashu-motion', '视频制作', '一键直出商业级产品宣传片', '出一条宣传片', 3650, 380),
-  S('zhuyansen/awesome-claude-video-skills', '视频制作', '视频类 Skill 与工具包精选', '找视频技能', 3795, 370),
+  S('zhuyansen/awesome-claude-video-skills', '视频制作', 'Claude Code / Codex 视频类 Skill 与工具包精选', '找视频技能', 3795, 370),
   S('mvanhorn/last30days-skill', '联网搜索', '近 30 天全网话题研究', '最近30天大家在聊什么', 83984, 7600),
   S('Panniantong/Agent-Reach', '联网搜索', '读 B站/V2EX/GitHub/YouTube 等链接', '读一下这个链接', 119958, 10874),
   S('browser-act/skills', '下载抓取', '浏览器自动化 CLI，突破反爬', '用浏览器自动操作这个站', 6494, 359),
@@ -100,7 +100,7 @@ export const SKILL_CATALOG: SkillSeed[] = [
   S('Jakeschincariol/linkedin-agent-skill', '营销运营', '运营 LinkedIn 账号的技能组', '写一条 LinkedIn 帖子', 4467, 739),
   S('rebelytics/one-skill-to-rule-them-all', '开发编程', '改进 Skill 本身的元技能', '优化这个 skill', 4177, 427),
   S('parcadei/Continuous-Claude-v3', '开发编程', 'Claude Code 上下文管理与账本', '保持长任务上下文', 3960, 306),
-  S('davepoon/buildwithclaude', '学习研究', '找 Skill/Agent/命令的一站式枢纽', '搜个现成技能', 3861, 875),
+  S('davepoon/buildwithclaude', '学习研究', 'Claude Code Skill/Agent/命令一站式枢纽', '搜个现成技能', 3861, 875),
   S('wondelai/skills', '营销运营', '商业营销 UX 编程框架技能', '用框架分析这个产品', 3407, 337),
   S('rohitg00/pro-workflow', '开发编程', '从纠正中学习的自纠正记忆', '记住这次的纠正', 2986, 300),
   S('alchaincyf/huashu-skills', '办公效率', '花叔全部开源 Skill 总目录', '装花叔的技能', 2427, 322),
@@ -213,20 +213,39 @@ export async function installSkillDesktop(repo: string, product: AiProduct, dryR
   return JSON.parse(raw) as SkillAudit
 }
 
-/** 685 适用工具标注（保真）：只按仓库名/简介里的明文证据标注对应绿色产品，
- * 无证据返回空并由界面标「适用工具未核实」，不编造兼容性。 */
+/** 已核实适用工具（686，证据为各仓库 README 明文，2026-12-17 核）：
+ * anthropics/skills 官方 README「Try in Claude Code, Claude.ai, and the API」，
+ * 此前按 anthropic 字样误标成只有 Claude（聊天版）；
+ * Composio 清单明文 Claude.ai/Claude Code/Codex/Cursor/Antigravity/Windsurf；
+ * alirezarezvani 明文 Works with Claude Code/Codex/Cursor/Windsurf/OpenCode/Antigravity 等；
+ * zhuyansen 明文 Claude Code、Codex；buildwithclaude 明文 extend Claude Code。 */
+const VERIFIED_FIT: Record<string, string[]> = {
+  'anthropics/skills': ['claude-code', 'claude'],
+  'composiohq/awesome-claude-skills': ['claude-code', 'claude', 'codex', 'cursor', 'antigravity', 'windsurf'],
+  'alirezarezvani/claude-skills': ['claude-code', 'codex', 'cursor', 'windsurf', 'opencode', 'antigravity'],
+  'zhuyansen/awesome-claude-video-skills': ['claude-code', 'codex'],
+  'davepoon/buildwithclaude': ['claude-code'],
+}
+
+/** 适用工具标注（保真，686 修口径）：已核实仓库按 README 证据；
+ * 其余只认仓库名/简介明文的产品名。裸 claude/anthropic 不是 Claude 聊天版的证据
+ * （Skill 生态里多指 Claude Code，作者名更不能推断），无明文返回空标未核实，不编造。 */
 export function skillFitTools(item: Pick<SkillSeed, 'repo' | 'desc'>): AiProduct[] {
+  const verified = VERIFIED_FIT[item.repo.toLowerCase()]
+  if (verified) return verified.map(id => AI_PRODUCTS.find(p => p.id === id)).filter((p): p is AiProduct => !!p)
   const text = `${item.repo} ${item.desc}`.toLowerCase()
   const ids: string[] = []
   if (/claude[- ]code/.test(text)) ids.push('claude-code')
-  else if (/claude|anthropic/.test(text)) ids.push('claude')
+  if (/claude\.ai/.test(text)) ids.push('claude')
   if (/workbuddy/.test(text)) ids.push('workbuddy')
+  if (/\bmuse\b/.test(text)) ids.push('muse')
   if (/\bcodex\b/.test(text)) ids.push('codex')
   if (/antigravity/.test(text)) ids.push('antigravity')
   if (/opencode/.test(text)) ids.push('opencode')
+  if (/\bdsh\b/.test(text)) ids.push('dsh')
   if (/cursor/.test(text)) ids.push('cursor')
   if (/windsurf/.test(text)) ids.push('windsurf')
   if (/\btrae\b/.test(text)) ids.push('trae')
   if (/qoder/.test(text)) ids.push('qoder')
-  return AI_PRODUCTS.filter(p => ids.includes(p.id))
+  return ids.map(id => AI_PRODUCTS.find(p => p.id === id)).filter((p): p is AiProduct => !!p)
 }

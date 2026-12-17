@@ -76,8 +76,8 @@ export function onLocalStoreHydrated(fn: () => void): () => void {
 function lsGet(key: string): string | null {
   try { return localStorage.getItem(key) } catch { return null }
 }
-function lsSet(key: string, v: string): void {
-  try { localStorage.setItem(key, v) } catch { /* 镜像写不下不阻断，文件为准 */ }
+function lsSet(key: string, v: string): boolean {
+  try { localStorage.setItem(key, v); return true } catch { return false /* 镜像写不下不阻断，文件为准 */ }
 }
 function lsDel(key: string): void {
   try { localStorage.removeItem(key) } catch { /* ignore */ }
@@ -133,11 +133,13 @@ export function readPref(key: string): string | null {
   return lsGet(key)
 }
 
-/** prefs 写（value=null 表示删除）：同步 localStorage 镜像，hydrate 后整表落文件 */
-export function writePref(key: string, value: string | null): void {
-  if (!(PREFS_KEYS as readonly string[]).includes(key)) return
-  if (value == null) lsDel(key); else lsSet(key, value)
+/** prefs 写（value=null 表示删除）：同步 localStorage 镜像，hydrate 后整表落文件。
+ * 返回镜像是否写成：凭据类调用方据此当场报错，不再静默丢账号（686 DuMate）。 */
+export function writePref(key: string, value: string | null): boolean {
+  if (!(PREFS_KEYS as readonly string[]).includes(key)) return false
+  const ok = value == null ? (lsDel(key), true) : lsSet(key, value)
   persistPrefs()
+  return ok
 }
 
 // 678：落盘串行队列。prefs 是整表快照，保活续期/登录短时间连写多次时
