@@ -7529,8 +7529,8 @@ fn checkin_login_cfg(platform: &str) -> Option<CheckinLoginCfg> {
         "doubao" => CheckinLoginCfg { title: "豆包登录 · AI 魔方", login_url: "https://www.doubao.com/chat/", cookie_url: "https://www.doubao.com/chat/", cookie_urls: &["https://www.doubao.com/", "https://www.doubao.com/chat/", "https://doubao.com/", "https://www.doubao.com/passport/", "https://passport.bytedance.com/", "https://www.bytedance.com/", "https://zijieapi.com/"], storage_keys: &[], mode_whole: true, cookie_names: &[], cookie_name_suffixes: &[], success_path_prefixes: &[], required_any: &["sessionid", "sessionid_ss", "sid_tt", "sid_guard", "uid_tt", "uid_tt_ss"], required_all: &[], allowed_hosts: &["doubao.com", "bytedance.com", "zijieapi.com", "feishu.cn", "larksuite.com", "snssdk.com"] },
         "xiaohuanxiong" => CheckinLoginCfg { title: "商汤小浣熊登录 · AI 魔方", login_url: "https://xiaohuanxiong.com/login?product_code=work&redirect_url=%2Fwork%2Fhome", cookie_url: "https://xiaohuanxiong.com/work/home", cookie_urls: &["https://xiaohuanxiong.com/", "https://xiaohuanxiong.com/login?product_code=work&redirect_url=%2Fwork%2Fhome", "https://xiaohuanxiong.com/work/home"], storage_keys: &[], mode_whole: false, cookie_names: &["xhx_token", "raccoon_token"], cookie_name_suffixes: &["raccoon_token"], success_path_prefixes: &["/work"], required_any: &[], required_all: &[], allowed_hosts: &["xiaohuanxiong.com", "sensetime.com", "weixin.qq.com", "qq.com"] },
         "teleagent" => CheckinLoginCfg { title: "天翼 AI 登录 · AI 魔方", login_url: "https://agent.teleai.com.cn/meter/teleagent-login/login", cookie_url: "https://agent.teleai.com.cn/teleagent", cookie_urls: &["https://agent.teleai.com.cn/", "https://agent.teleai.com.cn/teleagent", "https://agent.teleai.com.cn/meter/teleagent-login/login"], storage_keys: &["user_token", "sso_token", "console_token"], mode_whole: false, cookie_names: &["operationToken", "operToken", "x-token", "X-Token"], cookie_name_suffixes: &[], success_path_prefixes: &[], required_any: &[], required_all: &[], allowed_hosts: &["teleai.com.cn", "189.cn", "chinatelecom.com.cn"] },
-        "lingxi" => CheckinLoginCfg { title: "WPS 灵犀登录 · AI 魔方", login_url: "https://lingxi.wps.cn/", cookie_url: "https://lingxi.wps.cn/", cookie_urls: &["https://lingxi.wps.cn/", "https://www.wps.cn/"], storage_keys: &[], mode_whole: false, cookie_names: &["wps_sid"], cookie_name_suffixes: &[], success_path_prefixes: &[], required_any: &[], required_all: &[], allowed_hosts: &["wps.cn", "wps.com", "kingsoft.com"] },
-        "dumate" => CheckinLoginCfg { title: "百度 DuMate 登录 · AI 魔方", login_url: "https://console.bce.baidu.com/", cookie_url: "https://console.bce.baidu.com/", cookie_urls: &["https://console.bce.baidu.com/", "https://www.baidu.com/"], storage_keys: &[], mode_whole: true, cookie_names: &[], cookie_name_suffixes: &[], success_path_prefixes: &[], required_any: &[], required_all: &["bce-sessionid", "bce-user-info"], allowed_hosts: &["baidu.com"] },
+        "lingxi" => CheckinLoginCfg { title: "WPS 灵犀登录 · AI 魔方", login_url: "https://lingxi.kdocs.cn/", cookie_url: "https://lingxi.kdocs.cn/", cookie_urls: &["https://lingxi.kdocs.cn/", "https://lingxi.wps.cn/", "https://www.wps.cn/", "https://www.kdocs.cn/"], storage_keys: &[], mode_whole: false, cookie_names: &["wps_sid"], cookie_name_suffixes: &[], success_path_prefixes: &[], required_any: &[], required_all: &[], allowed_hosts: &["kdocs.cn", "wps.cn", "wps.com", "kingsoft.com"] },
+        "dumate" => CheckinLoginCfg { title: "百度 DuMate 登录 · AI 魔方", login_url: "https://console.bce.baidu.com/", cookie_url: "https://console.bce.baidu.com/", cookie_urls: &["https://console.bce.baidu.com/", "https://bce.baidu.com/", "https://console.bce.baidu.com/api/dumate/points/loginBonusInfo", "https://passport.baidu.com/", "https://www.baidu.com/"], storage_keys: &[], mode_whole: true, cookie_names: &[], cookie_name_suffixes: &[], success_path_prefixes: &[], required_any: &["bce-sessionid", "bce-session", "SIGNIN_UC", "bce-login-display-name"], required_all: &["bce-user-info"], allowed_hosts: &["baidu.com"] },
         _ => return None,
     })
 }
@@ -7558,9 +7558,13 @@ fn percent_decode(v: &str) -> String {
 fn open_checkin_login(app: tauri::AppHandle, platform: String) -> Result<String, String> {
     let cfg = checkin_login_cfg(&platform).ok_or("该平台不支持登录获取")?;
     let gen = CHECKIN_LOGIN_GEN.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
-    if let Some(w) = app.get_webview_window(CHECKIN_LOGIN_LABEL) {
-        let _ = w.close();
+    // 684：旧登录窗关闭是异步的（或被用户切到后台未关），固定 label 立刻
+    // 重建会报 "a webview with label `checkin-login` already exists" 且再也
+    // 打不开。关掉所有旧登录窗，新窗用带代次的唯一 label，互不阻塞。
+    for (label, w) in app.webview_windows() {
+        if label.starts_with(CHECKIN_LOGIN_LABEL) { let _ = w.close(); }
     }
+    let win_label = format!("{CHECKIN_LOGIN_LABEL}-{gen}");
     let parsed: tauri::Url = cfg.login_url.parse().map_err(|_| "登录地址不正确".to_string())?;
     let allowed: Vec<String> = cfg.allowed_hosts.iter().map(|s| s.to_string()).collect();
     // 680：DuMate（百度云控制台）登录页是宽版双栏，右侧扫码区在 1080 窗宽
@@ -7571,7 +7575,7 @@ fn open_checkin_login(app: tauri::AppHandle, platform: String) -> Result<String,
     } else {
         (1080.0, 760.0, 880.0, 600.0)
     };
-    let win = tauri::WebviewWindowBuilder::new(&app, CHECKIN_LOGIN_LABEL, tauri::WebviewUrl::External(parsed))
+    let win = tauri::WebviewWindowBuilder::new(&app, &win_label, tauri::WebviewUrl::External(parsed))
         .title(cfg.title)
         .inner_size(win_w, win_h)
         .min_inner_size(min_w, min_h)
@@ -7603,7 +7607,7 @@ fn open_checkin_login(app: tauri::AppHandle, platform: String) -> Result<String,
         for tick in 0..300u32 {
             std::thread::sleep(std::time::Duration::from_secs(1));
             if CHECKIN_LOGIN_GEN.load(std::sync::atomic::Ordering::SeqCst) != gen { return; }
-            let Some(w) = handle.get_webview_window(CHECKIN_LOGIN_LABEL) else {
+            let Some(w) = handle.get_webview_window(&win_label) else {
                 if let Some(main) = handle.get_webview_window("main") {
                     let _ = main.emit(CHECKIN_LOGIN_EVENT, serde_json::json!({
                         "platform": platform, "outcome": "closed",
@@ -7690,7 +7694,7 @@ fn open_checkin_login(app: tauri::AppHandle, platform: String) -> Result<String,
                 }
             }
         }
-        if let Some(w) = handle.get_webview_window(CHECKIN_LOGIN_LABEL) { let _ = w.close(); }
+        if let Some(w) = handle.get_webview_window(&win_label) { let _ = w.close(); }
         if let Some(main) = handle.get_webview_window("main") {
             let _ = main.emit(CHECKIN_LOGIN_EVENT, serde_json::json!({
                 "platform": platform, "outcome": "timeout",

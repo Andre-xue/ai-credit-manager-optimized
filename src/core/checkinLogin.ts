@@ -99,7 +99,15 @@ export async function captureCheckinCredential(id: CheckinPlatformId): Promise<s
     }).then(u => {
       unlisten = u
       if (done) { u(); return }
-      invoke('open_checkin_login', { platform: id }).catch(err => finish(new Error(err instanceof Error ? err.message : String(err))))
+      const open = (retry: boolean) => {
+        invoke('open_checkin_login', { platform: id }).catch(err => {
+          const msg = err instanceof Error ? err.message : String(err)
+          // 684：旧登录窗未销毁干净时 Tauri 报 label already exists，稍等重试一次
+          if (retry && msg.includes('already exists')) { window.setTimeout(() => open(false), 900); return }
+          finish(new Error(msg))
+        })
+      }
+      open(true)
     }).catch(err => finish(err instanceof Error ? err : new Error('监听登录结果失败')))
   })
 }

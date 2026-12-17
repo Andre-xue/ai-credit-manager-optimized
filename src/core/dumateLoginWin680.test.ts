@@ -13,7 +13,7 @@ describe('680 DuMate 登录窗尺寸', () => {
   })
 
   it('登录窗居中、最小尺寸、缩放热键', () => {
-    const seg = lib.slice(lib.indexOf('CHECKIN_LOGIN_LABEL, tauri::WebviewUrl::External'))
+    const seg = lib.slice(lib.indexOf('&win_label, tauri::WebviewUrl::External'))
     expect(seg.slice(0, 600)).toContain('.min_inner_size(min_w, min_h)')
     expect(seg.slice(0, 600)).toContain('.center()')
     expect(seg.slice(0, 600)).toContain('.zoom_hotkeys_enabled(true)')

@@ -36,7 +36,7 @@ describe('签到登录获取配置', () => {
   it('whole 组装整串且必须含必需 cookie', () => {
     const cfg = platformMeta('dumate').login!
     expect(extractCredential(cfg, [{ name: 'x', value: '1' }])).toBeNull()
-    expect(extractCredential(cfg, [{ name: 'bce-user-info', value: 'c' }, { name: 'x', value: '1' }])).toBeNull() // 682:缺 bce-sessionid 半套不抓
+    expect(extractCredential(cfg, [{ name: 'bce-user-info', value: 'c' }, { name: 'x', value: '1' }])).toBeNull() // 684:只有 bce-user-info 无会话标记不抓
     expect(extractCredential(cfg, [{ name: 'bce-sessionid', value: 's' }, { name: 'bce-user-info', value: 'c' }])).toBe('bce-sessionid=s; bce-user-info=c')
     const db = platformMeta('doubao').login!
     expect(extractCredentialFromString(db, 'ttwid=1; sessionid=s')).toBe('ttwid=1; sessionid=s')

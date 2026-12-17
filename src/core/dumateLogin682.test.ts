@@ -13,8 +13,9 @@ const read = (p: string) => readFileSync(new URL(p, import.meta.url), 'utf8')
 describe('682 DuMate 登录凭据验证', () => {
   const cfg = platformMeta('dumate').login!
 
-  it('必须 bce-sessionid + bce-user-info 两件齐全才抓', () => {
-    expect(cfg.requiredAll).toEqual(['bce-sessionid', 'bce-user-info'])
+  it('bce-user-info 必备 + 会话标记任一才抓（684 放宽，见 dumateLogin684）', () => {
+    expect(cfg.requiredAll).toEqual(['bce-user-info'])
+    expect(cfg.requiredAny).toContain('bce-sessionid')
     expect(extractCredential(cfg, [{ name: 'bce-user-info', value: 'c' }])).toBeNull()
     expect(extractCredential(cfg, [{ name: 'bce-sessionid', value: 's' }])).toBeNull()
     expect(extractCredential(cfg, [
@@ -38,7 +39,8 @@ describe('682 DuMate 登录凭据验证', () => {
 
   it('桌面 Rust 与安卓同样要求两件齐全', () => {
     const rust = read('../../desktop/src-tauri/src/lib.rs')
-    expect(rust).toContain('required_all: &["bce-sessionid", "bce-user-info"]')
+    expect(rust).toContain('required_all: &["bce-user-info"]')
+    expect(rust).toContain('"bce-sessionid", "bce-session", "SIGNIN_UC"')
     const kt = read('../../plugins/acm-login-capture/android/src/main/java/com/aicube/logincapture/LoginCaptureActivity.kt')
     expect(kt).toContain('requiredAll.all { it in names }')
   })

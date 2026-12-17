@@ -120,7 +120,9 @@ export const CHECKIN_PLATFORMS: CheckinPlatformMeta[] = [
       '兜底：也可 F12 复制 Cookie 里的 wps_sid 粘贴添加。',
       COOKIE_GUIDE_TAIL,
     ],
-    login: { loginUrl: 'https://lingxi.wps.cn/', cookieUrl: 'https://lingxi.wps.cn/', cookieUrls: ['https://lingxi.wps.cn/', 'https://www.wps.cn/'], mode: 'value', cookieNames: ['wps_sid'], allowedHosts: ['wps.cn', 'wps.com', 'kingsoft.com'] },
+    // 684：灵犀国内版入口是 lingxi.kdocs.cn，lingxi.wps.cn 是海外版，
+    // 国内打开白屏/跳 kdocs 又被白名单拦。改直达国内入口并放行 kdocs.cn。
+    login: { loginUrl: 'https://lingxi.kdocs.cn/', cookieUrl: 'https://lingxi.kdocs.cn/', cookieUrls: ['https://lingxi.kdocs.cn/', 'https://lingxi.wps.cn/', 'https://www.wps.cn/', 'https://www.kdocs.cn/'], mode: 'value', cookieNames: ['wps_sid'], allowedHosts: ['kdocs.cn', 'wps.cn', 'wps.com', 'kingsoft.com'] },
   },
   {
     id: 'dumate', name: '百度 DuMate', regionLabel: '国内', category: 'AI 办公', unit: '积分',
@@ -129,9 +131,13 @@ export const CHECKIN_PLATFORMS: CheckinPlatformMeta[] = [
       '兜底：也可 F12 复制整行 Cookie（须含 bce-sessionid 与 bce-user-info）粘贴添加。',
       COOKIE_GUIDE_TAIL,
     ],
-    // 682：DuMate 最小凭据是 bce-sessionid（HttpOnly 会话）+ bce-user-info（兼 csrftoken），
-    // 只认后者会在扫码登录完成前抢先关窗，验证回 success=false「未知错误」。
-    login: { loginUrl: 'https://console.bce.baidu.com/', cookieUrl: 'https://console.bce.baidu.com/', cookieUrls: ['https://console.bce.baidu.com/', 'https://www.baidu.com/'], mode: 'whole', requiredAll: ['bce-sessionid', 'bce-user-info'], allowedHosts: ['baidu.com'] },
+    // 684：683 真机登录成功进控制台却不入池——bce-sessionid 在 WKWebView 的
+    // cookies_for_url(console/www) 里读不到（域/Path 不匹配），requiredAll
+    // 两件齐全永远等不到。改：bce-user-info 必备 + 会话标记任一
+    // （bce-sessionid/bce-session/SIGNIN_UC/bce-login-display-name，CAS 登录后
+    // 才下发），探测地址扩到 bce 根域、passport 与 DuMate 接口路径，整罐
+    // cookie 交前端验证接口裁决，不再卡死在读不到的那一条上。
+    login: { loginUrl: 'https://console.bce.baidu.com/', cookieUrl: 'https://console.bce.baidu.com/', cookieUrls: ['https://console.bce.baidu.com/', 'https://bce.baidu.com/', 'https://console.bce.baidu.com/api/dumate/points/loginBonusInfo', 'https://passport.baidu.com/', 'https://www.baidu.com/'], mode: 'whole', requiredAll: ['bce-user-info'], requiredAny: ['bce-sessionid', 'bce-session', 'SIGNIN_UC', 'bce-login-display-name'], allowedHosts: ['baidu.com'] },
   },
 ]
 

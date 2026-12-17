@@ -253,7 +253,11 @@ function dumateSession(secret: string): { cookie: string; csrf: string } {
   const cookie = normalizeCookie(secret)
   const csrf = dumateCsrfToken(cookie)
   if (!csrf) throw new Error('这个 Cookie 里没有 bce-user-info，领不了（复制时要带上它）')
-  if (!cookieValue(cookie, 'bce-sessionid')) throw new Error('这个 Cookie 里没有 bce-sessionid（登录会话），请重新登录获取或复制整行 Cookie')
+  // 684：会话标记任一即可（bce-sessionid 在内嵌窗可能读不到，整罐里有
+  // bce-session/SIGNIN_UC 等 CAS 标记时交服务端裁决，不本地先拒）
+  if (!['bce-sessionid', 'bce-session', 'SIGNIN_UC', 'bce-login-display-name'].some(n => cookieValue(cookie, n))) {
+    throw new Error('这个 Cookie 里没有登录会话标记（bce-sessionid 等），请重新登录获取或复制整行 Cookie')
+  }
   return { cookie, csrf }
 }
 
