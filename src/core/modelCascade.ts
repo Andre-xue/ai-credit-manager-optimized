@@ -9,6 +9,9 @@
 // - 无来源标记的选项（防御兜底，正常构造路径不会产生）：归「免费通道」平台。
 //   （v0.1.563 前此处是 WorkBuddy 云端免费清单，随云端路线摘除已无此来源。）
 // - 本地 Ollama 模型：归「Ollama」平台。
+// - 账号池平台（Marvis/AutoClaw/豆包，key 前缀 marvis:/autoclaw:/doubao:）：
+//   各自成「X 账号池」平台（v0.1.667 修：此前无来源标记全落「免费通道」兜底组，
+//   三家池模型混成一平台、账号池分类里冒出免费通道）。
 // 第三段「模型」：自有账户平台下是该账户的引擎列表（在 AIView 里处理）；
 // 其余平台下就是平台内的选项本身，展示名去掉标签里的来源后缀。
 // ============================================================
@@ -31,6 +34,14 @@ export interface PlatformGroup<T extends CascadeOptionLike> {
   options: T[]
 }
 
+/** 账号池平台（WorkBuddy 走 wbpool 标记，其余三家按 key 前缀识别，与 bucketOfOption 同口径） */
+const POOL_PLATFORMS = [
+  { prefix: 'marvis:', key: 'pool:marvis', name: 'Marvis 账号池', labelPrefix: 'Marvis · ' },
+  { prefix: 'autoclaw:', key: 'pool:autoclaw', name: 'AutoClaw 账号池', labelPrefix: 'AutoClaw · ' },
+  { prefix: 'doubao:', key: 'pool:doubao', name: '豆包账号池', labelPrefix: '豆包 · ' },
+] as const
+const poolPlatformOf = (key: string) => POOL_PLATFORMS.find(p => key.startsWith(p.prefix))
+
 /** 选项所属平台的唯一键（同一平台的多个模型共享同一键） */
 export function platformKeyOf(o: CascadeOptionLike): string {
   if (o.account) return `own:${o.account.id}`
@@ -38,6 +49,8 @@ export function platformKeyOf(o: CascadeOptionLike): string {
   if (o.apisFree) return 'apisfree'
   if (o.localModel) return 'ollama'
   if (o.wbpool !== undefined) return 'wbpool'
+  const pool = poolPlatformOf(o.key)
+  if (pool) return pool.key
   return 'free'
 }
 
@@ -48,6 +61,8 @@ export function platformNameOf(o: CascadeOptionLike): string {
   if (o.apisFree) return 'APIsFreeLLM'
   if (o.localModel) return 'Ollama'
   if (o.wbpool !== undefined) return 'WorkBuddy 账号池'
+  const pool = poolPlatformOf(o.key)
+  if (pool) return pool.name
   return '免费通道'
 }
 
@@ -58,6 +73,9 @@ export function modelNameOf(o: CascadeOptionLike): string {
     return o.label.endsWith(suffix) ? o.label.slice(0, -suffix.length) : o.label
   }
   if (o.apisFree) return o.label.split(' · ')[0]
+  // 池模型标签带「平台 · 」前缀（AIView poolOptions），平台胶囊已标明平台，模型名去前缀
+  const pool = poolPlatformOf(o.key)
+  if (pool && o.label.startsWith(pool.labelPrefix)) return o.label.slice(pool.labelPrefix.length)
   return o.label
 }
 

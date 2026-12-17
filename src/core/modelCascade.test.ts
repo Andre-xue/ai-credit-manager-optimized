@@ -39,6 +39,22 @@ describe('三段选择器级联分组（v0.1.496）', () => {
     expect(groups[1].options.map(o => o.key)).toEqual(['up:zen:z1', 'up:zen:z2'])
   })
 
+  it('账号池三家各自成平台，不落「免费通道」兜底组（v0.1.667 分类串修复）', () => {
+    const pool = (key: string, label: string): Opt => ({ key, label, account: null })
+    const groups = groupOptionsByPlatform([
+      pool('marvis:hunyuan-vision', 'Marvis · 混元视觉（32K）'),
+      pool('marvis:auto', 'Marvis · 自动（1M）'),
+      pool('autoclaw:glm', 'AutoClaw · GLM'),
+      pool('doubao:seed', '豆包 · Seed'),
+    ])
+    expect(groups.map(g => g.platformName)).toEqual(['Marvis 账号池', 'AutoClaw 账号池', '豆包账号池'])
+    expect(groups.map(g => g.platformKey)).toEqual(['pool:marvis', 'pool:autoclaw', 'pool:doubao'])
+    expect(groups[0].options).toHaveLength(2)
+    // 模型名去掉「平台 · 」前缀，平台胶囊已标明平台
+    expect(modelNameOf(pool('marvis:hunyuan-vision', 'Marvis · 混元视觉（32K）'))).toBe('混元视觉（32K）')
+    expect(modelNameOf(pool('doubao:seed', '豆包 · Seed'))).toBe('Seed')
+  })
+
   it('本地模型归 Ollama 平台', () => {
     const groups = groupOptionsByPlatform([local('qwen3:8b'), local('llama3:8b')])
     expect(groups).toHaveLength(1)

@@ -2574,11 +2574,13 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
   // 自有账户平台顺带选中该账户，与旧下拉口径一致）
   // v0.1.602：免费分类平台列分国内/国外两段 + 可添加入口 + 清单状态
   const freeAddedProviderIds = useMemo(() => new Set(accounts.filter(a => a.encryptedKey).map(a => a.providerId)), [accounts])
-  const freeAddable = (category === '免费型' || category === '账号池') ? addableFreePlatforms(freeAddedProviderIds).filter(a => a.region === 'foreign') : []
-  const freeCatalogNote = (category === '免费型' || category === '账号池') ? (
+  // v0.1.667：免费目录说明（刷新清单/Kilo·OpenRouter·Zen 拉取失败/可用计数/可添加免费平台）
+  // 只属于免费型——此前账号池分类也渲染，池里冒出免费通道报错（分类串了）。
+  const freeAddable = category === '免费型' ? addableFreePlatforms(freeAddedProviderIds).filter(a => a.region === 'foreign') : []
+  const freeCatalogNote = category === '免费型' ? (
     <div className="ai-free-catalog-note">
       <div>
-        <button className="btn sm" onClick={() => { retryUpstream(); void loadWbPoolModels() }}>{t('刷新清单')}</button>
+        <button className="btn sm" onClick={() => retryUpstream()}>{t('刷新清单')}</button>
       </div>
       {freeCatalog && Object.entries(freeCatalog.errors).map(([src, err]) => (
         <div key={src} className="ai-free-catalog-err">{src === 'openrouter' ? 'OpenRouter' : UPSTREAM_LABEL[src as UpstreamSource]} {t('清单拉取失败')}：{err}</div>
@@ -2793,9 +2795,16 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
     const r = probeStore.results[o.key]
     return classifyModelFunction(o.account?.providerId, o.localModel ?? freeModelIdOf(o), r ? { chatOk: r.ok, visionOk: r.visionOk ?? undefined } : undefined, fnOverrides).fn
   }, functionForAccountCategory(category)), [optionRows, probeStore, fnOverrides, category])
+  // v0.1.667：不可用折叠组只列当前平台的（此前全分类全局清单，账号池里混着免费通道的不可用项）
+  const unavailInPlatform = probeUnavail.filter(({ target }) => {
+    if (!currentPlatform) return false
+    const acct = currentPlatform.options[0]?.account
+    if (acct) return target.id.startsWith(`own:${acct.id}:`)
+    return currentPlatform.options.some(o => o.key === target.id)
+  })
   const unavailRows = modelQuery.trim()
-    ? probeUnavail.filter(({ target }) => target.name.toLowerCase().includes(modelQuery.trim().toLowerCase()))
-    : probeUnavail
+    ? unavailInPlatform.filter(({ target }) => target.name.toLowerCase().includes(modelQuery.trim().toLowerCase()))
+    : unavailInPlatform
   const pinnedOption = !platformIsAccount && model && currentPlatform
     && !optionRows.some(o => o.key === model) && !unavailRows.some(x => x.target.id === model)
     ? currentPlatform.options.find(o => o.key === model) : undefined
@@ -2846,7 +2855,7 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
       {/* v0.1.448：433 的「免费路线切换」模式块已摘除——模式切换全 App 只保留右上角「···」菜单一处（v0.1.439），这里回归纯选择列表 */}
       {/* v0.1.454：APIsFreeLLM 兜底通道控制块（开关/测活/剩余量/详情）也已摘除——通道控制全 App 只留工坊 RouteSelect 一处；通道开启且测通时 free-ai 仍作为普通模型条目出现在这里（apisFreeOptions） */}
       {/* v0.1.504：菜单顶部「一键检测」卡已删除——检测移入功能图标栏的探测中心（全局一份结果），菜单回归纯选择列表 */}
-      {(category === '免费型' || category === '账号池') && upstreamFreeOn && upstreamErr && <div className="ai-model-empty">{t('免费模型清单没拉到（网络或上游问题），自动重试后仍失败。')}<button className="btn sm" style={{ marginLeft: 8 }} onClick={() => retryUpstream()}>{t('重试')}</button></div>}
+      {category === '免费型' && upstreamFreeOn && upstreamErr && <div className="ai-model-empty">{t('免费模型清单没拉到（网络或上游问题），自动重试后仍失败。')}<button className="btn sm" style={{ marginLeft: 8 }} onClick={() => retryUpstream()}>{t('重试')}</button></div>}
       {!currentPlatform && modelEmptyState}
       {currentPlatform && platformIsAccount && <>
         {loadingEngines && <div className="ai-model-empty">{t('正在获取实时引擎…')}</div>}
@@ -2929,7 +2938,7 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
     for (const o of allOptions) {
       if (o.account) continue
       const mid = o.localModel ?? freeModelIdOf(o)
-      out.push({ id: `${o.key}:${o.category}`, name: modelNameOf(o), modelId: mid, platformName: platformNameOf(o), category: o.category, optionKey: o.key, platformKey: platformKeyOf(o) })
+      out.push({ id: `${o.key}:${o.category}`, name: modelNameOf(o), modelId: mid, platformName: platformNameOf(o), category: /^(wbpool|marvis|autoclaw|doubao):/.test(o.key) ? '账号池' : o.category, optionKey: o.key, platformKey: platformKeyOf(o) })
     }
     for (const o of ownOptions) {
       const acct = o.account!
@@ -3048,7 +3057,7 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
         {reasoningSeg}
         <span className="ai-model-pop-head-btns" onPointerDown={e => e.stopPropagation()}>
           <button className={`ai-pop-icon-btn ${popPin ? 'active' : ''}`} title={popPin ? t('取消置顶') : t('置顶窗口')} onClick={() => setPopPin(v => !v)}>{popPin ? <PinOff size={13} /> : <Pin size={13} />}</button>
-          <button className="ai-pop-icon-btn" title={t('刷新清单')} onClick={() => retryUpstream()}><RefreshCw size={13} /></button>
+          <button className="ai-pop-icon-btn" title={t('刷新清单')} onClick={() => { if (category === '账号池') { void loadWbPoolModels(); refreshPoolCatalogs() } else retryUpstream() }}><RefreshCw size={13} /></button>
           <button className="ai-pop-icon-btn" title={t('关闭')} onClick={() => setModelOpen(false)}><X size={14} /></button>
         </span>
       </div>
