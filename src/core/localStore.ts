@@ -100,8 +100,10 @@ export function writeLocalStore(name: LocalStoreName, content: string): void {
   if (!hydrated) return
   const inv = invokeFn()
   if (!inv) return
-  inv('local_store_write', { name, content }).catch(e => {
-    console.warn(`[localStore] ${name} 落盘失败（本次运行靠内存与本地镜像，重启后可能回退）`, e)
+  // 678：与 prefs 同一串行队列，防并发落盘乱序旧盖新
+  queuePersist(async () => {
+    try { await inv('local_store_write', { name, content }) }
+    catch (e) { console.warn(`[localStore] ${name} 落盘失败（本次运行靠内存与本地镜像，重启后可能回退）`, e) }
   })
 }
 
@@ -138,17 +140,42 @@ export function writePref(key: string, value: string | null): void {
   persistPrefs()
 }
 
-function persistPrefs(): void {
-  if (!hydrated) return
-  const inv = invokeFn()
-  if (!inv) return
-  const obj: Record<string, string> = {}
-  for (const k of PREFS_KEYS) {
-    const v = lsGet(k)
-    if (v != null) obj[k] = v
+// 678：落盘串行队列。prefs 是整表快照，保活续期/登录短时间连写多次时
+// 并发 invoke 可能乱序完成，旧快照盖掉新文件，重启 hydrate 文件赢把刚
+// 续出的新 token 回滚成旧的，下次续期吃 -107 误标失效（Marvis 微信
+// 账号反复失效、AutoClaw 同病）。串行执行且快照在执行时现读镜像，
+// 最后一次写的一定是最新整表。
+let persistChain: Promise<void> = Promise.resolve()
+let persistPending = 0
+function queuePersist(task: () => Promise<void>): Promise<void> {
+  persistPending++
+  const run = async (): Promise<void> => {
+    try { await task() } catch { /* 落盘失败已在 task 内留痕 */ } finally { persistPending-- }
   }
-  inv('local_store_write', { name: 'prefs', content: JSON.stringify(obj) }).catch(e => {
-    console.warn('[localStore] prefs 落盘失败（本次运行靠本地镜像，重启后可能回退）', e)
+  if (persistPending === 1) {
+    // 队列空闲时同步启动（invoke 当场发出），只在已有落盘在途时排队串行
+    persistChain = run()
+    return persistChain
+  }
+  persistChain = persistChain.then(run, run)
+  return persistChain
+}
+
+function persistPrefs(): Promise<void> {
+  if (!hydrated) return Promise.resolve()
+  const inv = invokeFn()
+  if (!inv) return Promise.resolve()
+  return queuePersist(async () => {
+    const obj: Record<string, string> = {}
+    for (const k of PREFS_KEYS) {
+      const v = lsGet(k)
+      if (v != null) obj[k] = v
+    }
+    try {
+      await inv('local_store_write', { name: 'prefs', content: JSON.stringify(obj) })
+    } catch (e) {
+      console.warn('[localStore] prefs 落盘失败（本次运行靠本地镜像，重启后可能回退）', e)
+    }
   })
 }
 
@@ -197,9 +224,15 @@ export function hydrateLocalStore(): Promise<void> {
             const v = obj[k]
             if (typeof v === 'string') lsSet(k, v)
           }
+          // 678：镜像里有、文件里没有的键（hydrate 前生成的 Marvis guid /
+          // AutoClaw device_id 等设备身份）补落文件，否则下次 localStorage
+          // 被更新重置就换设备身份，续期被上游当第二台机器拒绝、三账号
+          // 一起鉴权拒绝冷却。文件已有的键仍以文件为准（上面已覆盖镜像）。
+          hydrated = true
+          await persistPrefs()
         } else {
           hydrated = true // 先置位，persistPrefs 才肯落盘（把现有镜像整表迁移）
-          persistPrefs()
+          await persistPrefs()
         }
       } catch (e) {
         console.warn('[localStore] prefs 文件读取失败，回落本地镜像', e)

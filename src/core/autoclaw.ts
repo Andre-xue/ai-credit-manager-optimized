@@ -475,6 +475,13 @@ export async function autoclawKeepaliveTick(now = Date.now()): Promise<number> {
         }
         continue
       }
+      // 678：鉴权拒绝冷却到期自动复核（此前冷却 30 分钟到期没人再验，
+      // 保活又要等 90 分钟周期，三账号一直挂冷却状态）。钱包实测会先
+      // 续期再查，通了清冷却与错误，仍拒绝则重新进冷却。
+      if (meta.cooldownUntil && meta.cooldownUntil <= now) {
+        try { await refreshAutoclawWallet(meta.id); renewed++ } catch { /* 已重新标注冷却/失效 */ }
+        continue
+      }
       if (!autoclawKeepaliveDue(secret, now, autoclawKeepaliveJitterMs(meta.id, deviceId()))) continue
       try { await refreshSecret(meta.id, secret); renewed++ } catch { /* 已按终态/非终态分别标注 */ }
     }
@@ -518,6 +525,12 @@ export async function refreshAutoclawWallet(id: string): Promise<AutoclawWallet>
     if (res.status === 401 && secret.refreshToken) {
       secret = await refreshSecret(id, secret)
       res = await fetchWallet(secret)
+      // 678：刚续出的 token 上游可能还没生效（传播延迟），三账号一起
+      // 鉴权拒绝冷却多半是这个。隔 1.5 秒再验一次，还 401 才进冷却。
+      if (res.status === 401) {
+        await new Promise(r => setTimeout(r, 1500))
+        res = await fetchWallet(secret)
+      }
     }
     const wallet = parseAutoclawWallet(parseJson(res.text))
     if (!wallet) {
@@ -526,7 +539,7 @@ export async function refreshAutoclawWallet(id: string): Promise<AutoclawWallet>
       if (res.status === 401) patchMeta(id, { cooldownUntil: Date.now() + 30 * 60 * 1000, lastError: '上游鉴权拒绝，已冷却 30 分钟后自动重试' })
       throw new Error(`钱包查询失败（HTTP ${res.status}）：${res.text.slice(0, 200)}`)
     }
-    patchMeta(id, { wallet, walletError: undefined, lastError: undefined, needsRelogin: false })
+    patchMeta(id, { wallet, walletError: undefined, lastError: undefined, needsRelogin: false, cooldownUntil: undefined })
     return wallet
   } catch (e) {
     patchMeta(id, { walletError: e instanceof Error ? e.message : String(e) })
@@ -693,6 +706,12 @@ export async function autoclawChat(
         secret = await refreshSecret(meta.id, secret)
         res = await httpCall('POST', `${siteOf(secret.site).apiBase}/autoclaw-proxy/proxy/autoclaw/chat/completions`,
           { ...apiHeaders(secret), Accept: 'text/event-stream' }, body)
+        // 678：新 token 传播延迟隔 1.5 秒再验一次（401 未产生生成，安全）
+        if (res.status === 401) {
+          await new Promise(r => setTimeout(r, 1500))
+          res = await httpCall('POST', `${siteOf(secret.site).apiBase}/autoclaw-proxy/proxy/autoclaw/chat/completions`,
+            { ...apiHeaders(secret), Accept: 'text/event-stream' }, body)
+        }
       }
       const parsed = parseAutoclawChatResponse(res.text)
       // 668：只有推理没有正文也算调用成功（思考模型截断/只吐推理），

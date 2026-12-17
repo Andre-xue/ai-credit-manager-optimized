@@ -139,6 +139,15 @@ describe('Marvis 续期保活（665 凌晨登录晚上失效）', () => {
     expect(marvisKeepaliveDue({ expiresAt: now + 30 * 24 * 3600 * 1000 }, now)).toBe(true)
     expect(marvisKeepaliveDue({ expiresAt: now + 2 * 3600 * 1000, lastRefreshAt: now }, now)).toBe(false)
   })
+  it('钱包 success 空数据判软失败需强制续期，真钱包/真错误不误判（678 QQ data:null）', async () => {
+    const { isMarvisWalletEmptySuccess } = await import('./marvis')
+    expect(isMarvisWalletEmptySuccess(200, { code: 0, msg: 'success', data: null })).toBe(true)
+    expect(isMarvisWalletEmptySuccess(200, { code: 0, data: {} })).toBe(true)
+    expect(isMarvisWalletEmptySuccess(200, { code: 0, data: { total_tokens: 10000000, avail_tokens: 10000000 } })).toBe(false)
+    expect(isMarvisWalletEmptySuccess(200, { code: -107, data: null })).toBe(false)
+    expect(isMarvisWalletEmptySuccess(403, { code: 0, data: null })).toBe(false)
+    expect(isMarvisWalletEmptySuccess(200, null)).toBe(false)
+  })
   it('跨端错峰抖动在 0–20 分钟内且同设备稳定', async () => {
     const { marvisKeepaliveJitterMs } = await import('./marvis')
     const j = marvisKeepaliveJitterMs('mv-1', 'a'.repeat(32))

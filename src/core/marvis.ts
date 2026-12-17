@@ -561,20 +561,46 @@ export function isMarvisAuthFailure(status: number, body: Record<string, unknown
   return status === 401 || status === 403 || code === -101 || code === -107 || code === 4100403
 }
 
+/**
+ * 钱包「成功空数据」判定（678，Ethan 真机 QQ 三账号）：HTTP 200、code 0、
+ * msg success，但 data:null——上游对已失效/被提前撤权的 access token 不回
+ * 鉴权错误，而是软失败回空钱包。此前不算鉴权失败、QQ 本地 expiresAt 又
+ * 高估 30 天不触发续期，已标失效的账号保活复核只查钱包永远自愈不了，
+ * 卡面一直「需重新登录 + 钱包查询失败 data:null」。必须强制续期重试一次：
+ * 续期成功即证明登录态活着，钱包仍空只算上游暂未返回数据，不标失效。
+ */
+export function isMarvisWalletEmptySuccess(status: number, body: Record<string, unknown> | null): boolean {
+  if (status !== 200 || !body) return false
+  const code = Number(body.code ?? body.ret ?? -1)
+  if (code !== 0) return false
+  return !parseMarvisWallet(body)
+}
+
 export async function refreshMarvisWallet(id: string): Promise<MarvisWallet> {
   try {
     let secret = await ensureFresh(id)
     const body = '{}'
     let res = await httpFull('POST', `${MARVIS_BASE}/v3/marvis_get_wallet`, marvisBusinessHeaders(secret, body), body)
     let json = parseJson(res.text)
-    // 鉴权失败先强制续期重试一次：本地 expiresAt 可能高估（上游提前撤权），
-    // 不能直接判需重登；续期终态失败（-107/-101）才标 needsRelogin
-    if (!parseMarvisWallet(json) && isMarvisAuthFailure(res.status, json)) {
+    // 鉴权失败或成功空数据（678 QQ data:null 软失败）先强制续期重试一次：
+    // 本地 expiresAt 可能高估（QQ 回 30 天、上游提前撤权），不能直接判需重登；
+    // 续期终态失败（-107/-101）才标 needsRelogin（doRefreshSecret 内）
+    let refreshed = false
+    if (!parseMarvisWallet(json) && (isMarvisAuthFailure(res.status, json) || isMarvisWalletEmptySuccess(res.status, json))) {
       secret = await refreshSecret(id, secret)
+      refreshed = true
       res = await httpFull('POST', `${MARVIS_BASE}/v3/marvis_get_wallet`, marvisBusinessHeaders(secret, body), body)
       json = parseJson(res.text)
     }
     const wallet = parseMarvisWallet(json)
+    if (!wallet && refreshed && isMarvisWalletEmptySuccess(res.status, json)) {
+      // 续期已成功=登录态活着，钱包仍回空数据只是上游暂未返回：
+      // 清失效标记、保留上次钱包缓存，不再误报需重新登录（678）
+      const cached = listMarvisAccounts().find(a => a.id === id)?.wallet
+      patchMeta(id, { needsRelogin: false, lastError: undefined, walletError: '钱包暂未返回数据（上游 success 空数据），登录态已续期确认有效，稍后刷新额度' })
+      if (cached) return cached
+      throw new Error('钱包暂未返回数据（上游 success 空数据），登录态已续期确认有效，稍后刷新额度')
+    }
     if (!wallet) {
       const code = json?.code ?? json?.ret
       const detail = res.text.trim().slice(0, 200)
