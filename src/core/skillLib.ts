@@ -1,34 +1,26 @@
 // Skill 库（v0.1.622，预览 ai-skill-ku-yu-lan 定版）：
-// 四级划分 国内/国外 → 公司 → 用途六类 → 功能两行 → 产品；64 个真实 Skill 按 Star 排。
-// 原生 Skill 产品可一键装（桌面端真写入目录，装前审权限确认）；网页版明示仅提示词。
+// 四级划分 国内/国外 → 公司 → 用途 → 功能两行 → 产品；64 个真实 Skill 按 Star 排。
+// 685：只留绿色可安装的原生 Skill 产品，黄标仅提示词的网页版产品全部去除。
 import { fetchStarsFile, isCacheToday, mergeSeeds } from './githubRank'
 
 export type Region = '国内' | '国外'
-export const USAGES = ['通用对话助手', '个人AI助理', '编程Agent', 'AI编辑器', '生图视频', '办公助理'] as const
+export const USAGES = ['通用对话助手', '个人AI助理', '编程Agent', 'AI编辑器'] as const
 export type Usage = typeof USAGES[number]
 export const SKILL_FUNCS = ['开发编程', '代码审查', '文档写作', '数据分析', '视频制作', '图片设计', '办公效率', '自动化', '安全审计', '联网搜索', '下载抓取', '翻译语言', '营销运营', '学习研究'] as const
 export type SkillFunc = typeof SKILL_FUNCS[number]
 
 export interface AiProduct {
   id: string; name: string; region: Region; company: string; usage: Usage
-  /** native=原生 Skill 可一键装；prompt=仅提示词/智能体注入 */
-  mode: 'native' | 'prompt'
+  /** 只留原生 Skill 可一键装产品（685 黄标提示词类已去除） */
+  mode: 'native'
   /** 一键装目标目录（相对 home），native 且桌面端才有 */
   installDir?: string
 }
-const Prod = (id: string, name: string, region: Region, company: string, usage: Usage, mode: 'native' | 'prompt', installDir?: string): AiProduct =>
+const Prod = (id: string, name: string, region: Region, company: string, usage: Usage, mode: 'native', installDir?: string): AiProduct =>
   ({ id, name, region, company, usage, mode, installDir })
 
 export const AI_PRODUCTS: AiProduct[] = [
-  Prod('chatgpt', 'ChatGPT', '国外', 'OpenAI', '通用对话助手', 'prompt'),
   Prod('claude', 'Claude', '国外', 'Anthropic', '通用对话助手', 'native'),
-  Prod('gemini', 'Gemini', '国外', 'Google', '通用对话助手', 'prompt'),
-  Prod('deepseek', 'DeepSeek', '国内', '深度求索', '通用对话助手', 'prompt'),
-  Prod('kimi', 'Kimi', '国内', '月之暗面', '通用对话助手', 'prompt'),
-  Prod('glm', 'GLM', '国内', '智谱AI', '通用对话助手', 'prompt'),
-  Prod('qwen', 'Qwen', '国内', '阿里巴巴', '通用对话助手', 'prompt'),
-  Prod('doubao', '豆包', '国内', '字节跳动', '通用对话助手', 'prompt'),
-  Prod('minimax', 'MiniMax', '国内', '稀宇科技', '通用对话助手', 'prompt'),
   Prod('workbuddy', 'WorkBuddy', '国内', '腾讯', '个人AI助理', 'native', '.workbuddy/skills'),
   Prod('muse', 'Muse', '国外', 'Meta', '个人AI助理', 'native'),
   Prod('codex', 'Codex', '国外', 'OpenAI', '编程Agent', 'native', '.codex/skills'),
@@ -41,14 +33,6 @@ export const AI_PRODUCTS: AiProduct[] = [
   Prod('windsurf', 'Windsurf', '国外', 'Cognition', 'AI编辑器', 'native', '.codeium/windsurf/skills'),
   Prod('trae', 'Trae', '国内', '字节跳动', 'AI编辑器', 'native', '.trae/skills'),
   Prod('qoder', 'Qoder', '国内', '阿里巴巴', 'AI编辑器', 'native', '.qoder/skills'),
-  Prod('jimeng', '即梦AI', '国内', '字节跳动', '生图视频', 'prompt'),
-  Prod('keling', '可灵AI', '国内', '快手', '生图视频', 'prompt'),
-  Prod('midjourney', 'Midjourney', '国外', 'Midjourney', '生图视频', 'prompt'),
-  Prod('runway', 'Runway', '国外', 'Runway', '生图视频', 'prompt'),
-  Prod('copilot', 'Microsoft Copilot', '国外', 'Microsoft', '办公助理', 'prompt'),
-  Prod('wps', 'WPS AI', '国内', '金山办公', '办公助理', 'prompt'),
-  Prod('notion', 'Notion AI', '国外', 'Notion', '办公助理', 'prompt'),
-  Prod('feishu', '飞书智能伙伴', '国内', '字节跳动', '办公助理', 'prompt'),
 ]
 
 export interface SkillSeed { repo: string; func: SkillFunc; desc: string; trigger: string; seedStars?: number; seedForks?: number }
@@ -141,9 +125,10 @@ export function companiesInScope(region: Region | '全部'): { name: string; reg
   return [...map.values()]
 }
 
-/** Skill 对当前产品范围的可用性：范围内有原生工具=可一键装，否则仅提示词 */
-export function skillModeInScope(products: AiProduct[]): 'native' | 'prompt' {
-  return products.some(p => p.mode === 'native') ? 'native' : 'prompt'
+/** Skill 对当前产品范围的可用性：库里只留可一键装的原生工具 */
+export function skillModeInScope(products: AiProduct[]): 'native' {
+  void products
+  return 'native'
 }
 
 export function filterSkills(items: SkillItem[], f: SkillFilter): SkillItem[] {
@@ -204,10 +189,9 @@ export async function fetchSkillItems(force = false): Promise<SkillFetchResult> 
   return { items, dataAt, date }
 }
 
-/** 安装命令（可复制）：原生工具走 skills CLI，提示词产品给克隆+注入说明 */
+/** 安装命令（可复制）：原生工具走 skills CLI */
 export function installCommand(item: SkillItem, product: AiProduct): string {
-  if (product.mode === 'native') return `npx skills add ${item.repo} -g -a ${product.id}`
-  return `git clone https://github.com/${item.repo}.git`
+  return `npx skills add ${item.repo} -g -a ${product.id}`
 }
 
 /** codeload 下载地址（625）：分支来自 stars.json defaultBranch；无分支走 zip/HEAD。
@@ -227,4 +211,22 @@ export async function installSkillDesktop(repo: string, product: AiProduct, dryR
   if (!w.__TAURI_INTERNALS__) throw new Error('一键装需桌面端，手机/网页请复制安装命令')
   const raw = await w.__TAURI_INTERNALS__.invoke('skill_install', { repo, tool: product.id, dryRun, branch: branch ?? '' }) as string
   return JSON.parse(raw) as SkillAudit
+}
+
+/** 685 适用工具标注（保真）：只按仓库名/简介里的明文证据标注对应绿色产品，
+ * 无证据返回空并由界面标「适用工具未核实」，不编造兼容性。 */
+export function skillFitTools(item: Pick<SkillSeed, 'repo' | 'desc'>): AiProduct[] {
+  const text = `${item.repo} ${item.desc}`.toLowerCase()
+  const ids: string[] = []
+  if (/claude[- ]code/.test(text)) ids.push('claude-code')
+  else if (/claude|anthropic/.test(text)) ids.push('claude')
+  if (/workbuddy/.test(text)) ids.push('workbuddy')
+  if (/\bcodex\b/.test(text)) ids.push('codex')
+  if (/antigravity/.test(text)) ids.push('antigravity')
+  if (/opencode/.test(text)) ids.push('opencode')
+  if (/cursor/.test(text)) ids.push('cursor')
+  if (/windsurf/.test(text)) ids.push('windsurf')
+  if (/\btrae\b/.test(text)) ids.push('trae')
+  if (/qoder/.test(text)) ids.push('qoder')
+  return AI_PRODUCTS.filter(p => ids.includes(p.id))
 }

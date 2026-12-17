@@ -24,7 +24,7 @@ export const WORKSHOP_SKILLS: WorkshopSkill[] = [
   { id: 'accountpool', name: '账号/签到', desc: '账户池与积分自动化一处管：16 平台账号卡、分配策略、签到领分与自动化开关，页签切换。' },
   { id: 'remotedesktop', name: '随身桌面', desc: '远程桌面：连接在魔方内部完成，设备列表、ID/IP 连接与可信设备名单一处管。' },
   { id: 'githubrank', name: '开源排行', desc: 'GitHub 开源项目按 Star 排行：分平台分分类，点开看简介、地址、最新版下载与各平台安装方法，数据每日实时拉取。' },
-  { id: 'skilllib', name: 'Skill 库', desc: '给各 AI 工具装现成技能：国内/国外、公司、用途、功能四级挑，Star 排行九宫格，原生工具一键装、网页版明示仅提示词。' },
+  { id: 'skilllib', name: 'Skill 库', desc: '给各 AI 工具装现成技能：国内/国外、公司、用途、功能四级挑，Star 排行九宫格，只留可一键装的原生工具。' },
 ]
 
 const BY_ID = new Map(WORKSHOP_SKILLS.map(s => [s.id, s]))

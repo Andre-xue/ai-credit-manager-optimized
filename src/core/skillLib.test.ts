@@ -6,10 +6,11 @@ import {
 import { seedRankItems, RANK_CATALOG } from './githubRank'
 
 describe('skillLib 622', () => {
-  it('29产品四级元数据齐全', () => {
-    expect(AI_PRODUCTS).toHaveLength(29)
-    expect(AI_PRODUCTS.filter(p => p.region === '国内')).toHaveLength(14)
-    expect(AI_PRODUCTS.filter(p => p.region === '国外')).toHaveLength(15)
+  it('685 只留绿色可安装产品，黄标提示词类去除', () => {
+    expect(AI_PRODUCTS).toHaveLength(13)
+    expect(AI_PRODUCTS.every(p => p.mode === 'native')).toBe(true)
+    expect(AI_PRODUCTS.filter(p => p.region === '国内')).toHaveLength(4)
+    expect(AI_PRODUCTS.filter(p => p.region === '国外')).toHaveLength(9)
     for (const u of USAGES) expect(AI_PRODUCTS.some(p => p.usage === u), u).toBe(true)
     expect(AI_PRODUCTS.find(p => p.id === 'muse')?.usage).toBe('个人AI助理')
     expect(AI_PRODUCTS.find(p => p.id === 'workbuddy')?.usage).toBe('个人AI助理')
@@ -21,9 +22,9 @@ describe('skillLib 622', () => {
   })
   it('四级联动筛选', () => {
     expect(productsInScope({ region: '国内', company: '字节跳动', usage: '全部' }).map(p => p.id))
-      .toEqual(expect.arrayContaining(['doubao', 'trae', 'jimeng', 'feishu']))
+      .toEqual(['trae'])
     expect(companiesInScope('国内').every(c => c.region === '国内')).toBe(true)
-    expect(skillModeInScope(productsInScope({ region: '全部', company: '深度求索', usage: '全部' }))).toBe('prompt')
+    expect(companiesInScope('全部').map(c => c.name)).not.toContain('深度求索')
     expect(skillModeInScope(productsInScope({ region: '全部', company: 'Anthropic', usage: '全部' }))).toBe('native')
   })
   it('Star降序+九宫格分页+种子兜底不空', () => {
@@ -39,12 +40,10 @@ describe('skillLib 622', () => {
   it('623 种子 fork 真值不为 0', () => {
     expect(seedSkillItems().every(i => i.forks > 0)).toBe(true)
   })
-  it('安装命令原生与提示词分明', () => {
+  it('安装命令走 skills CLI', () => {
     const item = seedSkillItems()[0]
     const cc = AI_PRODUCTS.find(p => p.id === 'claude-code')!
-    const ds = AI_PRODUCTS.find(p => p.id === 'deepseek')!
     expect(installCommand(item, cc)).toContain('npx skills add')
-    expect(installCommand(item, ds)).toContain('git clone')
     expect(cc.installDir).toBe('.claude/skills')
   })
   it('625 一键装下载地址走默认分支，不拼 refs/heads/HEAD', () => {
@@ -65,5 +64,15 @@ describe('skillLib 622', () => {
     expect(out[1].desc).toBe('d')
     expect(out[1].trigger).toContain('d')
     expect(sanitizeSkillDiscovered(undefined)).toEqual([])
+  })
+})
+
+describe('685 Skill 适用工具标注保真', () => {
+  it('只按仓库明文证据标注，无证据为空不编造', async () => {
+    const { skillFitTools } = await import('./skillLib')
+    expect(skillFitTools({ repo: 'davila7/claude-code-templates', desc: 'Claude Code 组件' }).map(p => p.id)).toEqual(['claude-code'])
+    expect(skillFitTools({ repo: 'anthropics/skills', desc: 'Anthropic 官方 Agent Skills 合集' }).map(p => p.id)).toEqual(['claude'])
+    expect(skillFitTools({ repo: 'obra/superpowers', desc: '开发工作法' })).toEqual([])
+    expect(skillFitTools({ repo: 'github/awesome-copilot', desc: 'Copilot 社区技能' })).toEqual([])
   })
 })

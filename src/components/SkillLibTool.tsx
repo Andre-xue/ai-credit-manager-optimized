@@ -1,13 +1,13 @@
 // Skill 库（v0.1.622，预览 ai-skill-ku-yu-lan 定版）：工坊卡无简介段；
 // 四级 国内/国外 → 公司(折叠) → 用途六类 → 功能两行 → 产品宽卡(折叠)；
-// 64 Skill Star 九宫格分页；详情简介/地址；一键装真写入(装前审权限确认)，仅提示词明示。
+// 64 Skill Star 九宫格分页；详情简介/地址；一键装真写入(装前审权限确认)。685 只留绿色可装产品。
 import { useEffect, useMemo, useState } from 'react'
 import { ArrowLeft, Star, GitFork, RefreshCw, Copy, ExternalLink, ChevronLeft, ChevronRight, Loader2, Download } from 'lucide-react'
 import { SearchToggle } from './SearchToggle'
 import { FoldFilterRow } from './FoldFilter'
 import {
   AI_PRODUCTS, USAGES, SKILL_FUNCS, productsInScope, companiesInScope, filterSkills, skillPage,
-  fetchSkillItems, loadSkillCache, isCacheToday, seedSkillItems, installCommand, installSkillDesktop,
+  fetchSkillItems, loadSkillCache, isCacheToday, seedSkillItems, installCommand, installSkillDesktop, skillFitTools,
   type SkillItem, type AiProduct, type Region, type Usage, type SkillFunc, type SkillAudit,
 } from '../core/skillLib'
 import { isDesktopApp, openExternal } from '../core/openExternal'
@@ -116,7 +116,7 @@ export function SkillLibTool({ notify, onBack }: { notify: (m: string, kind?: 'o
         </button>
         {(productOpen ? scoped : scoped.slice(0, 4)).map(p => (
           <button key={p.id} className={`sk-product ${productId === p.id ? 'on' : ''}`}
-            title={`${p.region} · ${p.company} · ${p.usage} · ${p.mode === 'native' ? '原生 Skill' : '仅提示词'}`}
+            title={`${p.region} · ${p.company} · ${p.usage} · 原生 Skill 可一键装`}
             onClick={() => pick(() => setProductId(p.id))}>
             <b>{p.name}</b><span><i className={`sk-dot ${p.mode}`} /></span>
           </button>
@@ -143,6 +143,11 @@ export function SkillLibTool({ notify, onBack }: { notify: (m: string, kind?: 'o
                 </span>
                 <span className="gr-owner">{it.repo}</span>
                 <span className="gr-desc">{it.desc}</span>
+                <span className="sk-fit">
+                  {skillFitTools(it).length
+                    ? skillFitTools(it).map(p => <span key={p.id} className="sk-fit-chip"><i className="sk-dot native" />{p.name}</span>)
+                    : <span className="sk-fit-none">适用工具未核实</span>}
+                </span>
                 <span className="gr-meta">
                   <span><Star size={13} /> {fmt(it.stars)}</span>
                   <span><GitFork size={13} /> {fmt(it.forks)}</span>
@@ -214,6 +219,7 @@ function SkillDetail({ item, product, scoped, notify, onBack }: {
             {item.license && <span>许可证 {item.license}</span>}
             {item.updatedAt && <span>最近更新 {item.updatedAt.slice(0, 10)}</span>}
             <span>触发词：{item.trigger}</span>
+            <span>适用工具：{skillFitTools(item).length ? skillFitTools(item).map(p => p.name).join('、') : '未核实（仓库未明示，不编造）'}</span>
           </div>
           <ReadmeView repo={item.repo} defaultBranch={item.defaultBranch} fallbackDesc={item.desc} />
         </div>
@@ -222,9 +228,6 @@ function SkillDetail({ item, product, scoped, notify, onBack }: {
           <div className="gr-links">
             <button className="gr-link" onClick={() => void openExternal(repoUrl)}><ExternalLink size={14} /> {repoUrl}</button>
           </div>
-          {product && product.mode === 'prompt' && (
-            <div className="gr-note">{product.name} 是网页版产品，装不了本地 Skill：克隆仓库后把 SKILL.md 内容作为提示词/智能体指令注入使用，不假装可装。</div>
-          )}
           <div className="gr-inst">
             <b>安装</b>
             {natives.length > 0 ? (
