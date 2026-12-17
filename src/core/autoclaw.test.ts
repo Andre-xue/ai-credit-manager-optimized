@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { autoclawSign, buildAutoclawMessages, jwtExpiryMs, parseAutoclawPaste, parseAutoclawWallet, AUTOCLAW_MODELS, maskPhoneLabel, mergePhoneHistory } from './autoclaw'
+import { autoclawSign, buildAutoclawMessages, jwtExpiryMs, parseAutoclawPaste, parseAutoclawWallet, AUTOCLAW_MODELS, maskPhoneLabel, mergePhoneHistory, parseAutoclawChatResponse, classifyAutoclawFailure, pickAutoclawFailure } from './autoclaw'
 import { md5Hex } from './marvis'
 
 describe('autoclaw protocol', () => {
@@ -52,5 +52,28 @@ describe('历史登录手机号（662）', () => {
     const many = Array.from({ length: 12 }, (_, i) => `138123456${String(i).padStart(2, '0')}`)
     expect(mergePhoneHistory(many, '13900000000')).toHaveLength(10)
     expect(mergePhoneHistory(many, '13900000000')[0]).toBe('13900000000')
+  })
+})
+
+describe('测活误判修复（668）', () => {
+  it('推理流/非流式 JSON 都认成功形状，error 原文透出', () => {
+    const sse = 'data: {"choices":[{"delta":{"reasoning_content":"想"}}]}\n\ndata: {"choices":[{"delta":{"content":"OK"}}]}\n\ndata: [DONE]'
+    expect(parseAutoclawChatResponse(sse)).toEqual({ content: 'OK', reasoning: '想' })
+    expect(parseAutoclawChatResponse('{"choices":[{"message":{"content":"好"}}]}').content).toBe('好')
+    expect(parseAutoclawChatResponse('data: {"error":{"message":"积分不足"}}').errorMessage).toBe('积分不足')
+  })
+  it('403 是额度不是密钥失效，只有 401 是 auth', () => {
+    expect(classifyAutoclawFailure(403, 'forbidden')).toBe('quota')
+    expect(classifyAutoclawFailure(401, 'unauthorized')).toBe('auth')
+    expect(classifyAutoclawFailure(429, '')).toBe('rate')
+    expect(classifyAutoclawFailure(200, '积分不足')).toBe('quota')
+  })
+  it('全部失败挑代表：auth 垫底，不因末位账号标密钥失效', () => {
+    const picked = pickAutoclawFailure([
+      { label: 'a', kind: 'quota', message: '额度' },
+      { label: 'b', kind: 'auth', message: '过期' },
+    ])
+    expect(picked?.kind).toBe('quota')
+    expect(pickAutoclawFailure([{ label: 'a', kind: 'auth', message: 'x' }])?.kind).toBe('auth')
   })
 })

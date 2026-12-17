@@ -233,3 +233,11 @@ describe('点击未测即测的发测决策（v0.1.520）', () => {
     expect(decideClickProbe({ result: R({ ok: true }), inFlight: false, paidRisk: true })).toBe('skip')
   })
 })
+
+describe('结构化分类优先（668）', () => {
+  it('probeKind 坐实结论不被通用文案规则覆盖（403 quota 不判密钥失效）', () => {
+    const e = Object.assign(new Error('AutoClaw x 失败（HTTP 403）：forbidden'), { probeKind: 'quota' })
+    expect(classifyProbeError(e).kind).toBe('quota')
+    expect(classifyProbeError(new Error('HTTP 403 forbidden')).kind).toBe('auth')
+  })
+})

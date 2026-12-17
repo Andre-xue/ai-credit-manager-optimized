@@ -468,6 +468,82 @@ export function buildAutoclawMessages(messages: { role: string; content: string 
   return [{ role: 'system', content: system ? `${SYSTEM_PREFIX}\n\n${system}` : SYSTEM_PREFIX }, ...rest]
 }
 
+/**
+ * 解析聊天响应（668）：SSE delta 的 content 与 reasoning_content/reasoning 都认，
+ * 非流式 JSON 的 message.content 也认，SSE/JSON 里的 error 原文透出。
+ * 此前只认 delta.content：思考模型只吐推理、或上游回非流式 JSON 时，
+ * 明明调用成功却被判「调用失败」进暂时不可用。
+ */
+export function parseAutoclawChatResponse(text: string): { content: string; reasoning: string; errorMessage?: string } {
+  let content = ''
+  let reasoning = ''
+  let errorMessage: string | undefined
+  const eat = (j: Record<string, unknown>) => {
+    const err = j.error
+    if (err && typeof err === 'object') {
+      const m = (err as Record<string, unknown>).message
+      if (typeof m === 'string' && m) errorMessage = m
+    } else if (typeof err === 'string' && err) errorMessage = err
+    const choices = j.choices
+    if (!Array.isArray(choices)) return
+    for (const choice of choices) {
+      if (!choice || typeof choice !== 'object') continue
+      const c = choice as Record<string, unknown>
+      for (const part of [c.delta, c.message]) {
+        if (!part || typeof part !== 'object') continue
+        const d = part as Record<string, unknown>
+        if (typeof d.content === 'string') content += d.content
+        if (typeof d.reasoning_content === 'string') reasoning += d.reasoning_content
+        else if (typeof d.reasoning === 'string') reasoning += d.reasoning
+      }
+    }
+  }
+  let sawSse = false
+  for (const line of text.split('\n')) {
+    const t = line.trim()
+    if (!t.startsWith('data:')) continue
+    sawSse = true
+    const payload = t.slice(5).trim()
+    if (!payload || payload === '[DONE]') continue
+    try { eat(JSON.parse(payload) as Record<string, unknown>) } catch { /* 跳过坏帧 */ }
+  }
+  if (!sawSse) {
+    const j = parseJson(text)
+    if (j) eat(j)
+  }
+  return { content, reasoning, ...(errorMessage ? { errorMessage } : {}) }
+}
+
+export type AutoclawFailKind = 'auth' | 'quota' | 'rate' | 'server' | 'network' | 'other'
+export interface AutoclawFailure { label: string; status?: number; kind: AutoclawFailKind; message: string }
+
+/** 单账号失败分类（668）：只有 401 才是登录态失效；403 在本池是额度/权限
+ *  （聊天侧一直按冷却处理），此前错误文案带 HTTP 403 被通用分类判成
+ *  「密钥失效」挂 24 小时，钱包同 token 明明正常。 */
+export function classifyAutoclawFailure(status: number | undefined, message: string): AutoclawFailKind {
+  const low = message.toLowerCase()
+  if (status === 401) return 'auth'
+  if (status === 429 || /rate[_\s]?limit|限流|too many requests/.test(low)) return 'rate'
+  if (status === 403 || /insufficient|quota|余额不足|额度不足|积分不足|欠费|out of credits?/.test(low)) return 'quota'
+  if (status !== undefined && status >= 500) return 'server'
+  if (/failed to fetch|network|load failed|网络|econn|enotfound|dns|cors|connect/.test(low)) return 'network'
+  if (/登录态过期|凭据已过期|续期失败|请重新登录/.test(message)) return 'auth'
+  return 'other'
+}
+
+/** 全部账号失败时挑代表错误（668）：此前只报最后一个账号的错误，
+ *  末位账号登录态过期就把整个模型标「密钥失效」，哪怕其他账号是额度问题。
+ *  优先级 quota/rate/server/network/other 在前，auth 垫底——只有全部账号
+ *  都是登录态失效才报 auth。 */
+export function pickAutoclawFailure(failures: readonly AutoclawFailure[]): AutoclawFailure | undefined {
+  const order: AutoclawFailKind[] = ['quota', 'rate', 'server', 'network', 'other', 'auth']
+  for (const kind of order) {
+    const hit = failures.find(f => f.kind === kind)
+    if (hit) return hit
+  }
+  return failures[0]
+}
+
 export async function autoclawChat(
   messages: { role: string; content: string }[],
   opts: { model?: string; onDelta?: (d: string) => void },
@@ -476,7 +552,7 @@ export async function autoclawChat(
   if (!accounts.length) throw new Error('AutoClaw 账号池是空的，先到 账号/签到添加 AutoClaw 账号')
   const now = Date.now()
   const ordered = orderAccountsByStrategy(accounts, 'autoclaw', a => ({ avail: a.wallet?.total }))
-  let lastError = ''
+  const failures: AutoclawFailure[] = []
   for (const meta of ordered) {
     if (meta.id !== loadPinnedCurrent('autoclaw') && (meta.cooldownUntil ?? 0) > now && ordered.some(a => (a.cooldownUntil ?? 0) <= now)) continue
     const model = opts.model || loadPoolDefaultModel('autoclaw', meta.id) || AUTOCLAW_MODELS[0].id
@@ -491,18 +567,11 @@ export async function autoclawChat(
         res = await httpCall('POST', `${siteOf(secret.site).apiBase}/autoclaw-proxy/proxy/autoclaw/chat/completions`,
           { ...apiHeaders(secret), Accept: 'text/event-stream' }, body)
       }
-      let content = ''
-      for (const line of res.text.split('\n')) {
-        const t = line.trim()
-        if (!t.startsWith('data:')) continue
-        const payload = t.slice(5).trim()
-        if (!payload || payload === '[DONE]') continue
-        try {
-          const j = JSON.parse(payload) as { choices?: { delta?: { content?: string } }[] }
-          content += j.choices?.[0]?.delta?.content ?? ''
-        } catch { /* 跳过 */ }
-      }
-      if (res.status === 200 && content) {
+      const parsed = parseAutoclawChatResponse(res.text)
+      // 668：只有推理没有正文也算调用成功（思考模型截断/只吐推理），
+      // 不再误判调用失败；正文优先，推理兜底展示
+      const content = parsed.content || parsed.reasoning
+      if (res.status === 200 && content && !parsed.errorMessage) {
         if (opts.onDelta) opts.onDelta(content)
         patchMeta(meta.id, { lastError: undefined, cooldownUntil: undefined })
         recordPoolUsage({ at: Date.now(), accountId: meta.id, accountLabel: `AutoClaw·${maskPhoneLabel(meta.label)}`, model: model, ok: true, attempt: 1, chars: content.length })
@@ -510,12 +579,19 @@ export async function autoclawChat(
       }
       if (res.status === 401) patchMeta(meta.id, { needsRelogin: true, lastError: '登录态过期，请重新登录' })
       else if (res.status === 403 || res.status === 429) patchMeta(meta.id, { cooldownUntil: Date.now() + 30 * 60 * 1000, lastError: '额度不足或限流，冷却 30 分钟' })
-      lastError = `AutoClaw ${maskPhoneLabel(meta.label)} 失败（HTTP ${res.status}）：${res.text.slice(0, 200)}`
+      const detail = parsed.errorMessage ?? res.text.slice(0, 200)
+      const message = `AutoClaw ${maskPhoneLabel(meta.label)} 失败（HTTP ${res.status}）：${detail}`
+      failures.push({ label: maskPhoneLabel(meta.label), status: res.status, kind: classifyAutoclawFailure(res.status, detail), message })
       recordPoolUsage({ at: Date.now(), accountId: meta.id, accountLabel: `AutoClaw·${maskPhoneLabel(meta.label)}`, model: model, ok: false, attempt: 1, chars: 0 })
     } catch (e) {
-      lastError = e instanceof Error ? e.message : String(e)
+      const message = e instanceof Error ? e.message : String(e)
+      failures.push({ label: maskPhoneLabel(meta.label), kind: classifyAutoclawFailure(undefined, message), message })
       recordPoolUsage({ at: Date.now(), accountId: meta.id, accountLabel: `AutoClaw·${maskPhoneLabel(meta.label)}`, model: model, ok: false, attempt: 1, chars: 0 })
     }
   }
-  throw new Error(lastError || 'AutoClaw 全部账号不可用')
+  const picked = pickAutoclawFailure(failures)
+  if (!picked) throw new Error('AutoClaw 全部账号不可用')
+  const brief = failures.map(f => `${f.label}：${f.message}`).join('；').slice(0, 400)
+  // probeKind 结构化分类给探测中心：403=quota 不许再被通用规则判密钥失效
+  throw Object.assign(new Error(failures.length > 1 ? `${picked.message}（全部账号失败：${brief}）` : picked.message), { probeKind: picked.kind })
 }

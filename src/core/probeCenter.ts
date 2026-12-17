@@ -152,6 +152,13 @@ export function isProbeFresh(r: ProbeResult | undefined, now: number): boolean {
 
 /** 把任意错误归类为探测失败类型 + 人话原因（复用免费链分类口径，同一事实同一分类） */
 export function classifyProbeError(e: unknown): { kind: ProbeFailKind; reason: string; retryAfterSec?: number; rawError: string } {
+  // v0.1.668：调用方已坐实分类时以结构化 probeKind 为准（如 AutoClaw 403 是
+  // 额度/权限不是密钥失效），通用文案规则只作兜底，不许覆盖坐实结论
+  const declared = (e as { probeKind?: unknown })?.probeKind
+  if (typeof declared === 'string' && declared in PROBE_FAIL_LABEL) {
+    const kind = declared as ProbeFailKind
+    return { kind, reason: PROBE_FAIL_LABEL[kind], rawError: ((e as Error)?.message ?? String(e ?? '')).slice(0, 500) }
+  }
   const cls = classifyChainError(e)
   const low = cls.message.toLowerCase()
   let kind: ProbeFailKind
@@ -256,6 +263,26 @@ export function purgeUnverifiedVisionResults(now = Date.now()): number {
   if (cleared > 0) saveProbeStore(store)
   void now
   return cleared
+}
+
+/**
+ * v0.1.668 存量清理：668 前 AutoClaw 池模型测活三处误判（403 判密钥失效、
+ * 只报末位账号错误、推理流判调用失败），已存的 autoclaw 不可用结论不可信，
+ * 一次性清掉让其按新口径重测；可用结论与其它平台不动。幂等（标记键）。
+ */
+const PURGE_668_KEY = 'acm.probeCenter.purge668.v1'
+export function purgeStaleAutoclawProbeResults(): number {
+  try {
+    if (localStorage.getItem(PURGE_668_KEY)) return 0
+    const store = loadProbeStore()
+    let cleared = 0
+    for (const [id, r] of Object.entries(store.results)) {
+      if (id.startsWith('autoclaw:') && !r.ok) { delete store.results[id]; cleared++ }
+    }
+    if (cleared > 0) saveProbeStore(store)
+    localStorage.setItem(PURGE_668_KEY, '1')
+    return cleared
+  } catch { return 0 }
 }
 
 /** 只播种不覆盖：已有结果时不写入（健康检查/门槛等既有事实作被动数据源用） */

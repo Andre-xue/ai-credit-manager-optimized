@@ -81,7 +81,7 @@ import { suggestModels, type SuggestEntry } from '../core/modelSuggest'
 import {
   loadProbeStore, syncProbeTargets, recordProbeOutcome, seedProbeOutcome, classifyProbeError,
   probeSummary, probeAvailSummary, probeState, unavailableTargets, rankProbeGroup, selectProbeBatch, medianSamples, decideClickProbe,
-  purgeUnverifiedVisionResults, PROBE_FRESH_MS,
+  purgeUnverifiedVisionResults, purgeStaleAutoclawProbeResults, PROBE_FRESH_MS,
   PROBE_CHANGED_EVENT, PROBE_FAIL_LABEL, type ProbeTarget, type ProbeGroup,
 } from '../core/probeCenter'
 import { makeVisionCode, visionChallengePrompt, visionReplyProvesReading, renderVisionChallengeImage } from '../core/visionProbe'
@@ -875,7 +875,7 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
   }, [])
   // v0.1.531：一次性清掉 531 前被动推断出的未验证 visionOk（假阳性污染源，
   // 见 probeCenter.purgeUnverifiedVisionResults）；清完刷新本地状态。
-  useEffect(() => { if (purgeUnverifiedVisionResults() > 0) setProbeStore(loadProbeStore()) }, [])
+  useEffect(() => { if (purgeUnverifiedVisionResults() + purgeStaleAutoclawProbeResults() > 0) setProbeStore(loadProbeStore()) }, [])
   const [probeRunning, setProbeRunning] = useState(false)
   const probingRef = useRef(false)
   const [probePanelOpen, setProbePanelOpen] = useState(false)
