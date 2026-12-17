@@ -46,13 +46,16 @@ describe('三段选择器级联分组（v0.1.496）', () => {
       pool('marvis:auto', 'Marvis · 自动（1M）'),
       pool('autoclaw:glm', 'AutoClaw · GLM'),
       pool('doubao:seed', '豆包 · Seed'),
+      pool('teleagent:chat-pro', '天翼 AI · 智能'),
+      pool('minimax:MiniMax-M4', 'MiniMax · MiniMax M4'),
     ])
-    expect(groups.map(g => g.platformName)).toEqual(['Marvis 账号池', 'AutoClaw 账号池', '豆包账号池'])
-    expect(groups.map(g => g.platformKey)).toEqual(['pool:marvis', 'pool:autoclaw', 'pool:doubao'])
+    expect(groups.map(g => g.platformName)).toEqual(['Marvis 账号池', 'AutoClaw 账号池', '豆包账号池', '天翼账号池', 'MiniMax 账号池'])
+    expect(groups.map(g => g.platformKey)).toEqual(['pool:marvis', 'pool:autoclaw', 'pool:doubao', 'pool:teleagent', 'pool:minimax'])
     expect(groups[0].options).toHaveLength(2)
     // 模型名去掉「平台 · 」前缀，平台胶囊已标明平台
     expect(modelNameOf(pool('marvis:hunyuan-vision', 'Marvis · 混元视觉（32K）'))).toBe('混元视觉（32K）')
     expect(modelNameOf(pool('doubao:seed', '豆包 · Seed'))).toBe('Seed')
+    expect(modelNameOf(pool('teleagent:chat-pro', '天翼 AI · 智能'))).toBe('智能')
   })
 
   it('本地模型归 Ollama 平台', () => {

@@ -188,7 +188,7 @@ export function defaultCategoryForProvider(providerId?: string): NoteCategory {
 /** 选择模型七分类（v0.1.646 Ethan 拍板）：免费型/账号池/通用型/文字型/文图型/图视型/外接型 */
 export const MODEL_BUCKETS = ['免费型', '账号池', '通用型', '文字型', '文图型', '图视型', '外接型'] as const
 export type ModelBucket = typeof MODEL_BUCKETS[number]
-const POOL_KEY_PREFIXES = ['wbpool:', 'marvis:', 'autoclaw:', 'doubao:']
+const POOL_KEY_PREFIXES = ['wbpool:', 'marvis:', 'autoclaw:', 'doubao:', 'teleagent:', 'minimax:']
 /** 选项归桶：池模型→账号池；生图/视频→图视型；看图理解→文图型；免Key/免费额度→免费型 */
 export function bucketOfOption(o: { key: string; category: string; free?: boolean; vision?: boolean }): ModelBucket {
   if (POOL_KEY_PREFIXES.some(p => o.key.startsWith(p))) return '账号池'

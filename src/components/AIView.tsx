@@ -61,6 +61,7 @@ import { hasPoolAccounts, poolChat, poolModelOptionLabels, setPoolModelPref, get
 import { hasMarvisAccounts, marvisChat } from '../core/marvis'
 import { hasAutoclawAccounts, autoclawChat } from '../core/autoclaw'
 import { hasDoubaoAccounts, doubaoChat } from '../core/doubaoPool'
+import { hasTeleagentAccounts, hasMinimaxAccounts, teleagentPoolChat, minimaxPoolChat } from '../core/extraPoolChat'
 import {
   currentPoolModels, refreshPoolModels, POOL_MODELS_EVENT,
   type PoolCatalogModel, type PoolCatalogPlatform,
@@ -237,6 +238,8 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
     marvis: currentPoolModels('marvis').models,
     autoclaw: currentPoolModels('autoclaw').models,
     doubao: currentPoolModels('doubao').models,
+    teleagent: currentPoolModels('teleagent').models,
+    minimax: currentPoolModels('minimax').models,
   }))
   const [, setPoolDefaultNonce] = useState(0)
   // v0.1.543：完整选择存档（分类/平台/模型/引擎/推理）在挂载时一次性读入，
@@ -868,7 +871,15 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
     () => poolOptions('doubao', '豆包', hasDoubaoAccounts()),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [modelOpen, poolCatalog])
-  const allOptions = useMemo(() => [...upstreamOptions, ...apisFreeOptions, ...wbPoolOptions, ...marvisOptions, ...autoclawOptions, ...doubaoOptions, ...freeOwnOptions, ...ownOptions, ...localOptions], [upstreamOptions, apisFreeOptions, wbPoolOptions, freeOwnOptions, ownOptions, localOptions, marvisOptions, autoclawOptions, doubaoOptions])
+  const teleagentOptions = useMemo(
+    () => poolOptions('teleagent', '天翼 AI', hasTeleagentAccounts()),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [modelOpen, poolCatalog])
+  const minimaxOptions = useMemo(
+    () => poolOptions('minimax', 'MiniMax', hasMinimaxAccounts()),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [modelOpen, poolCatalog])
+  const allOptions = useMemo(() => [...upstreamOptions, ...apisFreeOptions, ...wbPoolOptions, ...marvisOptions, ...autoclawOptions, ...doubaoOptions, ...teleagentOptions, ...minimaxOptions, ...freeOwnOptions, ...ownOptions, ...localOptions], [upstreamOptions, apisFreeOptions, wbPoolOptions, freeOwnOptions, ownOptions, localOptions, marvisOptions, autoclawOptions, doubaoOptions, teleagentOptions, minimaxOptions])
   const visibleOptions = useMemo(() => allOptions.filter(o => bucketOfOption(o) === category), [category, allOptions])
   const selectedOption = allOptions.find(o => o.key === model) ?? null
   // 三段选择器（v0.1.496）：当前分类的选项按平台分组（第二段的数据来源，纯视图分组）
@@ -920,7 +931,7 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
         autoProbe: (fn === 'chat' || fn === 'vision') && o.wbpool !== '',
         // v0.1.608：池模型同池护栏——每轮主动探测只测一个（poolKey），
         // 可用状态按池探测结果展示，不逐个烧池积分
-        ...(o.wbpool ? { poolKey: 'wbpool' } : o.key.startsWith('marvis:') ? { poolKey: 'marvis' } : o.key.startsWith('autoclaw:') ? { poolKey: 'autoclaw' } : o.key.startsWith('doubao:') ? { poolKey: 'doubao' } : {}),
+        ...(o.wbpool ? { poolKey: 'wbpool' } : o.key.startsWith('marvis:') ? { poolKey: 'marvis' } : o.key.startsWith('autoclaw:') ? { poolKey: 'autoclaw' } : o.key.startsWith('doubao:') ? { poolKey: 'doubao' } : o.key.startsWith('teleagent:') ? { poolKey: 'teleagent' } : o.key.startsWith('minimax:') ? { poolKey: 'minimax' } : {}),
       })
     }
     for (const o of ownOptions) {
@@ -1054,6 +1065,15 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
         const t0 = Date.now()
         try {
           await marvisChat([{ role: 'user', content: 'Reply with OK' }], { model: opt.key.slice('marvis:'.length) })
+          recordProbeOutcome(t.id, { ok: true, ms: Date.now() - t0, source: 'active' })
+        } catch (e) { const c = classifyProbeError(e); recordProbeOutcome(t.id, { ok: false, source: 'active', failKind: c.kind, failReason: c.reason, rawError: c.rawError, retryAfterSec: c.retryAfterSec }) }
+        return null
+      }
+      if (opt.key.startsWith('teleagent:') || opt.key.startsWith('minimax:')) {
+        const t0 = Date.now()
+        try {
+          const chat = opt.key.startsWith('teleagent:') ? teleagentPoolChat : minimaxPoolChat
+          await chat([{ role: 'user', content: 'Reply with OK' }], { model: opt.key.slice(opt.key.indexOf(':') + 1) })
           recordProbeOutcome(t.id, { ok: true, ms: Date.now() - t0, source: 'active' })
         } catch (e) { const c = classifyProbeError(e); recordProbeOutcome(t.id, { ok: false, source: 'active', failKind: c.kind, failReason: c.reason, rawError: c.rawError, retryAfterSec: c.retryAfterSec }) }
         return null
@@ -1290,7 +1310,7 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
     } catch { if (seq === wbPoolLoadRef.current) setWbPoolPhase('error') }
   }, [resolvePwd])
   const refreshPoolCatalogs = useCallback(() => {
-    for (const p of ['marvis', 'autoclaw', 'doubao'] as PoolCatalogPlatform[]) {
+    for (const p of ['marvis', 'autoclaw', 'doubao', 'teleagent', 'minimax'] as PoolCatalogPlatform[]) {
       void refreshPoolModels(p).then(r => {
         setPoolCatalog(prev => (prev[p] === r.models ? prev : { ...prev, [p]: r.models }))
       }).catch(() => { /* 回落清单已在 state */ })
@@ -1857,6 +1877,17 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
       let acc = ''
       const r = await marvisChat(msgs, {
         model: opt.key.slice('marvis:'.length),
+        onDelta: d => { acc += d; if (onDelta) onDelta(d); else setStreamingText(acc) },
+      })
+      recordProbeOutcome(opt.key, { ok: true, source: 'passive' })
+      return r.text
+    }
+    if (opt?.key.startsWith('teleagent:') || opt?.key.startsWith('minimax:')) {
+      const msgs = [{ role: 'system', content: effectiveSystemPrompt }, ...voiceHistory.map(m => ({ role: m.role, content: m.content })), { role: 'user', content }]
+      let acc = ''
+      const chat = opt.key.startsWith('teleagent:') ? teleagentPoolChat : minimaxPoolChat
+      const r = await chat(msgs, {
+        model: opt.key.slice(opt.key.indexOf(':') + 1),
         onDelta: d => { acc += d; if (onDelta) onDelta(d); else setStreamingText(acc) },
       })
       recordProbeOutcome(opt.key, { ok: true, source: 'passive' })
@@ -2954,7 +2985,7 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
     for (const o of allOptions) {
       if (o.account) continue
       const mid = o.localModel ?? freeModelIdOf(o)
-      out.push({ id: `${o.key}:${o.category}`, name: modelNameOf(o), modelId: mid, platformName: platformNameOf(o), category: /^(wbpool|marvis|autoclaw|doubao):/.test(o.key) ? '账号池' : o.category, optionKey: o.key, platformKey: platformKeyOf(o) })
+      out.push({ id: `${o.key}:${o.category}`, name: modelNameOf(o), modelId: mid, platformName: platformNameOf(o), category: /^(wbpool|marvis|autoclaw|doubao|teleagent|minimax):/.test(o.key) ? '账号池' : o.category, optionKey: o.key, platformKey: platformKeyOf(o) })
     }
     for (const o of ownOptions) {
       const acct = o.account!

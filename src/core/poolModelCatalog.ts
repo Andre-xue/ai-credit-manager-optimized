@@ -31,7 +31,7 @@ export const POOL_CATALOG_PLATFORMS: PoolCatalogPlatform[] = [
   'teleagent', 'lingxi', 'dumate', 'xiaohuanxiong', 'qoder-cn', 'qoder-intl', 'minimax',
 ]
 /** 有聊天路由进 AI 助手的池平台（其余平台目录只在平台详情展示/选默认，不造假发送入口） */
-export const POOL_CHAT_PLATFORMS: PoolCatalogPlatform[] = ['workbuddy', 'marvis', 'autoclaw', 'doubao']
+export const POOL_CHAT_PLATFORMS: PoolCatalogPlatform[] = ['workbuddy', 'marvis', 'autoclaw', 'doubao', 'teleagent', 'minimax']
 
 export interface PoolCatalogModel { id: string; name: string; note?: string }
 export interface PoolCatalogResult {

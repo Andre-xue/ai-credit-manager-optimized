@@ -39,6 +39,8 @@ const POOL_PLATFORMS = [
   { prefix: 'marvis:', key: 'pool:marvis', name: 'Marvis 账号池', labelPrefix: 'Marvis · ' },
   { prefix: 'autoclaw:', key: 'pool:autoclaw', name: 'AutoClaw 账号池', labelPrefix: 'AutoClaw · ' },
   { prefix: 'doubao:', key: 'pool:doubao', name: '豆包账号池', labelPrefix: '豆包 · ' },
+  { prefix: 'teleagent:', key: 'pool:teleagent', name: '天翼账号池', labelPrefix: '天翼 AI · ' },
+  { prefix: 'minimax:', key: 'pool:minimax', name: 'MiniMax 账号池', labelPrefix: 'MiniMax · ' },
 ] as const
 const poolPlatformOf = (key: string) => POOL_PLATFORMS.find(p => key.startsWith(p.prefix))
 

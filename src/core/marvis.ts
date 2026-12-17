@@ -94,6 +94,7 @@ export async function upsertMarvisAccount(secret: MarvisSecret): Promise<{ meta:
     existing.label = label
     existing.needsRelogin = false
     existing.lastError = undefined
+    existing.walletError = undefined
     existing.cooldownUntil = undefined
     writeFile(list)
     const { cipher: _c, ...meta } = existing
@@ -272,14 +273,24 @@ async function httpFull(method: string, url: string, headers: Record<string, str
 
 export function parseSetCookies(header: string): Record<string, string> {
   const out: Record<string, string> = {}
-  // 多个 Set-Cookie 被合并时以 ", name=" 分隔；值里可能含逗号的 expires 先剔除
+  // 多个 Set-Cookie 被合并时以 ", name=" 分隔；值里可能含逗号的 expires 先剔除。
+  // 与 xdpool 已验证口径一致：同名 cookie 只认第一个、token 值原样保留不做
+  // decodeURIComponent——服务端下发的编码形态就是后续请求头要带回去的形态，
+  // 解码或认后一个同名值都会让刚登录的凭据钱包/续期立刻鉴权失败（671）。
   const cleaned = header.replace(/expires=[^;,]+/gi, '')
   for (const part of cleaned.split(/,\s*(?=[A-Za-z0-9_-]+=)/)) {
     const first = part.split(';')[0]
     const eq = first.indexOf('=')
-    if (eq > 0) out[first.slice(0, eq).trim().toLowerCase()] = decodeURIComponent(first.slice(eq + 1).trim())
+    if (eq > 0) {
+      const name = first.slice(0, eq).trim().toLowerCase()
+      if (!(name in out)) out[name] = first.slice(eq + 1).trim()
+    }
   }
   return out
+}
+
+function safeDecodeCookie(value: string): string {
+  try { return decodeURIComponent(value) } catch { return value }
 }
 
 /** access_token_expire_time 解析：epoch 秒/毫秒、时长秒都兼容；解析出过去时间视为无效回落（微信 2 小时、QQ 30 天），避免一登录就判过期反复续期。 */
@@ -306,7 +317,7 @@ export async function exchangeMarvisCode(kind: 'qq' | 'wx', code: string, state:
   const expiresAt = parseMarvisExpiry(cookies.access_token_expire_time, kind)
   return {
     openid, accessToken, refreshToken,
-    nickname: cookies.nickname ?? '',
+    nickname: safeDecodeCookie(cookies.nickname ?? ''),
     loginType: kind === 'qq' ? '1' : '2',
     guid, expiresAt, lastRefreshAt: Date.now(),
   }
@@ -354,9 +365,15 @@ export async function loginMarvis(kind: 'qq' | 'wx'): Promise<{ meta: MarvisAcco
   const { code, state, guid } = await captureMarvisCallback(kind)
   const secret = await exchangeMarvisCode(kind, code, state, guid)
   const saved = await upsertMarvisAccount(secret)
-  // 登录后立刻拉钱包验证凭据真有效；失败如实标注，不删账号
+  // 登录后立刻拉钱包验证凭据真有效；失败如实标注，不删账号。
+  // 验证后回读 meta：若仍被标需重新登录，不能再报「登录成功」误导（671），
+  // 把真实原因抛给界面；账号与凭据已保存，保活复核或再次登录都能接上。
   try { await refreshMarvisWallet(saved.meta.id) } catch { /* 钱包错误已写入 meta */ }
-  return saved
+  const meta = listMarvisAccounts().find(a => a.id === saved.meta.id) ?? saved.meta
+  if (meta.needsRelogin) {
+    throw new Error(`Marvis 登录凭据已保存，但验证仍失败：${meta.walletError || meta.lastError || '登录态已失效，请重新登录'}`)
+  }
+  return { meta, updated: saved.updated }
 }
 
 // ---------------- 钱包 / 续期 ----------------
@@ -470,12 +487,20 @@ async function doRefreshSecret(id: string, passed: MarvisSecret): Promise<Marvis
     }
     const parsed = parseMarvisRefresh(parseJson(res.text), secret)
     if (parsed.next) {
+      // 续期期间用户刚重新登录保存了新凭据：旧会话续出的 token 不能覆盖新登录
+      // （新登录可能已让旧会话作废，覆盖回去就成了「登录成功仍标失效」671）。
+      const latest = await loadSecret(id)
+      if (latest && (latest.refreshToken !== secret.refreshToken || latest.accessToken !== secret.accessToken)
+        && (latest.lastRefreshAt ?? 0) > (secret.lastRefreshAt ?? 0)) {
+        patchMeta(id, { needsRelogin: false, lastError: undefined, walletError: undefined })
+        return latest
+      }
       await upsertMarvisAccount(parsed.next)
       return parsed.next
     }
     if (parsed.terminal) {
       const latest = await loadSecret(id)
-      if (latest && !tried.has(latest.refreshToken)) { secret = latest; continue }
+      if (latest && (!tried.has(latest.refreshToken) || latest.accessToken !== secret.accessToken)) { secret = latest; continue }
       patchMeta(id, { needsRelogin: true, lastError: '登录态已失效，请重新登录' })
       throw new Error('Marvis 登录态已失效，请重新登录')
     }
@@ -490,15 +515,29 @@ async function doRefreshSecret(id: string, passed: MarvisSecret): Promise<Marvis
  * 非终态失败不标失效，下轮再试。
  */
 let keepaliveRunning = false
+/** 已对哪一版凭据做过失效标记复核（id -> lastRefreshAt），同版只复核一次防风控 */
+const reloginRechecked = new Map<string, number>()
 export async function marvisKeepaliveTick(now = Date.now()): Promise<number> {
   if (keepaliveRunning) return 0
   keepaliveRunning = true
   let renewed = 0
   try {
     for (const meta of listMarvisAccounts()) {
-      if (meta.needsRelogin) continue
       const secret = await loadSecret(meta.id)
       if (!secret) continue
+      if (meta.needsRelogin) {
+        // 失效标记可能是旧续期竞态/跨端同步盖回来的陈旧状态，而存储里已是
+        // 刚登录的新凭据（671：登录成功卡片一直标失效、保活又跳过永不自愈）。
+        // 凭据新鲜（未过期且近期登录/续期）时用钱包实测复核一次：通了清标记，
+        // 不通保持标记；同版凭据只复核一次，不反复撞上游。
+        const fresh = secret.expiresAt - now >= MARVIS_REFRESH_MARGIN_MS
+          && !!secret.lastRefreshAt && now - secret.lastRefreshAt < MARVIS_KEEPALIVE_MS
+        if (fresh && reloginRechecked.get(meta.id) !== secret.lastRefreshAt) {
+          reloginRechecked.set(meta.id, secret.lastRefreshAt!)
+          try { await refreshMarvisWallet(meta.id); renewed++ } catch { /* 标记保持 */ }
+        }
+        continue
+      }
       if (!marvisKeepaliveDue(secret, now, marvisKeepaliveJitterMs(meta.id, secret.guid))) continue
       try { await refreshSecret(meta.id, secret); renewed++ } catch { /* 已按终态/非终态分别标注 */ }
     }
@@ -539,7 +578,7 @@ export async function refreshMarvisWallet(id: string): Promise<MarvisWallet> {
         || `响应体为空（content-type=${res.headers['content-type'] ?? '无'}）`
       throw new Error(`钱包查询失败（HTTP ${res.status}${code !== undefined ? `，码 ${String(code)}` : ''}）：${detail}`)
     }
-    patchMeta(id, { wallet, walletError: undefined, needsRelogin: false })
+    patchMeta(id, { wallet, walletError: undefined, lastError: undefined, needsRelogin: false })
     return wallet
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e)

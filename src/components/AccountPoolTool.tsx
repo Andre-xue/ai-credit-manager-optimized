@@ -135,15 +135,19 @@ export function AccountPoolTool({ sessionPwd, onUnlock, notify, onOpenAgents, vi
 
   // 主页：国内/国外分页、横滑一排/网格一屏、紧凑平台卡（只展示状态，无自动化开关行）
   const lastRun = readLastCheckinRun()
-  const signedToday = (pname: string) =>
-    checkinRunIsToday(lastRun) && (lastRun?.items.some(i => i.label.startsWith(pname) && i.outcome !== 'error') ?? false)
+  // 全部账号都签了才算已签（671：多账号只签一个不能报已签，补记留痕后也不误报待签）
+  const signedToday = (pname: string, total = 1) => {
+    if (!checkinRunIsToday(lastRun) || !lastRun) return false
+    const done = new Set(lastRun.items.filter(i => i.label.startsWith(pname) && i.outcome !== 'error').map(i => i.label))
+    return done.size >= Math.max(1, total)
+  }
   const poolFoot = (current: string) => (
     <><span className="pp-dot" /><span className="pp-dim">{t('当前使用')}</span>
       <span style={{ fontWeight: 600, overflowWrap: 'anywhere' }}>{current || '—'}</span></>
   )
-  const signFoot = (joined: boolean, pname: string) => joined
-    ? <><span className={`pp-dot ${signedToday(pname) ? 'ok' : 'todo'}`} /><span className="pp-dim">{t('今日')}</span>
-        <span style={{ fontWeight: 600 }}>{signedToday(pname) ? t('已签') : t('待签')}</span></>
+  const signFoot = (joined: boolean, pname: string, total = 1) => joined
+    ? <><span className={`pp-dot ${signedToday(pname, total) ? 'ok' : 'todo'}`} /><span className="pp-dim">{t('今日')}</span>
+        <span style={{ fontWeight: 600 }}>{signedToday(pname, total) ? t('已签') : t('待签')}</span></>
     : <span className="pp-add">＋ {t('添加账号')}</span>
   const poolMeta = (n: number, platform: string) => (
     <><b>{n}</b> {t('个账号')} · {t('策略')} <b>{strategyLabel(platform)}</b></>
@@ -199,7 +203,7 @@ export function AccountPoolTool({ sessionPwd, onUnlock, notify, onOpenAgents, vi
     (() => {
       const db = listDoubaoAccounts()
       const cur = db.find(a => a.id === currentAccountId(db, 'doubao'))
-      const pending = db.length && !signedToday('豆包') ? db.length : 0
+      const pending = db.length && !signedToday('豆包', db.length) ? db.length : 0
       return {
         key: 'doubao', name: t('豆包'), short: t('豆'), color: '#4a7dd4',
         joined: db.length > 0, badge: db.length ? t('已接入') : t('未添加'),
@@ -227,7 +231,7 @@ export function AccountPoolTool({ sessionPwd, onUnlock, notify, onOpenAgents, vi
         joined: n > 0, badge: n ? t('已接入') : t('未添加'),
         value: '—', unit: t(unit),
         meta: <><b>{n}</b> {t('个账号')} · {t('每日签到')}</>,
-        foot: signFoot(n > 0, pname),
+        foot: signFoot(n > 0, pname, n),
         onClick: () => setView(`checkin:${pid}`),
       } satisfies CompactPlatformCard
     }),
@@ -250,7 +254,7 @@ export function AccountPoolTool({ sessionPwd, onUnlock, notify, onOpenAgents, vi
         joined: n > 0, badge: n ? t('已接入') : t('未添加'),
         value: '—', unit: t('每日签到'),
         meta: <><b>{n}</b> {t('个账号')} · {t('每日签到')}</>,
-        foot: signFoot(n > 0, pname),
+        foot: signFoot(n > 0, pname, n),
         onClick: () => setView('checkin:qoder-intl'),
       } satisfies CompactPlatformCard
     })(),

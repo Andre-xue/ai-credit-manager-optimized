@@ -268,17 +268,27 @@ function mmCheckBase(body: Json): void {
 
 const mmTz = () => encodeURIComponent(Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Shanghai')
 
+const truthy = (v: unknown): boolean => v === true || v === 1 || v === '1' || v === 'true'
+const mmDayClaimed = (d: Json): boolean =>
+  num(d.status) === 3 || truthy(d.claimed) || truthy(d.is_claimed) || truthy(d.received) || truthy(d.is_received)
+const mmDayClaimable = (d: Json): boolean =>
+  num(d.status) === 2 || truthy(d.can_claim) || truthy(d.claimable) || truthy(d.is_claimable)
+
 export function parseMinimaxStatus(body: Json): CheckinStatus {
   mmCheckBase(body)
-  const daysRaw = obj(body.data).days
+  const data = obj(body.data)
+  const daysRaw = data.days ?? data.list ?? data.signin_days ?? data.sign_days ?? body.days
   const daysArr = Array.isArray(daysRaw) ? daysRaw.map(d => obj(d)) : []
+  const todayStr = new Date().toLocaleDateString('en-CA')
+  const isTodayDay = (d: Json): boolean =>
+    truthy(d.is_today) || truthy(d.isToday) || str(d.date).slice(0, 10) === todayStr || str(d.day).slice(0, 10) === todayStr
   const panel: CheckinDay[] = daysArr.map(d => ({
-    dayNo: num(d.day_no),
-    isToday: d.is_today === true,
+    dayNo: num(d.day_no ?? d.dayNo),
+    isToday: isTodayDay(d),
     points: num(d.points) + num(d.bonus_points),
-    claimed: num(d.status) === 3,
+    claimed: mmDayClaimed(d),
   }))
-  const today = daysArr.find(d => d.is_today === true)
+  const today = daysArr.find(isTodayDay)
   if (!today) return { state: 'unavailable', message: '上游没有返回今天的签到信息', points: 0, streakDays: 0, days: panel }
   const points = num(today.points) + num(today.bonus_points)
   const st = num(today.status)
@@ -290,8 +300,9 @@ export function parseMinimaxStatus(body: Json): CheckinStatus {
     if (sorted[i].claimed) streak++
     else if (i !== todayIdx) break
   }
-  if (st === 2) return { state: 'claimable', message: `可签到 +${points} 积分`, points, streakDays: streak, days: panel }
-  if (st === 3) return { state: 'claimed', message: '今日已签到', points, streakDays: streak, days: panel }
+  // 已领优先于可领：上游字段并存时不能把已签误报待签到（671）
+  if (mmDayClaimed(today)) return { state: 'claimed', message: '今日已签到', points, streakDays: streak, days: panel }
+  if (mmDayClaimable(today)) return { state: 'claimable', message: `可签到 +${points} 积分`, points, streakDays: streak, days: panel }
   if (st === 1) return { state: 'unavailable', message: '今日暂不可签', points, streakDays: streak, days: panel }
   return { state: 'unknown', message: '签到状态未知', points, streakDays: streak, days: panel }
 }
@@ -307,13 +318,36 @@ async function minimaxApi(cred: CheckinCred, path: string, method: 'GET' | 'POST
   return body
 }
 
+/** MiniMax 余额解析（671）：details 数组逐项剩余量求和，字段名/层级变体都认；
+ *  第二个账号此前因形态不同恒「余额未查询」。认不出返回 undefined 不编造。 */
+export function parseMinimaxBalance(body: Json): number | undefined {
+  const data = obj(body.data)
+  const raw = data.details ?? data.list ?? data.items ?? body.details ?? (Array.isArray(body.data) ? body.data : undefined)
+  if (Array.isArray(raw)) {
+    let sum = 0
+    let seen = false
+    for (const d of raw) {
+      const o = obj(d)
+      const v = o.remaining_amount ?? o.remaining ?? o.balance ?? o.available_amount ?? o.available ?? o.amount ?? o.credit
+      if (v !== undefined && v !== null && v !== '') { sum += num(v); seen = true }
+    }
+    if (seen) return sum
+    if (!raw.length) return 0
+  }
+  const direct = data.balance ?? data.total_balance ?? data.credit_balance ?? data.remaining_amount ?? data.available_amount ?? body.balance
+  if (direct !== undefined && direct !== null && direct !== '') return num(direct)
+  return undefined
+}
+
 async function minimaxBalance(cred: CheckinCred): Promise<number | undefined> {
   try {
     const body = await minimaxApi(cred, '/minimax-cloud/api/v1/credit/details', 'GET')
-    const raw = obj(body.data).details ?? body.details
-    if (!Array.isArray(raw)) return undefined
-    return raw.reduce((sum, d) => sum + num(obj(d).remaining_amount), 0)
-  } catch { return undefined }
+    return parseMinimaxBalance(body)
+  } catch (e) {
+    // 401 不能吞：抛给 withFreshCred 续期后整查重试，否则余额恒未查询
+    if ((e as Error)?.message === '__UNAUTHORIZED__') throw e
+    return undefined
+  }
 }
 
 // ---------------- WorkBuddy ----------------

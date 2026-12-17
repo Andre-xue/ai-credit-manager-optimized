@@ -18,6 +18,8 @@ describe('模型弹窗账号池选单独账户（v0.1.669）', () => {
     expect(poolPickerPlatformOf('pool:marvis')).toBe('marvis')
     expect(poolPickerPlatformOf('pool:autoclaw')).toBe('autoclaw')
     expect(poolPickerPlatformOf('pool:doubao')).toBe('doubao')
+    expect(poolPickerPlatformOf('pool:teleagent')).toBe('teleagent')
+    expect(poolPickerPlatformOf('pool:minimax')).toBe('minimax')
     expect(poolPickerPlatformOf('up:zen')).toBeNull()
     expect(poolPickerPlatformOf('own:x')).toBeNull()
   })

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { parseMinimaxStatus, parseWorkbuddyStatus } from './checkin'
+import { parseMinimaxStatus, parseMinimaxBalance, parseWorkbuddyStatus } from './checkin'
 
 describe('checkin.parseMinimaxStatus', () => {
   const days = [
@@ -26,6 +26,20 @@ describe('checkin.parseMinimaxStatus', () => {
   })
   it('没有今天数据时报不可用', () => {
     expect(parseMinimaxStatus({ data: { days: [] } }).state).toBe('unavailable')
+  })
+  it('字段变体：is_today=1、claimed 布尔优先于可领（671 已签误报待签）', () => {
+    const st = parseMinimaxStatus({ data: { days: [
+      { day_no: 1, is_today: 1, points: 400, status: 2, claimed: true },
+    ] } })
+    expect(st.state).toBe('claimed')
+  })
+  it('余额形态变体都认，认不出不编造（671 第二账号余额未查询）', () => {
+    expect(parseMinimaxBalance({ data: { details: [{ remaining_amount: 11000 }] } })).toBe(11000)
+    expect(parseMinimaxBalance({ data: { details: [{ remaining: '400' }, { balance: 600 }] } })).toBe(1000)
+    expect(parseMinimaxBalance({ data: { balance: 800 } })).toBe(800)
+    expect(parseMinimaxBalance({ data: [{ available_amount: 200 }] })).toBe(200)
+    expect(parseMinimaxBalance({ data: { details: [] } })).toBe(0)
+    expect(parseMinimaxBalance({ data: {} })).toBeUndefined()
   })
 })
 

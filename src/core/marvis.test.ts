@@ -31,7 +31,13 @@ describe('marvis login helpers', () => {
     expect(c.openid).toBe('abc')
     expect(c.accesstoken).toBe('tok')
     expect(c.refreshtoken).toBe('ref')
-    expect(c.nickname).toBe('小明')
+    // 671：cookie 值原样保留（昵称在 exchange 时才解码），token 不许被解码改形
+    expect(c.nickname).toBe('%E5%B0%8F%E6%98%8E')
+  })
+  it('同名 cookie 只认第一个、token 编码形态原样保留（671 登录成功仍标失效）', () => {
+    const c = parseSetCookies('openid=oid; Path=/, accesstoken=a%2Fb%3D; Path=/, accesstoken=stale; Path=/, refreshtoken=r%2Bx; Path=/, refreshtoken=; Path=/')
+    expect(c.accesstoken).toBe('a%2Fb%3D')
+    expect(c.refreshtoken).toBe('r%2Bx')
   })
 })
 

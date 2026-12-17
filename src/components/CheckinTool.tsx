@@ -17,7 +17,7 @@ import {
   migrateLegacyMinimaxCred, listMmMeta, addMmAccount, removeMmAccount,
   mmAccountStatuses, mmClaimOne, type MmAccountStatus,
 } from '../core/mmPool'
-import { getAutoCheckinEnabled, readLastCheckinRun, summarizeCheckinRun, recordCheckinOutcome, clearLastCheckinRun, type CheckinRun } from '../core/checkinRun'
+import { getAutoCheckinEnabled, readLastCheckinRun, summarizeCheckinRun, recordCheckinOutcome, recordAlreadyClaimed, clearLastCheckinRun, type CheckinRun } from '../core/checkinRun'
 import { platformMeta, TOKEN_PLATFORM_IDS, type CheckinPlatformId } from '../core/checkinPlatforms'
 import { CHECKIN_TAB_LABELS, checkinTabCategories, visibleCheckinTabs, readSavedCheckinTab, saveCheckinTab, resolveCheckinTab, type CheckinRegionFilter } from '../core/checkinTabs'
 import { listTokenMeta, addTokenAccount, upsertTokenAccount, removeTokenAccount, loadTokenSecret, exportTokenCredentials, importTokenCredentials, type TokenAccountMeta } from '../core/tokenPool'
@@ -364,7 +364,14 @@ export function CheckinTool({ sessionPwd, onUnlock, notify, onBack, onOpenPool, 
 
   const refreshMm = useCallback(async () => {
     setBusy('mm-status')
-    try { setMmStatuses(await mmAccountStatuses(sessionPwd)) } finally { setBusy('') }
+    try {
+      const rows = await mmAccountStatuses(sessionPwd)
+      setMmStatuses(rows)
+      // 实测已签补记留痕，主页/提醒不再误报待签到（671）
+      for (const s of rows) {
+        if (s.status?.state === 'claimed') recordAlreadyClaimed(`MiniMax · ${s.meta.label}`, s.status.message)
+      }
+    } finally { setBusy('') }
   }, [sessionPwd])
 
   useEffect(() => {

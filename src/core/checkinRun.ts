@@ -138,7 +138,10 @@ export async function countPendingCheckins(pwd?: string): Promise<number> {
     for (const s of await poolAccountStatuses(pwd)) if (s.status?.state === 'claimable') n++
   } catch { /* 该来源不可用时不计 */ }
   try {
-    for (const s of await mmAccountStatuses(pwd)) if (s.status?.state === 'claimable') n++
+    for (const s of await mmAccountStatuses(pwd)) {
+      if (s.status?.state === 'claimable') n++
+      else if (s.status?.state === 'claimed') recordAlreadyClaimed(`MiniMax · ${s.meta.label}`, s.status.message)
+    }
   } catch { /* 该来源不可用时不计 */ }
   for (const pid of TOKEN_PLATFORM_IDS) {
     for (const meta of listTokenMeta(pid)) {
@@ -282,6 +285,17 @@ function saveCheckinRun(run: CheckinRun): void {
  * 把一次手动领取的结果并入今日留痕：主页面里逐个签、全部签也走这里，
  * 这样菜单栏迷你窗和签到页看到的是同一份记录，双向同步。
  */
+/**
+ * 状态实测已签时补记留痕（671）：在别处签过/自动签到留痕缺失时，主页与提醒
+ * 只读留痕会误报待签到。已记过同标签非错误项则不重复写，避免事件刷新循环。
+ */
+export function recordAlreadyClaimed(label: string, message: string): boolean {
+  const prev = readLastCheckinRun()
+  if (checkinRunIsToday(prev) && prev?.items.some(i => i.label === label && i.outcome !== 'error')) return false
+  recordCheckinOutcome({ label, outcome: 'already', message })
+  return true
+}
+
 export function recordCheckinOutcome(item: CheckinRunItem): void {
   const prev = readLastCheckinRun()
   const base: CheckinRun = checkinRunIsToday(prev) && prev ? prev : { at: Date.now(), items: [] }

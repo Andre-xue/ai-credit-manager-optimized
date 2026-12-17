@@ -11,8 +11,10 @@ import { listPoolMeta, getPoolState } from './wbPool'
 import { listMarvisAccounts } from './marvis'
 import { listAutoclawAccounts, maskPhoneLabel } from './autoclaw'
 import { listDoubaoAccounts } from './doubaoPool'
+import { listTokenMeta } from './tokenPool'
+import { listMmMeta } from './mmPool'
 
-export type PoolPickerPlatform = 'workbuddy' | 'marvis' | 'autoclaw' | 'doubao'
+export type PoolPickerPlatform = 'workbuddy' | 'marvis' | 'autoclaw' | 'doubao' | 'teleagent' | 'minimax'
 export type PoolPickerStatus = 'ok' | 'warn' | 'bad' | 'off'
 
 export interface PoolPickerAccount {
@@ -35,6 +37,8 @@ export function poolPickerPlatformOf(platformKey: string): PoolPickerPlatform | 
   if (platformKey === 'pool:marvis') return 'marvis'
   if (platformKey === 'pool:autoclaw') return 'autoclaw'
   if (platformKey === 'pool:doubao') return 'doubao'
+  if (platformKey === 'pool:teleagent') return 'teleagent'
+  if (platformKey === 'pool:minimax') return 'minimax'
   return null
 }
 
@@ -106,6 +110,16 @@ export function listPoolPickerAccounts(platform: PoolPickerPlatform, now = Date.
         ...(m.wallet ? { balanceValue: fmtNum(m.wallet.total), balanceKey: '积分' } : { balanceKey: '余额未知' }),
         status: warn ? 'warn' as const : 'ok' as const, disabled: false,
       }
+    })
+  }
+  if (platform === 'teleagent' || platform === 'minimax') {
+    const metas = platform === 'teleagent' ? listTokenMeta('teleagent') : listMmMeta()
+    return metas.map(m => {
+      const name = accountDisplayName(platform, m.id, m.label)
+      if (accountDisabled(platform, m.id)) {
+        return { id: m.id, name, balanceKey: '已停用', status: 'off' as const, disabled: true }
+      }
+      return { id: m.id, name, balanceKey: '余额未知', status: 'ok' as const, disabled: false }
     })
   }
   return listDoubaoAccounts().map(m => {
