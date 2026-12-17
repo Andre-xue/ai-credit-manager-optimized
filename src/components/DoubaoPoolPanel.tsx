@@ -38,7 +38,7 @@ export function DoubaoPoolPanel({ notify }: { notify: (msg: string) => void }) {
             {busy === 'login' ? t('等待豆包登录…') : t('登录获取添加')}
           </button>
         : <div style={{ fontSize: 13, color: 'var(--text-3)', marginBottom: 14 }}>
-            {t('网页版不支持登录获取，请在桌面或手机 App 登录，或到积分自动化粘贴添加。')}
+            {t('网页版不支持登录获取，请在桌面或手机 App 的账户池登录。')}
           </div>}
       {!accounts.length && <div style={{ fontSize: 13, color: 'var(--text-3)' }}>{t('还没有豆包账号。')}</div>}
       <div className="acct-cards">

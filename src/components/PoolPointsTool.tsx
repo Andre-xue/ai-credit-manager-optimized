@@ -225,7 +225,7 @@ export function PoolPointsTool({ sessionPwd, onUnlock, notify, onBack, backLabel
             notify={notify} onOpenAgents={onOpenAgents} view={poolView} setView={setPoolView}
             marvisPage={marvisPage} setMarvisPage={setMarvisPage} />
         : <PointsAutoTool sessionPwd={sessionPwd} notify={notify} onUnlock={onUnlock}
-            onOpenPool={() => { setTab('pool'); setPoolView('wbpool') }}
+            onOpenPool={pid => { setTab('pool'); setPoolView(pid === 'workbuddy' || !pid ? 'wbpool' : pid === 'doubao' ? 'doubao' : `checkin:${pid}`) }}
             selected={pointsSelected} setSelected={setPointsSelected} />}
     </div>
   )

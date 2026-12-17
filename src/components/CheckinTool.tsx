@@ -63,7 +63,7 @@ interface TokenRow { meta: TokenAccountMeta; status: CheckinStatus | null; error
 
 /** 令牌类平台的通用区块：粘贴凭据添加账号，状态/签到/移除都走同一套。
  * onMetaChange：增删账号后通知父级刷新页签上的账号数。 */
-function TokenPlatformSection({ id, sessionPwd, notify, onMetaChange, bare, compact, hideCheckin }: { id: CheckinPlatformId; sessionPwd: string; notify: (m: string) => void; onMetaChange?: () => void; bare?: boolean; compact?: boolean; hideCheckin?: boolean }) {
+function TokenPlatformSection({ id, sessionPwd, notify, onMetaChange, bare, compact, hideCheckin, hideLogin, onOpenPool }: { id: CheckinPlatformId; sessionPwd: string; notify: (m: string) => void; onMetaChange?: () => void; bare?: boolean; compact?: boolean; hideCheckin?: boolean; hideLogin?: boolean; onOpenPool?: () => void }) {
   const meta = platformMeta(id)
   const [rows, setRows] = useState<TokenRow[]>([])
   const [busy, setBusy] = useState('')
@@ -203,12 +203,12 @@ function TokenPlatformSection({ id, sessionPwd, notify, onMetaChange, bare, comp
             <div style={{ fontSize: 12.5, color: 'var(--text-3)' }}>{agg || (checkinLoginSupported(id) ? t('还没有账号：点「登录获取」登录官方页即可') : '还没有账号：点「添加账号」，按使用说明粘贴凭据')}</div>
           </div>}
           {!bare && rows.length > 0 && <button className="btn sm ghost" onClick={() => setOpen(!showList)}>{showList ? '收起' : '展开'}</button>}
-          {checkinLoginSupported(id) && (
+          {!hideLogin && checkinLoginSupported(id) && (
             <button className="btn sm primary" disabled={busy === 'login-capture'} onClick={() => void loginCapture()}>
               {busy === 'login-capture' ? <Loader2 size={14} className="spin" /> : <KeyRound size={14} />} {t('登录获取')}
             </button>
           )}
-          {!checkinLoginSupported(id) && (
+          {!hideLogin && !checkinLoginSupported(id) && (
             <button className="btn sm" disabled={adding} onClick={() => setAdding(true)}><UserPlus size={14} /> 添加账号</button>
           )}
           {rows.length > 0 && (
@@ -223,7 +223,7 @@ function TokenPlatformSection({ id, sessionPwd, notify, onMetaChange, bare, comp
           )}
         </div>
 
-        {adding && (
+        {!hideLogin && adding && (
           <div className="ws-result" style={{ marginTop: 10 }}>
             <div style={{ display: 'grid', gap: 8 }}>
               {bare && <div style={{ fontSize: 12.5, color: 'var(--text-3)', lineHeight: 1.8 }}>{meta.guide.map((line, i) => <div key={i}>{line}</div>)}</div>}
@@ -269,11 +269,14 @@ function TokenPlatformSection({ id, sessionPwd, notify, onMetaChange, bare, comp
                       {t('签到')}{r.status.points ? ` +${r.status.points}` : ''}
                     </button>
                   )}
-                  {r.error && checkinLoginSupported(id) && (
+                  {r.error && !hideLogin && checkinLoginSupported(id) && (
                     <button className="btn sm primary" disabled={busy === `relogin:${r.meta.id}`}
                       onClick={() => void loginCapture(r)}>
                       {busy === `relogin:${r.meta.id}` ? <Loader2 size={14} className="spin" /> : <KeyRound size={14} />} {t('重新登录')}
                     </button>
+                  )}
+                  {r.error && hideLogin && onOpenPool && (
+                    <button className="btn sm primary" onClick={onOpenPool}>{t('去账户池')}</button>
                   )}
                 </>}
                 onRemove={() => { removeTokenAccount(id, r.meta.id); onMetaChange?.(); void refresh(); notify(t('已移除该账号（本机凭据已删除）')) }}
@@ -283,7 +286,12 @@ function TokenPlatformSection({ id, sessionPwd, notify, onMetaChange, bare, comp
           </div>
         )}
 
-        {bare && rows.length === 0 && !adding && <div style={{ fontSize: 13, color: 'var(--text-3)', marginTop: 10 }}>还没有账号</div>}
+        {bare && rows.length === 0 && !adding && (
+          <div style={{ fontSize: 13, color: 'var(--text-3)', marginTop: 10 }}>
+            {hideLogin ? t('还没有账号，账号在账户池统一登录管理。') : t('还没有账号')}
+            {hideLogin && onOpenPool && <button className="btn sm" style={{ marginLeft: 10 }} onClick={onOpenPool}>{t('去账户池')}</button>}
+          </div>
+        )}
         {!bare && <GuideFold id={id} />}
       </div>
     </div>
@@ -306,8 +314,8 @@ export function CheckinTool({ sessionPwd, onUnlock, notify, onBack, onOpenPool, 
   notify: (msg: string) => void
   /** 缺省 = 独立成页（手机端底部导航直达），不显示「返回工坊」按钮 */
   onBack?: () => void
-  /** v0.1.609：池为空时「去添加账号」直达工坊 账号/签到 */
-  onOpenPool?: () => void
+  /** 676：积分自动化不放添加/登录按钮，空态/失效引导去账户池对应平台统一登录管理 */
+  onOpenPool?: (platform?: CheckinPlatformId) => void
   /** v0.1.611：签到中心并入积分自动化后，详情内嵌单平台签到区（无页签/标题） */
   onlyPlatform?: CheckinPlatformId
   /** 661：积分自动化入口——账号小窗精简（删备注名/平台设置，只留启用+自动化+今日收益）；账户池入口不传 */
@@ -664,8 +672,8 @@ export function CheckinTool({ sessionPwd, onUnlock, notify, onBack, onOpenPool, 
         {!onlyPlatform && <GuideFold id="workbuddy" />}
         {poolStatuses.length === 0 && (
           <div style={{ fontSize: 13, color: 'var(--text-3)', marginTop: 10 }}>
-            {'账号池还是空的：去工坊「账号/签到」添加账号，回来就能逐个签到。'}
-            {onOpenPool && <button className="btn sm" style={{ marginLeft: 10 }} onClick={onOpenPool}>去添加账号</button>}
+            {t('还没有账号，账号在账户池统一登录管理。')}
+            {onOpenPool && <button className="btn sm" style={{ marginLeft: 10 }} onClick={() => onOpenPool('workbuddy')}>{t('去账户池')}</button>}
           </div>
         )}
         {(onlyPlatform || wbShowList) && (
@@ -720,9 +728,11 @@ export function CheckinTool({ sessionPwd, onUnlock, notify, onBack, onOpenPool, 
           {!onlyPlatform && mmStatuses.length > 0 && (
             <button className="btn sm ghost" onClick={() => setMmOpen(!mmShowList)}>{mmShowList ? '收起' : '展开'}</button>
           )}
-          <button className="btn sm" disabled={busy === 'mm-auth' || !!mmAuth} onClick={() => void startMmAuth()}>
-            {busy === 'mm-auth' ? <Loader2 size={14} className="spin" /> : <UserPlus size={14} />} 添加账号
-          </button>
+          {!pointsEntry && (
+            <button className="btn sm" disabled={busy === 'mm-auth' || !!mmAuth} onClick={() => void startMmAuth()}>
+              {busy === 'mm-auth' ? <Loader2 size={14} className="spin" /> : <UserPlus size={14} />} 添加账号
+            </button>
+          )}
           {mmStatuses.length > 0 && (
             <button className="btn sm" disabled={busy === 'mm-status'} onClick={() => void refreshMm()}>
               {busy === 'mm-status' ? <Loader2 size={14} className="spin" /> : <RefreshCw size={14} />} 刷新
@@ -735,7 +745,7 @@ export function CheckinTool({ sessionPwd, onUnlock, notify, onBack, onOpenPool, 
           )}
         </div>
 
-        {mmAuth && (
+        {!pointsEntry && mmAuth && (
           <div className="ws-result" style={{ marginTop: 10 }}>
             <Loader2 size={14} className="spin" /> 在浏览器里确认授权（约 5 分钟内有效），本页会自动完成添加。要加另一个号，先在浏览器里切换成那个账号再确认。
             <div style={{ marginTop: 6 }}>授权码：<b style={{ fontSize: 16, letterSpacing: 2 }}>{mmAuth.userCode}</b>（页面若没自动带上，手动填它）</div>
@@ -749,7 +759,8 @@ export function CheckinTool({ sessionPwd, onUnlock, notify, onBack, onOpenPool, 
         {!onlyPlatform && <GuideFold id="minimax" />}
         {mmStatuses.length === 0 && !mmAuth && (
           <div style={{ fontSize: 13, color: 'var(--text-3)', marginTop: 10 }}>
-            {'还没有 MiniMax 账号：点右上「添加账号」，在浏览器登录确认即可；多个号就重复添加（每次换号登录）。'}
+            {pointsEntry ? t('还没有账号，账号在账户池统一登录管理。') : '还没有 MiniMax 账号：点右上「添加账号」，在浏览器登录确认即可；多个号就重复添加（每次换号登录）。'}
+            {pointsEntry && onOpenPool && <button className="btn sm" style={{ marginLeft: 10 }} onClick={() => onOpenPool('minimax')}>{t('去账户池')}</button>}
           </div>
         )}
 
@@ -791,7 +802,7 @@ export function CheckinTool({ sessionPwd, onUnlock, notify, onBack, onOpenPool, 
       </>)}
 
       {effectiveTab && TOKEN_PLATFORM_IDS.includes(effectiveTab) && (
-        <TokenPlatformSection key={effectiveTab} id={effectiveTab} sessionPwd={sessionPwd} notify={notify} onMetaChange={() => { setTokenTick(t => t + 1); onMetaChange?.() }} bare={!!onlyPlatform} compact={pointsEntry} hideCheckin={poolEntry} />
+        <TokenPlatformSection key={effectiveTab} id={effectiveTab} sessionPwd={sessionPwd} notify={notify} onMetaChange={() => { setTokenTick(t => t + 1); onMetaChange?.() }} bare={!!onlyPlatform} compact={pointsEntry} hideCheckin={poolEntry} hideLogin={pointsEntry} onOpenPool={onOpenPool ? () => onOpenPool(effectiveTab) : undefined} />
       )}
       {!effectiveTab && (
         <div style={{ fontSize: 13, color: 'var(--text-3)', marginTop: 12 }}>没有符合筛选的平台，换个筛选试试。</div>

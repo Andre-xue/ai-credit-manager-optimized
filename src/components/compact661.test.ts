@@ -31,7 +31,7 @@ describe('661 积分自动化小窗精简', () => {
     expect(pool).not.toContain('pointsEntry')
     // CheckinTool 三处账号卡（token/WorkBuddy/MiniMax）都透传
     expect(checkin.match(/compact=\{(compact|pointsEntry)\}/g)).toHaveLength(4) // 三处账号卡 + TokenPlatformSection 透传
-    expect(checkin).toContain('compact={pointsEntry} hideCheckin={poolEntry} />')
+    expect(checkin).toContain('compact={pointsEntry} hideCheckin={poolEntry} hideLogin={pointsEntry}')
   })
 })
 

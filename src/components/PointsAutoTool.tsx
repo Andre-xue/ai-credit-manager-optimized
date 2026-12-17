@@ -34,7 +34,7 @@ export function PointsAutoTool({ sessionPwd, notify, onOpenPool, onUnlock, selec
   sessionPwd: string
   notify: (msg: string) => void
   onUnlock?: (pwd: string) => void
-  onOpenPool: () => void
+  onOpenPool: (platform?: CheckinPlatformId) => void
   selected: string | null
   setSelected: (v: string | null) => void
 }) {
@@ -108,7 +108,7 @@ export function PointsAutoTool({ sessionPwd, notify, onOpenPool, onUnlock, selec
         chipKind: failN > 0 ? 'fail' : 'todo',
         meta: <><b>{accountIds.length}</b> {t('个账号')} · {task} · {autoText}</>,
         foot: !joined
-          ? <span className="pp-add">＋ {t('添加账号')}</span>
+          ? <span className="pp-add">{t('账号在账户池统一登录管理')}</span>
           : <>
               <span className={`pp-dot ${failN > 0 ? 'fail' : pendN > 0 ? 'todo' : 'ok'}`} />
               <span style={{ overflowWrap: 'anywhere' }}>{footText}</span>
