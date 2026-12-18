@@ -45,8 +45,8 @@ describe('695 小浣熊一键手动领取', () => {
     expect(androidActivity).toContain('injectCookies')
   })
 
-  it('主页与详情都有领取入口', () => {
-    expect(points).toContain('runXhxManualClaimQueue')
+  it('详情有领取入口（696 主页仅名称，领取入口在明细）', () => {
+    expect(points).toContain('nameOnly')
     expect(checkinTool).toContain('逐个领取')
     expect(checkinTool).toContain('去领取')
   })

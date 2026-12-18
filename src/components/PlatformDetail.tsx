@@ -128,7 +128,7 @@ export interface CompactPlatformCard {
 }
 
 
-export function PlatformCardSection({ region, onRegion, counts, joinedCount, layout, onLayout, cards }: {
+export function PlatformCardSection({ region, onRegion, counts, joinedCount, layout, onLayout, cards, nameOnly }: {
   region: PlatformRegion
   onRegion: (r: PlatformRegion) => void
   counts: { cn: number; global: number }
@@ -136,6 +136,8 @@ export function PlatformCardSection({ region, onRegion, counts, joinedCount, lay
   layout: PlatformLayout
   onLayout: (v: PlatformLayout) => void
   cards: CompactPlatformCard[]
+  /** 696 积分自动化主页预览定版：只显示平台名称+箭头，无地区胶囊/计数/徽标/收益/账号数/自动状态 */
+  nameOnly?: boolean
 }) {
   const rowRef = useRef<HTMLDivElement>(null)
   const [scrollState, setScrollState] = useState({ left: 0, max: 0, width: 0 })
@@ -151,15 +153,15 @@ export function PlatformCardSection({ region, onRegion, counts, joinedCount, lay
   return (
     <div>
       <div className="pp-head">
-        <div className="pp-seg" role="tablist" aria-label="分类">
+        {!nameOnly && <div className="pp-seg" role="tablist" aria-label="分类">
           <button role="tab" aria-selected={region === 'cn'} className={region === 'cn' ? 'on' : ''} onClick={() => onRegion('cn')}>
             国内<span className="pp-n">{counts.cn}</span>
           </button>
           <button role="tab" aria-selected={region === 'global'} className={region === 'global' ? 'on' : ''} onClick={() => onRegion('global')}>
             国外<span className="pp-n">{counts.global}</span>
           </button>
-        </div>
-        <span className="pp-meta">{cards.length} 个平台 · <b>已接入 {joinedCount}</b></span>
+        </div>}
+        {!nameOnly && <span className="pp-meta">{cards.length} 个平台 · <b>已接入 {joinedCount}</b></span>}
         <span style={{ marginLeft: 'auto', display: 'inline-flex', gap: 8, alignItems: 'center' }}>
           <div className="pp-seg" role="tablist" aria-label="排布方式">
             <button aria-pressed={layout === 'scroll'} className={layout === 'scroll' ? 'on' : ''} onClick={() => onLayout('scroll')}>横滑一排</button>
@@ -180,6 +182,12 @@ export function PlatformCardSection({ region, onRegion, counts, joinedCount, lay
           <div key={c.key} role="button" tabIndex={0} className={`pp-card${c.joined ? '' : ' unadded'}`}
             onClick={c.onClick}
             onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); c.onClick() } }}>
+            {nameOnly ? (
+              <span className="pp-top">
+                <span className="pp-name">{c.name}</span>
+                <ChevronRight size={14} style={{ color: 'var(--text-3)', flexShrink: 0, marginLeft: 'auto' }} />
+              </span>
+            ) : (<>
             <span className="pp-top">
               <span className="pp-tile" style={{ background: c.color }}>{c.short}</span>
               <span className="pp-name">{c.name}</span>
@@ -193,6 +201,7 @@ export function PlatformCardSection({ region, onRegion, counts, joinedCount, lay
             </span>
             <span className="pp-cmeta">{c.meta}</span>
             <span className="pp-foot">{c.foot}</span>
+            </>)}
           </div>
         ))}
       </div>

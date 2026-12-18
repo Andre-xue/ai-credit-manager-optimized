@@ -5,7 +5,7 @@ import { listPoolMeta } from '../core/wbPool'
 import { listMmMeta } from '../core/mmPool'
 import { listTokenMeta } from '../core/tokenPool'
 import {
-  SummaryRow, PlatformCardSection, loadPlatformLayout, savePlatformLayout,
+  SummaryRow, PlatformCardSection, savePlatformLayout,
   type CompactPlatformCard, type PlatformLayout, type PlatformRegion,
 } from './PlatformDetail'
 import {
@@ -15,7 +15,6 @@ import {
   POINTS_JOBS, POINTS_AUTO_EVENT, readPointsLedger, anyAccountJobEnabled,
 } from '../core/pointsAuto'
 import { t } from '../core/i18n'
-import { runXhxManualClaimQueue, xhxManualClaimSupported } from '../core/xhxManualClaim'
 
 /**
  * 积分自动化（656 设置下沉）：主页只展示平台状态（无自动化开关行），
@@ -40,7 +39,7 @@ export function PointsAutoTool({ sessionPwd, notify, onOpenPool, onUnlock, selec
   setSelected: (v: string | null) => void
 }) {
   const [region, setRegion] = useState<PlatformRegion>('cn')
-  const [layout, setLayout] = useState<PlatformLayout>(loadPlatformLayout)
+  const [layout, setLayout] = useState<PlatformLayout>(() => { try { return localStorage.getItem('acm.poolPoints.layout') === 'scroll' ? 'scroll' : 'grid' } catch { return 'grid' } })
   const [ledger, setLedger] = useState(() => readPointsLedger())
   const [running, setRunning] = useState<string | null>(null)
   const [, setNonce] = useState(0)
@@ -63,21 +62,10 @@ export function PointsAutoTool({ sessionPwd, notify, onOpenPool, onUnlock, selec
   if (!selected) {
     const last = readLastCheckinRun()
     const today = checkinRunIsToday(last) ? (last?.items ?? []) : []
-    const failed = today.filter(i => i.outcome === 'error').length
     const pending = POINTS_PLATFORMS.filter(pl =>
       accountIdsOf(pl.id).some(id => accountCheckinEnabled(pl.id, id))
       && !today.some(i => i.label.startsWith(pl.name))).length
-    const byUnit = new Map<string, number>()
-    // 695：今日收益 = 四项任务账本 + 各平台签到留痕 points（WorkBuddy 签到
-    // 100/账号此前没计入，主页只剩任务 +24 被误读成签到只给 24）
-    byUnit.set(t('积分'), ledger.todayPoints)
-    for (const i of today) {
-      const pl = POINTS_PLATFORMS.find(x => i.label.startsWith(x.name))
-      const gain = i.points ?? Number(i.message.match(/\+([\d.]+)/)?.[1] ?? 0)
-      if (pl && gain > 0) byUnit.set(pl.unit, (byUnit.get(pl.unit) ?? 0) + gain)
-    }
-    const gainText = [...byUnit.entries()].filter(([, v]) => v > 0)
-      .map(([u, v]) => `+${Math.round(v)} ${u}`).join(' · ') || '+0'
+    const manualTotal = today.filter(i => i.outcome === 'pending').length
     const CARD_STYLE: Record<string, { short: string; color: string }> = {
       workbuddy: { short: 'W', color: '#5b8def' },
       'qoder-cn': { short: 'Q', color: '#3c404c' },
@@ -128,32 +116,20 @@ export function PointsAutoTool({ sessionPwd, notify, onOpenPool, onUnlock, selec
           : <>
               <span className={`pp-dot ${failN > 0 ? 'fail' : (pendN > 0 || manualN > 0) ? 'todo' : 'ok'}`} />
               <span style={{ overflowWrap: 'anywhere' }}>{footText}</span>
-              {meta.id === 'xiaohuanxiong' && manualN > 0 && xhxManualClaimSupported() && (
-                <button className="btn sm primary" style={{ marginLeft: 'auto' }}
-                  disabled={running !== null}
-                  onClick={e => {
-                    e.stopPropagation()
-                    setRunning('xhx-manual')
-                    void runXhxManualClaimQueue({ sessionPwd: sessionPwd || undefined, notify })
-                      .catch(err => notify(err instanceof Error ? err.message : t('打开领取窗口失败')))
-                      .finally(() => { setRunning(null); setLedger(readPointsLedger()); setNonce(n => n + 1) })
-                  }}>{running === 'xhx-manual' ? t('领取中…') : t('去领取')}</button>
-              )}
             </>,
         onClick: () => setSelected(meta.id),
       }
     }
-    const regionCards = POINTS_PLATFORMS
-      .filter(p => (region === 'cn') === (p.regionLabel === '国内')).map(compact)
+    // 696 预览定版：主页只显示平台名称（全部平台一屏），点进明细看账号数/收益/自动状态
+    const regionCards = POINTS_PLATFORMS.map(compact)
     return (<>
       <div style={{
         display: 'flex', gap: 14, alignItems: 'center', flexWrap: 'wrap',
         border: '1px solid var(--border)', borderRadius: 14, padding: '10px 14px',
         marginBottom: 14, fontSize: 13,
       }}>
-        <span>{t('今日收益')} <b>{gainText}</b></span>
         <span>{t('待运行')} <b style={pending ? { color: '#d97706' } : undefined}>{pending}</b></span>
-        <span>{t('失败')} <b style={failed ? { color: '#dc2626' } : undefined}>{failed}</b></span>
+        <span>{t('待手动领取')} <b style={manualTotal ? { color: '#d97706' } : undefined}>{manualTotal}</b></span>
         <span style={{ marginLeft: 'auto' }}>
           <button className="btn sm primary" disabled={running !== null || pending === 0} onClick={() => {
             setRunning('all')
@@ -176,6 +152,7 @@ export function PointsAutoTool({ sessionPwd, notify, onOpenPool, onUnlock, selec
         layout={layout}
         onLayout={v => { setLayout(v); savePlatformLayout(v) }}
         cards={regionCards}
+        nameOnly
       />
     </>)
   }
