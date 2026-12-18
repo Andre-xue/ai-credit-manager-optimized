@@ -20,7 +20,7 @@ describe('686 DuMate 捕获入池', () => {
     expect(slim).not.toContain('BA_HECTOR')
   })
   it('add/update 加密后回读名单，落盘回读校验不静默丢', () => {
-    expect(tokenPool).toContain('const cipher = await encryptLocalSecret(secret.trim())')
+    expect(tokenPool).toContain('encryptLocalSecret(slimWholeJarCredential(platform, secret.trim()))') // 691 保存侧瘦身
     expect(tokenPool).toContain('账号保存失败：本地存储写入未生效')
     expect(localStore).toContain('export function writePref(key: string, value: string | null): boolean')
   })

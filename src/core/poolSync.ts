@@ -11,7 +11,7 @@
 
 import { encryptSecret, decryptSecret } from './crypto'
 import { encryptLocalSecret, decryptStoredSecret, isLocalCipher, isLegacyCipher } from './deviceKey'
-import { writePref, PREFS_KEYS } from './localStore'
+import { writePref, readPref, PREFS_KEYS } from './localStore'
 
 /** 纳入平台账户同步的本机存储键（账号凭据 + 账号级设置；运行时账本/冷却不带） */
 export const POOL_SYNC_KEYS = [
@@ -91,7 +91,7 @@ async function wrapCiphers(value: unknown): Promise<unknown> {
 export function poolSyncStamp(): string {
   let text = ''
   for (const k of POOL_SYNC_KEYS) {
-    try { text += k + '=' + (localStorage.getItem(k) ?? '') + '|' } catch { /* 忽略 */ }
+    try { text += k + '=' + (readPref(k) ?? '') + '|' } catch { /* 忽略 */ }
   }
   let h = 0x811c9dc5
   for (let i = 0; i < text.length; i++) {
@@ -110,7 +110,7 @@ export async function buildPoolSyncBundle(masterPwd: string): Promise<PoolSyncBu
   const failed = { n: 0 }
   for (const k of POOL_SYNC_KEYS) {
     let raw: string | null = null
-    try { raw = localStorage.getItem(k) } catch { /* 忽略 */ }
+    try { raw = readPref(k) } catch { /* 忽略 */ }
     if (raw == null) continue
     try {
       stores[k] = await unwrapCiphers(JSON.parse(raw) as unknown, masterPwd, failed)

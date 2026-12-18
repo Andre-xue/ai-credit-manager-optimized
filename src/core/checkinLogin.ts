@@ -1,6 +1,9 @@
 import { platformMeta, type CheckinLoginConfig, type CheckinPlatformId } from './checkinPlatforms'
 import { isDesktopApp, isNativeApp } from './openExternal'
+import { slimWholeJarCredential } from './credentialSlim'
 import { registerPlugin } from '@capacitor/core'
+
+export { slimDumateCredential } from './credentialSlim'
 
 export const CHECKIN_LOGIN_EVENT = 'checkin-login-captured'
 
@@ -71,24 +74,9 @@ export function extractCredentialFromString(cfg: CheckinLoginConfig, raw: string
 }
 
 /**
- * DuMate 凭据瘦身（686）：整罐百度 cookie 里大半是统计/追踪项，凭据体积
- * 大、加密落盘最容易撞本地存储上限，登录成功却存不进去。只留会话相关
- * （bce-*、BDUSS/STOKEN/BAIDUID、SIGNIN_UC 及 session/token/auth/login/
- * user 类），签到接口要的 bce-user-info 与会话标记都在保留集内。
+ * 整罐凭据瘦身在 credentialSlim（686 DuMate、691 扩灵犀/豆包）：
+ * 捕获即瘦身，保存侧 tokenPool 再兜一层（粘贴添加同样生效）。
  */
-export function slimDumateCredential(cred: string): string {
-  const keep = /^(bce-|bduss|stoken|baiduid|signin_uc|cas|passport)/i
-  const keepWord = /(session|token|auth|login|user)/i
-  const parts = cred.split(/;\s*/).filter(p => {
-    const i = p.indexOf('=')
-    if (i <= 0) return false
-    const name = p.slice(0, i).trim()
-    return keep.test(name) || keepWord.test(name)
-  })
-  const slim = parts.length ? parts.join('; ') : cred
-  // 689：瘦身可能删掉验证必需的非标准名 cookie；体积不大时整罐保留
-  return cred.length <= 6000 ? cred : slim
-}
 
 export function checkinLoginSupported(id: CheckinPlatformId): boolean {
   return !!platformMeta(id).login && (isDesktopApp() || isNativeApp())
@@ -113,7 +101,7 @@ export async function captureCheckinCredential(id: CheckinPlatformId): Promise<s
     })
     const cred = extractCredentialFromString(cfg, r.cookie || '') ?? wholeJarFallback(cfg, r.cookie || '')
     if (!cred) throw new Error('没抓到登录凭据，请确认已登录成功后重试')
-    return id === 'dumate' ? slimDumateCredential(cred) : cred
+    return slimWholeJarCredential(id, cred)
   }
   if (!isDesktopApp()) throw new Error('登录获取只在桌面/安卓 App 内可用，网页版请粘贴凭据')
   const { invoke } = await import('@tauri-apps/api/core')
@@ -131,7 +119,7 @@ export async function captureCheckinCredential(id: CheckinPlatformId): Promise<s
     }
     void listen<{ platform: string; outcome: string; credential?: string; message?: string }>(CHECKIN_LOGIN_EVENT, e => {
       if (e.payload.platform !== id) return
-      if (e.payload.outcome === 'captured' && e.payload.credential) finish(null, id === 'dumate' ? slimDumateCredential(e.payload.credential) : e.payload.credential)
+      if (e.payload.outcome === 'captured' && e.payload.credential) finish(null, slimWholeJarCredential(id, e.payload.credential))
       else finish(new Error(e.payload.message || '登录未完成，请重试'))
     }).then(u => {
       unlisten = u

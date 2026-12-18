@@ -1,4 +1,5 @@
-import { writePref } from './localStore'
+import { writePref, readPref, writePrefDurable, localStorageUsage } from './localStore'
+import { slimWholeJarCredential } from './credentialSlim'
 import { encryptSecret, decryptSecret } from './crypto'
 import { encryptLocalSecret, decryptStoredSecret, isLegacyCipher, migrateCipherValue } from './deviceKey'
 import { TOKEN_PLATFORM_IDS } from './checkinPlatforms'
@@ -18,19 +19,35 @@ type TokenFile = Partial<Record<string, TokenEntry[]>>
 
 function readFile(): TokenFile {
   try {
-    const v = JSON.parse(localStorage.getItem(KEY) ?? '{}') as TokenFile
+    // 691：读溢出层优先的 readPref——镜像配额满时最新凭据表只在溢出层/文件层，
+    // 直读镜像会读到旧表，刚存的账号当场消失（690 灵犀真机形态）
+    const v = JSON.parse(readPref(KEY) ?? '{}') as TokenFile
     return v && typeof v === 'object' ? v : {}
   } catch { return {} }
 }
 
-/** 落盘并回读校验：镜像写失败（空间不足等）此前被静默吞掉，登录成功却
- * 「账号没存进去」（686 DuMate 整罐 cookie 凭据最大，最先撞上）。 */
+/** 落盘并回读校验（同步版，删号/余额缓存等用）：回读走 readPref，
+ * 镜像写不下但溢出层+文件层接住时同样算写成。 */
 function writeFile(f: TokenFile): boolean {
   try {
     const text = JSON.stringify(f)
-    if (!writePref(KEY, text)) return false
-    return localStorage.getItem(KEY) === text
+    writePref(KEY, text)
+    return readPref(KEY) === text
   } catch { return false }
+}
+
+/** 691 耐久落盘（添加/更新凭据用）：等文件层确认，镜像配额满不再误杀保存；
+ * 失败返回可透出的明因（键名/体积/镜像异常原文/文件层状态/镜像占用）。 */
+async function writeFileDurable(f: TokenFile): Promise<{ ok: boolean; detail: string }> {
+  const text = JSON.stringify(f)
+  const r = await writePrefDurable(KEY, text)
+  const ok = r.ok && readPref(KEY) === text
+  if (ok) return { ok, detail: '' }
+  const usage = localStorageUsage()
+  const top = usage.top.map(e => `${e.key} ${(e.bytes / 1024).toFixed(0)}KB`).join('、')
+  const fileState = r.file === true ? '文件层已落盘' : r.file === false ? '文件层写入失败' : '无文件层（安卓/网页）'
+  const detail = `键 ${KEY}，凭据表 ${(text.length / 1024).toFixed(1)}KB，镜像${r.mirror ? '已写' : `写入失败（${r.mirrorError ?? '异常未留痕'}）`}，${fileState}，本地存储已用约 ${(usage.totalBytes / 1024).toFixed(0)}KB（最大：${top || '无'}）`
+  return { ok, detail }
 }
 
 export function listTokenMeta(platform: string): TokenAccountMeta[] {
@@ -58,28 +75,30 @@ export function hasAnyTokenAccounts(): boolean {
 }
 
 export async function addTokenAccount(platform: string, label: string, secret: string, _pwd?: string): Promise<TokenAccountMeta> {
-  const cipher = await encryptLocalSecret(secret.trim())
+  // 691：整罐平台保存侧再瘦身一层（粘贴添加同样生效），减小整表体积
+  const cipher = await encryptLocalSecret(slimWholeJarCredential(platform, secret.trim()))
   // 686：加密 await 后回读最新名单再写，防整表旧快照覆盖期间的新写入；
-  // 落盘回读确认账号真在列，没存进去当场抛明因，不再假成功后报没存进去。
+  // 691：耐久落盘等文件层确认，镜像配额满不再误杀；失败抛明因原文。
   const f = readFile()
   const list = f[platform] ?? []
   const id = `tk-${Date.now().toString(36)}-${Math.floor(Math.random() * 1e6).toString(36)}`
   const meta: TokenAccountMeta = { id, label: label.trim() || '未命名账号' }
   list.push({ ...meta, cipher })
   f[platform] = list
-  if (!writeFile(f) || !listTokenMeta(platform).some(m => m.id === id)) {
-    throw new Error('账号保存失败：本地存储写入未生效（可能空间不足），请清理后重试登录')
+  const w = await writeFileDurable(f)
+  if (!w.ok || !listTokenMeta(platform).some(m => m.id === id)) {
+    throw new Error(`账号保存失败：本地存储写入未生效（${w.detail}）`)
   }
   return meta
 }
 
 export async function updateTokenAccountSecret(platform: string, id: string, secret: string): Promise<boolean> {
-  const cipher = await encryptLocalSecret(secret.trim())
+  const cipher = await encryptLocalSecret(slimWholeJarCredential(platform, secret.trim()))
   const f = readFile()
   const entry = (f[platform] ?? []).find(a => a.id === id)
   if (!entry) return false
   entry.cipher = cipher
-  return writeFile(f)
+  return (await writeFileDurable(f)).ok
 }
 
 /**

@@ -1,4 +1,4 @@
-import { writePref } from './localStore'
+import { writePref, readPref } from './localStore'
 import { orderAccountsByStrategy, loadPinnedCurrent, loadPoolDefaultModel } from './poolCore'
 import { encryptLocalSecret, decryptStoredSecret } from './deviceKey'
 import { httpCall, parseJson } from './checkin'
@@ -78,7 +78,7 @@ const DEVICE_KEY = 'acm.autoclaw.device'
 
 function readFile(): Entry[] {
   try {
-    const v = JSON.parse(localStorage.getItem(KEY) ?? '[]') as Entry[]
+    const v = JSON.parse(readPref(KEY) ?? '[]') as Entry[]
     return Array.isArray(v) ? v : []
   } catch { return [] }
 }
@@ -92,7 +92,7 @@ export function hasAutoclawAccounts(): boolean { return readFile().length > 0 }
 
 function deviceId(): string {
   let d = ''
-  try { d = localStorage.getItem(DEVICE_KEY) ?? '' } catch { /* 忽略 */ }
+  try { d = readPref(DEVICE_KEY) ?? '' } catch { /* 忽略 */ }
   if (!d) {
     d = crypto.randomUUID()
     // 674：device_id 进文件层备份，localStorage 被更新重置时不换设备身份
@@ -155,7 +155,7 @@ export function mergePhoneHistory(list: string[], phone: string): string[] {
 /** 历史手机号仅本机加密存（deviceKey L1 密文），界面打码显示 */
 export async function listAutoclawPhoneHistory(): Promise<string[]> {
   try {
-    const cipher = localStorage.getItem(PHONE_HISTORY_KEY)
+    const cipher = readPref(PHONE_HISTORY_KEY)
     if (!cipher) return []
     const v = JSON.parse(await decryptStoredSecret(cipher)) as unknown
     return Array.isArray(v) ? mergePhoneHistory(v.filter((x): x is string => typeof x === 'string'), '') : []

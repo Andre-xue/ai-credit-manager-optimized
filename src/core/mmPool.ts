@@ -1,4 +1,4 @@
-import { writePref } from './localStore'
+import { writePref, readPref } from './localStore'
 import { encryptLocalSecret, decryptStoredSecret, isLegacyCipher, migrateCipherValue } from './deviceKey'
 import {
   hasCheckinCred, loadCheckinCred, clearCheckinCred,
@@ -20,7 +20,7 @@ interface MmFile { accounts: MmEntry[] }
 
 function readFile(): MmFile {
   try {
-    const v = JSON.parse(localStorage.getItem(MM_KEY) ?? '{}') as MmFile
+    const v = JSON.parse(readPref(MM_KEY) ?? '{}') as MmFile
     return { accounts: Array.isArray(v.accounts) ? v.accounts : [] }
   } catch { return { accounts: [] } }
 }

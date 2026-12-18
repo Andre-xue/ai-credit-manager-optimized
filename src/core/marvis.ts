@@ -1,4 +1,4 @@
-import { writePref } from './localStore'
+import { writePref, readPref } from './localStore'
 import { orderAccountsByStrategy, loadPinnedCurrent, loadPoolDefaultModel } from './poolCore'
 import { encryptLocalSecret, decryptStoredSecret } from './deviceKey'
 import { httpCall, parseJson } from './checkin'
@@ -59,7 +59,7 @@ const GUID_KEY = 'acm.marvis.guid'
 
 function readFile(): MarvisEntry[] {
   try {
-    const v = JSON.parse(localStorage.getItem(KEY) ?? '[]') as MarvisEntry[]
+    const v = JSON.parse(readPref(KEY) ?? '[]') as MarvisEntry[]
     return Array.isArray(v) ? v : []
   } catch { return [] }
 }
@@ -74,7 +74,7 @@ export function hasMarvisAccounts(): boolean { return readFile().length > 0 }
 
 export function marvisGuid(): string {
   let g = ''
-  try { g = localStorage.getItem(GUID_KEY) ?? '' } catch { /* 忽略 */ }
+  try { g = readPref(GUID_KEY) ?? '' } catch { /* 忽略 */ }
   if (!/^[0-9a-f]{32}$/.test(g)) {
     g = newMarvisGuid()
     // 674：guid 进文件层备份，localStorage 被更新重置时不换设备身份

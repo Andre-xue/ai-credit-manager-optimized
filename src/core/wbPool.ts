@@ -1,4 +1,4 @@
-import { writePref } from './localStore'
+import { writePref, readPref } from './localStore'
 import { encryptLocalSecret, decryptStoredSecret, isLegacyCipher, migrateCipherValue } from './deviceKey'
 import {
   effectivePoolStrategy, nextRoundRobinCursor, stickyAccountFor, bindStickyAccount,
@@ -49,7 +49,7 @@ interface PoolFile { accounts: PoolEntry[] }
 
 function readPoolFile(): PoolFile {
   try {
-    const v = JSON.parse(localStorage.getItem(POOL_KEY) ?? '{}') as PoolFile
+    const v = JSON.parse(readPref(POOL_KEY) ?? '{}') as PoolFile
     return { accounts: Array.isArray(v.accounts) ? v.accounts : [] }
   } catch { return { accounts: [] } }
 }
@@ -151,7 +151,7 @@ export async function migrateLegacyWorkbuddyCred(pwd?: string): Promise<boolean>
 type PoolStateMap = Record<string, PoolAccountState>
 
 function readPoolState(): PoolStateMap {
-  try { return JSON.parse(localStorage.getItem(STATE_KEY) ?? '{}') as PoolStateMap } catch { return {} }
+  try { return JSON.parse(readPref(STATE_KEY) ?? '{}') as PoolStateMap } catch { return {} }
 }
 
 function writePoolState(st: PoolStateMap): void {

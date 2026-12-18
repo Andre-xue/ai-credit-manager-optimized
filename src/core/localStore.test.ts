@@ -127,7 +127,8 @@ describe('localStore prefs', () => {
     expect(ls.readPref('acm.update.autoEnabled.v1')).toBe('0')
     expect(mem.getItem('acm.update.autoEnabled.v1')).toBe('0')
     ls.writePref('acm.update.autoEnabled.v1', '1')
-    expect(JSON.parse(store['prefs']!)['acm.update.autoEnabled.v1']).toBe('1')
+    // 691：persist 先读文件合并（多窗口防盖）再写，落盘为异步一拍
+    await vi.waitFor(() => expect(JSON.parse(store['prefs']!)['acm.update.autoEnabled.v1']).toBe('1'))
     ls.writePref('acm.不在清单里的键', '1')
     expect(mem.getItem('acm.不在清单里的键')).toBeNull()
     expect(JSON.parse(store['prefs']!)['acm.不在清单里的键']).toBeUndefined()
@@ -158,7 +159,7 @@ describe('localStore prefs', () => {
     await ls.hydrateLocalStore()
     ls.writePref('acm.update.justUpdated.v1', null)
     expect(mem.getItem('acm.update.justUpdated.v1')).toBeNull()
-    expect(JSON.parse(store['prefs']!)['acm.update.justUpdated.v1']).toBeUndefined()
+    await vi.waitFor(() => expect(JSON.parse(store['prefs']!)['acm.update.justUpdated.v1']).toBeUndefined())
   })
 })
 
