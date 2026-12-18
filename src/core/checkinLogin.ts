@@ -43,6 +43,23 @@ export function extractCredential(cfg: CheckinLoginConfig, cookies: CapturedCook
   return clean.map(c => `${c.name}=${c.value}`).join('; ')
 }
 
+/**
+ * 690 前端兜底：整罐模式下 required 会话 cookie 读不到（父域/HttpOnly
+ * 限制）但已有登录证据（uid 出现）时，整罐原样交验证接口裁决，不在
+ * 前端先判死；没登录证据仍返回 null。桌面关窗/超时恢复同口径。
+ */
+export function wholeJarFallback(cfg: CheckinLoginConfig, raw: string): string | null {
+  if (cfg.mode !== 'whole' || !raw) return null
+  const parts = raw.split(/;\s*/).filter(p => {
+    const i = p.indexOf('=')
+    if (i <= 0) return false
+    const name = p.slice(0, i).trim()
+    return name !== 'acm_doc_cookie' && name !== 'acm_ls_capture' && name !== 'acm_capture_now' && p.slice(i + 1).trim()
+  })
+  if (!parts.some(p => p.slice(0, p.indexOf('=')).trim() === 'uid')) return null
+  return parts.join('; ')
+}
+
 /** 安卓 CookieManager 返回整串，解析后走同一提取逻辑 */
 export function extractCredentialFromString(cfg: CheckinLoginConfig, raw: string): string | null {
   const cookies: CapturedCookie[] = []
@@ -94,7 +111,7 @@ export async function captureCheckinCredential(id: CheckinPlatformId): Promise<s
       cookieNames: cfg.cookieNames ?? [], cookieNameSuffixes: cfg.cookieNameSuffixes ?? [], successPathPrefixes: cfg.successPathPrefixes ?? [], requiredAny: cfg.requiredAny ?? [], requiredAll: cfg.requiredAll ?? [], mode: cfg.mode,
       title: `${meta.name}登录`,
     })
-    const cred = extractCredentialFromString(cfg, r.cookie || '')
+    const cred = extractCredentialFromString(cfg, r.cookie || '') ?? wholeJarFallback(cfg, r.cookie || '')
     if (!cred) throw new Error('没抓到登录凭据，请确认已登录成功后重试')
     return id === 'dumate' ? slimDumateCredential(cred) : cred
   }

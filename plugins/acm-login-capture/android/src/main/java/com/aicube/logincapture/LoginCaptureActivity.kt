@@ -11,6 +11,7 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
 
@@ -25,6 +26,11 @@ class LoginCaptureActivity : Activity() {
     private var navigated = false
     private var loginUrl = ""
     private var docCookie = ""
+    // 690 与桌面同口径：游客基线门 + 关窗/返回恢复快照
+    private var baseline: Map<String, String>? = null
+    private var stableTicks = 0
+    private var lastMerged: Map<String, String> = emptyMap()
+    private var wholeMode = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -54,6 +60,20 @@ class LoginCaptureActivity : Activity() {
             setPadding(32, 20, 32, 20); textSize = 14f
         }
         root.addView(hint)
+        wholeMode = mode == "whole"
+        if (wholeMode) {
+            // 690 窗内恢复：自动抓取没触发时点它，整罐立刻交前端验证裁决
+            val captureBtn = Button(this).apply {
+                text = "已登录，抓取凭据"
+                setOnClickListener {
+                    val raw = lastMerged.entries
+                        .filter { it.key != "acm_ls_capture" && it.key != "acm_doc_cookie" }
+                        .joinToString("; ") { "${it.key}=${it.value}" }
+                    if (raw.isNotBlank()) finishWith(raw)
+                }
+            }
+            root.addView(captureBtn)
+        }
         val wv = WebView(this)
         webView = wv
         wv.layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
@@ -111,12 +131,15 @@ class LoginCaptureActivity : Activity() {
                     }
                 }
                 seenNames = merged.keys.filter { it != "acm_ls_capture" && it != "acm_doc_cookie" }
+                if (merged.isNotEmpty()) lastMerged = LinkedHashMap(merged)
+                if (baseline == null && ticks >= 2) baseline = LinkedHashMap(merged)
                 val raw = merged.entries.joinToString("; ") { "${it.key}=${it.value}" }
                 val curPath = if (cur.isNotBlank()) Uri.parse(cur).path ?: "" else ""
                 // 682 小浣熊：登录页先有游客 token，必须等微信扫码后跳回 /work 才抓，
                 // 否则扫码前就关窗、验证不过，用户根本登不上。
                 val onSuccessPage = successPathPrefixes.isEmpty() || successPathPrefixes.any { curPath.startsWith(it) }
-                if (raw.isNotBlank() && onSuccessPage && credentialReady(raw, mode, cookieNames, cookieNameSuffixes, requiredAny, requiredAll)) {
+                if (raw.isNotBlank() && onSuccessPage && credentialReady(raw, mode, cookieNames, cookieNameSuffixes, requiredAny, requiredAll)
+                    && baselineGatePassed(merged, mode, requiredAny, requiredAll)) {
                     finishWith(raw); return
                 }
                 // localStorage 兜底（天翼 user_token 等）
@@ -135,7 +158,11 @@ class LoginCaptureActivity : Activity() {
                     navigated = true
                     webView?.loadUrl(loginUrl)
                 }
-                if (ticks >= 300) { finishError("登录超时（5 分钟），" + failMsg()); return }
+                if (ticks >= 300) {
+                    // 690：超时同关窗恢复，有已登录证据整罐交前端验证裁决
+                    if (loggedEvidence()) finishWith(lastRaw()) else finishError("登录超时（5 分钟），" + failMsg())
+                    return
+                }
                 handler.postDelayed(this, 1000)
             }
         }
@@ -171,7 +198,38 @@ class LoginCaptureActivity : Activity() {
         val names = if (seenNames.isEmpty()) "还没读到任何登录 Cookie" else "只读到 Cookie：" + seenNames.joinToString("、")
         return "未抓到凭据（$where，$names）。请确认已登录成功并进入应用内页后稍等自动抓取，或按使用说明粘贴凭据兜底"
     }
-    override fun onBackPressed() { finishError("登录窗口已关闭，" + failMsg()) }
+    // 689/690 游客基线门（桌面同口径）：required cookie 未登录就下发时，
+    // 必须等登录后值变化并稳定 2 秒才抓，90 秒兜底防卡死。
+    private fun baselineGatePassed(merged: Map<String, String>, mode: String, requiredAny: List<String>, requiredAll: List<String>): Boolean {
+        if (mode != "whole") return true
+        val base = baseline ?: return false
+        val required = requiredAny + requiredAll
+        if (required.isEmpty()) return true
+        val baseSatisfied = (requiredAny.isEmpty() || requiredAny.any { base[it]?.isNotEmpty() == true })
+            && requiredAll.all { base[it]?.isNotEmpty() == true }
+        if (!baseSatisfied) return true
+        if (ticks >= 90) return true
+        val changed = required.any { merged[it] != null && merged[it] != base[it] }
+        stableTicks = if (changed) stableTicks + 1 else 0
+        return stableTicks >= 2
+    }
+
+    private fun loggedEvidence(): Boolean {
+        if (!wholeMode || lastMerged.isEmpty()) return false
+        if (lastMerged["uid"]?.isNotEmpty() == true) return true
+        val base = baseline ?: return false
+        return lastMerged.keys.any { it != "acm_doc_cookie" && it != "acm_ls_capture" && it !in base }
+    }
+
+    private fun lastRaw(): String = lastMerged.entries
+        .filter { it.key != "acm_ls_capture" && it.key != "acm_doc_cookie" }
+        .joinToString("; ") { "${it.key}=${it.value}" }
+
+    override fun onBackPressed() {
+        // 690 关窗恢复：登录成功后返回不算失败，快照整罐交前端验证裁决
+        if (loggedEvidence()) finishWith(lastRaw())
+        else finishError("登录窗口已关闭，" + failMsg())
+    }
     override fun onDestroy() {
         handler.removeCallbacksAndMessages(null)
         webView?.destroy(); webView = null
