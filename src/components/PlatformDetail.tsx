@@ -124,11 +124,13 @@ export interface CompactPlatformCard {
   chipKind?: 'todo' | 'fail'
   meta: ReactNode
   foot: ReactNode
+  /** 698 账户池主页名称-only 时的异常红点（需重登/冷却） */
+  alert?: boolean
   onClick: () => void
 }
 
 
-export function PlatformCardSection({ region, onRegion, counts, joinedCount, layout, onLayout, cards, nameOnly }: {
+export function PlatformCardSection({ region, onRegion, counts, joinedCount, layout, onLayout, cards, nameOnly, keepRegion }: {
   region: PlatformRegion
   onRegion: (r: PlatformRegion) => void
   counts: { cn: number; global: number }
@@ -138,6 +140,8 @@ export function PlatformCardSection({ region, onRegion, counts, joinedCount, lay
   cards: CompactPlatformCard[]
   /** 696 积分自动化主页预览定版：只显示平台名称+箭头，无地区胶囊/计数/徽标/收益/账号数/自动状态 */
   nameOnly?: boolean
+  /** 698 账户池主页：名称-only 但保留下方国内/国外切换 */
+  keepRegion?: boolean
 }) {
   const rowRef = useRef<HTMLDivElement>(null)
   const [scrollState, setScrollState] = useState({ left: 0, max: 0, width: 0 })
@@ -153,7 +157,7 @@ export function PlatformCardSection({ region, onRegion, counts, joinedCount, lay
   return (
     <div>
       <div className="pp-head">
-        {!nameOnly && <div className="pp-seg" role="tablist" aria-label="分类">
+        {(!nameOnly || keepRegion) && <div className="pp-seg" role="tablist" aria-label="分类">
           <button role="tab" aria-selected={region === 'cn'} className={region === 'cn' ? 'on' : ''} onClick={() => onRegion('cn')}>
             国内<span className="pp-n">{counts.cn}</span>
           </button>
@@ -185,6 +189,7 @@ export function PlatformCardSection({ region, onRegion, counts, joinedCount, lay
             {nameOnly ? (
               <span className="pp-top">
                 <span className="pp-name">{c.name}</span>
+                {c.alert && <span aria-label="异常" style={{ width: 8, height: 8, borderRadius: 999, background: '#dc2626', flexShrink: 0 }} />}
                 <ChevronRight size={14} style={{ color: 'var(--text-3)', flexShrink: 0, marginLeft: 'auto' }} />
               </span>
             ) : (<>

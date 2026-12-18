@@ -56,6 +56,7 @@ export function AccountPoolTool({ sessionPwd, onUnlock, notify, onOpenAgents, vi
         t('{n} 个账号', { n: metas.length }),
         t('合计 {n} 积分', { n: creditsKnown ? Math.round(credits).toLocaleString() : '—' }),
         t('策略 {label}', { label: strategyLabel('workbuddy') }),
+        t('当前使用 {name}', { name: (() => { const cur = metas.find(m => m.id === orderPoolCandidates(metas, state, Date.now()).ready[0]?.id); return cur ? accountDisplayName('workbuddy', cur.id, cur.label) : '—' })() }),
       ]} />
       <LegacyMigrationBanner sessionPwd={sessionPwd} onUnlock={onUnlock} />
       <WbPoolPanel sessionPwd={sessionPwd} onUnlock={onUnlock} notify={notify} />
@@ -69,6 +70,8 @@ export function AccountPoolTool({ sessionPwd, onUnlock, notify, onOpenAgents, vi
           ? t('{n} 个 QQ 账号', { n: listMarvisAccounts().filter(a => a.loginType === '1').length })
           : t('{n} 个微信账号', { n: listMarvisAccounts().filter(a => a.loginType !== '1').length }),
         t('策略 {label}', { label: strategyLabel('marvis') }),
+        t('合计可用 {n}', { n: (() => { const mv = listMarvisAccounts(); return mv.some(m => m.wallet) ? Math.round(mv.reduce((a, m) => a + (m.wallet?.avail ?? 0), 0)).toLocaleString() : '—' })() }),
+        t('当前使用 {name}', { name: (() => { const mv = listMarvisAccounts(); const cur = mv.find(a => a.id === currentAccountId(mv, 'marvis')); return cur ? accountDisplayName('marvis', cur.id, cur.label) : '—' })() }),
       ]} />
       <MarvisPoolPanel notify={notify} page={marvisPage} onPage={setMarvisPage} />
     </>)
@@ -80,6 +83,8 @@ export function AccountPoolTool({ sessionPwd, onUnlock, notify, onOpenAgents, vi
       <SummaryRow title={site === 'intl' ? t('AutoClaw 国际') : 'AutoClaw'} chips={[
         t('{n} 个账号', { n: listAutoclawAccounts().filter(a => a.site === site).length }),
         t('策略 {label}', { label: strategyLabel('autoclaw') }),
+        t('合计 {n} 积分', { n: (() => { const ac = listAutoclawAccounts().filter(a => a.site === site); return ac.some(a => a.wallet) ? Math.round(ac.reduce((a, m) => a + (m.wallet?.total ?? 0), 0)).toLocaleString() : '—' })() }),
+        t('当前使用 {name}', { name: (() => { const ac = listAutoclawAccounts().filter(a => a.site === site); const cur = ac.find(a => a.id === currentAccountId(ac, 'autoclaw')); return cur ? accountDisplayName('autoclaw', cur.id, maskPhoneLabel(cur.label)) : '—' })() }),
       ]} />
       <AutoclawPoolPanel notify={notify} site={site} />
     </>)
@@ -90,6 +95,7 @@ export function AccountPoolTool({ sessionPwd, onUnlock, notify, onOpenAgents, vi
       <SummaryRow title={t('豆包')} chips={[
         t('{n} 个账号', { n: listDoubaoAccounts().length }),
         t('策略 {label}', { label: strategyLabel('doubao') }),
+        t('当前使用 {name}', { name: (() => { const db = listDoubaoAccounts(); const cur = db.find(a => a.id === currentAccountId(db, 'doubao')); return cur ? accountDisplayName('doubao', cur.id, cur.label) : '—' })() }),
       ]} />
       <DoubaoPoolPanel notify={notify} />
     </>)
@@ -102,6 +108,8 @@ export function AccountPoolTool({ sessionPwd, onUnlock, notify, onOpenAgents, vi
       <SummaryRow title={name} chips={[
         t('{n} 个账号', { n: pid === 'minimax' ? listMmMeta().length : listTokenMeta(pid).length }),
         t('策略 {label}', { label: strategyLabel(pid) }),
+        t('合计 {n} 积分', { n: (() => { const accts = pid === 'minimax' ? listMmMeta() : listTokenMeta(pid); return accts.some(a => typeof a.balance === 'number') ? Math.round(accts.reduce((a, m) => a + (m.balance ?? 0), 0)).toLocaleString() : '—' })() }),
+        t('当前使用 {name}', { name: (() => { const accts = pid === 'minimax' ? listMmMeta() : listTokenMeta(pid); const cur = accts.find(a => a.id === currentAccountId(accts, pid)); return cur ? accountDisplayName(pid, cur.id, cur.label) : '—' })() }),
       ]} />
       <CheckinTool sessionPwd={sessionPwd} onUnlock={onUnlock} notify={notify}
         onOpenPool={() => setView('wbpool')} onlyPlatform={pid} poolEntry
@@ -165,6 +173,7 @@ export function AccountPoolTool({ sessionPwd, onUnlock, notify, onOpenAgents, vi
       return {
         key: 'autoclaw', name: 'AutoClaw', short: 'A', color: '#e0653a',
         joined: ac.length > 0, badge: ac.length ? t('已接入') : t('未添加'),
+        alert: ac.some(a => a.needsRelogin || (a.cooldownUntil ?? 0) > Date.now()),
         value: known ? Math.round(total).toLocaleString() : '—', unit: t('合计积分'),
         meta: poolMeta(ac.length, 'autoclaw'),
         foot: ac.length
@@ -181,6 +190,7 @@ export function AccountPoolTool({ sessionPwd, onUnlock, notify, onOpenAgents, vi
       return {
         key: 'marvis', name: 'Marvis', short: 'M', color: '#2aa198',
         joined: mv.length > 0, badge: mv.length ? t('已接入') : t('未添加'),
+        alert: mv.some(a => a.needsRelogin || (a.cooldownUntil ?? 0) > Date.now()),
         value: known ? (avail >= 10000 ? `${(avail / 10000).toFixed(1)}${t('万')}` : String(Math.round(avail))) : '—',
         unit: t('合计可用'),
         meta: poolMeta(mv.length, 'marvis'),
@@ -262,6 +272,7 @@ export function AccountPoolTool({ sessionPwd, onUnlock, notify, onOpenAgents, vi
       return {
         key: 'autoclaw-intl', name: t('AutoClaw 国际'), short: 'A', color: '#e0653a',
         joined: ac.length > 0, badge: ac.length ? t('已接入') : t('未添加'),
+        alert: ac.some(a => a.needsRelogin || (a.cooldownUntil ?? 0) > Date.now()),
         value: known ? Math.round(total).toLocaleString() : '—', unit: t('合计积分'),
         meta: poolMeta(ac.length, 'autoclaw'),
         foot: ac.length
@@ -286,6 +297,8 @@ export function AccountPoolTool({ sessionPwd, onUnlock, notify, onOpenAgents, vi
       layout={layout}
       onLayout={v => { setLayout(v); savePlatformLayout(v) }}
       cards={cards}
+      nameOnly
+      keepRegion
     />
   )
 }

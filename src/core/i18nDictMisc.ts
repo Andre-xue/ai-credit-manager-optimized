@@ -344,6 +344,8 @@ export const PART_MISC: Record<string, Partial<Record<Lang, string>>> = {
   '可用': { 'zh-TW': '可用', en: 'Available', ja: '利用可能', ko: '사용 가능' },
   '各平台一览': { 'zh-TW': '各平台一覽', en: 'Platforms at a glance', ja: 'プラットフォーム一覧', ko: '플랫폼 한눈에 보기' },
   '合计 {n} 积分': { 'zh-TW': '合計 {n} 積分', en: 'Total {n} points', ja: '合計 {n} ポイント', ko: '합계 {n} 포인트' },
+  '当前使用 {name}': { 'zh-TW': '當前使用 {name}', en: 'In use: {name}', ja: '使用中 {name}', ko: '현재 사용 {name}' },
+  '合计可用 {n}': { 'zh-TW': '合計可用 {n}', en: 'Total available {n}', ja: '合計利用可能 {n}', ko: '합계 사용 가능 {n}' },
   '合计可用': { 'zh-TW': '合計可用', en: 'Total available', ja: '合計利用可能', ko: '합계 사용 가능' },
   '合计积分': { 'zh-TW': '合計積分', en: 'Total points', ja: '合計ポイント', ko: '합계 포인트' },
   '启用': { 'zh-TW': '啟用', en: 'Enabled', ja: '有効', ko: '활성화' },

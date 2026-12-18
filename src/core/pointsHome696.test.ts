@@ -8,6 +8,8 @@ describe('696 积分自动化主页预览定版', () => {
     expect(points).toContain("t('待手动领取')")
     expect(points).not.toContain("t('今日收益')} <b>{gainText}")
     expect(detail).toContain('nameOnly?: boolean')
-    expect(detail).toContain('{!nameOnly && <div className="pp-seg"')
+    // 698 账户池名称-only 保留国内/国外切换，积分主页不传 keepRegion 仍隐藏
+    expect(detail).toContain('{(!nameOnly || keepRegion) && <div className="pp-seg"')
+    expect(points).not.toContain('keepRegion')
   })
 })

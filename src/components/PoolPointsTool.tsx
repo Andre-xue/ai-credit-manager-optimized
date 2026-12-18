@@ -204,19 +204,21 @@ export function PoolPointsTool({ sessionPwd, onUnlock, notify, onBack, backLabel
         style={{ display: 'flex', gap: 9, flexWrap: 'wrap', alignItems: 'center' }}>
         {tabBtn('pool', t('账户池'))}
         {tabBtn('points', t('积分自动化'))}
+        {/* 698：账户池标题行整行去除，设置入口移页签行右侧不丢 */}
+        {isHome && tab === 'pool' && (
+          <button type="button" className="settings-btn" onClick={() => setSettingsOpen(true)}>
+            <Settings size={17} /> {t('设置')}
+          </button>
+        )}
       </div>
-      {isHome && (<>
+      {isHome && tab === 'points' && (
         <div className="home-head">
-          <h3>{tab === 'pool' ? t('账号/签到') : t('积分自动化')}</h3>
-          {tab === 'pool' ? (<>
-            <span className="home-pill">{t('国内')} 10</span>
-            <span className="home-pill">{t('国外')} 6</span>
-          </>) : null}
+          <h3>{t('积分自动化')}</h3>
           <button type="button" className="settings-btn" onClick={() => setSettingsOpen(true)}>
             <Settings size={17} /> {t('设置')}
           </button>
         </div>
-      </>)}
+      )}
       {tab === 'pool'
         ? <AccountPoolTool sessionPwd={sessionPwd} onUnlock={onUnlock ?? (() => {})}
             notify={notify} onOpenAgents={onOpenAgents} view={poolView} setView={setPoolView}
