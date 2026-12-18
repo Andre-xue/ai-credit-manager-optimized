@@ -279,10 +279,18 @@ export function dumateErrorText(json: Json, status: number): string {
     if (!code) code = str(o.code ?? o.errorCode ?? o.error_code ?? o.statusCode ?? o.status_code)
     if (text && code) break
   }
+  // 697 真机：success=false + message/result 里 redirect 到
+  // login.bce.baidu.com——服务端明示要重新登录，此前 text 提取不到
+  // 嵌套 redirect 串、落到「未判定登录失效」糊原文。深挖整包判失效，
+  // 报错人话化不贴 URL 原文。
+  const deepRaw = JSON.stringify(json)
+  const redirectLogin = /login\.bce\.baidu\.com|passport\.baidu\.com|redirect[^"]*login/i.test(deepRaw)
   const authLike = status === 401 || status === 403
     || /^(401|403)$/.test(code)
+    || redirectLogin
     || /login|unauthor|session|auth|登录|会话|未登录|失效|过期/i.test(`${text} ${code}`)
-  if (text) return `${text}${code ? `（code ${code}，HTTP ${status}）` : `（HTTP ${status}）`}${authLike ? '，请重新登录' : ''}`
+  if (redirectLogin) return 'DuMate 登录已失效（服务端要求重新登录），请在账户池重新登录该账号后再签到'
+  if (text && !/^https?:\/\//i.test(text.trim())) return `${text}${code ? `（code ${code}，HTTP ${status}）` : `（HTTP ${status}）`}${authLike ? '，请重新登录' : ''}`
   const keys = Object.keys(json).slice(0, 12).join(',')
   const raw = JSON.stringify(json).slice(0, 240)
   return `DuMate 接口返回异常（HTTP ${status}${code ? `，code ${code}` : ''}，字段 ${keys || '无'}，原文 ${raw}）${authLike ? '，登录可能已失效，请重新登录' : '，未判定为登录失效'}`

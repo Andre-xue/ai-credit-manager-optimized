@@ -211,10 +211,7 @@ export function PoolPointsTool({ sessionPwd, onUnlock, notify, onBack, backLabel
           {tab === 'pool' ? (<>
             <span className="home-pill">{t('国内')} 10</span>
             <span className="home-pill">{t('国外')} 6</span>
-          </>) : (<>
-            <span className="home-pill">{t('国内')} {POINTS_PLATFORMS.filter(p => p.regionLabel === '国内').length}</span>
-            <span className="home-pill">{t('国外')} {POINTS_PLATFORMS.filter(p => p.regionLabel === '国外').length}</span>
-          </>)}
+          </>) : null}
           <button type="button" className="settings-btn" onClick={() => setSettingsOpen(true)}>
             <Settings size={17} /> {t('设置')}
           </button>

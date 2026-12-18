@@ -38,8 +38,14 @@ export function extractXhxCookies(secret: string): XhxCookie[] {
 }
 
 interface AcmManualClaimPlugin {
-  manualClaim(options: { url: string; title: string; cookies: string[]; allowedHosts: string[] }): Promise<{ outcome: string }>
+  manualClaim(options: { url: string; title: string; cookies: string[]; allowedHosts: string[] }): Promise<{ outcome: string; credential?: string }>
   closeManualClaim(): Promise<void>
+}
+
+export interface XhxManualWindowResult {
+  outcome: 'closed' | 'timeout'
+  /** 697 兜底：窗内扫码登录后抓到的新凭据，调用方回存账户池下次免扫 */
+  credential?: string
 }
 const AcmLoginCapture = registerPlugin<AcmManualClaimPlugin>('AcmLoginCapture')
 
@@ -47,8 +53,13 @@ export function xhxManualClaimSupported(): boolean {
   return isDesktopApp() || isNativeApp()
 }
 
-/** 打开领取窗，等它关闭（用户关/超时/检测到账后我们关）；失败抛原文 */
-export async function openXhxManualClaimWindow(secret: string, label: string): Promise<'closed' | 'timeout'> {
+/** 打开领取窗，等它关闭（用户关/超时/检测到账后我们关）；失败抛原文。
+ * 697：开窗注入 cookie+localStorage 登录态（695 只种 HttpOnly cookie，
+ * 页面 JS 读不到、仍显示未登录要扫码）；窗内若仍需扫码，扫码后新凭据
+ * 随关窗事件回传，队列回存账户池。onGuest=页面仍未登录时明示原因。 */
+export async function openXhxManualClaimWindow(
+  secret: string, label: string, onGuest?: () => void,
+): Promise<XhxManualWindowResult> {
   const cookies = extractXhxCookies(secret)
   if (!cookies.length) throw new Error('该账号凭据里没有小浣熊登录 token，请在账户池重新登录后再领取')
   if (isNativeApp()) {
@@ -56,24 +67,32 @@ export async function openXhxManualClaimWindow(secret: string, label: string): P
       url: XHX_WORK_URL,
       title: `商汤小浣熊领取 · ${label}`,
       cookies: cookies.map(c => `${c.name}=${c.value}`),
-      allowedHosts: ['xiaohuanxiong.com', 'sensetime.com', 'aliyun.com', 'aliyuncs.com', 'alicdn.com'],
+      allowedHosts: ['xiaohuanxiong.com', 'sensetime.com', 'weixin.qq.com', 'qq.com', 'aliyun.com', 'aliyuncs.com', 'alicdn.com'],
     })
-    return r.outcome === 'timeout' ? 'timeout' : 'closed'
+    return { outcome: r.outcome === 'timeout' ? 'timeout' : 'closed', credential: r.credential }
   }
   if (!isDesktopApp()) throw new Error('一键领取只在桌面/安卓 App 内可用，网页版请打开小浣熊页面手动领取')
   const { invoke } = await import('@tauri-apps/api/core')
   const { listen } = await import('@tauri-apps/api/event')
-  return new Promise<'closed' | 'timeout'>((resolve, reject) => {
+  return new Promise<XhxManualWindowResult>((resolve, reject) => {
     let done = false
+    let guestNotified = false
     let unlisten: (() => void) | null = null
-    const finish = (err: Error | null, outcome?: 'closed' | 'timeout') => {
+    const finish = (err: Error | null, result?: XhxManualWindowResult) => {
       if (done) return
       done = true
       unlisten?.()
-      if (err) reject(err); else resolve(outcome ?? 'closed')
+      if (err) reject(err); else resolve(result ?? { outcome: 'closed' })
     }
-    void listen<{ outcome: string }>(XHX_MANUAL_CLAIM_EVENT, e => {
-      finish(null, e.payload.outcome === 'timeout' ? 'timeout' : 'closed')
+    void listen<{ outcome: string; credential?: string }>(XHX_MANUAL_CLAIM_EVENT, e => {
+      if (e.payload.outcome === 'guest') {
+        if (!guestNotified) { guestNotified = true; onGuest?.() }
+        return
+      }
+      finish(null, {
+        outcome: e.payload.outcome === 'timeout' ? 'timeout' : 'closed',
+        credential: e.payload.credential,
+      })
     }).then(u => {
       unlisten = u
       if (done) { u(); return }
@@ -141,8 +160,9 @@ export async function runXhxManualClaimQueue(opts: {
     opts.notify(`已打开「${acc.label}」的小浣熊页面，点「领取积分」过滑块即可（${idx + 1}/${queue.length}）`)
     let claimed = false
     let windowClosed = false
-    const openPromise = openXhxManualClaimWindow(acc.secret, acc.label)
-      .then(outcome => { windowClosed = true; return outcome })
+    const openPromise = openXhxManualClaimWindow(acc.secret, acc.label, () => {
+      opts.notify(`「${acc.label}」页面仍未登录（池里凭据可能已失效），扫码登录一次即可，登录后新凭据会自动保存、下次免扫`)
+    }).then(r => { windowClosed = true; return r })
     // 轮询检测到账（窗开着期间）；关窗后做最后一查再定性
     while (!windowClosed && !claimed) {
       await new Promise(r => setTimeout(r, opts.pollMs ?? 3000))
@@ -160,7 +180,22 @@ export async function runXhxManualClaimQueue(opts: {
         await closeXhxManualClaimWindow()
       }
     }
-    const outcome = await openPromise
+    const winResult = await openPromise
+    const outcome = winResult.outcome
+    // 697 兜底回存：窗内扫码登录抓到新 token 且与池里不同，验证可用后
+    // 回存该账号，下次领取免扫；验证不过不覆盖旧凭据。
+    if (winResult.credential) {
+      const fresh = extractXhxCookies(winResult.credential)
+      const old = extractXhxCookies(acc.secret)
+      if (fresh.length && fresh[0].value !== old[0]?.value) {
+        const vst = await getTokenStatus('xiaohuanxiong', fresh[0].value).catch(() => null)
+        if (vst && vst.state !== 'unknown') {
+          await updateTokenAccountSecret('xiaohuanxiong', acc.id, fresh[0].value).catch(() => false)
+          acc.secret = fresh[0].value
+          opts.notify(`「${acc.label}」新登录凭据已保存，下次领取免扫码`)
+        }
+      }
+    }
     if (!claimed) {
       // 关窗瞬间可能刚领完，最后一查定性，防误报未领取
       const st = await getTokenStatus('xiaohuanxiong', acc.secret).catch(() => null)

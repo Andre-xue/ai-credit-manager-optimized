@@ -9,7 +9,7 @@ import {
   type CompactPlatformCard, type PlatformLayout, type PlatformRegion,
 } from './PlatformDetail'
 import {
-  readLastCheckinRun, checkinRunIsToday, runAllCheckins, accountCheckinEnabled, countPendingCheckins,
+  readLastCheckinRun, checkinRunIsToday, accountCheckinEnabled, countPendingCheckins,
 } from '../core/checkinRun'
 import {
   POINTS_JOBS, POINTS_AUTO_EVENT, readPointsLedger, anyAccountJobEnabled,
@@ -41,7 +41,6 @@ export function PointsAutoTool({ sessionPwd, notify, onOpenPool, onUnlock, selec
   const [region, setRegion] = useState<PlatformRegion>('cn')
   const [layout, setLayout] = useState<PlatformLayout>(() => { try { return localStorage.getItem('acm.poolPoints.layout') === 'scroll' ? 'scroll' : 'grid' } catch { return 'grid' } })
   const [ledger, setLedger] = useState(() => readPointsLedger())
-  const [running, setRunning] = useState<string | null>(null)
   const [, setNonce] = useState(0)
 
   // 683 状态同步：进主页先实测一轮各平台状态（已签补记留痕），
@@ -62,10 +61,6 @@ export function PointsAutoTool({ sessionPwd, notify, onOpenPool, onUnlock, selec
   if (!selected) {
     const last = readLastCheckinRun()
     const today = checkinRunIsToday(last) ? (last?.items ?? []) : []
-    const pending = POINTS_PLATFORMS.filter(pl =>
-      accountIdsOf(pl.id).some(id => accountCheckinEnabled(pl.id, id))
-      && !today.some(i => i.label.startsWith(pl.name))).length
-    const manualTotal = today.filter(i => i.outcome === 'pending').length
     const CARD_STYLE: Record<string, { short: string; color: string }> = {
       workbuddy: { short: 'W', color: '#5b8def' },
       'qoder-cn': { short: 'Q', color: '#3c404c' },
@@ -123,25 +118,6 @@ export function PointsAutoTool({ sessionPwd, notify, onOpenPool, onUnlock, selec
     // 696 预览定版：主页只显示平台名称（全部平台一屏），点进明细看账号数/收益/自动状态
     const regionCards = POINTS_PLATFORMS.map(compact)
     return (<>
-      <div style={{
-        display: 'flex', gap: 14, alignItems: 'center', flexWrap: 'wrap',
-        border: '1px solid var(--border)', borderRadius: 14, padding: '10px 14px',
-        marginBottom: 14, fontSize: 13,
-      }}>
-        <span>{t('待运行')} <b style={pending ? { color: '#d97706' } : undefined}>{pending}</b></span>
-        <span>{t('待手动领取')} <b style={manualTotal ? { color: '#d97706' } : undefined}>{manualTotal}</b></span>
-        <span style={{ marginLeft: 'auto' }}>
-          <button className="btn sm primary" disabled={running !== null || pending === 0} onClick={() => {
-            setRunning('all')
-            void runAllCheckins(sessionPwd || undefined)
-              .then(r => notify(t('签到完成：{ok}/{total} 成功', {
-                ok: r.items.filter(i => i.outcome !== 'error').length, total: r.items.length,
-              })))
-              .catch(e => notify(e instanceof Error ? e.message : t('运行失败')))
-              .finally(() => { setRunning(null); setLedger(readPointsLedger()); setNonce(n => n + 1) })
-          }}>{running === 'all' ? t('运行中…') : pending > 0 ? t('立即运行全部') : t('今日已完成')}</button>
-        </span>
-      </div>
       <PlatformCardSection
         region={region} onRegion={setRegion}
         counts={{

@@ -7889,10 +7889,29 @@ fn open_xhx_manual_claim(app: tauri::AppHandle, label: String, cookies: Vec<XhxM
         if win_label.starts_with(XHX_MANUAL_LABEL) { let _ = w.close(); }
     }
     let win_label = format!("{XHX_MANUAL_LABEL}-{gen}");
-    let allowed: Vec<String> = ["xiaohuanxiong.com", "sensetime.com", "aliyun.com", "aliyuncs.com", "alicdn.com"]
+    let allowed: Vec<String> = ["xiaohuanxiong.com", "sensetime.com", "weixin.qq.com", "qq.com", "aliyun.com", "aliyuncs.com", "alicdn.com"]
         .iter().map(|s| s.to_string()).collect();
+    // 697：695 只种 HttpOnly cookie，页面 JS 读不到 token 仍显示未登录
+    // 要扫码。初始化脚本在页面 JS 前把 token 写进 localStorage/
+    // sessionStorage/document.cookie 常见键名（网页端以 Bearer 调接口），
+    // 首次注入先清旧账号存储逐账号隔离；探针 cookie 回报是否仍未登录。
+    let token_json = serde_json::to_string(&cookies[0].value).unwrap_or_else(|_| "\"\"".into());
+    let init_script = format!(
+        "(function(){{try{{if(!/(^|\\.)xiaohuanxiong\\.com$/.test(location.hostname))return;\
+         var t={token_json};var flag='acm_xhx_injected';\
+         if(sessionStorage.getItem(flag)!==t){{try{{localStorage.clear();}}catch(e){{}}\
+         sessionStorage.setItem(flag,t);}}\
+         var ks=['xhx_token','raccoon_token','token','access_token','accessToken','auth_token','Authorization'];\
+         for(var i=0;i<ks.length;i++){{try{{localStorage.setItem(ks[i],t);sessionStorage.setItem(ks[i],t);}}catch(e){{}}}}\
+         try{{document.cookie='xhx_token='+t+'; Path=/; Secure; SameSite=Lax';}}catch(e){{}}\
+         setTimeout(function(){{try{{var tx=(document.body&&document.body.innerText)||'';\
+         var guest=/注册\\/登录/.test(tx)&&!/领取积分|积分余额|退出登录/.test(tx);\
+         document.cookie='acm_xhx_probe='+(guest?'guest':'logged')+'; Path=/; Secure; SameSite=Lax';}}catch(e){{}}}},6000);\
+         }}catch(e){{}}}})();"
+    );
     let blank: tauri::Url = "about:blank".parse().map_err(|_| "领取地址不正确".to_string())?;
     let mut builder = tauri::WebviewWindowBuilder::new(&app, &win_label, tauri::WebviewUrl::External(blank))
+        .initialization_script(&init_script)
         .title(format!("商汤小浣熊领取 · {label}"))
         .inner_size(1180.0, 820.0)
         .min_inner_size(880.0, 600.0)
@@ -7915,7 +7934,8 @@ fn open_xhx_manual_claim(app: tauri::AppHandle, label: String, cookies: Vec<XhxM
     let _ = win.set_focus();
     let handle = app.clone();
     std::thread::spawn(move || {
-        // 清旧 cookie 后注入本账号登录 cookie，再进工作台（逐账号隔离）
+        // 清旧 cookie 后注入本账号登录 cookie，回读确认生效再进工作台
+        // （逐账号隔离；697 cookie 非 HttpOnly，页面 JS 要读 token）
         if let Some(w) = handle.get_webview_window(&win_label) {
             clear_login_cookies(&w);
             for c in &cookies {
@@ -7923,28 +7943,59 @@ fn open_xhx_manual_claim(app: tauri::AppHandle, label: String, cookies: Vec<XhxM
                     .domain("xiaohuanxiong.com")
                     .path("/")
                     .secure(true)
-                    .http_only(true)
+                    .http_only(false)
                     .build();
                 let _ = w.set_cookie(cookie);
+            }
+            // set_cookie 在 WKWebView 异步落盘，导航抢先会以游客态加载
+            for _ in 0..30u32 {
+                let ok = w.cookies().map(|cs| cs.iter().any(|c| {
+                    (c.name() == "xhx_token" || c.name().ends_with("raccoon_token"))
+                        && c.value() == cookies[0].value
+                })).unwrap_or(false);
+                if ok { break; }
+                std::thread::sleep(std::time::Duration::from_millis(100));
             }
             if let Ok(u) = "https://xiaohuanxiong.com/work/home".parse::<tauri::Url>() {
                 let _ = w.navigate(u);
             }
         }
-        // 最多等 10 分钟；关窗/超时回报前端定性
+        // 最多等 10 分钟；轮询探针/新 token，关窗/超时回报前端定性。
+        // 697 兜底：窗内扫码登录后 token 变化，关窗事件带新凭据回存池。
+        let injected = cookies[0].value.clone();
+        let mut fresh_cred: Option<String> = None;
+        let mut guest_sent = false;
         for _ in 0..600u32 {
             std::thread::sleep(std::time::Duration::from_secs(1));
             if XHX_MANUAL_GEN.load(std::sync::atomic::Ordering::SeqCst) != gen { return; }
-            if handle.get_webview_window(&win_label).is_none() {
+            let Some(w) = handle.get_webview_window(&win_label) else {
                 if let Some(main) = handle.get_webview_window("main") {
-                    let _ = main.emit(XHX_MANUAL_EVENT, serde_json::json!({ "outcome": "closed" }));
+                    let _ = main.emit(XHX_MANUAL_EVENT, serde_json::json!({
+                        "outcome": "closed", "credential": fresh_cred,
+                    }));
                 }
                 return;
+            };
+            if let Ok(cs) = w.cookies() {
+                for c in &cs {
+                    if c.name() == "acm_xhx_probe" && c.value() == "guest" && !guest_sent {
+                        guest_sent = true;
+                        if let Some(main) = handle.get_webview_window("main") {
+                            let _ = main.emit(XHX_MANUAL_EVENT, serde_json::json!({ "outcome": "guest" }));
+                        }
+                    }
+                    if (c.name() == "xhx_token" || c.name().ends_with("raccoon_token"))
+                        && !c.value().is_empty() && c.value() != injected {
+                        fresh_cred = Some(format!("{}={}", c.name(), c.value()));
+                    }
+                }
             }
         }
         if let Some(w) = handle.get_webview_window(&win_label) { let _ = w.close(); }
         if let Some(main) = handle.get_webview_window("main") {
-            let _ = main.emit(XHX_MANUAL_EVENT, serde_json::json!({ "outcome": "timeout" }));
+            let _ = main.emit(XHX_MANUAL_EVENT, serde_json::json!({
+                "outcome": "timeout", "credential": fresh_cred,
+            }));
         }
     });
     Ok("opened".into())

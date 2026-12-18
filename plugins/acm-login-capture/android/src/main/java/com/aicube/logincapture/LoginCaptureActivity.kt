@@ -31,6 +31,8 @@ class LoginCaptureActivity : Activity() {
     private var stableTicks = 0
     private var lastMerged: Map<String, String> = emptyMap()
     private var wholeMode = false
+    private var injectToken = ""
+    private var freshCred: String? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -58,7 +60,9 @@ class LoginCaptureActivity : Activity() {
         if (mode == "manual") {
             LoginCapturePlugin.manualActivity = this
             for (pair in injectCookies) {
-                CookieManager.getInstance().setCookie("https://xiaohuanxiong.com", "$pair; Path=/; Secure")
+                CookieManager.getInstance().setCookie("https://xiaohuanxiong.com", "$pair; Path=/; Secure; SameSite=Lax")
+                val i = pair.indexOf('=')
+                if (i > 0 && injectToken.isEmpty()) injectToken = pair.substring(i + 1)
             }
             CookieManager.getInstance().flush()
         }
@@ -97,6 +101,22 @@ class LoginCaptureActivity : Activity() {
         CookieManager.getInstance().setAcceptCookie(true)
         CookieManager.getInstance().setAcceptThirdPartyCookies(wv, true)
         wv.webViewClient = object : WebViewClient() {
+            override fun onPageStarted(view: WebView?, url: String?, favicon: android.graphics.Bitmap?) {
+                super.onPageStarted(view, url, favicon)
+                // 697：695 只种 cookie 页面仍未登录；页面 JS 前后注入
+                // localStorage/sessionStorage/document.cookie 登录态键名
+                if (mode == "manual" && injectToken.isNotEmpty()
+                    && (url ?: "").contains("xiaohuanxiong.com")) {
+                    val t = org.json.JSONObject.quote(injectToken)
+                    view?.evaluateJavascript(
+                        "(function(){try{var t=$t;var f='acm_xhx_injected';" +
+                        "if(sessionStorage.getItem(f)!==t){try{localStorage.clear()}catch(e){}sessionStorage.setItem(f,t)}" +
+                        "var ks=['xhx_token','raccoon_token','token','access_token','accessToken','auth_token','Authorization'];" +
+                        "for(var i=0;i<ks.length;i++){try{localStorage.setItem(ks[i],t);sessionStorage.setItem(ks[i],t)}catch(e){}}" +
+                        "document.cookie='xhx_token='+t+'; Path=/; Secure; SameSite=Lax';" +
+                        "}catch(e){}})()", null)
+                }
+            }
             override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
                 val u = request?.url ?: return true
                 // OAuth 回调拦截：code 一次性，导航前截住不让服务端消费
@@ -119,6 +139,17 @@ class LoginCaptureActivity : Activity() {
                     handler.postDelayed(this, 1000); return
                 }
                 if (mode == "manual") {
+                    // 697 兜底：窗内扫码登录后 token 变化，关窗带新凭据回存
+                    val raw = CookieManager.getInstance().getCookie("https://xiaohuanxiong.com") ?: ""
+                    for (part in raw.split(";")) {
+                        val i = part.indexOf('=')
+                        if (i > 0) {
+                            val n = part.substring(0, i).trim()
+                            val v = part.substring(i + 1).trim()
+                            if ((n == "xhx_token" || n.endsWith("raccoon_token"))
+                                && v.isNotEmpty() && v != injectToken) freshCred = "$n=$v"
+                        }
+                    }
                     if (ticks >= 600) { finishManual("timeout"); return }
                     handler.postDelayed(this, 1000); return
                 }
@@ -198,12 +229,12 @@ class LoginCaptureActivity : Activity() {
 
     private fun finishWith(cookie: String) {
         if (done) return; done = true
-        LoginCapturePlugin.pending?.invoke(cookie, null)
+        LoginCapturePlugin.pending?.invoke(cookie, null, null)
         finish()
     }
     private fun finishError(msg: String) {
         if (done) return; done = true
-        LoginCapturePlugin.pending?.invoke(null, msg)
+        LoginCapturePlugin.pending?.invoke(null, msg, null)
         finish()
     }
     private fun failMsg(): String {
@@ -242,7 +273,7 @@ class LoginCaptureActivity : Activity() {
     fun finishManual(outcome: String) {
         if (done) return; done = true
         LoginCapturePlugin.manualActivity = null
-        LoginCapturePlugin.pending?.invoke(outcome, null)
+        LoginCapturePlugin.pending?.invoke(outcome, null, freshCred)
         finish()
     }
 
