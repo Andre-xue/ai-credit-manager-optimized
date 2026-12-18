@@ -147,7 +147,7 @@ export function skillPage<T>(items: T[], page: number): { pageItems: T[]; pages:
 }
 
 // v2：623 换 stars.json 数据源，旧缓存（fork 全 0）作废重拉
-const CACHE_KEY = 'acm.skillLib.v3' // v3：642 自动发现 Skill 入榜，旧缓存作废重拉
+const CACHE_KEY = 'acm.skillLib.v4' // v4：689 标注/简介修正后旧缓存作废重拉，防真机仍看旧标注
 export interface SkillCache { at: number; dataAt: number; items: SkillItem[] }
 export function loadSkillCache(): SkillCache | null {
   try { const raw = localStorage.getItem(CACHE_KEY); return raw ? JSON.parse(raw) as SkillCache : null } catch { return null }

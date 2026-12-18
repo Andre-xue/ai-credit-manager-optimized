@@ -68,7 +68,9 @@ export function slimDumateCredential(cred: string): string {
     const name = p.slice(0, i).trim()
     return keep.test(name) || keepWord.test(name)
   })
-  return parts.length ? parts.join('; ') : cred
+  const slim = parts.length ? parts.join('; ') : cred
+  // 689：瘦身可能删掉验证必需的非标准名 cookie；体积不大时整罐保留
+  return cred.length <= 6000 ? cred : slim
 }
 
 export function checkinLoginSupported(id: CheckinPlatformId): boolean {

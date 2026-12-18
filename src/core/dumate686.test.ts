@@ -8,9 +8,10 @@ const tokenPool = readFileSync(new URL('./tokenPool.ts', import.meta.url), 'utf8
 const localStore = readFileSync(new URL('./localStore.ts', import.meta.url), 'utf8')
 
 describe('686 DuMate 捕获入池', () => {
-  it('瘦身只留会话相关 cookie，bce-user-info 与会话标记保留', () => {
+  it('689：小体积整罐保留防瘦身误删必需 cookie；大体积才瘦身', () => {
     const cred = 'bce-user-info=abc; bce-sessionid=xyz; BDUSS=bd; H_PS_PSSID=123; BA_HECTOR=zz; delPer=0; SIGNIN_UC=uc'
-    const slim = slimDumateCredential(cred)
+    expect(slimDumateCredential(cred)).toBe(cred)
+    const slim = slimDumateCredential(cred + '; pad=' + 'x'.repeat(7000))
     expect(slim).toContain('bce-user-info=abc')
     expect(slim).toContain('bce-sessionid=xyz')
     expect(slim).toContain('BDUSS=bd')

@@ -249,8 +249,7 @@ export function marvisChatHeaders(secret: MarvisSecret): Record<string, string> 
 export function marvisAuthorizeUrl(kind: 'qq' | 'wx', guid: string): string {
   const redirect = encodeURIComponent(`${MARVIS_BASE}/marvis_client_login/marvis_oauth?login_type=${kind === 'qq' ? 'QC' : 'WX'}`)
   if (kind === 'qq') {
-    const state = String(Math.random() * 100)
-    return `https://graph.qq.com/oauth2.0/authorize?response_type=code&client_id=${MARVIS_QQ_CLIENT_ID}&redirect_uri=${redirect}&state=${state}&which=Login&display=pc`
+    return `https://graph.qq.com/oauth2.0/authorize?response_type=code&client_id=${MARVIS_QQ_CLIENT_ID}&redirect_uri=${redirect}&state=${guid}&which=Login&display=pc`
   }
   return `https://open.weixin.qq.com/connect/qrconnect?appid=${MARVIS_WX_APPID}&redirect_uri=${redirect}&response_type=code&scope=snsapi_login&state=${guid}`
 }
@@ -533,7 +532,9 @@ async function doRefreshSecret(id: string, passed: MarvisSecret): Promise<Marvis
  */
 let keepaliveRunning = false
 /** 已对哪一版凭据做过失效标记复核（id -> 版本指纹），同版只复核一次防风控 */
-const reloginRechecked = new Map<string, string>()
+const reloginRechecked = new Map<string, { version: string; at: number }>()
+/** 钱包空数据强制续期节流：同账号 30 分钟最多一次，防每分钟轮换 refresh token 把自己刷死（689） */
+const walletForceRefreshAt = new Map<string, number>()
 export async function marvisKeepaliveTick(now = Date.now()): Promise<number> {
   if (keepaliveRunning) return 0
   keepaliveRunning = true
@@ -547,9 +548,13 @@ export async function marvisKeepaliveTick(now = Date.now()): Promise<number> {
         // （671 登录成功仍标失效；674 六账号一起误报）。671 只复核新鲜凭据，
         // 标记盖上时凭据已不新鲜就永不自愈。674 改：每版凭据用钱包实测复核
         // 一次（钱包内部会先续期），通了清标记，不通保持；同版只复核一次防风控。
-        const version = `${secret.lastRefreshAt ?? 0}:${secret.expiresAt}:${secret.accessToken.slice(-8)}`
-        if (reloginRechecked.get(meta.id) !== version) {
-          reloginRechecked.set(meta.id, version)
+        // 689：复核键不能含 lastRefreshAt——钱包空数据强制续期会改它，
+        // 版本每分钟都变、复核每分钟重跑、refresh token 被反复轮换刷死。
+        // 同版只复核一次且两次复核至少隔 30 分钟。
+        const version = `${secret.accessToken.slice(-8)}:${secret.refreshToken.slice(-8)}`
+        const prev = reloginRechecked.get(meta.id)
+        if ((!prev || prev.version !== version) && (!prev || now - prev.at >= 30 * 60 * 1000)) {
+          reloginRechecked.set(meta.id, { version, at: now })
           try { await refreshMarvisWallet(meta.id); renewed++ } catch { /* 标记保持 */ }
         }
         continue
@@ -599,7 +604,9 @@ export async function refreshMarvisWallet(id: string): Promise<MarvisWallet> {
     // 本地 expiresAt 可能高估（QQ 回 30 天、上游提前撤权），不能直接判需重登；
     // 续期终态失败（-107/-101）才标 needsRelogin（doRefreshSecret 内）
     let refreshed = false
-    if (!parseMarvisWallet(json) && (isMarvisAuthFailure(res.status, json) || isMarvisWalletEmptySuccess(res.status, json))) {
+    const forceDue = Date.now() - (walletForceRefreshAt.get(id) ?? 0) >= 30 * 60 * 1000
+    if (!parseMarvisWallet(json) && forceDue && (isMarvisAuthFailure(res.status, json) || isMarvisWalletEmptySuccess(res.status, json))) {
+      walletForceRefreshAt.set(id, Date.now())
       secret = await refreshSecret(id, secret)
       refreshed = true
       res = await httpFull('POST', `${MARVIS_BASE}/v3/marvis_get_wallet`, marvisBusinessHeaders(secret, body), body)

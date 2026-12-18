@@ -181,10 +181,21 @@ export function lingxiCookieHeader(secret: string): string {
 }
 
 async function lingxiCall(secret: string, method: string, path: string, body?: string): Promise<Json> {
-  const { status, json } = await callJson(method, `${LINGXI_HOST}${path}`, { ...LINGXI_HEADERS, cookie: lingxiCookieHeader(secret) }, body)
-  if (!json) throw new Error(`灵犀接口返回 HTTP ${status}`)
-  if (json.result && json.result !== 'ok') throw new Error(str(json.hint || json.msg) || `灵犀接口报错（${str(json.result)}）`)
-  return json
+  // 689：登录在 lingxi.kdocs.cn 抓到的是 kdocs 域的 kso_sid，拿去调
+  // lingxi.wps.cn 接口服务端不认（686 只改了抓取没改接口域，真机仍不行）。
+  // 按凭据里实际有的会话 cookie 选域：kso_sid 走 kdocs，wps_sid 走 wps，
+  // 首选域失败再换另一域重试一次，两边原文都透出。
+  const cookie = lingxiCookieHeader(secret)
+  const hosts = cookie.includes('kso_sid=') && !cookie.includes('wps_sid=')
+    ? ['https://lingxi.kdocs.cn', LINGXI_HOST]
+    : [LINGXI_HOST, 'https://lingxi.kdocs.cn']
+  let lastErr = ''
+  for (const host of hosts) {
+    const { status, json } = await callJson(method, `${host}${path}`, { ...LINGXI_HEADERS, referer: `${host}/`, cookie }, body)
+    if (json && (!json.result || json.result === 'ok')) return json
+    lastErr = json ? (str(json.hint || json.msg) || `灵犀接口报错（${str(json.result)}，HTTP ${status}，${host}）`) : `灵犀接口返回 HTTP ${status}（${host}）`
+  }
+  throw new Error(lastErr)
 }
 
 interface LingxiState { claimable: boolean; claimed: boolean; todayReward: number; streak: number; totalClaimed: number; dayNo: number }

@@ -19,8 +19,8 @@ describe('marvis login helpers', () => {
     expect(marvisAuthorizeUrl('wx', 'a'.repeat(32))).toContain('appid=wxb650708317d56f88')
     expect(decodeURIComponent(marvisAuthorizeUrl('wx', 'a'.repeat(32)))).toContain('login_type=WX')
     const qqState = new URL(marvisAuthorizeUrl('qq', 'a'.repeat(32))).searchParams.get('state')!
-    expect(Number(qqState)).toBeGreaterThanOrEqual(0)
-    expect(Number(qqState)).toBeLessThan(100)
+    expect(qqState).toBe('a'.repeat(32)) // 689 QQ state 也带每账号 guid
+    
   })
   it('parses callback only with code', () => {
     expect(parseMarvisCallback('https://yybadaccess.3g.qq.com/marvis_client_login/marvis_oauth?code=XYZ&state=0.12345')).toEqual({ code: 'XYZ', state: '0.12345' })

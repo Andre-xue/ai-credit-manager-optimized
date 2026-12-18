@@ -7596,6 +7596,12 @@ fn open_checkin_login(app: tauri::AppHandle, platform: String) -> Result<String,
         let login_parsed: Option<tauri::Url> = cfg.login_url.parse().ok();
         let mut last_path = String::new();
         let mut seen_names: Vec<String> = Vec::new();
+        // 689 游客基线门：DuMate 的 bce-user-info（csrftoken）与灵犀 kso_sid
+        // 在未登录时就会下发，旧逻辑一开窗就满足 required、抢先关窗抓到游客
+        // cookie，验证必失败。记录开窗基线里 required cookie 的值，捕获必须
+        // 等登录后这些值变化（会话轮换）或新出现；基线本就不满足的平台不受影响。
+        let mut baseline: Option<Vec<(String, String)>> = None;
+        let mut stable_ticks = 0u32;
         let mut navigated = false;
         let fail_msg = |last_path: &str, seen: &[String]| -> String {
             let where_ = if last_path.is_empty() { "登录页".to_string() } else { format!("停在 {last_path}") };
@@ -7669,6 +7675,28 @@ fn open_checkin_login(app: tauri::AppHandle, platform: String) -> Result<String,
                     .or_else(|| cfg.cookie_name_suffixes.iter().find_map(|suffix| pairs.iter().find(|(name, _)| name.ends_with(suffix)).map(|(_, v)| v.clone())))
                     .or_else(|| pairs.iter().find(|(name, _)| name == "acm_ls_capture").map(|(_, v)| percent_decode(v)))
             };
+            if baseline.is_none() && tick >= 2 {
+                baseline = Some(pairs.clone());
+            }
+            let credential = credential.filter(|_| {
+                if !cfg.mode_whole { return true; }
+                let Some(base) = &baseline else { return false; };
+                let required: Vec<&str> = cfg.required_any.iter().chain(cfg.required_all.iter()).copied().collect();
+                if required.is_empty() { return true; }
+                // 基线时 required 就已满足 = 游客 cookie 抢先，必须等值变化
+                let base_satisfied = (cfg.required_any.is_empty() || cfg.required_any.iter().any(|n| base.iter().any(|(name, _)| name == n)))
+                    && cfg.required_all.iter().all(|n| base.iter().any(|(name, _)| name == n));
+                if !base_satisfied { return true; }
+                let changed = required.iter().any(|n| {
+                    let cur = pairs.iter().find(|(name, _)| name == n).map(|(_, v)| v);
+                    let old = base.iter().find(|(name, _)| name == n).map(|(_, v)| v);
+                    cur.is_some() && cur != old
+                });
+                if tick >= 90 { return true; } // 兜底：基线抓晚了也不能卡满 5 分钟
+                if changed { stable_ticks += 1; } else { stable_ticks = 0; }
+                // 值变化后再稳定 2 秒抓，避免登录跳转中途的半套 cookie
+                stable_ticks >= 2
+            });
             // 682 小浣熊：登录页先有游客 token，只认 cookie 会在微信扫码前抢先
             // 关窗且验证不过；等扫码后跳回 /work 工作台才算抓到。
             let credential = if cfg.success_path_prefixes.is_empty()
