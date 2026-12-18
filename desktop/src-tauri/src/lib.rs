@@ -7554,6 +7554,38 @@ fn percent_decode(v: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
+/// 692 系统钥匙串密码窗根因：WPS 灵犀登录页会把 WebCrypto 密钥存进
+/// IndexedDB，WebKit 用钥匙串里的「<App> WebCrypto Master Key」包裹它。
+/// 此前登录窗 incognito 无痕存储，关窗即丢弃 IndexedDB，每次登录页面都
+/// 重新生成并存密钥、每次都要读钥匙串主密钥，于是每次弹系统密码窗
+/// （App 自身不把密钥存 IndexedDB，设备密钥材料在 localStorage）。
+/// 正当解法：macOS 登录/授权窗改用每平台专用的持久 WKWebsiteDataStore
+/// （data_store_identifier，macOS 14+），IndexedDB 跨登录保留、页面复用
+/// 已存密钥不再反复包裹；开窗先清 cookie 再导航登录页，保住多账号
+/// 每次重新登录。非 macOS 无此钥匙串机制，保持 incognito。
+fn login_data_store_id(key: &str) -> [u8; 16] {
+    match key {
+        "lingxi" => *b"acm-login-lingxi",
+        "doubao" => *b"acm-login-doubao",
+        "dumate" => *b"acm-login-dumate",
+        "teleagent" => *b"acm-login-teleag",
+        "xiaohuanxiong" => *b"acm-login-xhx\0\0\0",
+        "oauth" => *b"acm-oauth-marvis",
+        _ => *b"acm-login-other\0",
+    }
+}
+
+/// 清掉登录窗专用存储里的全部 cookie（只清 cookie，IndexedDB 保留），
+/// 保证每次打开都是重新登录、多账号互不串号。须在非主线程调用
+/// （cookies() 走主线程派发），调用方放在轮询线程开头。
+fn clear_login_cookies(win: &tauri::WebviewWindow) {
+    if let Ok(cookies) = win.cookies() {
+        for cookie in cookies {
+            let _ = win.delete_cookie(cookie);
+        }
+    }
+}
+
 #[tauri::command]
 fn open_checkin_login(app: tauri::AppHandle, platform: String) -> Result<String, String> {
     let cfg = checkin_login_cfg(&platform).ok_or("该平台不支持登录获取")?;
@@ -7575,17 +7607,30 @@ fn open_checkin_login(app: tauri::AppHandle, platform: String) -> Result<String,
     } else {
         (1080.0, 760.0, 880.0, 600.0)
     };
-    let win = tauri::WebviewWindowBuilder::new(&app, &win_label, tauri::WebviewUrl::External(parsed))
+    // 692：先开空白页，轮询线程清完 cookie 再导航登录页，避免持久存储里
+    // 上个账号的会话被页面自动登录带进去。parsed 在线程里由 login_url 重解析。
+    let _ = parsed;
+    let blank: tauri::Url = "about:blank".parse().map_err(|_| "登录地址不正确".to_string())?;
+    let mut builder = tauri::WebviewWindowBuilder::new(&app, &win_label, tauri::WebviewUrl::External(blank))
         .title(cfg.title)
         .inner_size(win_w, win_h)
         .min_inner_size(min_w, min_h)
         .center()
         .zoom_hotkeys_enabled(true)
-        .incognito(true)
             .on_navigation(move |url| {
-            url.scheme() == "https"
-                && url.host_str().map(|h| allowed.iter().any(|d| h == d || h.ends_with(&format!(".{d}")))).unwrap_or(false)
-        })
+            url.as_str() == "about:blank"
+                || (url.scheme() == "https"
+                && url.host_str().map(|h| allowed.iter().any(|d| h == d || h.ends_with(&format!(".{d}")))).unwrap_or(false))
+        });
+    #[cfg(target_os = "macos")]
+    {
+        builder = builder.data_store_identifier(login_data_store_id(&platform));
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        builder = builder.incognito(true);
+    }
+    let win = builder
         .build()
         .map_err(|e| format!("打开登录窗口失败：{e}"))?;
     let _ = win.set_focus();
@@ -7594,6 +7639,13 @@ fn open_checkin_login(app: tauri::AppHandle, platform: String) -> Result<String,
         let probe_urls: Vec<tauri::Url> = cfg.cookie_urls.iter()
             .filter_map(|u| u.parse::<tauri::Url>().ok()).collect();
         let login_parsed: Option<tauri::Url> = cfg.login_url.parse().ok();
+        // 692：清 cookie（保留 IndexedDB）后才进登录页
+        if let Some(w) = handle.get_webview_window(&win_label) {
+            clear_login_cookies(&w);
+            if let Some(u) = login_parsed.clone() {
+                let _ = w.navigate(u);
+            }
+        }
         let mut last_path = String::new();
         let mut seen_names: Vec<String> = Vec::new();
         // 689 游客基线门：DuMate 的 bce-user-info（csrftoken）与灵犀 kso_sid
@@ -7826,12 +7878,16 @@ fn open_oauth_capture(app: tauri::AppHandle, url: String, callback_host: String,
     let nav_app = app.clone();
     let cb_host = callback_host.clone();
     let cb_path = callback_path.clone();
-    let win = tauri::WebviewWindowBuilder::new(&app, OAUTH_CAPTURE_LABEL, tauri::WebviewUrl::External(parsed))
+    // 692：与签到登录窗同口径——macOS 专用持久 data store（IndexedDB 跨
+    // 授权保留，避免页面反复存 WebCrypto 密钥弹钥匙串窗），先空白页清
+    // cookie 再导航授权页；非 macOS 保持 incognito。
+    let blank: tauri::Url = "about:blank".parse().map_err(|_| "授权地址不正确".to_string())?;
+    let mut builder = tauri::WebviewWindowBuilder::new(&app, OAUTH_CAPTURE_LABEL, tauri::WebviewUrl::External(blank))
         .title(title)
         .inner_size(900.0, 720.0)
-        .incognito(true)
             .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Marvis/1.60.3300.408 Chrome/152.0.7977.130 Electron/44.7.0 Safari/537.36")
         .on_navigation(move |url| {
+            if url.as_str() == "about:blank" { return true; }
             if url.scheme() != "https" { return false; }
             let h = url.host_str().unwrap_or("");
             if h == cb_host && url.path().contains(&cb_path) {
@@ -7849,12 +7905,26 @@ fn open_oauth_capture(app: tauri::AppHandle, url: String, callback_host: String,
             }
             matches!(h, "graph.qq.com" | "open.weixin.qq.com")
                 || h.ends_with(".qq.com") || h.ends_with(".weixin.qq.com")
-        })
+        });
+    #[cfg(target_os = "macos")]
+    {
+        builder = builder.data_store_identifier(login_data_store_id("oauth"));
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        builder = builder.incognito(true);
+    }
+    let win = builder
         .build()
         .map_err(|e| format!("打开授权窗口失败：{e}"))?;
     let _ = win.set_focus();
     let handle = app.clone();
     std::thread::spawn(move || {
+        // 692：清 cookie（保留 IndexedDB）后才进授权页
+        if let Some(w) = handle.get_webview_window(OAUTH_CAPTURE_LABEL) {
+            clear_login_cookies(&w);
+            let _ = w.navigate(parsed);
+        }
         for _ in 0..300 {
             std::thread::sleep(std::time::Duration::from_secs(1));
             if OAUTH_CAPTURE_GEN.load(std::sync::atomic::Ordering::SeqCst) != gen { return; }

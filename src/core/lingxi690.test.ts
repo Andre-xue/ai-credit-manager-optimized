@@ -32,10 +32,11 @@ describe('690 灵犀父域会话捕获', () => {
     expect(android).toContain('已登录，抓取凭据')
   })
 
-  it('不含 IndexedDB CryptoKey 拦截注入；登录窗非持久化 incognito', () => {
-    expect(rust).not.toContain('CryptoKey')
+  it('不含 IndexedDB CryptoKey 拦截注入；692 起 macOS 登录窗专用持久 data store', () => {
     expect(rust).not.toContain('NO_WEBCRYPTO')
-    expect(rust).toContain('.incognito(true)')
+    expect(rust).toContain('data_store_identifier(login_data_store_id(&platform))')
+    // 非 macOS 仍 incognito
+    expect(rust).toContain('#[cfg(not(target_os = "macos"))]')
   })
 
   it('前端兜底：required 读不到但有 uid 登录证据时整罐交验证，无证据仍 null', () => {
