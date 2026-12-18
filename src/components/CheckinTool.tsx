@@ -315,7 +315,7 @@ function TokenPlatformSection({ id, sessionPwd, notify, onMetaChange, bare, comp
                 automation={hideCheckin ? undefined : [checkinAutoItem(id, r.meta.id, () => setRows(rs => [...rs]))]}
                 quota={typeof r.status?.balance === 'number'
                   ? <span className="big">{t('余额')} <b>{Math.round(r.status.balance).toLocaleString()}</b> {meta.unit}</span>
-                  : undefined}
+                  : <span>{t('余额未查询')}</span>}
                 signLine={r.error ?? (hideCheckin
                   ? (r.status ? (typeof r.status.balance === 'number' ? t('额度已更新') : t('可用')) : t('状态加载中…'))
                   : (r.status ? r.status.message : t('状态加载中…')))}

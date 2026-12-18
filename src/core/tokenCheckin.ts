@@ -286,18 +286,60 @@ async function dumateCall(secret: string, method: string, path: string, body?: s
   return json
 }
 
-interface DumateState { issued: boolean; totalPoints: number; totalTimes: number }
+interface DumateState { issued: boolean; totalPoints?: number; totalTimes: number }
 
 async function dumateState(secret: string): Promise<DumateState> {
   const json = await dumateCall(secret, 'GET', '/api/dumate/points/loginBonusInfo')
   const r = (json.result ?? {}) as Json
-  return { issued: r.hasIssued === true, totalPoints: num(r.totalPoints), totalTimes: num(r.totalTimes) }
+  // 693：totalPoints 是累计领取且新账号为 0，此前 `|| undefined` 把 0 吞掉
+  // 卡片不显示余额。区分「字段缺失」与「就是 0」，0 也要显示。
+  const hasTotal = r.totalPoints !== undefined && r.totalPoints !== null && Number.isFinite(Number(r.totalPoints))
+  return { issued: r.hasIssued === true, totalPoints: hasTotal ? num(r.totalPoints) : undefined, totalTimes: num(r.totalTimes) }
+}
+
+/** 693：从 quota_overview 积分总览响应里取可用余额。字段名无公开文档，
+ * 按常见命名逐层找（result/data 嵌套），找不到返回 undefined 不造假。 */
+export function dumateBalanceFromQuota(json: unknown): number | undefined {
+  const keys = [
+    'availablePoints', 'available_points', 'remainingPoints', 'remaining_points',
+    'balancePoints', 'pointsBalance', 'availableQuota', 'remainingQuota',
+    'available', 'remaining', 'balance', 'quota', 'totalPoints', 'points',
+  ]
+  const seen = new Set<unknown>()
+  const walk = (v: unknown, depth: number): number | undefined => {
+    if (!v || typeof v !== 'object' || depth > 3 || seen.has(v)) return undefined
+    seen.add(v)
+    const o = v as Json
+    for (const k of keys) {
+      const raw = o[k]
+      if (raw !== undefined && raw !== null && raw !== '' && Number.isFinite(Number(raw))) return Number(raw)
+    }
+    for (const child of Object.values(o)) {
+      const found = walk(child, depth + 1)
+      if (found !== undefined) return found
+    }
+    return undefined
+  }
+  return walk(json, 0)
 }
 
 async function dumateStatus(secret: string): Promise<CheckinStatus> {
   const st = await dumateState(secret)
-  if (st.issued) return { state: 'claimed', message: `今日已签到（累计 ${st.totalPoints} 积分）`, points: 0, streakDays: 0, balance: st.totalPoints || undefined }
-  return { state: 'claimable', message: '可签到', points: 0, streakDays: 0, balance: st.totalPoints || undefined }
+  // 693：真余额走 quota_overview 积分总览；查不到/解析不到时回落累计
+  // totalPoints（含 0），再没有就明示原因，不造假数字。
+  let balance = st.totalPoints
+  let balanceNote = ''
+  try {
+    const quota = await dumateCall(secret, 'GET', '/api/dumate/points/quota_overview')
+    const fromQuota = dumateBalanceFromQuota(quota)
+    if (fromQuota !== undefined) balance = fromQuota
+    else if (balance === undefined) balanceNote = '余额接口未返回可用积分字段'
+  } catch (e) {
+    if (balance === undefined) balanceNote = `余额查询失败：${e instanceof Error ? e.message : '接口异常'}`
+  }
+  const suffix = balanceNote ? `（${balanceNote}）` : ''
+  if (st.issued) return { state: 'claimed', message: `今日已签到（累计 ${st.totalPoints ?? 0} 积分）${suffix}`, points: 0, streakDays: 0, balance }
+  return { state: 'claimable', message: `可签到${suffix}`, points: 0, streakDays: 0, balance }
 }
 
 async function dumateClaim(secret: string): Promise<ClaimResult> {
@@ -307,7 +349,7 @@ async function dumateClaim(secret: string): Promise<ClaimResult> {
   let gained = 0
   try {
     const after = await dumateState(secret)
-    gained = Math.max(0, after.totalPoints - before.totalPoints)
+    gained = Math.max(0, (after.totalPoints ?? 0) - (before.totalPoints ?? 0))
   } catch { /* 读不到增量不影响结果 */ }
   return { message: gained ? `签到成功 +${gained} 积分` : '签到成功', points: gained }
 }
