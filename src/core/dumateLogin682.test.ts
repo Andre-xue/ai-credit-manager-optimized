@@ -31,8 +31,9 @@ describe('682 DuMate 登录凭据验证', () => {
 
   it('失败文案透出原文与 code，不再未知错误', () => {
     expect(dumateErrorText({ success: false, message: { global: '登录已过期' }, code: 401 }, 200))
-      .toBe('登录已过期（code 401）')
-    expect(dumateErrorText({ success: false, message: '会话失效' }, 200)).toBe('会话失效')
+      .toContain('登录已过期（code 401，HTTP 200）')
+    expect(dumateErrorText({ success: false, message: '会话失效' }, 200)).toContain('会话失效')
+    expect(dumateErrorText({ success: false, message: '会话失效' }, 200)).toContain('请重新登录')
     expect(dumateErrorText({ success: false }, 500)).toContain('HTTP 500')
     expect(dumateErrorText({ success: false }, 500)).not.toContain('未知错误')
   })

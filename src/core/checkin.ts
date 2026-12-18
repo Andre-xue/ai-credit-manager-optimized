@@ -301,7 +301,7 @@ export function parseMinimaxStatus(body: Json): CheckinStatus {
     else if (i !== todayIdx) break
   }
   // 已领优先于可领：上游字段并存时不能把已签误报待签到（671）
-  if (mmDayClaimed(today)) return { state: 'claimed', message: '今日已签到', points, streakDays: streak, days: panel }
+  if (mmDayClaimed(today)) return { state: 'claimed', message: points > 0 ? `今日已签到 +${points} 积分` : '今日已签到', points, streakDays: streak, days: panel }
   if (mmDayClaimable(today)) return { state: 'claimable', message: `可签到 +${points} 积分`, points, streakDays: streak, days: panel }
   if (st === 1) return { state: 'unavailable', message: '今日暂不可签', points, streakDays: streak, days: panel }
   return { state: 'unknown', message: '签到状态未知', points, streakDays: streak, days: panel }
@@ -445,7 +445,9 @@ export function parseWorkbuddyStatus(body: Json): CheckinStatus {
   const todayCredit = num(data.todayCredit ?? data.today_credit)
   const points = Math.max(daily, todayCredit)
   if (!active) return { state: 'unavailable', message: '签到活动未开启', points: 0, streakDays: streak }
-  if (checked) return { state: 'claimed', message: '今日已签到', points, streakDays: streak }
+  // 695：已签带服务端 dailyCredit/todayCredit 实际值（国内版当期 100/账号/天），
+  // 此前 message 无 +N、主页收益只算四项任务账本，3 账号签到 300 没计入只剩任务 +24
+  if (checked) return { state: 'claimed', message: points > 0 ? `今日已签到 +${points} 积分` : '今日已签到（服务端未返回今日积分）', points, streakDays: streak }
   return { state: 'claimable', message: `可签到 +${points} 积分`, points, streakDays: streak }
 }
 

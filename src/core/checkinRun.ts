@@ -1,6 +1,7 @@
 import {
   hasCheckinCred, loadCheckinCred, getCheckinStatus, claimCheckin,
   getWorkbuddyStatus, claimWorkbuddy, getMinimaxStatus, claimMinimax,
+  type CheckinStatus,
 } from './checkin'
 import { listPoolMeta, poolCredBox, migrateLegacyWorkbuddyCred, poolAccountStatuses, getPoolState } from './wbPool'
 import { listMmMeta, mmCredBox, migrateLegacyMinimaxCred, mmAccountStatuses } from './mmPool'
@@ -135,12 +136,15 @@ export async function autoCheckinTick(sessionPwd: string, notify?: (msg: string)
 export async function countPendingCheckins(pwd?: string): Promise<number> {
   let n = 0
   try {
-    for (const s of await poolAccountStatuses(pwd)) if (s.status?.state === 'claimable') n++
+    for (const s of await poolAccountStatuses(pwd)) {
+      if (s.status?.state === 'claimable' && !todayClaimedInRun(`WorkBuddy · ${s.meta.label}`)) n++
+      else if (s.status?.state === 'claimed') recordAlreadyClaimed(`WorkBuddy · ${s.meta.label}`, s.status.message, s.status.points)
+    }
   } catch { /* 该来源不可用时不计 */ }
   try {
     for (const s of await mmAccountStatuses(pwd)) {
-      if (s.status?.state === 'claimable') n++
-      else if (s.status?.state === 'claimed') recordAlreadyClaimed(`MiniMax · ${s.meta.label}`, s.status.message)
+      if (s.status?.state === 'claimable' && !todayClaimedInRun(`MiniMax · ${s.meta.label}`)) n++
+      else if (s.status?.state === 'claimed') recordAlreadyClaimed(`MiniMax · ${s.meta.label}`, s.status.message, s.status.points)
     }
   } catch { /* 该来源不可用时不计 */ }
   for (const pid of POINTS_TOKEN_PLATFORM_IDS) {
@@ -150,8 +154,8 @@ export async function countPendingCheckins(pwd?: string): Promise<number> {
         if (!secret) continue
         const st = await getTokenStatus(pid, secret, { onSecretRotated: ns => updateTokenAccountSecret(pid, meta.id, ns).then(() => undefined) })
         cacheTokenBalance(pid, meta.id, st.balance)
-        if (st.state === 'claimable') n++
-        else if (st.state === 'claimed') recordAlreadyClaimed(`${platformMeta(pid).name} · ${meta.label}`, st.message)
+        if (st.state === 'claimable' && !todayClaimedInRun(`${platformMeta(pid).name} · ${meta.label}`)) n++
+        else if (st.state === 'claimed') recordAlreadyClaimed(`${platformMeta(pid).name} · ${meta.label}`, st.message, st.points)
       } catch { /* 单个账号状态失败不计 */ }
     }
   }
@@ -207,7 +211,7 @@ export async function runAllCheckins(pwd?: string): Promise<CheckinRun> {
         const r = await claimMinimax(box)
         items.push({ label, outcome: 'claimed', message: r.message, points: r.points })
       } else if (st.state === 'claimed') {
-        items.push({ label, outcome: 'already', message: st.message })
+        items.push({ label, outcome: 'already', message: st.message, points: st.points })
       } else if (st.state === 'unavailable') {
         // 694：待手动领取/待发放不是失败（如小浣熊滑块领取），不计失败待重试
         items.push({ label, outcome: 'pending', message: st.message })
@@ -244,7 +248,7 @@ export async function runAllCheckins(pwd?: string): Promise<CheckinRun> {
         const r = await claimWorkbuddy(box)
         items.push({ label, outcome: 'claimed', message: r.message, points: r.points })
       } else if (st.state === 'claimed') {
-        items.push({ label, outcome: 'already', message: st.message })
+        items.push({ label, outcome: 'already', message: st.message, points: st.points })
       } else if (st.state === 'unavailable') {
         // 694：待手动领取/待发放不是失败（如小浣熊滑块领取），不计失败待重试
         items.push({ label, outcome: 'pending', message: st.message })
@@ -271,7 +275,7 @@ export async function runAllCheckins(pwd?: string): Promise<CheckinRun> {
           const r = await claimToken(pid, await loadTokenSecret(pid, meta.id, pwd) ?? secret, rotate)
           items.push({ label, outcome: 'claimed', message: r.message, points: r.points })
         } else if (st.state === 'claimed') {
-          items.push({ label, outcome: 'already', message: st.message })
+          items.push({ label, outcome: 'already', message: st.message, points: st.points })
         } else if (st.state === 'unavailable') {
           items.push({ label, outcome: 'pending', message: st.message })
         } else {
@@ -301,11 +305,39 @@ function saveCheckinRun(run: CheckinRun): void {
  * 状态实测已签时补记留痕（671）：在别处签过/自动签到留痕缺失时，主页与提醒
  * 只读留痕会误报待签到。已记过同标签非错误项则不重复写，避免事件刷新循环。
  */
-export function recordAlreadyClaimed(label: string, message: string): boolean {
+export function recordAlreadyClaimed(label: string, message: string, points?: number): boolean {
   const prev = readLastCheckinRun()
-  if (checkinRunIsToday(prev) && prev?.items.some(i => i.label === label && i.outcome !== 'error')) return false
-  recordCheckinOutcome({ label, outcome: 'already', message })
+  const existing = checkinRunIsToday(prev) ? prev?.items.find(i => i.label === label && i.outcome !== 'error') : undefined
+  // 695：旧留痕没记 points（如 WorkBuddy 已签只记 message）时补记积分，
+  // 主页今日收益才算得进签到 100/账号；已有 points 不重复改
+  if (existing && (existing.points !== undefined || points === undefined)) return false
+  recordCheckinOutcome({ label, outcome: 'already', message, points })
   return true
+}
+
+/**
+ * 695 状态同步：今日留痕已记 claimed/already（无论何处签到、今日收益已
+ * 记账）时，详情状态强制已签——服务端状态接口滞后/字段并存返回 claimable
+ * 不能把已到账账号打回待签到（MiniMax +400 已到账详情仍待签、全部签到
+ * 按钮还在）。全平台同口径，按钮计数都从 reconciled 状态算。
+ */
+export function todayClaimedInRun(label: string): boolean {
+  const run = readLastCheckinRun()
+  return checkinRunIsToday(run) && !!run?.items.some(i => i.label === label && (i.outcome === 'claimed' || i.outcome === 'already'))
+}
+
+export function reconcileCheckinStatus(label: string, status: CheckinStatus): CheckinStatus {
+  if (status.state === 'claimed') return status
+  const run = readLastCheckinRun()
+  if (!checkinRunIsToday(run)) return status
+  const item = run?.items.find(i => i.label === label && (i.outcome === 'claimed' || i.outcome === 'already'))
+  if (!item) return status
+  return {
+    ...status,
+    state: 'claimed',
+    message: item.message || status.message,
+    points: item.points ?? status.points,
+  }
 }
 
 export function recordCheckinOutcome(item: CheckinRunItem): void {

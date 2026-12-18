@@ -49,14 +49,23 @@ class LoginCaptureActivity : Activity() {
         val callbackHost = intent.getStringExtra("callbackHost") ?: ""
         val callbackPath = intent.getStringExtra("callbackPath") ?: ""
         title = intent.getStringExtra("title") ?: "登录"
+        val injectCookies = intent.getStringArrayListExtra("injectCookies") ?: arrayListOf()
 
-        // 每次登录前清掉旧 cookie，避免抓到已失效凭据
+        // 每次登录前清掉旧 cookie，避免抓到已失效凭据；手动领取同口径清后
+        // 只注入本账号 cookie，逐账号隔离防串号
         CookieManager.getInstance().removeAllCookies(null)
         CookieManager.getInstance().flush()
+        if (mode == "manual") {
+            LoginCapturePlugin.manualActivity = this
+            for (pair in injectCookies) {
+                CookieManager.getInstance().setCookie("https://xiaohuanxiong.com", "$pair; Path=/; Secure")
+            }
+            CookieManager.getInstance().flush()
+        }
 
         val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         val hint = TextView(this).apply {
-            text = "在官方页面登录，成功后自动保存凭据"
+            text = if (mode == "manual") "点「领取积分」过滑块，领完自动检测到账并关闭" else "在官方页面登录，成功后自动保存凭据"
             setPadding(32, 20, 32, 20); textSize = 14f
         }
         root.addView(hint)
@@ -107,6 +116,10 @@ class LoginCaptureActivity : Activity() {
                 ticks++
                 if (mode == "callback") {
                     if (ticks >= 300) { finishError("登录超时（5 分钟），请重试"); return }
+                    handler.postDelayed(this, 1000); return
+                }
+                if (mode == "manual") {
+                    if (ticks >= 600) { finishManual("timeout"); return }
                     handler.postDelayed(this, 1000); return
                 }
                 // 当前页 + 配置探测地址一起读（cookie 可能按 Path 下发，如天翼 /teleagent）
@@ -225,7 +238,16 @@ class LoginCaptureActivity : Activity() {
         .filter { it.key != "acm_ls_capture" && it.key != "acm_doc_cookie" }
         .joinToString("; ") { "${it.key}=${it.value}" }
 
+    /** 695 手动领取关窗回报（用户返回/前端检测到账关窗/超时） */
+    fun finishManual(outcome: String) {
+        if (done) return; done = true
+        LoginCapturePlugin.manualActivity = null
+        LoginCapturePlugin.pending?.invoke(outcome, null)
+        finish()
+    }
+
     override fun onBackPressed() {
+        if (intent.getStringExtra("mode") == "manual") { finishManual("closed"); return }
         // 690 关窗恢复：登录成功后返回不算失败，快照整罐交前端验证裁决
         if (loggedEvidence()) finishWith(lastRaw())
         else finishError("登录窗口已关闭，" + failMsg())

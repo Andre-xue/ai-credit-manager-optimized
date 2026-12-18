@@ -17,7 +17,7 @@ import {
   migrateLegacyMinimaxCred, listMmMeta, addMmAccount, removeMmAccount,
   mmAccountStatuses, mmClaimOne, type MmAccountStatus,
 } from '../core/mmPool'
-import { getAutoCheckinEnabled, readLastCheckinRun, summarizeCheckinRun, recordCheckinOutcome, recordAlreadyClaimed, clearLastCheckinRun, type CheckinRun } from '../core/checkinRun'
+import { getAutoCheckinEnabled, readLastCheckinRun, summarizeCheckinRun, recordCheckinOutcome, recordAlreadyClaimed, clearLastCheckinRun, reconcileCheckinStatus, type CheckinRun } from '../core/checkinRun'
 import { platformMeta, TOKEN_PLATFORM_IDS, type CheckinPlatformId } from '../core/checkinPlatforms'
 import { CHECKIN_TAB_LABELS, checkinTabCategories, visibleCheckinTabs, readSavedCheckinTab, saveCheckinTab, resolveCheckinTab, type CheckinRegionFilter } from '../core/checkinTabs'
 import { listTokenMeta, addTokenAccount, upsertTokenAccount, removeTokenAccount, loadTokenSecret, cacheTokenBalance, updateTokenAccountSecret, exportTokenCredentials, importTokenCredentials, type TokenAccountMeta } from '../core/tokenPool'
@@ -27,6 +27,7 @@ import { t } from '../core/i18n'
 import { AccountCard, checkinAutoItem, workbuddyAutoItems } from './AccountSettings'
 import { saveExportFile } from '../core/saveFile'
 import { getTokenStatus, claimToken } from '../core/tokenCheckin'
+import { runXhxManualClaimQueue, xhxManualClaimSupported } from '../core/xhxManualClaim'
 import type { CheckinStatus } from '../core/checkin'
 
 /**
@@ -95,11 +96,12 @@ function TokenPlatformSection({ id, sessionPwd, notify, onMetaChange, bare, comp
       try {
         const secret = await loadTokenSecret(id, m.id, sessionPwd)
         if (!secret) { out.push({ meta: m, status: null, error: '凭据解不开' }); continue }
-        const st = await getTokenStatus(id, secret, { onSecretRotated: ns => updateTokenAccountSecret(id, m.id, ns).then(() => undefined) })
+        const rawSt = await getTokenStatus(id, secret, { onSecretRotated: ns => updateTokenAccountSecret(id, m.id, ns).then(() => undefined) })
+        const st = reconcileCheckinStatus(`${meta.name} · ${m.label}`, rawSt)
         cacheTokenBalance(id, m.id, st.balance) // 674 余额落缓存，账号小窗可读
         // 683 状态同步：详情实测已签（如小浣熊今日已到账 +300）补记今日留痕，
         // 积分自动化主页读留痕算待签，不补记会主页仍待签 0/1 与详情打架
-        if (st.state === 'claimed' && !hideCheckin) recordAlreadyClaimed(`${meta.name} · ${m.label}`, st.message)
+        if (st.state === 'claimed' && !hideCheckin) recordAlreadyClaimed(`${meta.name} · ${m.label}`, st.message, st.points)
         out.push({ meta: m, status: st.state === 'unknown' ? null : st, error: st.state === 'unknown' ? st.message : undefined })
       } catch (e) {
         out.push({ meta: m, status: null, error: e instanceof Error ? e.message : '状态查询失败' })
@@ -142,6 +144,19 @@ function TokenPlatformSection({ id, sessionPwd, notify, onMetaChange, bare, comp
     } catch (e) { notify(e instanceof Error ? e.message : '签到失败') }
     setBusy('')
   }
+
+  // 695 小浣熊一键手动领取：开已登录工作台本人过滑块，检测到账自动关窗串下一个
+  const manualClaim = async (onlyAccountId?: string) => {
+    setBusy(onlyAccountId ? `manual:${onlyAccountId}` : 'manual-all')
+    try {
+      await runXhxManualClaimQueue({ sessionPwd, notify, onlyAccountId })
+      onMetaChange?.()
+      await refresh()
+    } catch (e) { notify(e instanceof Error ? e.message : '打开领取窗口失败') }
+    setBusy('')
+  }
+  const manualN = id === 'xiaohuanxiong'
+    ? rows.filter(r => r.status?.state === 'unavailable' && /待手动领取/.test(r.status.message)).length : 0
 
   const claimAll = async () => {
     setBusy('claim-all')
@@ -272,6 +287,11 @@ function TokenPlatformSection({ id, sessionPwd, notify, onMetaChange, bare, comp
               {busy === 'claim-all' ? <Loader2 size={14} className="spin" /> : <CalendarCheck size={14} />} 全部签到（{claimable}）
             </button>
           )}
+          {!hideCheckin && manualN > 0 && xhxManualClaimSupported() && (
+            <button className="btn sm primary" disabled={busy.startsWith('manual')} onClick={() => void manualClaim()}>
+              {busy === 'manual-all' ? <Loader2 size={14} className="spin" /> : <CalendarCheck size={14} />} {t('逐个领取')}（{manualN}）
+            </button>
+          )}
         </div>
 
         {!hideLogin && qoderAuthUrl && (
@@ -327,6 +347,13 @@ function TokenPlatformSection({ id, sessionPwd, notify, onMetaChange, bare, comp
                       onClick={() => void claimOne(r)}>
                       {busy === `claim:${r.meta.id}` ? <Loader2 size={14} className="spin" /> : <CalendarCheck size={14} />}
                       {t('签到')}{r.status.points ? ` +${r.status.points}` : ''}
+                    </button>
+                  )}
+                  {!hideCheckin && id === 'xiaohuanxiong' && r.status?.state === 'unavailable' && /待手动领取/.test(r.status.message) && xhxManualClaimSupported() && (
+                    <button className="btn sm primary" disabled={busy.startsWith('manual')}
+                      onClick={() => void manualClaim(r.meta.id)}>
+                      {busy === `manual:${r.meta.id}` ? <Loader2 size={14} className="spin" /> : <CalendarCheck size={14} />}
+                      {t('去领取')} +300
                     </button>
                   )}
                   {r.error && !hideLogin && loginSupported && (
@@ -436,17 +463,26 @@ export function CheckinTool({ sessionPwd, onUnlock, notify, onBack, onOpenPool, 
 
   const refreshPool = useCallback(async () => {
     setBusy('wb-status')
-    try { setPoolStatuses(await poolAccountStatuses(sessionPwd)) } finally { setBusy('') }
-  }, [sessionPwd])
+    try {
+      const rows = (await poolAccountStatuses(sessionPwd)).map(s => s.status
+        ? { ...s, status: reconcileCheckinStatus(`WorkBuddy · ${s.meta.label}`, s.status) } : s)
+      setPoolStatuses(rows)
+      // 695：WorkBuddy 已签补记留痕带 points（100/账号），主页收益计入签到
+      if (!poolEntry) for (const s of rows) {
+        if (s.status?.state === 'claimed') recordAlreadyClaimed(`WorkBuddy · ${s.meta.label}`, s.status.message, s.status.points)
+      }
+    } finally { setBusy('') }
+  }, [sessionPwd, poolEntry])
 
   const refreshMm = useCallback(async () => {
     setBusy('mm-status')
     try {
-      const rows = await mmAccountStatuses(sessionPwd)
+      const rows = (await mmAccountStatuses(sessionPwd)).map(s => s.status
+        ? { ...s, status: reconcileCheckinStatus(`MiniMax · ${s.meta.label}`, s.status) } : s)
       setMmStatuses(rows)
       // 实测已签补记留痕，主页/提醒不再误报待签到（671）
       for (const s of rows) {
-        if (s.status?.state === 'claimed') recordAlreadyClaimed(`MiniMax · ${s.meta.label}`, s.status.message)
+        if (s.status?.state === 'claimed') recordAlreadyClaimed(`MiniMax · ${s.meta.label}`, s.status.message, s.status.points)
       }
     } finally { setBusy('') }
   }, [sessionPwd])

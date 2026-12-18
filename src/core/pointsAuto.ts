@@ -15,10 +15,10 @@ import { writePref } from './localStore'
 
 export type PointsJob = 'report' | 'tasks' | 'streak' | 'travel'
 export const POINTS_JOBS: { id: PointsJob; name: string; desc: string; defaultHours: number[] }[] = [
-  { id: 'report', name: '活跃上报', desc: '向成长中心报到，点亮连登并解锁部分任务（须早于任务奖励）', defaultHours: [10] },
-  { id: 'tasks', name: '任务奖励', desc: '任务中心自动报名 + 事件链打分 + 领奖（风险最高，单独确认）', defaultHours: [11] },
-  { id: 'streak', name: '连登兑换', desc: '连续登录档位兑换 + 抽奖 + 补签卡', defaultHours: [12] },
-  { id: 'travel', name: '猫猫旅行', desc: '派猫旅行、回收领积分与能量', defaultHours: [9, 21] },
+  { id: 'report', name: '活跃上报', desc: '无直接积分：点亮连登、解锁连登兑换与部分任务（须早于任务奖励）', defaultHours: [10] },
+  { id: 'tasks', name: '任务奖励', desc: '有积分：任务达标后领奖，数额以服务端任务 reward_credit 为准（风险最高，单独确认）', defaultHours: [11] },
+  { id: 'streak', name: '连登兑换', desc: '有积分：连登档位解锁才兑换 + 抽奖，未到档位当天 +0 属正常', defaultHours: [12] },
+  { id: 'travel', name: '猫猫旅行', desc: '有积分：出发不给分，旅行回收时领 reward_credit', defaultHours: [9, 21] },
 ]
 
 export interface PointsAutoSettings {
@@ -278,7 +278,7 @@ async function doReport(cred: CheckinCred): Promise<{ points: number; energy: nu
     const data = await growth(cred, 'GET', '/activity/growth/streak')
     days = num(obj(data.streak).days)
   } catch { /* 回读失败不否定上报 */ }
-  return { points: 0, energy: 0, message: days > 0 ? `已上报，连登 ${days} 天` : '已上报（连登回读为 0，新号或计分延迟）' }
+  return { points: 0, energy: 0, message: days > 0 ? `已上报，连登 ${days} 天（无直接积分，点亮连登）` : '已上报（连登回读为 0，新号或计分延迟；无直接积分）' }
 }
 
 interface WbTask { code: string; title: string; credit: number; energy: number; current: number; target: number; claimed: boolean; locked: boolean }
@@ -506,7 +506,8 @@ async function doStreak(cred: CheckinCred): Promise<{ points: number; energy: nu
       }
     }
   } catch { /* 补签失败不影响兑换 */ }
-  return { points, energy, message: `连登 ${days} 天，兑换 ${done.length} 档、抽奖 ${draws} 次 +${points} 积分${makeup}` }
+  const tierNote = done.length ? '' : '（未到可兑换档位，+0 属正常）'
+  return { points, energy, message: `连登 ${days} 天，兑换 ${done.length} 档、抽奖 ${draws} 次 +${points} 积分${tierNote}${makeup}` }
 }
 
 async function doTravel(cred: CheckinCred): Promise<{ points: number; energy: number; message: string }> {
@@ -534,12 +535,12 @@ async function doTravel(cred: CheckinCred): Promise<{ points: number; energy: nu
   } else if (state !== 'traveling' && state !== 'departed' && state !== 'on_trip') {
     try {
       await growth(cred, 'POST', '/activity/growth/buddy/travel/depart', { location_id: 4 })
-      parts.push('已出发')
+      parts.push('已出发（回收时领积分）')
     } catch (e) {
       parts.push(`出发失败：${e instanceof Error ? e.message : ''}`)
     }
   } else {
-    parts.push('旅行中')
+    parts.push('旅行中（回收时领积分）')
   }
   return { points, energy: 0, message: parts.join('，') || `状态 ${state || '未知'}` }
 }

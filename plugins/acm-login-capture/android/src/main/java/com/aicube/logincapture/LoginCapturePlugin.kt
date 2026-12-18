@@ -11,6 +11,45 @@ import com.getcapacitor.annotation.CapacitorPlugin
 class LoginCapturePlugin : Plugin() {
     companion object {
         var pending: ((String?, String?) -> Unit)? = null
+        // 695 手动领取窗 Activity 引用，前端检测到账后 closeManualClaim 关窗
+        var manualActivity: LoginCaptureActivity? = null
+    }
+
+    /** 695 小浣熊一键手动领取：注入该账号登录 cookie 打开已登录工作台，
+     *  用户本人过滑块；关窗/超时回报 outcome，前端查状态定性不误报。 */
+    @PluginMethod
+    fun manualClaim(call: PluginCall) {
+        val url = call.getString("url") ?: run { call.reject("缺少领取地址"); return }
+        if (url != "https://xiaohuanxiong.com/work/home") { call.reject("只允许小浣熊工作台领取页"); return }
+        val cookies = jsonArrayToList(call, "cookies")
+        if (cookies.isEmpty() || cookies.any {
+            val i = it.indexOf('=')
+            i <= 0 || !(it.substring(0, i) == "xhx_token" || it.substring(0, i).endsWith("raccoon_token"))
+        }) { call.reject("小浣熊登录凭据不合法，请在账户池重新登录后再领取"); return }
+        pending = { outcome, error ->
+            pending = null
+            if (!outcome.isNullOrBlank()) {
+                val ret = JSObject(); ret.put("outcome", outcome); call.resolve(ret)
+            } else {
+                call.reject(error ?: "领取窗口已关闭")
+            }
+        }
+        val intent = Intent(context, LoginCaptureActivity::class.java).apply {
+            putExtra("url", url)
+            putExtra("cookieUrl", url)
+            putExtra("title", call.getString("title") ?: "商汤小浣熊领取")
+            putExtra("mode", "manual")
+            putStringArrayListExtra("allowedHosts", ArrayList(jsonArrayToList(call, "allowedHosts")))
+            putStringArrayListExtra("injectCookies", ArrayList(cookies))
+        }
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        context.startActivity(intent)
+    }
+
+    @PluginMethod
+    fun closeManualClaim(call: PluginCall) {
+        manualActivity?.finishManual("closed")
+        call.resolve()
     }
 
     @PluginMethod

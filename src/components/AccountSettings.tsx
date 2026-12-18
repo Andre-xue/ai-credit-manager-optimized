@@ -29,6 +29,8 @@ import { t } from '../core/i18n'
 export interface AutoItem {
   id: string
   name: string
+  /** 奖励条件一行（695：有无积分、什么条件到账，明示不假自动化） */
+  desc?: string
   on: boolean
   onToggle: (v: boolean) => void
   /** 开启前需风险确认（如 WorkBuddy 任务奖励）：点开先出确认块 */
@@ -52,11 +54,12 @@ export function checkinAutoItem(platform: CheckinPlatformId, accountId: string, 
 /** WorkBuddy 五项（每日签到 + 四项积分任务），每账号一份，任务奖励风险门保留 */
 export function workbuddyAutoItems(accountId: string, onChange: () => void, sessionPwd?: string, notify?: (m: string) => void): AutoItem[] {
   const settings = readPointsSettings()
-  const items: AutoItem[] = [checkinAutoItem('workbuddy', accountId, onChange)]
+  const items: AutoItem[] = [{ ...checkinAutoItem('workbuddy', accountId, onChange), desc: t('有积分：国内版当期 100/账号/天，以服务端 dailyCredit 为准') }]
   for (const j of POINTS_JOBS) {
     items.push({
       id: j.id,
       name: t(j.name),
+      desc: t(j.desc),
       on: accountJobEnabled(accountId, j.id, settings),
       needsConfirm: j.id === 'tasks' && !settings.tasksRiskAck,
       confirmText: t('任务奖励靠事件链模拟客户端行为打分，收益最大、风控风险也最高，代价是账号本身。确认开启？'),
@@ -271,7 +274,7 @@ function AccountSettingsModal(props: AccountSettingsProps & { onClose: () => voi
             <div className="auto-grid">
               {automation.map(it => (
                 <div key={it.id} className="auto-card">
-                    <span className="auto-card-name">{it.name}</span>
+                    <span className="auto-card-name">{it.name}{it.desc ? <span style={{ display: 'block', fontSize: 11, color: 'var(--text-3)', fontWeight: 400, marginTop: 2 }}>{it.desc}</span> : null}</span>
                     <MiniToggle label={it.name} checked={it.on} onChange={v => {
                       if (v && it.needsConfirm) { setConfirmItem(it); return }
                       it.onToggle(v)
@@ -320,9 +323,11 @@ function AccountSettingsModal(props: AccountSettingsProps & { onClose: () => voi
             : []
           const cards = [
             ...ledger.map(e => ({ name: e.action, date: shanghaiDayKey(e.at).slice(5), amount: e.ok ? (e.points ? `+${e.points}` : e.message) : t('失败'), pos: !!e.points })),
-            ...sign.map(i => ({ name: t('每日签到'), date: shanghaiDayKey(last?.at).slice(5), amount: i.message, pos: i.outcome === 'claimed' })),
+            ...sign.map(i => ({ name: t('每日签到'), date: shanghaiDayKey(last?.at).slice(5), amount: i.message, pos: i.outcome === 'claimed' || i.outcome === 'already' })),
           ]
+          // 695：今日收益含签到 points（WorkBuddy 100/账号），不只四项任务账本
           const total = ledger.reduce((a, e) => a + (e.ok ? e.points : 0), 0)
+            + sign.reduce((a, i) => a + (i.points ?? 0), 0)
           return (
             <div className="auto-section">
               <div className="auto-section-title">{t('今日收益')}{total > 0 ? ` · +${total}` : ''}</div>

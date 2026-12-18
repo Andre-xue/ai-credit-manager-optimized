@@ -644,9 +644,23 @@ export interface PoolAccountStatus { meta: PoolAccountMeta; status?: CheckinStat
 
 export async function poolAccountStatuses(pwd?: string): Promise<PoolAccountStatus[]> {
   const out: PoolAccountStatus[] = []
+  // 695：签到状态接口不带余额，卡片恒「余额未查询」。逐账号余额走
+  // get-user-resource 积分包真值（poolCredits）合并进 status.balance；
+  // 查询失败回落上次缓存 creditRemain 并在 message 明示，不造假。
+  const credits = await poolCredits(pwd).catch(() => [] as PoolCreditInfo[])
+  const creditById = new Map(credits.map(c => [c.meta.id, c]))
+  const state = readPoolState()
   for (const meta of listPoolMeta()) {
     try {
       const status = await getWorkbuddyStatus(poolCredBox(meta.id, pwd))
+      const ci = creditById.get(meta.id)
+      if (ci?.summary) status.balance = ci.summary.totalRemain
+      else if (typeof state[meta.id]?.creditRemain === 'number') {
+        status.balance = state[meta.id].creditRemain
+        status.message = `${status.message}（余额为上次查询缓存${ci?.error ? `，本次查询失败：${ci.error}` : ''}）`
+      } else if (ci?.error) {
+        status.message = `${status.message}（余额查询失败：${ci.error}）`
+      }
       out.push({ meta, status })
     } catch (e) {
       out.push({ meta, error: e instanceof Error ? e.message : '查询失败' })

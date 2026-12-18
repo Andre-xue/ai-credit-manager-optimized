@@ -15,6 +15,7 @@ import {
   POINTS_JOBS, POINTS_AUTO_EVENT, readPointsLedger, anyAccountJobEnabled,
 } from '../core/pointsAuto'
 import { t } from '../core/i18n'
+import { runXhxManualClaimQueue, xhxManualClaimSupported } from '../core/xhxManualClaim'
 
 /**
  * 积分自动化（656 设置下沉）：主页只展示平台状态（无自动化开关行），
@@ -67,11 +68,13 @@ export function PointsAutoTool({ sessionPwd, notify, onOpenPool, onUnlock, selec
       accountIdsOf(pl.id).some(id => accountCheckinEnabled(pl.id, id))
       && !today.some(i => i.label.startsWith(pl.name))).length
     const byUnit = new Map<string, number>()
+    // 695：今日收益 = 四项任务账本 + 各平台签到留痕 points（WorkBuddy 签到
+    // 100/账号此前没计入，主页只剩任务 +24 被误读成签到只给 24）
     byUnit.set(t('积分'), ledger.todayPoints)
     for (const i of today) {
       const pl = POINTS_PLATFORMS.find(x => i.label.startsWith(x.name))
-      const m = i.message.match(/\+([\d.]+)/)
-      if (pl && m) byUnit.set(pl.unit, (byUnit.get(pl.unit) ?? 0) + Number(m[1]))
+      const gain = i.points ?? Number(i.message.match(/\+([\d.]+)/)?.[1] ?? 0)
+      if (pl && gain > 0) byUnit.set(pl.unit, (byUnit.get(pl.unit) ?? 0) + gain)
     }
     const gainText = [...byUnit.entries()].filter(([, v]) => v > 0)
       .map(([u, v]) => `+${Math.round(v)} ${u}`).join(' · ') || '+0'
@@ -95,8 +98,8 @@ export function PointsAutoTool({ sessionPwd, notify, onOpenPool, onUnlock, selec
       const manualN = items.filter(i => i.outcome === 'pending').length
       const doneN = items.filter(i => i.outcome === 'claimed' || i.outcome === 'already').length
       const pendN = joined ? Math.max(0, accountIds.length - doneN - failN - manualN) : 0
-      const gain = meta.id === 'workbuddy' ? ledger.todayPoints
-        : items.reduce((a, i) => a + (Number(i.message.match(/\+([\d.]+)/)?.[1]) || 0), 0)
+      const checkinGain = items.reduce((a, i) => a + (i.points ?? (Number(i.message.match(/\+([\d.]+)/)?.[1]) || 0)), 0)
+      const gain = meta.id === 'workbuddy' ? ledger.todayPoints + checkinGain : checkinGain
       const task = meta.id === 'doubao' ? t('每日领取') : t('每日签到')
       const badge = !joined ? t('未添加') : failN > 0 ? t('失败') : manualN > 0 ? t('待手动领取') : pendN > 0 ? t('待签') : t('已接入')
       const footText = !joined ? null
@@ -118,12 +121,24 @@ export function PointsAutoTool({ sessionPwd, notify, onOpenPool, onUnlock, selec
         unit: joined ? t('今日{unit}', { unit: meta.unit }) : task,
         chip: failN > 0 ? t('{n} 失败', { n: failN }) : manualN > 0 ? t('{n} 待手动领取', { n: manualN }) : pendN > 0 ? t('{n} 待签', { n: pendN }) : undefined,
         chipKind: failN > 0 ? 'fail' : 'todo',
-        meta: <><b>{accountIds.length}</b> {t('个账号')} · {task} · {autoText}</>,
+        meta: <><b>{accountIds.length}</b> {t('个账号')} · {task} · {autoText}{meta.id === 'workbuddy' && (checkinGain > 0 || ledger.todayPoints > 0)
+          ? <> · {t('签到')} +{Math.round(checkinGain)} · {t('任务')} +{Math.round(ledger.todayPoints)}</> : null}</>,
         foot: !joined
           ? <span className="pp-add">{t('账号在账户池统一登录管理')}</span>
           : <>
               <span className={`pp-dot ${failN > 0 ? 'fail' : (pendN > 0 || manualN > 0) ? 'todo' : 'ok'}`} />
               <span style={{ overflowWrap: 'anywhere' }}>{footText}</span>
+              {meta.id === 'xiaohuanxiong' && manualN > 0 && xhxManualClaimSupported() && (
+                <button className="btn sm primary" style={{ marginLeft: 'auto' }}
+                  disabled={running !== null}
+                  onClick={e => {
+                    e.stopPropagation()
+                    setRunning('xhx-manual')
+                    void runXhxManualClaimQueue({ sessionPwd: sessionPwd || undefined, notify })
+                      .catch(err => notify(err instanceof Error ? err.message : t('打开领取窗口失败')))
+                      .finally(() => { setRunning(null); setLedger(readPointsLedger()); setNonce(n => n + 1) })
+                  }}>{running === 'xhx-manual' ? t('领取中…') : t('去领取')}</button>
+              )}
             </>,
         onClick: () => setSelected(meta.id),
       }
@@ -172,8 +187,8 @@ export function PointsAutoTool({ sessionPwd, notify, onOpenPool, onUnlock, selec
   const checkinToday = checkinRunIsToday(lastRun)
     ? (lastRun?.items.filter(i => i.label.startsWith(meta.name)) ?? [])
     : []
-  const todayTotal = isWb ? ledger.todayPoints
-    : checkinToday.reduce((a, i) => a + (Number(i.message.match(/\+([\d.]+)/)?.[1]) || 0), 0)
+  const checkinGain = checkinToday.reduce((a, i) => a + (i.points ?? (Number(i.message.match(/\+([\d.]+)/)?.[1]) || 0)), 0)
+  const todayTotal = isWb ? ledger.todayPoints + checkinGain : checkinGain
 
   return (<>
     <SummaryRow
@@ -181,6 +196,7 @@ export function PointsAutoTool({ sessionPwd, notify, onOpenPool, onUnlock, selec
       chips={[
         t('{n} 个账号', { n: accountIdsOf(meta.id).length }),
         t('今日 +{n} {unit}', { n: Math.round(todayTotal), unit: meta.unit }),
+        ...(isWb ? [`${t('签到')} +${Math.round(checkinGain)}`, `${t('任务')} +${Math.round(ledger.todayPoints)}`] : []),
       ]}
     />
     <CheckinTool sessionPwd={sessionPwd} onUnlock={onUnlock ?? (() => {})} notify={notify}

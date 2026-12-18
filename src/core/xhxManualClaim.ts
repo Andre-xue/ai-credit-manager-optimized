@@ -1,0 +1,192 @@
+import { isDesktopApp, isNativeApp } from './openExternal'
+import { registerPlugin } from '@capacitor/core'
+import { listTokenMeta, loadTokenSecret, cacheTokenBalance, updateTokenAccountSecret } from './tokenPool'
+import { getTokenStatus } from './tokenCheckin'
+import { recordCheckinOutcome } from './checkinRun'
+
+/**
+ * 695 小浣熊一键手动领取：每日 300 自 2026-12-09 改手动滑块领取，
+ * 滑块由 Ethan 本人过（不绕过验证码）。点「待手动领取」在魔方内打开
+ * 该账号已登录的小浣熊工作台（池里凭据注入 cookie，逐账号隔离），
+ * 前端轮询状态接口，检测到已到账自动关窗、刷新余额/今日收益，
+ * 多账号连着逐个领（领完一个提示并打开下一个）。
+ * 关窗未领不误报：状态仍 unavailable 就如实说未领取并停队列。
+ */
+
+export const XHX_MANUAL_CLAIM_EVENT = 'xhx-manual-claim-closed'
+export const XHX_WORK_URL = 'https://xiaohuanxiong.com/work/home'
+
+export interface XhxCookie { name: string; value: string }
+
+/** 从池里凭据提取要注入的登录 cookie（只认 xhx_token / *raccoon_token） */
+export function extractXhxCookies(secret: string): XhxCookie[] {
+  const raw = secret.trim().replace(/^Bearer\s+/i, '')
+  if (!raw) return []
+  if (!raw.includes('=')) return [{ name: 'xhx_token', value: raw }]
+  const out: XhxCookie[] = []
+  for (const part of raw.split(/;\s*/)) {
+    const i = part.indexOf('=')
+    if (i <= 0) continue
+    const name = part.slice(0, i).trim()
+    const value = part.slice(i + 1).trim()
+    if (!value) continue
+    if ((name === 'xhx_token' || name.endsWith('raccoon_token')) && !out.some(c => c.name === name)) {
+      out.push({ name, value })
+    }
+  }
+  return out
+}
+
+interface AcmManualClaimPlugin {
+  manualClaim(options: { url: string; title: string; cookies: string[]; allowedHosts: string[] }): Promise<{ outcome: string }>
+  closeManualClaim(): Promise<void>
+}
+const AcmLoginCapture = registerPlugin<AcmManualClaimPlugin>('AcmLoginCapture')
+
+export function xhxManualClaimSupported(): boolean {
+  return isDesktopApp() || isNativeApp()
+}
+
+/** 打开领取窗，等它关闭（用户关/超时/检测到账后我们关）；失败抛原文 */
+export async function openXhxManualClaimWindow(secret: string, label: string): Promise<'closed' | 'timeout'> {
+  const cookies = extractXhxCookies(secret)
+  if (!cookies.length) throw new Error('该账号凭据里没有小浣熊登录 token，请在账户池重新登录后再领取')
+  if (isNativeApp()) {
+    const r = await AcmLoginCapture.manualClaim({
+      url: XHX_WORK_URL,
+      title: `商汤小浣熊领取 · ${label}`,
+      cookies: cookies.map(c => `${c.name}=${c.value}`),
+      allowedHosts: ['xiaohuanxiong.com', 'sensetime.com', 'aliyun.com', 'aliyuncs.com', 'alicdn.com'],
+    })
+    return r.outcome === 'timeout' ? 'timeout' : 'closed'
+  }
+  if (!isDesktopApp()) throw new Error('一键领取只在桌面/安卓 App 内可用，网页版请打开小浣熊页面手动领取')
+  const { invoke } = await import('@tauri-apps/api/core')
+  const { listen } = await import('@tauri-apps/api/event')
+  return new Promise<'closed' | 'timeout'>((resolve, reject) => {
+    let done = false
+    let unlisten: (() => void) | null = null
+    const finish = (err: Error | null, outcome?: 'closed' | 'timeout') => {
+      if (done) return
+      done = true
+      unlisten?.()
+      if (err) reject(err); else resolve(outcome ?? 'closed')
+    }
+    void listen<{ outcome: string }>(XHX_MANUAL_CLAIM_EVENT, e => {
+      finish(null, e.payload.outcome === 'timeout' ? 'timeout' : 'closed')
+    }).then(u => {
+      unlisten = u
+      if (done) { u(); return }
+      invoke('open_xhx_manual_claim', { label, cookies })
+        .catch(err => finish(new Error(err instanceof Error ? err.message : String(err))))
+    }).catch(err => finish(err instanceof Error ? err : new Error('监听领取窗口失败')))
+  })
+}
+
+/** 检测到已到账后主动关领取窗（桌面命令 / 安卓插件关 Activity） */
+export async function closeXhxManualClaimWindow(): Promise<void> {
+  try {
+    if (isNativeApp()) { await AcmLoginCapture.closeManualClaim(); return }
+    if (isDesktopApp()) {
+      const { invoke } = await import('@tauri-apps/api/core')
+      await invoke('close_xhx_manual_claim')
+    }
+  } catch { /* 窗已关则忽略 */ }
+}
+
+export interface XhxManualClaimResult {
+  claimedLabels: string[]
+  stoppedLabel?: string
+  stoppedReason?: string
+}
+
+/**
+ * 逐个领取队列：只处理今日待手动领取的账号。
+ * 单账号流程：开窗 → 每 3 秒查状态 → claimed 关窗记账；
+ * 用户关窗/超时且未到账 → 停队列如实报告，不误报、不强行下一个。
+ */
+export async function runXhxManualClaimQueue(opts: {
+  sessionPwd?: string
+  notify: (msg: string) => void
+  /** 只领指定账号（详情卡片单领）；缺省领全部待手动领取 */
+  onlyAccountId?: string
+  pollMs?: number
+}): Promise<XhxManualClaimResult> {
+  const metas = listTokenMeta('xiaohuanxiong')
+    .filter(m => !opts.onlyAccountId || m.id === opts.onlyAccountId)
+  if (!metas.length) throw new Error('还没有小浣熊账号，账号在账户池统一登录管理')
+  const result: XhxManualClaimResult = { claimedLabels: [] }
+  const queue: { id: string; label: string; secret: string }[] = []
+  for (const m of metas) {
+    const secret = await loadTokenSecret('xiaohuanxiong', m.id, opts.sessionPwd)
+    if (!secret) { result.stoppedLabel = m.label; result.stoppedReason = '凭据解不开'; continue }
+    const st = await getTokenStatus('xiaohuanxiong', secret, {
+      onSecretRotated: ns => updateTokenAccountSecret('xiaohuanxiong', m.id, ns).then(() => undefined),
+    })
+    cacheTokenBalance('xiaohuanxiong', m.id, st.balance)
+    if (st.state === 'claimed') continue
+    if (st.state !== 'unavailable') {
+      result.stoppedLabel = m.label
+      result.stoppedReason = st.message
+      continue
+    }
+    queue.push({ id: m.id, label: m.label, secret })
+  }
+  if (!queue.length) {
+    if (!result.stoppedReason) opts.notify('小浣熊今日积分已全部到账')
+    return result
+  }
+  for (let idx = 0; idx < queue.length; idx++) {
+    const acc = queue[idx]
+    opts.notify(`已打开「${acc.label}」的小浣熊页面，点「领取积分」过滑块即可（${idx + 1}/${queue.length}）`)
+    let claimed = false
+    let windowClosed = false
+    const openPromise = openXhxManualClaimWindow(acc.secret, acc.label)
+      .then(outcome => { windowClosed = true; return outcome })
+    // 轮询检测到账（窗开着期间）；关窗后做最后一查再定性
+    while (!windowClosed && !claimed) {
+      await new Promise(r => setTimeout(r, opts.pollMs ?? 3000))
+      if (windowClosed) break
+      const st = await getTokenStatus('xiaohuanxiong', acc.secret, {
+        onSecretRotated: ns => updateTokenAccountSecret('xiaohuanxiong', acc.id, ns).then(() => undefined),
+      }).catch(() => null)
+      if (st?.state === 'claimed') {
+        claimed = true
+        cacheTokenBalance('xiaohuanxiong', acc.id, st.balance)
+        recordCheckinOutcome({
+          label: `商汤小浣熊 · ${acc.label}`, outcome: 'claimed',
+          message: st.message, points: st.points || 300,
+        })
+        await closeXhxManualClaimWindow()
+      }
+    }
+    const outcome = await openPromise
+    if (!claimed) {
+      // 关窗瞬间可能刚领完，最后一查定性，防误报未领取
+      const st = await getTokenStatus('xiaohuanxiong', acc.secret).catch(() => null)
+      if (st?.state === 'claimed') {
+        claimed = true
+        cacheTokenBalance('xiaohuanxiong', acc.id, st.balance)
+        recordCheckinOutcome({
+          label: `商汤小浣熊 · ${acc.label}`, outcome: 'claimed',
+          message: st.message, points: st.points || 300,
+        })
+      }
+    }
+    if (claimed) {
+      result.claimedLabels.push(acc.label)
+      const next = queue[idx + 1]
+      opts.notify(next
+        ? `「${acc.label}」已到账，继续下一个「${next.label}」`
+        : `「${acc.label}」已到账，小浣熊今日积分领完`)
+      continue
+    }
+    result.stoppedLabel = acc.label
+    result.stoppedReason = outcome === 'timeout'
+      ? '领取窗口超时（10 分钟）未检测到到账'
+      : '窗口已关闭，未检测到到账（还没领取或滑块未完成）'
+    opts.notify(`「${acc.label}」${result.stoppedReason}`)
+    break
+  }
+  return result
+}

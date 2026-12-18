@@ -81,7 +81,7 @@ async function doubaoPost(secret: string, base: string, body: Json): Promise<Jso
   return json
 }
 
-interface DoubaoState { checked: boolean; streak: number; reward: number; total: number; task: Json; data: Json; campaignCode: string; taskStatus: string; rewardMode: string }
+interface DoubaoState { checked: boolean; streak: number; reward: number; total: number | undefined; task: Json; data: Json; campaignCode: string; taskStatus: string; rewardMode: string }
 
 async function doubaoState(secret: string): Promise<DoubaoState> {
   const body = await doubaoPost(secret, 'https://www.doubao.com/alice/ug/campaign/v3/detail/', { campaign_group_code: DOUBAO_GROUP })
@@ -99,7 +99,7 @@ async function doubaoState(secret: string): Promise<DoubaoState> {
     checked: c.checked_in_today === true,
     streak: num(c.continuous_days),
     reward: num(reward.reward_amount),
-    total: num(progress.total_amount),
+    total: progress.total_amount === undefined ? undefined : num(progress.total_amount),
     task, data,
     campaignCode: str(task.campaign_code),
     taskStatus: str(task.task_status),
@@ -110,8 +110,8 @@ async function doubaoState(secret: string): Promise<DoubaoState> {
 /** 状态读取 */
 async function doubaoStatus(secret: string): Promise<CheckinStatus> {
   const st = await doubaoState(secret)
-  if (st.checked) return { state: 'claimed', message: `今日已签到（连签 ${st.streak} 天）`, points: st.reward, streakDays: st.streak, balance: st.total || undefined }
-  return { state: 'claimable', message: `可签到 +${st.reward || 200} 额度`, points: st.reward || 200, streakDays: st.streak, balance: st.total || undefined }
+  if (st.checked) return { state: 'claimed', message: `今日已签到（连签 ${st.streak} 天）`, points: st.reward, streakDays: st.streak, balance: st.total }
+  return { state: 'claimable', message: `可签到 +${st.reward || 200} 额度`, points: st.reward || 200, streakDays: st.streak, balance: st.total }
 }
 
 /**
@@ -198,7 +198,7 @@ async function lingxiCall(secret: string, method: string, path: string, body?: s
   throw new Error(lastErr)
 }
 
-interface LingxiState { claimable: boolean; claimed: boolean; todayReward: number; streak: number; totalClaimed: number; dayNo: number }
+interface LingxiState { claimable: boolean; claimed: boolean; todayReward: number; streak: number; totalClaimed: number; totalClaimedKnown: boolean; dayNo: number }
 
 async function lingxiState(secret: string): Promise<LingxiState> {
   const json = await lingxiCall(secret, 'GET', '/api/public/v1/tasks')
@@ -219,14 +219,15 @@ async function lingxiState(secret: string): Promise<LingxiState> {
     todayReward: num(extra.today_reward) || num(today?.reward),
     streak: num(extra.consecutive_days),
     totalClaimed: num(data.total_claimed_credits),
+    totalClaimedKnown: data.total_claimed_credits !== undefined,
     dayNo: num(extra.today_day),
   }
 }
 
 async function lingxiStatus(secret: string): Promise<CheckinStatus> {
   const st = await lingxiState(secret)
-  if (st.claimed) return { state: 'claimed', message: `今日已签到（连签 ${st.streak} 天）`, points: st.todayReward, streakDays: st.streak, balance: st.totalClaimed || undefined }
-  return { state: 'claimable', message: `可签到 +${st.todayReward} 智点（第 ${st.dayNo} 天）`, points: st.todayReward, streakDays: st.streak, balance: st.totalClaimed || undefined }
+  if (st.claimed) return { state: 'claimed', message: `今日已签到（连签 ${st.streak} 天）`, points: st.todayReward, streakDays: st.streak, balance: st.totalClaimedKnown ? st.totalClaimed : undefined }
+  return { state: 'claimable', message: `可签到 +${st.todayReward} 智点（第 ${st.dayNo} 天）`, points: st.todayReward, streakDays: st.streak, balance: st.totalClaimedKnown ? st.totalClaimed : undefined }
 }
 
 async function lingxiClaim(secret: string): Promise<ClaimResult> {
@@ -255,16 +256,36 @@ export function dumateCsrfToken(cookie: string): string {
   return v.replace(/^["']+|["']+$/g, '')
 }
 
-/** DuMate 失败文案：message 可能是字符串或对象，别一律报「未知错误」吞掉原文。 */
+/** DuMate 失败文案（695）：透响应原文定位字段/鉴权，不误判失效。
+ *  message 可能在 message/result/data/errorInfo 任意层，code 同理；
+ *  都没有就带顶层字段名+截断原文。只在服务端明示鉴权问题
+ *  （401/403/login/unauthorized/会话/登录失效）时才说登录失效。 */
 export function dumateErrorText(json: Json, status: number): string {
-  const m = json.message
-  const obj = (m && typeof m === 'object' ? m : {}) as Json
-  const text = (typeof m === 'string' ? m : '')
-    || str(obj.global) || str(obj.message) || str(obj.msg) || str(obj.error)
-    || str(json.msg) || str(json.error)
-  const code = str(json.code ?? obj.code)
-  if (text) return code ? `${text}（code ${code}）` : text
-  return `DuMate 接口返回异常（HTTP ${status}${code ? `，code ${code}` : ''}），登录可能已失效，请重新登录`
+  const layers: Json[] = []
+  const collect = (v: unknown, depth: number) => {
+    if (!v || typeof v !== 'object' || depth > 3) return
+    const o = v as Json
+    layers.push(o)
+    for (const k of ['message', 'result', 'data', 'errorInfo', 'error_info', 'detail']) collect(o[k], depth + 1)
+  }
+  collect(json, 0)
+  let text = ''
+  let code = ''
+  for (const o of layers) {
+    if (!text) {
+      text = (typeof o.message === 'string' ? o.message : '')
+        || str(o.global) || str(o.msg) || str(o.error) || str(o.errorMessage) || str(o.error_msg) || str(o.hint)
+    }
+    if (!code) code = str(o.code ?? o.errorCode ?? o.error_code ?? o.statusCode ?? o.status_code)
+    if (text && code) break
+  }
+  const authLike = status === 401 || status === 403
+    || /^(401|403)$/.test(code)
+    || /login|unauthor|session|auth|登录|会话|未登录|失效|过期/i.test(`${text} ${code}`)
+  if (text) return `${text}${code ? `（code ${code}，HTTP ${status}）` : `（HTTP ${status}）`}${authLike ? '，请重新登录' : ''}`
+  const keys = Object.keys(json).slice(0, 12).join(',')
+  const raw = JSON.stringify(json).slice(0, 240)
+  return `DuMate 接口返回异常（HTTP ${status}${code ? `，code ${code}` : ''}，字段 ${keys || '无'}，原文 ${raw}）${authLike ? '，登录可能已失效，请重新登录' : '，未判定为登录失效'}`
 }
 
 function dumateSession(secret: string): { cookie: string; csrf: string } {
@@ -328,7 +349,18 @@ export function dumateBalanceFromQuota(json: unknown): number | undefined {
 }
 
 async function dumateStatus(secret: string): Promise<CheckinStatus> {
-  const st = await dumateState(secret)
+  let st: DumateState
+  try {
+    st = await dumateState(secret)
+  } catch (e) {
+    // 695：签到状态接口异常不连带余额——quota 能查就带余额返回 unknown
+    // 并透原文，不误判失效、不让卡片恒「余额未查询」
+    let balance: number | undefined
+    try {
+      balance = dumateBalanceFromQuota(await dumateCall(secret, 'GET', '/api/dumate/points/quota_overview'))
+    } catch { /* 余额也查不到就只透状态原文 */ }
+    return { state: 'unknown', message: e instanceof Error ? e.message : 'DuMate 状态查询失败', points: 0, streakDays: 0, balance }
+  }
   // 693：真余额走 quota_overview 积分总览；查不到/解析不到时回落累计
   // totalPoints（含 0），再没有就明示原因，不造假数字。
   let balance = st.totalPoints
@@ -550,7 +582,7 @@ function taClaimPath(jumpUrl: string): string {
   return path
 }
 
-interface TaState { claimable: Json[]; balance: number; activityCount: number; expected: number }
+interface TaState { claimable: Json[]; balance: number; balanceKnown: boolean; activityCount: number; expected: number }
 
 async function taState(secret: string): Promise<TaState> {
   const center = await taCallBoth(secret, '/companyStore/userCenter')
@@ -563,6 +595,7 @@ async function taState(secret: string): Promise<TaState> {
   return {
     claimable,
     balance: num(centerData.current_points_balance ?? centerData.points_balance),
+    balanceKnown: (centerData.current_points_balance ?? centerData.points_balance) !== undefined,
     activityCount: visible.length,
     expected: claimable.reduce((sum, a) => sum + taPointsOf(a), 0),
   }
@@ -570,9 +603,9 @@ async function taState(secret: string): Promise<TaState> {
 
 async function taStatus(secret: string): Promise<CheckinStatus> {
   const st = await taState(secret)
-  if (st.claimable.length) return { state: 'claimable', message: `福利社有 ${st.claimable.length} 个奖励可领（约 ${st.expected} 积分）`, points: st.expected, streakDays: 0, balance: st.balance || undefined }
-  if (st.activityCount) return { state: 'claimed', message: `今日奖励已领完（余额 ${st.balance} 积分）`, points: 0, streakDays: 0, balance: st.balance || undefined }
-  return { state: 'unavailable', message: '今天暂时没有可领的活动', points: 0, streakDays: 0, balance: st.balance || undefined }
+  if (st.claimable.length) return { state: 'claimable', message: `福利社有 ${st.claimable.length} 个奖励可领（约 ${st.expected} 积分）`, points: st.expected, streakDays: 0, balance: st.balanceKnown ? st.balance : undefined }
+  if (st.activityCount) return { state: 'claimed', message: `今日奖励已领完（余额 ${st.balance} 积分）`, points: 0, streakDays: 0, balance: st.balanceKnown ? st.balance : undefined }
+  return { state: 'unavailable', message: '今天暂时没有可领的活动', points: 0, streakDays: 0, balance: st.balanceKnown ? st.balance : undefined }
 }
 
 async function taClaim(secret: string): Promise<ClaimResult> {
