@@ -515,10 +515,20 @@ export async function claimWorkbuddy(box: CredBox): Promise<{ message: string; p
       throw new Error(`签到失败 HTTP ${r.status}${msg ? ' ' + msg : ''}`)
     }
     const data = obj(r.body.data)
-    const success = data.success !== false
-    const credit = num(data.credit ?? data.reward)
-    if (success) return { message: `签到成功 +${credit} 积分`, points: credit }
-    return { message: str(data.message) || '今日已签到', points: credit }
+    const credit = num(data.credit ?? data.reward ?? data.todayCredit ?? data.today_credit)
+    // 694 审计：此前 success 字段缺失也算成功（!== false），可能 +0 假成功。
+    // 现在只有服务端明示 success 或给出到账积分才算成功；含糊响应回查状态，
+    // 状态确已签才认，仍未签抛原文不打已签标记。
+    if (data.success === true || credit > 0) return { message: `签到成功 +${credit} 积分`, points: credit }
+    if (data.success === false) {
+      const msg = str(data.message) || str(r.body.message) || str(r.body.msg)
+      if (/已签|already/i.test(msg)) return { message: '今日已签到', points: credit }
+      throw new Error(`签到失败${msg ? '：' + msg : ''}`)
+    }
+    const st = await wbPost(cred, '/v2/billing/meter/checkin-activity-status')
+      .then(x => parseWorkbuddyStatus(x.body)).catch(() => null)
+    if (st?.state === 'claimed') return { message: '今日已签到（状态回查确认）', points: st.points }
+    throw new Error(`签到接口未确认到账（HTTP ${r.status}，${JSON.stringify(r.body).slice(0, 120)}），稍后重试`)
   })
 }
 

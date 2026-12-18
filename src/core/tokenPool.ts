@@ -124,6 +124,22 @@ export async function upsertTokenAccount(
       return { meta: m, updated: true }
     }
   }
+  // 694：小浣熊按服务端用户 id 去重（同号重登新 token 不再重复添加）
+  if (platform === 'xiaohuanxiong' && metas.length) {
+    try {
+      const { xhxUserId } = await import('./tokenCheckin')
+      const uid = await xhxUserId(secret)
+      if (uid) {
+        for (const m of metas) {
+          const old = await loadTokenSecret(platform, m.id).catch(() => null)
+          if (old && await xhxUserId(old) === uid) {
+            await updateTokenAccountSecret(platform, m.id, secret)
+            return { meta: m, updated: true }
+          }
+        }
+      }
+    } catch { /* 身份查不到照常添加，不阻断 */ }
+  }
   if (opts?.dedupeByLabel) {
     const byLabel = metas.find(m => m.label === label.trim())
     if (byLabel && await updateTokenAccountSecret(platform, byLabel.id, secret)) return { meta: byLabel, updated: true }

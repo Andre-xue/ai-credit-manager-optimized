@@ -91,14 +91,17 @@ export function PointsAutoTool({ sessionPwd, notify, onOpenPool, onUnlock, selec
       const joined = accountIds.length > 0
       const items = today.filter(i => i.label.startsWith(meta.name))
       const failN = items.filter(i => i.outcome === 'error').length
-      const doneN = items.filter(i => i.outcome !== 'error').length
-      const pendN = joined ? Math.max(0, accountIds.length - doneN - failN) : 0
+      // 694：pending=待手动领取（如小浣熊滑块），不算失败也不冒充已签
+      const manualN = items.filter(i => i.outcome === 'pending').length
+      const doneN = items.filter(i => i.outcome === 'claimed' || i.outcome === 'already').length
+      const pendN = joined ? Math.max(0, accountIds.length - doneN - failN - manualN) : 0
       const gain = meta.id === 'workbuddy' ? ledger.todayPoints
         : items.reduce((a, i) => a + (Number(i.message.match(/\+([\d.]+)/)?.[1]) || 0), 0)
       const task = meta.id === 'doubao' ? t('每日领取') : t('每日签到')
-      const badge = !joined ? t('未添加') : failN > 0 ? t('失败') : pendN > 0 ? t('待签') : t('已接入')
+      const badge = !joined ? t('未添加') : failN > 0 ? t('失败') : manualN > 0 ? t('待手动领取') : pendN > 0 ? t('待签') : t('已接入')
       const footText = !joined ? null
-        : pendN === 0 && failN === 0 ? t('今日已签')
+        : manualN > 0 && failN === 0 && pendN === 0 ? t('{n} 个待手动领取', { n: manualN })
+        : pendN === 0 && failN === 0 && manualN === 0 ? t('今日已签')
         : failN > 0 && doneN === 0 ? t('{n} 个失败 · 待重试', { n: failN })
         : t('今日 {done}/{total} 已签', { done: doneN, total: accountIds.length })
       const autoText = meta.id === 'workbuddy'
@@ -110,16 +113,16 @@ export function PointsAutoTool({ sessionPwd, notify, onOpenPool, onUnlock, selec
         short: CARD_STYLE[meta.id]?.short ?? meta.name.slice(0, 1),
         color: CARD_STYLE[meta.id]?.color ?? '#7c3aed',
         joined, badge,
-        badgeKind: !joined ? 'out' : failN > 0 ? 'fail' : pendN > 0 ? 'todo' : 'in',
+        badgeKind: !joined ? 'out' : failN > 0 ? 'fail' : (pendN > 0 || manualN > 0) ? 'todo' : 'in',
         value: joined ? `+${Math.round(gain)}` : '—',
         unit: joined ? t('今日{unit}', { unit: meta.unit }) : task,
-        chip: failN > 0 ? t('{n} 失败', { n: failN }) : pendN > 0 ? t('{n} 待签', { n: pendN }) : undefined,
+        chip: failN > 0 ? t('{n} 失败', { n: failN }) : manualN > 0 ? t('{n} 待手动领取', { n: manualN }) : pendN > 0 ? t('{n} 待签', { n: pendN }) : undefined,
         chipKind: failN > 0 ? 'fail' : 'todo',
         meta: <><b>{accountIds.length}</b> {t('个账号')} · {task} · {autoText}</>,
         foot: !joined
           ? <span className="pp-add">{t('账号在账户池统一登录管理')}</span>
           : <>
-              <span className={`pp-dot ${failN > 0 ? 'fail' : pendN > 0 ? 'todo' : 'ok'}`} />
+              <span className={`pp-dot ${failN > 0 ? 'fail' : (pendN > 0 || manualN > 0) ? 'todo' : 'ok'}`} />
               <span style={{ overflowWrap: 'anywhere' }}>{footText}</span>
             </>,
         onClick: () => setSelected(meta.id),

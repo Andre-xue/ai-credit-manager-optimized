@@ -22,7 +22,7 @@ import { accountAutoEnabled, accountDisabled } from './accountSettings'
 
 export interface CheckinRunItem {
   label: string
-  outcome: 'claimed' | 'already' | 'error'
+  outcome: 'claimed' | 'already' | 'pending' | 'error'
   message: string
   points?: number
 }
@@ -208,6 +208,9 @@ export async function runAllCheckins(pwd?: string): Promise<CheckinRun> {
         items.push({ label, outcome: 'claimed', message: r.message, points: r.points })
       } else if (st.state === 'claimed') {
         items.push({ label, outcome: 'already', message: st.message })
+      } else if (st.state === 'unavailable') {
+        // 694：待手动领取/待发放不是失败（如小浣熊滑块领取），不计失败待重试
+        items.push({ label, outcome: 'pending', message: st.message })
       } else {
         items.push({ label, outcome: 'error', message: st.message })
       }
@@ -242,6 +245,9 @@ export async function runAllCheckins(pwd?: string): Promise<CheckinRun> {
         items.push({ label, outcome: 'claimed', message: r.message, points: r.points })
       } else if (st.state === 'claimed') {
         items.push({ label, outcome: 'already', message: st.message })
+      } else if (st.state === 'unavailable') {
+        // 694：待手动领取/待发放不是失败（如小浣熊滑块领取），不计失败待重试
+        items.push({ label, outcome: 'pending', message: st.message })
       } else {
         items.push({ label, outcome: 'error', message: st.message })
       }
@@ -266,6 +272,8 @@ export async function runAllCheckins(pwd?: string): Promise<CheckinRun> {
           items.push({ label, outcome: 'claimed', message: r.message, points: r.points })
         } else if (st.state === 'claimed') {
           items.push({ label, outcome: 'already', message: st.message })
+        } else if (st.state === 'unavailable') {
+          items.push({ label, outcome: 'pending', message: st.message })
         } else {
           items.push({ label, outcome: 'error', message: st.message })
         }
@@ -313,11 +321,13 @@ export function summarizeCheckinRun(run: CheckinRun): string {
   const claimed = run.items.filter(i => i.outcome === 'claimed')
   const points = claimed.reduce((s, i) => s + (i.points ?? 0), 0)
   const errors = run.items.filter(i => i.outcome === 'error').length
+  const pending = run.items.filter(i => i.outcome === 'pending').length
   if (!run.items.length) return '没有已连接的签到账号'
   const parts: string[] = []
   if (claimed.length) parts.push(`新领 ${claimed.length} 个${points ? `（+${points} 积分）` : ''}`)
-  const already = run.items.length - claimed.length - errors
+  const already = run.items.length - claimed.length - errors - pending
   if (already) parts.push(`${already} 个已签到`)
+  if (pending) parts.push(`${pending} 个待手动领取`)
   if (errors) parts.push(`${errors} 个失败`)
   return parts.join('，') || '签到完成'
 }

@@ -234,7 +234,11 @@ async function lingxiClaim(secret: string): Promise<ClaimResult> {
   if (before.claimed) return { message: '今日已签到', points: 0 }
   const json = await lingxiCall(secret, 'POST', '/api/public/v1/tasks/daily_check_in/claim', '{}')
   const data = (json.data ?? {}) as Json
-  const points = num(data.reward_amount) || before.todayReward
+  // 694 审计：领取后回读任务状态确认真已签，积分优先响应值、其次累计差、最后今日奖励额
+  const after = await lingxiState(secret).catch(() => null)
+  if (after && !after.claimed) throw new Error('灵犀领取接口已返回但状态回查仍未签到，稍后重试')
+  const delta = after ? Math.max(0, after.totalClaimed - before.totalClaimed) : 0
+  const points = num(data.reward_amount) || delta || before.todayReward
   return { message: `签到成功 +${points} 智点`, points }
 }
 
@@ -347,10 +351,10 @@ async function dumateClaim(secret: string): Promise<ClaimResult> {
   if (before.issued) return { message: '今日已签到', points: 0 }
   await dumateCall(secret, 'POST', '/api/dumate/points/loginBonus', '{}')
   let gained = 0
-  try {
-    const after = await dumateState(secret)
-    gained = Math.max(0, (after.totalPoints ?? 0) - (before.totalPoints ?? 0))
-  } catch { /* 读不到增量不影响结果 */ }
+  // 694 审计：领取后回读 issued 确认真到账，未确认不报成功
+  const after = await dumateState(secret).catch(() => null)
+  if (after && !after.issued) throw new Error('DuMate 领取接口已返回但状态回查仍未到账，稍后重试')
+  if (after) gained = Math.max(0, (after.totalPoints ?? 0) - (before.totalPoints ?? 0))
   return { message: gained ? `签到成功 +${gained} 积分` : '签到成功', points: gained }
 }
 
@@ -394,7 +398,7 @@ async function xhxCall(secret: string, method: string, path: string, extraHeader
 async function xhxTodayGrant(secret: string): Promise<{ grant: Json | null; balance: number }> {
   const balJson = await xhxCall(secret, 'GET', '/api/web/points/v1/balance')
   const bal = (balJson.data ?? balJson) as Json
-  const billsJson = await xhxCall(secret, 'GET', '/api/web/points/v2/bills?paging.limit=20&type=all')
+  const billsJson = await xhxCall(secret, 'GET', '/api/web/points/v2/bills?paging.limit=20&type=income')
   const bills = (billsJson.data ?? billsJson) as Json
   const items = Array.isArray(bills.items) ? (bills.items as Json[]) : []
   const today = beijingDayKey()
@@ -407,10 +411,43 @@ async function xhxTodayGrant(secret: string): Promise<{ grant: Json | null; bala
   return { grant, balance: num(bal.available_points) }
 }
 
+/**
+ * 694：小浣熊账号身份（user_info 的 id），供入池去重——同一账号重新登录
+ * 拿到新 token 时凭据不同、此前会重复添加（两账号余额同为 3218 即疑似同号）。
+ * 查不到返回 ''，不阻断添加。
+ */
+export async function xhxUserId(secret: string): Promise<string> {
+  try {
+    // 身份探测不许拖住添加：2.5 秒没回就放弃去重照常添加
+    const json = await Promise.race([
+      xhxCall(secret, 'GET', '/api/web/auth/v1/user_info'),
+      new Promise<null>(r => setTimeout(() => r(null), 2500)),
+    ])
+    if (!json) return ''
+    const data = (json.data ?? json) as Json
+    return str(data.id ?? data.user_id ?? data.uid)
+  } catch { return '' }
+}
+
 async function xhxStatus(secret: string): Promise<CheckinStatus> {
   const { grant, balance } = await xhxTodayGrant(secret)
   if (grant) return { state: 'claimed', message: `今日已到账 +${num(grant.points)} 积分`, points: num(grant.points), streakDays: 0, balance }
-  return { state: 'claimable', message: '今日积分待确认（点签到确认到账并续期）', points: 300, streakDays: 0, balance }
+  // 694 核实真实机制：上游 2026-12-09 起每日 300 改手动领取
+  // （daily-claim/prepare → 阿里云滑块验证码 → daily-claim），纯接口无痕票恒
+  // captcha_invalid，自动签到领不了。心跳只续期不发分，此前 claimable+点签到
+  // 抛「还没到账」被记 3 失败待重试是口径错误。改 unavailable 待手动领取：
+  // 不计失败、不自动重试，提示去小浣熊页面过滑块领取（setting_info 为权威状态）。
+  let claimState = ''
+  try {
+    const info = await xhxCall(secret, 'GET', '/api/web/office/v3/setting_info')
+    const data = (info.data ?? info) as Json
+    const dpc = (data.daily_point_claim ?? {}) as Json
+    claimState = str(dpc.status).toLowerCase()
+  } catch { /* setting_info 读不到不否定余额/流水结论 */ }
+  if (claimState === 'claimed' || claimState === 'received' || claimState === 'done') {
+    return { state: 'claimed', message: '今日已领取（服务端状态确认）', points: 300, streakDays: 0, balance }
+  }
+  return { state: 'unavailable', message: '今日 300 积分待手动领取（需在小浣熊页面过滑块验证，自动签到领不了）', points: 300, streakDays: 0, balance }
 }
 
 async function xhxClaim(secret: string): Promise<ClaimResult> {
@@ -426,7 +463,8 @@ async function xhxClaim(secret: string): Promise<ClaimResult> {
   }, '{}').catch(() => null)
   const after = await xhxTodayGrant(secret)
   if (after.grant) return { message: `签到成功：今日 +${num(after.grant.points)} 积分`, points: num(after.grant.points) }
-  throw new Error('每日积分还没到账（服务端 00:00 自动发放，登录已续期），稍后再试')
+  // 694：未到账不是失败——每日积分需手动滑块领取，心跳只续期
+  throw new Error('今日 300 积分待手动领取：请打开小浣熊页面过滑块验证领取（登录已续期）')
 }
 
 // ---------------- 天翼 AI TeleAgent ----------------
@@ -556,7 +594,11 @@ async function taClaim(secret: string): Promise<ClaimResult> {
     if (done) { okCount++; points += taPointsOf(item) } else failures.push(str(item.activity_title || item.title) || '每日奖励')
   }
   if (!okCount) throw new Error(`奖励没领到：${failures.join('、')}，稍后再试`)
-  return { message: `签到成功：领到 ${okCount} 个奖励${points ? ` +${points} 积分` : ''}`, points }
+  // 694 审计：回读状态确认可领项已清/余额真增，积分以余额差为准（差读不到才用活动标额）
+  const after = await taState(secret).catch(() => null)
+  const delta = after ? Math.max(0, after.balance - before.balance) : 0
+  const gained = delta || points
+  return { message: `签到成功：领到 ${okCount} 个奖励${gained ? ` +${gained} 积分` : ''}`, points: gained }
 }
 
 // ---------------- Qoder（国内 / 国际） ----------------

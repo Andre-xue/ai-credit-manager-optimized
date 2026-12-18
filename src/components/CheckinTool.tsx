@@ -310,7 +310,7 @@ function TokenPlatformSection({ id, sessionPwd, notify, onMetaChange, bare, comp
                 status={hideCheckin
                   ? (r.error ? t('异常') : r.status ? t('可用') : '…')
                   : (r.error ? t('异常') : r.status?.state === 'claimable' ? t('待签到')
-                    : r.status?.state === 'claimed' ? t('已签 ✓') : r.status?.state === 'unavailable' ? t('不可签') : '…')}
+                    : r.status?.state === 'claimed' ? t('已签 ✓') : r.status?.state === 'unavailable' ? (/待手动领取|待发放/.test(r.status.message) ? t('待手动领取') : t('不可签')) : '…')}
                 statusKind={r.error ? 'warn' : (hideCheckin ? !!r.status : r.status?.state === 'claimed') ? 'ok' : 'idle'}
                 automation={hideCheckin ? undefined : [checkinAutoItem(id, r.meta.id, () => setRows(rs => [...rs]))]}
                 quota={typeof r.status?.balance === 'number'
