@@ -6,7 +6,7 @@ import {
   Send, Square, Plus, ChevronDown, ChevronUp, ChevronRight, Copy, Volume2, VolumeX,
   Phone, Layers, ExternalLink, Info, Loader2, FileText, Image as ImageIcon, Video, X, RotateCcw, Mic,
   Search, Download, Database, BookMarked, Columns2, Trash2, MessagesSquare, ArrowLeft, Check, Globe, Shuffle, Lock, Power, Gauge,
-  Pin, PinOff, GripHorizontal, History, RefreshCw, Zap,
+  Pin, PinOff, GripHorizontal, History, RefreshCw, Zap, Gift, Sparkles, Type, Eye, Plug ,
 } from 'lucide-react'
 import {
   loadHistory, rotateConversationId,
@@ -67,7 +67,7 @@ import {
   type PoolCatalogModel, type PoolCatalogPlatform,
 } from '../core/poolModelCatalog'
 import { POOL_DEFAULT_MODEL_EVENT, loadPinnedCurrent, savePinnedCurrent, PINNED_CURRENT_EVENT } from '../core/poolCore'
-import { poolPickerPlatformOf, listPoolPickerAccounts, poolPickerUsableCount, refreshPoolPickerBalances, type PoolPickerAccount } from '../core/poolAccountPicker'
+import { poolPickerPlatformOf, listPoolPickerAccounts, refreshPoolPickerBalances, type PoolPickerAccount } from '../core/poolAccountPicker'
 import { isOptionHiddenBySelector, SELECTOR_VISIBILITY_EVENT } from '../core/modelSelectorVisibility'
 import { defaultChatEngine } from '../core/workshopChat'
 import { collectMcpTools, loadToolCallingEnabled, runToolChatLoop } from '../core/toolChat'
@@ -109,6 +109,9 @@ import {
 import { prepareMediaAttachments } from '../core/mediaUnderstand'
 import { needsBinaryParse, parseBinaryDocument } from '../core/documentParse'
 import { AttachmentPicker } from './AttachmentPicker'
+import { AccountCard, checkinAutoItem, workbuddyAutoItems } from './AccountSettings'
+import { accountReserveCredits, setAccountReserveCredits } from '../core/accountSettings'
+import type { CheckinPlatformId } from '../core/checkinPlatforms'
 import {
   enginesFor, effectiveEnginesFor, isChatProbeCandidate, REASONING_LEVELS, REASONING_DESC, toReasoningEffort, defaultReasoningLevel,
   migrateRetiredEngineId,
@@ -389,6 +392,10 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
   // 平台上下文（分组键，见 modelCascade）；v0.1.541 起三段选择器收进悬浮弹窗，
   // 展开态统一由 modelOpen 表示（弹窗开/关），不再有各段独立的 open 状态
   const [platformKey, setPlatformKey] = useState(() => savedSel?.platformKey ?? '')
+  // 701 选择模型三层：分类卡→平台卡→(账号池多账号单独账号层)→模型列表
+  const [pickerLayer, setPickerLayer] = useState<'cat' | 'plat' | 'acct' | 'model'>('cat')
+  const [pickerTick, setPickerTick] = useState(0)
+  useEffect(() => { if (modelOpen) setPickerLayer('cat') }, [modelOpen])
   useEffect(() => { setModelQuery('') }, [category, platformKey])
   const [streamingText, setStreamingText] = useState('')
   // 联网搜索进行中（驱动流式气泡里的旋转地球动画，v0.1.323 Ethan 要求）
@@ -2536,36 +2543,28 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
   // 工具条下拉：分类 / 平台 / 模型三段级联（v0.1.496 定版：每段只展示本段的名字）
   // 第一段「分类」（v0.1.541：收进悬浮弹窗顶部标签条；点选只切上下文、不关窗，
   // 当前分类下已选不在列时才顺带选中首项，与旧下拉口径一致）
-  const categoryChips = (
-    <>
+  const CAT_CARD_META: Record<ModelBucket, { icon: ReactNode; cls: string }> = {
+    '免费型': { icon: <Gift size={20} />, cls: 'cat-free' },
+    '账号池': { icon: <Layers size={20} />, cls: 'cat-pool' },
+    '通用型': { icon: <Sparkles size={20} />, cls: 'cat-general' },
+    '文字型': { icon: <Type size={20} />, cls: 'cat-text' },
+    '文图型': { icon: <Eye size={20} />, cls: 'cat-vision' },
+    '图视型': { icon: <ImageIcon size={20} />, cls: 'cat-media' },
+    '外接型': { icon: <Plug size={20} />, cls: 'cat-ext' },
+  }
+  const currentBucket = selectedOption ? bucketOfOption(selectedOption) : category
+  const categoryCards = (
+    <div className="ai-picker-grid">
       {AI_CATEGORIES.map(c => (
-        <button key={c} className={`ai-pop-cat ${c === category ? 'active' : ''}`}
-          onClick={() => {
-            setCategory(c)
-            const list = allOptions.filter(o => bucketOfOption(o) === c && (o.key === model || !isOptionHiddenBySelector(o.key)))
-            if (list.length && !list.some(o => o.key === model)) { setModel(list[0].key); saveModel(list[0].key) }
-          }}>
-          <span>{t(c)}</span>
+        <button key={c} type="button" className={`ai-picker-card ${c === currentBucket ? 'current' : ''}`}
+          onClick={() => { setCategory(c); setPickerLayer('plat') }}>
+          <span className={`ai-picker-tile ${CAT_CARD_META[c].cls}`}>{CAT_CARD_META[c].icon}</span>
+          <span className="ai-picker-card-name">{t(c)}</span>
+          {c === currentBucket && <span className="ai-picker-current">{t('当前')}</span>}
+          <ChevronRight size={16} className="ai-picker-chev" />
         </button>
       ))}
-    </>
-  )
-  // 632 手机选择模型分类：只七项（免费/通用/文字/视图/生图/视频/外接），
-  // 嵌入/重排序/本地不在此面板显示；两行等宽网格（4+3），桌面弹窗不变
-  const PHONE_CATS: Array<{ cat: ModelBucket; label: string }> = MODEL_BUCKETS.map(c => ({ cat: c, label: c }))
-  const phoneCategoryChips = (
-    <>
-      {PHONE_CATS.map(({ cat: c, label }) => (
-        <button key={c} className={`ai-pop-cat ${c === category ? 'active' : ''}`}
-          onClick={() => {
-            setCategory(c)
-            const list = allOptions.filter(o => bucketOfOption(o) === c && (o.key === model || !isOptionHiddenBySelector(o.key)))
-            if (list.length && !list.some(o => o.key === model)) { setModel(list[0].key); saveModel(list[0].key) }
-          }}>
-          <span>{t(label)}</span>
-        </button>
-      ))}
-    </>
+    </div>
   )
   // 免费模型：选中即测活，结果以通知反馈（v0.1.496 起第三段只展示模型名，列表内不再打标）
   const toFreeAiOption = (o: (typeof allOptions)[number]): FreeAiOption => ({
@@ -3187,58 +3186,87 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
   const choosePoolAccount = (id: string | null) => {
     if (poolPickerPlatform) savePinnedCurrent(poolPickerPlatform, id)
   }
-  // 点平台胶囊（桌面/手机同口径）：切平台；账号池平台且有账号时弹账号
-  // 选择小窗，无账号/非池平台不弹（没得选不弹空窗）
-  const pickPlatformCapsule = (g: (typeof sortedPlatformGroups)[number]) => {
+  // 701 点平台卡：账号池多账号进单独账号层（自动分配卡保留，Ethan确认），
+  // 单账号/非池平台直达模型层
+  const pickPlatformCard = (g: (typeof sortedPlatformGroups)[number]) => {
     setPlatformKey(g.platformKey)
     const first = g.options[0]
     if (first?.account) { setModel(first.key); saveModel(first.key) }
-    const p = category === '账号池' ? poolPickerPlatformOf(g.platformKey) : null
-    if (p && listPoolPickerAccounts(p).length) {
-      setPoolAcctPop({ platformKey: g.platformKey, platformName: g.platformName })
-      // 674：天翼/MiniMax 余额缓存缺失/过期时打开小窗即补查，查到刷新小窗
-      void refreshPoolPickerBalances(p).then(changed => { if (changed) setPoolBalanceTick(n => n + 1) }).catch(() => undefined)
-    } else {
-      setPoolAcctPop(null)
-    }
+    const pp = category === '账号池' ? poolPickerPlatformOf(g.platformKey) : null
+    if (pp && listPoolPickerAccounts(pp).length > 1) {
+      setPickerLayer('acct')
+      void refreshPoolPickerBalances(pp).then(changed => { if (changed) setPoolBalanceTick(n => n + 1) }).catch(() => undefined)
+    } else setPickerLayer('model')
   }
-  const poolAcctPopPlatform = poolAcctPop ? poolPickerPlatformOf(poolAcctPop.platformKey) : null
-  const poolAcctPopAccounts = poolAcctPopPlatform ? listPoolPickerAccounts(poolAcctPopPlatform) : []
-  const poolAcctPopPinnedId = poolAcctPopPlatform ? loadPinnedCurrent(poolAcctPopPlatform) : null
-  const poolAcctPopPinned = poolAcctPopAccounts.find(a => a.id === poolAcctPopPinnedId) ?? null
-  const choosePoolAcctPop = (id: string | null) => {
-    if (poolAcctPopPlatform) savePinnedCurrent(poolAcctPopPlatform, id)
-    setPoolAcctPop(null)
+  const platCard = (g: (typeof sortedPlatformGroups)[number]) => {
+    const cur = g.platformKey === platformKey && selectedOption && bucketOfOption(selectedOption) === category
+    return (
+      <button key={g.platformKey} type="button" className={`ai-picker-card ${cur ? 'current' : ''}`}
+        onClick={() => pickPlatformCard(g)}>
+        <span className="ai-picker-tile plat">{(g.platformName.trim()[0] ?? '?').toUpperCase()}</span>
+        <span className="ai-picker-card-name">{g.platformName}</span>
+        {(category === '免费型' || category === '账号池') && g.options[0]?.freeKind && <span className="ai-model-tag">{t(FREE_KIND_LABEL[g.options[0].freeKind])}</span>}
+        {g.options[0]?.account && !isAccountEnabled(g.options[0].account) && <span className="off-badge">{t('已停用')}</span>}
+        {cur && <span className="ai-picker-current">{t('当前')}</span>}
+        <ChevronRight size={16} className="ai-picker-chev" />
+      </button>
+    )
   }
-  const poolAccountPopup = poolAcctPop && poolAcctPopPlatform && poolAcctPopAccounts.length ? (
-    <div className="ai-pool-acct-pop-backdrop" onClick={() => setPoolAcctPop(null)}>
-      <div className="ai-pool-acct-pop" role="dialog" aria-label={t('选择账号')}
-        onClick={e => e.stopPropagation()}>
-        <div className="ai-pool-acct-pop-head">
-          <span className="ai-pool-acct-pop-title">{poolAcctPop.platformName} · {t('选择账号')}</span>
-          <button type="button" className="ai-pop-icon-btn" title={t('关闭')}
-            onClick={() => setPoolAcctPop(null)}><X size={14} /></button>
+  const platformCards = searchQ && visiblePlatformGroups.length === 0 ? (
+    <div className="ai-model-empty">{t('没有匹配的模型')}</div>
+  ) : (category === '免费型' || category === '账号池') ? (
+    <>
+      {groupByRegion(visiblePlatformGroups, g => g.options[0]?.region ?? 'foreign').map(rg => (
+        <div key={`cards-${rg.region}`}>
+          <div className="ai-model-group-head"><span>{t(rg.label)}</span><span className="ai-model-group-count">{rg.items.length}</span></div>
+          <div className="ai-picker-grid">{rg.items.map(platCard)}</div>
         </div>
-        <div className="ai-pool-acct-pop-list">
-          <button type="button" className={`ai-pool-acct-pop-item ${!poolAcctPopPinned ? 'active' : ''}`}
-            onClick={() => choosePoolAcctPop(null)}>
-            <span className={`ai-pool-acct-dot ${!poolAcctPopPinned ? 'ok' : 'off'}`} />
-            <span className="ai-pool-acct-pop-name">{t('自动分配')}</span>
-            <span className="ai-pool-acct-bal">{t('（按策略）')}</span>
-            {!poolAcctPopPinned && <Check size={15} className="ai-pool-acct-pop-check" />}
-          </button>
-          {poolAcctPopAccounts.map(a => (
-            <button key={a.id} type="button" disabled={a.disabled}
-              className={`ai-pool-acct-pop-item ${poolAcctPopPinned?.id === a.id ? 'active' : ''} ${a.disabled ? 'dis' : ''}`}
-              onClick={() => choosePoolAcctPop(a.id)}>
-              <span className={`ai-pool-acct-dot ${a.status}`} />
-              <span className="ai-pool-acct-pop-name">{a.name}</span>
-              <span className="ai-pool-acct-bal">{poolBalanceLabel(a)}</span>
-              {poolAcctPopPinned?.id === a.id && <Check size={15} className="ai-pool-acct-pop-check" />}
-            </button>
-          ))}
+      ))}
+      {freeCatalogNote}
+    </>
+  ) : (
+    <>
+      {platformGroups.length === 0 && modelEmptyState}
+      <div className="ai-picker-grid">{visiblePlatformGroups.map(platCard)}</div>
+    </>
+  )
+  // 701 账号层：自动分配卡 + 每账号一张卡（选模型固定该账号；账号设置单独改）
+  const acctLayer = poolPickerPlatform && currentPlatform ? (
+    <div className="ai-picker-acct-grid" key={pickerTick}>
+      <article className={`acct-card${!poolPinnedAccount ? ' current' : ''}`}>
+        <div className="acct-top">
+          <div className="acct-avatar" style={{ background: '#7c5cf0' }}><Shuffle size={16} /></div>
+          <div className="acct-names"><div className="acct-remark">{t('自动分配')}</div>
+            <div className="acct-origin">{t('（按策略）')}</div></div>
+          {!poolPinnedAccount && <span className="acct-status use">{t('当前使用')}</span>}
         </div>
-      </div>
+        <div className="acct-actions">
+          <button type="button" className="btn sm primary expand-btn"
+            onClick={() => { choosePoolAccount(null); setPickerLayer('model') }}>{t('选模型')}</button>
+        </div>
+      </article>
+      {poolPickerAccounts.map(a => (
+        <AccountCard key={a.id}
+          platform={poolPickerPlatform} accountId={a.id} defaultName={a.name}
+          origin={currentPlatform.platformName}
+          avatar={(currentPlatform.platformName.trim()[0] ?? '?').toUpperCase()} avatarColor="#5b8def"
+          status={a.disabled ? poolBalanceLabel(a) : poolPinnedAccount?.id === a.id ? t('当前使用') : t('可用')}
+          statusKind={a.disabled ? 'off' : poolPinnedAccount?.id === a.id ? 'use' : 'ok'}
+          current={poolPinnedAccount?.id === a.id}
+          showPin
+          reserve={{ value: accountReserveCredits(poolPickerPlatform, a.id),
+            onChange: v => { setAccountReserveCredits(poolPickerPlatform, a.id, v); setPickerTick(n => n + 1) } }}
+          automation={poolPickerPlatform === 'workbuddy'
+            ? workbuddyAutoItems(a.id, () => setPickerTick(n => n + 1), resolvePwd(), notify)
+            : [checkinAutoItem(poolPickerPlatform as CheckinPlatformId, a.id, () => setPickerTick(n => n + 1))]}
+          onChange={() => setPickerTick(n => n + 1)}
+          sessionPwd={resolvePwd()} notify={notify}
+          quota={<span>{t('余额')} <b>{poolBalanceLabel(a)}</b></span>}
+          actions={(
+            <button type="button" className="btn sm primary expand-btn" disabled={a.disabled}
+              onClick={() => { choosePoolAccount(a.id); setPickerLayer('model') }}>{t('选模型')}</button>
+          )} />
+      ))}
     </div>
   ) : null
   const poolAccountFoot = poolPickerPlatform && poolPickerAccounts.length && currentPlatform ? (
@@ -3257,41 +3285,6 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
       )}
     </div>
   ) : null
-  // 669：账号池平台胶囊带可用账号数（预览「N 个可用」）
-  const poolUsableBadge = (g: (typeof sortedPlatformGroups)[number]) => {
-    if (category !== '账号池') return null
-    const p = poolPickerPlatformOf(g.platformKey)
-    return p ? <span className="ai-pool-usable-n">{t('{n} 个可用', { n: String(poolPickerUsableCount(p)) })}</span> : null
-  }
-  // 平台横向胶囊（v0.1.605：免费分类国内/国外各一排、左端小字组标、排内横滚；
-  // 非免费分类保持一排）
-  const platCapsule = (g: (typeof sortedPlatformGroups)[number]) => (
-    <button key={g.platformKey} className={`ai-pop-cat ai-plat-cap ${g.platformKey === platformKey ? 'active' : ''}`}
-      onClick={() => pickPlatformCapsule(g)}>
-      <span>{g.platformName}</span>
-      {poolUsableBadge(g)}
-      {(category === '免费型' || category === '账号池') && g.options[0]?.freeKind && <span className="ai-model-tag">{t(FREE_KIND_LABEL[g.options[0].freeKind])}</span>}
-      {g.options[0]?.account && !isAccountEnabled(g.options[0].account) && <span className="off-badge">{t('已停用')}</span>}
-    </button>
-  )
-  const platformCapsules = searchQ && visiblePlatformGroups.length === 0 ? (
-    <div className="ai-model-pop-plats-row"><span className="ai-model-empty">{t('没有匹配的模型')}</span></div>
-  ) : (category === '免费型' || category === '账号池') ? (
-    <div className="ai-model-pop-plats-rows">
-      {groupByRegion(visiblePlatformGroups, g => g.options[0]?.region ?? 'foreign').map(rg => (
-        <div key={`caps-${rg.region}`} className="ai-model-pop-plats-row">
-          <span className="ai-plat-caps-label">{t(rg.label)}</span>
-          {rg.items.map(platCapsule)}
-        </div>
-      ))}
-    </div>
-  ) : (
-    <div className="ai-model-pop-plats-row">
-      {platformGroups.length === 0 && modelEmptyState}
-      {visiblePlatformGroups.map(platCapsule)}
-    </div>
-  )
-
   // 悬浮弹窗本体（v0.1.541）：标题栏拖动（边缘吸附）/双击复位、置顶开关、
   // 右下角缩放、位置与尺寸仅本机记忆；窗内承接四个选择器——类型标签条（顶部）、
   // 平台列（左、可折叠成窄条）、模型列（右、可折叠）、推理档位（搜索行右侧
@@ -3318,6 +3311,32 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
     const top = Math.max(8, Math.min(popGeomEff.y, window.innerHeight - 320))
     return { left, top }
   })()
+  const pickerBack = pickerLayer === 'plat' ? { label: t('全部分类'), go: () => setPickerLayer('cat') }
+    : pickerLayer === 'acct' ? { label: t('全部平台'), go: () => setPickerLayer('plat') }
+    : pickerLayer === 'model' ? (poolPickerPlatform && poolPickerAccounts.length > 1
+        ? { label: t('全部账号'), go: () => setPickerLayer('acct') }
+        : { label: t('全部平台'), go: () => setPickerLayer('plat') })
+    : null
+  const pickerCrumbs = (
+    <span className="ai-picker-crumbs">
+      {pickerBack && <button type="button" className="ai-picker-back" onPointerDown={e => e.stopPropagation()} onClick={pickerBack.go}><ArrowLeft size={13} /> {pickerBack.label}</button>}
+      <span className="ai-picker-crumb">{t('选择模型')}{pickerLayer !== 'cat' && <> › {t(category)}</>}{(pickerLayer === 'acct' || pickerLayer === 'model') && currentPlatform && <> › <b>{currentPlatform.platformName}</b></>}</span>
+    </span>
+  )
+  const pickerBody = pickerLayer === 'cat' ? categoryCards
+    : pickerLayer === 'plat' ? platformCards
+    : pickerLayer === 'acct' ? (acctLayer ?? platformCards)
+    : (<>
+        {currentPlatform && (
+          <div className="ai-picker-model-head">
+            <span className="ai-picker-tile plat">{(currentPlatform.platformName.trim()[0] ?? '?').toUpperCase()}</span>
+            <b>{currentPlatform.platformName}</b>
+            {poolPickerAccounts.length > 0 && <span className="ai-picker-pill">{t('{n} 个账号', { n: String(poolPickerAccounts.length) })}</span>}
+            <span className="ai-picker-pill grey">{t('{n} 个模型', { n: String(platformIsAccount ? engines.length : currentPlatform.options.length) })}</span>
+          </div>
+        )}
+        {modelListBody}
+      </>)
   const modelPop = modelOpen ? (<>
     <div className="ai-model-pop" ref={popElRef}
       // 折叠只改变窗内布局形式，不改变弹窗外框尺寸（2026-12-05 Ethan 录屏定案）：
@@ -3335,17 +3354,11 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
         </span>
       </div>
       {suggestDropdown}
-      <div className="ai-model-pop-cats">{categoryChips}</div>
-      {platformCapsules}
-      {/* v0.1.605：清单说明/计数/复测/可添加平台与模型列表同进主体滚动区，
-          标题/分类/平台行固定；此前说明区在滚动区外撑破弹窗画到窗外 */}
+      <div className="ai-picker-nav">{pickerCrumbs}</div>
       <div className="ai-model-pop-body ai-model-pop-body-full">
-        <div className="ai-model-pop-scroll ai-model-pop-main-scroll">
-          {freeCatalogNote}
-          {modelListBody}
-        </div>
+        <div className="ai-model-pop-scroll ai-model-pop-main-scroll">{pickerBody}</div>
       </div>
-      {poolAccountFoot}
+      {pickerLayer === 'model' && poolAccountFoot}
       <div className="ai-model-pop-resize" onPointerDown={onPopResizePointerDown} />
     </div>
     {hoverCardBody && (
@@ -3360,56 +3373,13 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
   // 每行带模型数与最快延迟（探测口径与桌面平台排序同源，无数据则不显示延迟，
   // 不编造）；推理分段与桌面共用同一状态。点选行为与悬浮窗完全一致（同一套
   // setPlatformKey/setModel/saveModel/closePop），选完回写输入框上方四段回显条。
-  const platformBestMs = (g: (typeof platformGroups)[number]): number | null => {
-    let best = Number.POSITIVE_INFINITY
-    for (const o of g.options) {
-      if (o.account) {
-        for (const tt of probeTargets) {
-          if (tt.accountId !== o.account.id) continue
-          const r = probeStore.results[tt.id]
-          if (r?.ok) best = Math.min(best, medianSamples(r.latencySamples) ?? Number.POSITIVE_INFINITY)
-        }
-      } else {
-        const r = probeStore.results[o.key]
-        if (r?.ok) best = Math.min(best, medianSamples(r.latencySamples) ?? Number.POSITIVE_INFINITY)
-      }
-    }
-    return Number.isFinite(best) ? best : null
-  }
-  const platformListSheet = (
-    <>
-      {platformGroups.length === 0 && category !== '免费型' && category !== '账号池' && modelEmptyState}
-      {((category === '免费型' || category === '账号池')
-        ? groupByRegion(visiblePlatformGroups, g => g.options[0]?.region ?? 'foreign')
-        : [{ region: 'foreign' as FreeRegion, label: '', items: visiblePlatformGroups }]
-      ).map(rg => (
-        <div key={`sheet-region-${rg.region}`}>
-          {(category === '免费型' || category === '账号池') && <div className="ai-model-group-head"><span>{t(rg.label)}</span><span className="ai-model-group-count">{rg.items.length}</span></div>}
-          {rg.items.map(g => {
-            const ms = platformBestMs(g)
-            return (
-              <button key={g.platformKey} className={`ai-plat-chip ${g.platformKey === platformKey ? 'active' : ''}`}
-                onClick={() => pickPlatformCapsule(g)}>
-                <span className="ai-plat-name">{g.platformName}</span>
-                {poolUsableBadge(g)}
-                {(category === '免费型' || category === '账号池') && g.options[0]?.freeKind && <span className="ai-model-tag">{t(FREE_KIND_LABEL[g.options[0].freeKind])}</span>}
-                {g.options[0]?.account && !isAccountEnabled(g.options[0].account) && <span className="off-badge">{t('已停用')}</span>}
-                {ms !== null && <span className="ai-plat-ms">{ms >= 1000 ? `${(ms / 1000).toFixed(1)}s` : `${ms}ms`}</span>}
-              </button>
-            )
-          })}
-        </div>
-      ))}
-      {freeCatalogNote}
-    </>
-  )
   const modelSheet = modelOpen ? (
     <div className="ai-model-sheet" role="dialog" aria-label={t('选择模型')}>
       <div className="ai-model-sheet-head">
         <span className="ai-model-sheet-title">{t('选择模型')}</span>
         <button className="ai-pop-icon-btn" title={t('关闭')} onClick={() => setModelOpen(false)}><X size={16} /></button>
       </div>
-      <div className="ai-model-pop-cats phone-cats">{phoneCategoryChips}</div>
+      <div className="ai-picker-nav">{pickerCrumbs}</div>
       <div className="ai-model-pop-searchrow">{searchControl}
         <button type="button" className={`ai-plat-probe-btn ${platProbe.ok === true ? 'ok' : platProbe.ok === false ? 'bad' : ''}`}
           title={t('测当前平台活跃状态')} aria-label={t('测当前平台活跃状态')}
@@ -3419,16 +3389,13 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
         {reasoningSeg}</div>
       {platProbe.text && <div className={`ai-plat-probe-result ${platProbe.ok === true ? 'ok' : platProbe.ok === false ? 'bad' : ''}`}>{platProbe.text}</div>}
       {suggestDropdown}
-      <div className="ai-model-sheet-body">
-        <div className="ai-model-sheet-plats">{platformListSheet}</div>
-        <div className="ai-model-sheet-models">{modelListBody}</div>
-      </div>
+      <div className="ai-model-sheet-body ai-picker-sheet-body">{pickerBody}</div>
       {hoverCardBody && (
         <aside className="ai-model-hover-card in-sheet" aria-label={t('模型介绍')}>
           {hoverCardBody}
         </aside>
       )}
-      {poolAccountFoot}
+      {pickerLayer === 'model' && poolAccountFoot}
     </div>
   ) : null
 
@@ -3651,7 +3618,6 @@ export function AIView({ notify, accounts, settings, serviceController, prompts,
       {/* v0.1.547：手机端走底部上拉面板，桌面仍走悬浮窗，两形态共用同一选择状态 */}
       {sidebarRestoreHandle}
       {phoneShell ? modelSheet : modelPop}
-      {poolAccountPopup}
       {phoneShell && historySheet}
       <div className="ai-shell">
         {/* 顶部栏：朗读开关 / 电话 / 刷新，靠右间距适中 */}

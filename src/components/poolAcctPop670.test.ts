@@ -1,6 +1,6 @@
-// v0.1.670 回归守卫：模型弹窗账户选择默认隐藏（669 常驻账户行 Ethan
-// 圈改）——点平台胶囊才弹账号选择小窗，桌面弹窗+手机抽屉同口径；
-// 选完/遮罩/Esc 只关小窗，底部已固定条保留。
+// 701 取代 670 小窗：选择模型三层（分类卡→平台卡网格一屏→账号池多账号
+// 单独账号层，自动分配卡保留，Ethan 选单独一层不要模型上方紧凑小卡；
+// A 只显示名称不带数量）。单账号跳过账号层直达模型。
 import { describe, it, expect } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -9,33 +9,34 @@ const read = (f: string) => readFileSync(join(process.cwd(), f), 'utf8')
 const aiView = read('src/components/AIView.tsx')
 const styles = read('src/styles.css')
 
-describe('670 账户选择默认隐藏、点平台弹小窗', () => {
-  it('常驻账户行删除（桌面+手机都不渲染）', () => {
-    expect(aiView).not.toContain('poolAccountRow')
-    expect(aiView).not.toContain('ai-pool-acct-row')
-    expect(styles).not.toContain('.ai-pool-acct-row')
+describe('701 选择模型三层卡片', () => {
+  it('主页只显示七分类卡，点分类进平台层', () => {
+    expect(aiView).toContain("useState<'cat' | 'plat' | 'acct' | 'model'>('cat')")
+    expect(aiView).toContain("setCategory(c); setPickerLayer('plat')")
+    expect(aiView).toContain('ai-picker-grid')
+    expect(styles).toContain('.ai-picker-grid')
   })
 
-  it('平台胶囊点击统一走 pickPlatformCapsule 并弹账号小窗', () => {
-    expect(aiView).toContain('const pickPlatformCapsule')
-    expect(aiView).toContain('onClick={() => pickPlatformCapsule(g)}')
-    expect(aiView).toContain("category === '账号池' ? poolPickerPlatformOf(g.platformKey) : null")
-    expect(aiView).toContain('setPoolAcctPop({ platformKey: g.platformKey, platformName: g.platformName })')
-    expect(aiView).toContain('{poolAccountPopup}')
+  it('平台卡网格一屏、只显示名称不带数量', () => {
+    expect(aiView).toContain('const pickPlatformCard')
+    expect(aiView).toContain('onClick={() => pickPlatformCard(g)}')
+    expect(aiView).not.toContain('poolUsableBadge')
+    expect(aiView).not.toContain('platformCapsules')
   })
 
-  it('小窗选账号写 pinnedCurrent 并关闭，失效/停用置灰', () => {
-    expect(aiView).toContain('savePinnedCurrent(poolAcctPopPlatform, id)')
-    expect(aiView).toContain('ai-pool-acct-pop-backdrop')
-    expect(aiView).toContain('disabled={a.disabled}')
-    expect(styles).toContain('.ai-pool-acct-pop-backdrop')
-    expect(styles).toContain('z-index:320')
+  it('账号池多账号单独账号层：自动分配卡+账号卡选模型/账号设置', () => {
+    expect(aiView).toContain("listPoolPickerAccounts(pp).length > 1")
+    expect(aiView).toContain("setPickerLayer('acct')")
+    expect(aiView).toContain("t('自动分配')")
+    expect(aiView).toContain('<AccountCard')
+    expect(aiView).toContain('choosePoolAccount(a.id); setPickerLayer')
+    expect(aiView).not.toContain('poolAccountPopup')
   })
 
-  it('Esc/模型弹窗关闭只关小窗层级正确，底部固定条保留', () => {
-    expect(aiView).toContain('if (poolAcctPopRef.current) setPoolAcctPop(null)')
-    expect(aiView).toContain('if (!modelOpen) setPoolAcctPop(null)')
+  it('底部固定条保留，面包屑逐层返回', () => {
     expect(aiView).toContain('poolAccountFoot')
     expect(aiView).toContain("t('切回自动')")
+    expect(aiView).toContain("t('全部分类')")
+    expect(aiView).toContain("t('全部账号')")
   })
 })

@@ -100,7 +100,8 @@ export interface AccountSettingsProps {
   /** 停用状态（缺省走每账号设置存储；WorkBuddy 同步池状态由调用方接管） */
   disabled?: boolean
   onDisabledChange?: (v: boolean) => void
-  onRemove: () => void
+  /** 不传则小窗不显示移除（701 模型选择器账号层） */
+  onRemove?: () => void
   removeConfirmText?: string
   /** 任一设置变更后通知父级刷新 */
   onChange: () => void
@@ -345,6 +346,7 @@ function AccountSettingsModal(props: AccountSettingsProps & { onClose: () => voi
           )
         })()}
 
+        {onRemove && (
         <div className="set-row">
           <span className="set-label" />
           <span className="set-ctl">
@@ -352,7 +354,7 @@ function AccountSettingsModal(props: AccountSettingsProps & { onClose: () => voi
               {t('移除账号')}
             </button>
           </span>
-        </div>
+        </div>)}
         {confirmRemove && (
           <div className="acct-confirm">
             {props.removeConfirmText ?? t('移除「{name}」？只从魔方移除，不影响平台账号本身。', { name: display })}
@@ -360,7 +362,7 @@ function AccountSettingsModal(props: AccountSettingsProps & { onClose: () => voi
               <button type="button" className="btn sm danger" onClick={() => {
                 clearAccountSetting(platform, accountId)
                 if (loadPinnedCurrent(platform) === accountId) savePinnedCurrent(platform, null)
-                onRemove()
+                onRemove?.()
                 onClose()
               }}>{t('确认移除')}</button>
               <button type="button" className="btn sm ghost" onClick={() => setConfirmRemove(false)}>{t('取消')}</button>
