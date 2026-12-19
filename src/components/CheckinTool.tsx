@@ -102,7 +102,8 @@ function TokenPlatformSection({ id, sessionPwd, notify, onMetaChange, bare, comp
         // 683 状态同步：详情实测已签（如小浣熊今日已到账 +300）补记今日留痕，
         // 积分自动化主页读留痕算待签，不补记会主页仍待签 0/1 与详情打架
         if (st.state === 'claimed' && !hideCheckin) recordAlreadyClaimed(`${meta.name} · ${m.label}`, st.message, st.points)
-        out.push({ meta: m, status: st.state === 'unknown' ? null : st, error: st.state === 'unknown' ? st.message : undefined })
+        // 699：本次余额查不到（undefined）保留上次缓存显示，不明示 0/未查询
+        out.push({ meta: { ...m, balance: st.balance ?? m.balance }, status: st.state === 'unknown' ? null : st, error: st.state === 'unknown' ? st.message : undefined })
       } catch (e) {
         out.push({ meta: m, status: null, error: e instanceof Error ? e.message : '状态查询失败' })
       }
@@ -333,8 +334,8 @@ function TokenPlatformSection({ id, sessionPwd, notify, onMetaChange, bare, comp
                     : r.status?.state === 'claimed' ? t('已签 ✓') : r.status?.state === 'unavailable' ? (/待手动领取|待发放/.test(r.status.message) ? t('待手动领取') : t('不可签')) : '…')}
                 statusKind={r.error ? 'warn' : (hideCheckin ? !!r.status : r.status?.state === 'claimed') ? 'ok' : 'idle'}
                 automation={hideCheckin ? undefined : [checkinAutoItem(id, r.meta.id, () => setRows(rs => [...rs]))]}
-                quota={typeof r.status?.balance === 'number'
-                  ? <span className="big">{t('余额')} <b>{Math.round(r.status.balance).toLocaleString()}</b> {meta.unit}</span>
+                quota={typeof (r.status?.balance ?? r.meta.balance) === 'number'
+                  ? <span className="big">{t('余额')} <b>{Math.round((r.status?.balance ?? r.meta.balance)!).toLocaleString()}</b> {meta.unit}</span>
                   : <span>{t('余额未查询')}</span>}
                 signLine={r.error ?? (hideCheckin
                   ? (r.status ? (typeof r.status.balance === 'number' ? t('额度已更新') : t('可用')) : t('状态加载中…'))
@@ -873,8 +874,8 @@ export function CheckinTool({ sessionPwd, onUnlock, notify, onBack, onOpenPool, 
                     : s.status?.state === 'claimed' ? t('已签 ✓') : '…')}
                 statusKind={s.error ? 'warn' : (poolEntry ? !!s.status : s.status?.state === 'claimed') ? 'ok' : 'idle'}
                 automation={poolEntry ? undefined : [checkinAutoItem('minimax', s.meta.id, () => setTokenTick(x => x + 1))]}
-                quota={typeof s.status?.balance === 'number'
-                  ? <span className="big">{t('余额')} <b>{Math.round(s.status.balance).toLocaleString()}</b></span>
+                quota={typeof (s.status?.balance ?? s.meta.balance) === 'number'
+                  ? <span className="big">{t('余额')} <b>{Math.round((s.status?.balance ?? s.meta.balance)!).toLocaleString()}</b></span>
                   : <span>{t('余额未查询')}</span>}
                 signLine={s.error ?? (poolEntry
                   ? (s.status ? (typeof s.status.balance === 'number' ? t('额度已更新') : t('可用')) : t('状态加载中…'))

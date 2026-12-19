@@ -114,6 +114,13 @@ class LoginCaptureActivity : Activity() {
                         "var ks=['xhx_token','raccoon_token','token','access_token','accessToken','auth_token','Authorization'];" +
                         "for(var i=0;i<ks.length;i++){try{localStorage.setItem(ks[i],t);sessionStorage.setItem(ks[i],t)}catch(e){}}" +
                         "document.cookie='xhx_token='+t+'; Path=/; Secure; SameSite=Lax';" +
+                        "var tries=0;var iv=setInterval(function(){try{tries++;" +
+                        "var tx=(document.body&&document.body.innerText)||'';" +
+                        "if(/注册\\/登录/.test(tx)&&!/领取积分|积分余额|退出登录/.test(tx)){clearInterval(iv);return}" +
+                        "var els=document.querySelectorAll('button,a,[role=button]');" +
+                        "for(var j=0;j<els.length;j++){var et=(els[j].innerText||'').trim();" +
+                        "if(et==='领取积分'||et==='立即领取'){els[j].click();clearInterval(iv);return}}" +
+                        "if(tries>20)clearInterval(iv)}catch(e){}},1000);" +
                         "}catch(e){}})()", null)
                 }
             }

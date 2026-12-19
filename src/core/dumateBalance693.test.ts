@@ -31,7 +31,7 @@ describe('693 DuMate 余额查询展示', () => {
   })
 
   it('令牌类卡片无余额时显示「余额未查询」不空白', () => {
-    expect(checkinTool).toContain("quota={typeof r.status?.balance === 'number'")
+    expect(checkinTool).toContain("quota={typeof (r.status?.balance ?? r.meta.balance) === 'number'") // 699 回落缓存
     expect(checkinTool).toContain(": <span>{t('余额未查询')}</span>}")
   })
 })

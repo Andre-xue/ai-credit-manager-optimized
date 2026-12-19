@@ -435,9 +435,40 @@ async function xhxCall(secret: string, method: string, path: string, extraHeader
   return json
 }
 
-async function xhxTodayGrant(secret: string): Promise<{ grant: Json | null; balance: number }> {
+/**
+ * 699：小浣熊余额解析。真机账号 2126 此前 3218 显示成 0——旧代码只读
+ * data.available_points，字段缺失/层级变化时 num(undefined)=0，假 0 还
+ * 覆盖了余额缓存。改候选字段逐层深挖（与 DuMate/MiniMax 同口径），
+ * 认不出返回 undefined（未知），绝不编造 0。
+ */
+export function parseXhxBalance(body: Json): number | undefined {
+  const keys = [
+    'available_points', 'availablePoints', 'available_balance', 'availableBalance',
+    'balance_points', 'points_balance', 'remaining_points', 'remainingPoints',
+    'total_points', 'totalPoints', 'balance', 'remaining', 'quota', 'points', 'available',
+  ]
+  const seen = new Set<unknown>()
+  const queue: unknown[] = [body]
+  while (queue.length) {
+    const cur = queue.shift()
+    if (!cur || typeof cur !== 'object' || seen.has(cur)) continue
+    seen.add(cur)
+    if (Array.isArray(cur)) { queue.push(...cur); continue }
+    const o = cur as Json
+    for (const k of keys) {
+      const v = o[k]
+      if (typeof v === 'number' && Number.isFinite(v)) return v
+      if (typeof v === 'string' && v.trim() !== '' && Number.isFinite(Number(v))) return Number(v)
+    }
+    // data 层优先，其余嵌套对象随后
+    if (o.data && typeof o.data === 'object') queue.unshift(o.data)
+    for (const v of Object.values(o)) if (v && typeof v === 'object') queue.push(v)
+  }
+  return undefined
+}
+
+async function xhxTodayGrant(secret: string): Promise<{ grant: Json | null; balance: number | undefined }> {
   const balJson = await xhxCall(secret, 'GET', '/api/web/points/v1/balance')
-  const bal = (balJson.data ?? balJson) as Json
   const billsJson = await xhxCall(secret, 'GET', '/api/web/points/v2/bills?paging.limit=20&type=income')
   const bills = (billsJson.data ?? billsJson) as Json
   const items = Array.isArray(bills.items) ? (bills.items as Json[]) : []
@@ -448,7 +479,7 @@ async function xhxTodayGrant(secret: string): Promise<{ grant: Json | null; bala
     const ms = Date.parse(at)
     return Number.isFinite(ms) && beijingDayKey(new Date(ms)) === today
   }) ?? null
-  return { grant, balance: num(bal.available_points) }
+  return { grant, balance: parseXhxBalance(balJson) }
 }
 
 /**
@@ -471,7 +502,16 @@ export async function xhxUserId(secret: string): Promise<string> {
 
 async function xhxStatus(secret: string): Promise<CheckinStatus> {
   const { grant, balance } = await xhxTodayGrant(secret)
-  if (grant) return { state: 'claimed', message: `今日已到账 +${num(grant.points)} 积分`, points: num(grant.points), streakDays: 0, balance }
+  // 699：余额字段认不出时明示未知、保留上次缓存，不显示假 0
+  const balNote = balance === undefined ? '（余额接口未返回可用积分字段，显示上次缓存）' : ''
+  // 699：2126 余额 0+领取窗未登录，5420/3793 正常——单账号凭据失效时
+  // 余额接口回错误形态（无积分字段）、页面注入也是游客态。余额认不出且
+  // 无今日到账时用 user_info 验活：查不到身份判登录失效明示重登，
+  // 不再假装待手动领取开窗让用户对着未登录页扫码还不知原因。
+  if (balance === undefined && !grant && !(await xhxUserId(secret))) {
+    return { state: 'unknown', message: '小浣熊登录已失效（余额与身份接口都查不到），请在账户池重新登录该账号一次，登录后自动保存、下次领取免扫码', points: 0, streakDays: 0, balance: undefined }
+  }
+  if (grant) return { state: 'claimed', message: `今日已到账 +${num(grant.points)} 积分${balNote}`, points: num(grant.points), streakDays: 0, balance }
   // 694 核实真实机制：上游 2026-12-09 起每日 300 改手动领取
   // （daily-claim/prepare → 阿里云滑块验证码 → daily-claim），纯接口无痕票恒
   // captcha_invalid，自动签到领不了。心跳只续期不发分，此前 claimable+点签到
@@ -485,9 +525,9 @@ async function xhxStatus(secret: string): Promise<CheckinStatus> {
     claimState = str(dpc.status).toLowerCase()
   } catch { /* setting_info 读不到不否定余额/流水结论 */ }
   if (claimState === 'claimed' || claimState === 'received' || claimState === 'done') {
-    return { state: 'claimed', message: '今日已领取（服务端状态确认）', points: 300, streakDays: 0, balance }
+    return { state: 'claimed', message: `今日已领取（服务端状态确认）${balNote}`, points: 300, streakDays: 0, balance }
   }
-  return { state: 'unavailable', message: '今日 300 积分待手动领取（需在小浣熊页面过滑块验证，自动签到领不了）', points: 300, streakDays: 0, balance }
+  return { state: 'unavailable', message: `今日 300 积分待手动领取（需在小浣熊页面过滑块验证，自动签到领不了）${balNote}`, points: 300, streakDays: 0, balance }
 }
 
 async function xhxClaim(secret: string): Promise<ClaimResult> {

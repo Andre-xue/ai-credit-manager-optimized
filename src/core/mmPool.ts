@@ -97,6 +97,8 @@ export function cacheMmBalance(id: string, balance: number | undefined): void {
   const f = readFile()
   const entry = f.accounts.find(a => a.id === id)
   if (!entry || entry.balance === balance) return
+  // 699：同 tokenPool，0 不覆盖已有正余额缓存（解析失败的假 0 不冲真余额）
+  if (balance === 0 && typeof entry.balance === 'number' && entry.balance > 0) return
   entry.balance = balance
   entry.balanceAt = Date.now()
   writeFile(f)

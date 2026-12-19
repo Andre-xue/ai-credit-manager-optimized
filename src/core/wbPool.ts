@@ -449,8 +449,10 @@ export async function poolCredits(pwd?: string): Promise<PoolCreditInfo[]> {
       }))
       if (res.status >= 400) { out.push({ meta, error: `积分查询 HTTP ${res.status}` }); continue }
       const summary = parseCreditPackages(parseJson(res.text))
+      // 699：解析出 0 不覆盖已有正余额缓存（字段形态变化时假 0 不冲真余额）
+      const cachedRemain = readPoolState()[meta.id]?.creditRemain
       patchPoolState(meta.id, {
-        creditRemain: summary.totalRemain,
+        creditRemain: summary.totalRemain === 0 && typeof cachedRemain === 'number' && cachedRemain > 0 ? cachedRemain : summary.totalRemain,
         creditNearestExpiry: summary.nearestExpiry,
         creditCheckedAt: Date.now(),
       })

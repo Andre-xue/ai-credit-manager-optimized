@@ -10,7 +10,7 @@ const pool = readFileSync(new URL('./tokenPool.ts', import.meta.url), 'utf8')
 describe('694 七平台签到审计硬化', () => {
   it('小浣熊未到账是待手动领取不是失败', () => {
     expect(token).toContain('daily_point_claim')
-    expect(token).toContain("state: 'unavailable', message: '今日 300 积分待手动领取")
+    expect(token).toContain("state: 'unavailable', message: `今日 300 积分待手动领取") // 699 带余额未知注记
     expect(token).toContain('type=income')
     expect(token).not.toContain('服务端 00:00 自动发放，登录已续期')
     expect(run).toContain("outcome: 'pending'")

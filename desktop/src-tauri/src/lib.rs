@@ -7895,6 +7895,8 @@ fn open_xhx_manual_claim(app: tauri::AppHandle, label: String, cookies: Vec<XhxM
     // 要扫码。初始化脚本在页面 JS 前把 token 写进 localStorage/
     // sessionStorage/document.cookie 常见键名（网页端以 Bearer 调接口），
     // 首次注入先清旧账号存储逐账号隔离；探针 cookie 回报是否仍未登录。
+    // 699：领取无直达 URL，开窗自动点「领取积分」直达滑块（滑块本人过），
+    // 游客态不点、回报 guest 明示凭据失效。
     let token_json = serde_json::to_string(&cookies[0].value).unwrap_or_else(|_| "\"\"".into());
     let init_script = format!(
         "(function(){{try{{if(!/(^|\\.)xiaohuanxiong\\.com$/.test(location.hostname))return;\
@@ -7904,9 +7906,15 @@ fn open_xhx_manual_claim(app: tauri::AppHandle, label: String, cookies: Vec<XhxM
          var ks=['xhx_token','raccoon_token','token','access_token','accessToken','auth_token','Authorization'];\
          for(var i=0;i<ks.length;i++){{try{{localStorage.setItem(ks[i],t);sessionStorage.setItem(ks[i],t);}}catch(e){{}}}}\
          try{{document.cookie='xhx_token='+t+'; Path=/; Secure; SameSite=Lax';}}catch(e){{}}\
-         setTimeout(function(){{try{{var tx=(document.body&&document.body.innerText)||'';\
+         var tries=0;var iv=setInterval(function(){{try{{tries++;\
+         var tx=(document.body&&document.body.innerText)||'';\
          var guest=/注册\\/登录/.test(tx)&&!/领取积分|积分余额|退出登录/.test(tx);\
-         document.cookie='acm_xhx_probe='+(guest?'guest':'logged')+'; Path=/; Secure; SameSite=Lax';}}catch(e){{}}}},6000);\
+         if(guest){{document.cookie='acm_xhx_probe=guest; Path=/; Secure; SameSite=Lax';clearInterval(iv);return;}}\
+         var els=document.querySelectorAll('button,a,[role=button]');\
+         for(var j=0;j<els.length;j++){{var et=(els[j].innerText||'').trim();\
+         if(et==='领取积分'||et==='立即领取'){{els[j].click();\
+         document.cookie='acm_xhx_probe=logged; Path=/; Secure; SameSite=Lax';clearInterval(iv);return;}}}}\
+         if(tries>20)clearInterval(iv);}}catch(e){{}}}},1000);\
          }}catch(e){{}}}})();"
     );
     let blank: tauri::Url = "about:blank".parse().map_err(|_| "领取地址不正确".to_string())?;

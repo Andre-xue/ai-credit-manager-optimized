@@ -61,6 +61,9 @@ export function cacheTokenBalance(platform: string, id: string, balance: number 
   const f = readFile()
   const entry = (f[platform] ?? []).find(a => a.id === id)
   if (!entry || entry.balance === balance) return
+  // 699：0 不覆盖已有正余额缓存——接口字段解析不到时假 0 曾把 3218 冲掉；
+  // 真花到 0 的极端情况宁可保留上次缓存，也不让解析失败冒充真余额
+  if (balance === 0 && typeof entry.balance === 'number' && entry.balance > 0) return
   entry.balance = balance
   entry.balanceAt = Date.now()
   writeFile(f)

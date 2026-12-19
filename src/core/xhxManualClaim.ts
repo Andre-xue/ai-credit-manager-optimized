@@ -145,8 +145,11 @@ export async function runXhxManualClaimQueue(opts: {
     cacheTokenBalance('xiaohuanxiong', m.id, st.balance)
     if (st.state === 'claimed') continue
     if (st.state !== 'unavailable') {
+      // 699：凭据失效（unknown）不开领取窗假装注入成功，明示重登一次
+      // 回存后免扫；其他账号照常排队领取，不被失效账号堵住
       result.stoppedLabel = m.label
       result.stoppedReason = st.message
+      opts.notify(`「${m.label}」${st.message}`)
       continue
     }
     queue.push({ id: m.id, label: m.label, secret })
@@ -157,11 +160,11 @@ export async function runXhxManualClaimQueue(opts: {
   }
   for (let idx = 0; idx < queue.length; idx++) {
     const acc = queue[idx]
-    opts.notify(`已打开「${acc.label}」的小浣熊页面，点「领取积分」过滑块即可（${idx + 1}/${queue.length}）`)
+    opts.notify(`已打开「${acc.label}」的小浣熊领取页，过滑块即可（${idx + 1}/${queue.length}）`)
     let claimed = false
     let windowClosed = false
     const openPromise = openXhxManualClaimWindow(acc.secret, acc.label, () => {
-      opts.notify(`「${acc.label}」页面仍未登录（池里凭据可能已失效），扫码登录一次即可，登录后新凭据会自动保存、下次免扫`)
+      opts.notify(`「${acc.label}」凭据已失效、页面未登录，扫码重新登录一次即可，登录后新凭据会自动保存、下次免扫`)
     }).then(r => { windowClosed = true; return r })
     // 轮询检测到账（窗开着期间）；关窗后做最后一查再定性
     while (!windowClosed && !claimed) {
