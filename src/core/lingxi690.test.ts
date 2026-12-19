@@ -34,7 +34,9 @@ describe('690 灵犀父域会话捕获', () => {
 
   it('不含 IndexedDB CryptoKey 拦截注入；692 起 macOS 登录窗专用持久 data store', () => {
     expect(rust).not.toContain('NO_WEBCRYPTO')
-    expect(rust).toContain('data_store_identifier(login_data_store_id(&platform))')
+    // 700 口径更新：灵犀保留 692 平台 store（防钥匙串窗），其余平台每账号 store
+    expect(rust).toContain('Some(slot) if platform != "lingxi"')
+    expect(rust).toContain('_ => login_data_store_id(&platform)')
     // 非 macOS 仍 incognito
     expect(rust).toContain('#[cfg(not(target_os = "macos"))]')
   })

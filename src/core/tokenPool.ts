@@ -13,7 +13,7 @@ import { TOKEN_PLATFORM_IDS } from './checkinPlatforms'
 
 const KEY = 'acm.tokenpool.v1'
 
-export interface TokenAccountMeta { id: string; label: string; /** 最近一次状态查询到的积分余额缓存（674 账号小窗读） */ balance?: number; balanceAt?: number }
+export interface TokenAccountMeta { id: string; label: string; /** 最近一次状态查询到的积分余额缓存（674 账号小窗读） */ balance?: number; balanceAt?: number; /** 700 桌面每账号独立 data store 槽位（新账号登录时生成、捕获后绑定；缺省用账号 id） */ storeSlot?: string }
 interface TokenEntry extends TokenAccountMeta { cipher: string }
 type TokenFile = Partial<Record<string, TokenEntry[]>>
 
@@ -51,7 +51,7 @@ async function writeFileDurable(f: TokenFile): Promise<{ ok: boolean; detail: st
 }
 
 export function listTokenMeta(platform: string): TokenAccountMeta[] {
-  return (readFile()[platform] ?? []).map(({ id, label, balance, balanceAt }) => ({ id, label, balance, balanceAt }))
+  return (readFile()[platform] ?? []).map(({ id, label, balance, balanceAt, storeSlot }) => ({ id, label, balance, balanceAt, storeSlot }))
 }
 
 /** 状态查询到余额时落缓存（674）：账号选择小窗只读缓存不发请求，此前天翼余额
@@ -77,7 +77,7 @@ export function hasAnyTokenAccounts(): boolean {
   return Object.values(readFile()).some(list => (list ?? []).length > 0)
 }
 
-export async function addTokenAccount(platform: string, label: string, secret: string, _pwd?: string): Promise<TokenAccountMeta> {
+export async function addTokenAccount(platform: string, label: string, secret: string, _pwd?: string, storeSlot?: string): Promise<TokenAccountMeta> {
   // 691：整罐平台保存侧再瘦身一层（粘贴添加同样生效），减小整表体积
   const cipher = await encryptLocalSecret(slimWholeJarCredential(platform, secret.trim()))
   // 686：加密 await 后回读最新名单再写，防整表旧快照覆盖期间的新写入；
@@ -85,7 +85,7 @@ export async function addTokenAccount(platform: string, label: string, secret: s
   const f = readFile()
   const list = f[platform] ?? []
   const id = `tk-${Date.now().toString(36)}-${Math.floor(Math.random() * 1e6).toString(36)}`
-  const meta: TokenAccountMeta = { id, label: label.trim() || '未命名账号' }
+  const meta: TokenAccountMeta = { id, label: label.trim() || '未命名账号', ...(storeSlot ? { storeSlot } : {}) }
   list.push({ ...meta, cipher })
   f[platform] = list
   const w = await writeFileDurable(f)
@@ -104,6 +104,16 @@ export async function updateTokenAccountSecret(platform: string, id: string, sec
   return (await writeFileDurable(f)).ok
 }
 
+/** 700 绑定桌面每账号 data store 槽位（同步读-改-写最新表，不带旧快照） */
+export function setTokenStoreSlot(platform: string, id: string, slot: string): void {
+  if (!slot) return
+  const f = readFile()
+  const entry = (f[platform] ?? []).find(a => a.id === id)
+  if (!entry || entry.storeSlot === slot) return
+  entry.storeSlot = slot
+  writeFile(f)
+}
+
 /**
  * 登录获取保存（681 修多账号添加不上）：此前一律按备注名去重，小浣熊等
  * 平台登录拿不到账号名、默认名都是「商汤小浣熊账号」，第二个账号登录
@@ -115,15 +125,38 @@ export async function updateTokenAccountSecret(platform: string, id: string, sec
  */
 export async function upsertTokenAccount(
   platform: string, label: string, secret: string, existingId?: string,
-  opts?: { dedupeByLabel?: boolean },
+  opts?: { dedupeByLabel?: boolean; storeSlot?: string },
 ): Promise<{ meta: TokenAccountMeta; updated: boolean }> {
   const metas = listTokenMeta(platform)
   const byId = existingId ? metas.find(m => m.id === existingId) : undefined
-  if (byId && await updateTokenAccountSecret(platform, byId.id, secret)) return { meta: byId, updated: true }
+  // 700 回存串号守卫：指定账号重新登录时，新凭据的服务端用户 id 与该
+  // 账号现有凭据都查得到且不一致 = 扫错了账号，明示拒绝、不覆盖；
+  // 现有凭据已失效查不到身份时放行（失效账号重登正是要换新凭据）。
+  if (byId && platform === 'xiaohuanxiong') {
+    try {
+      const { xhxUserId } = await import('./tokenCheckin')
+      const old = await loadTokenSecret(platform, byId.id).catch(() => null)
+      const [oldUid, newUid] = await Promise.all([
+        old ? xhxUserId(old) : Promise.resolve(''),
+        xhxUserId(secret),
+      ])
+      if (oldUid && newUid && oldUid !== newUid) {
+        throw new Error(`扫码登录的是另一个小浣熊账号，与「${byId.label}」不是同一账号，未覆盖原凭据；请用该账号本人扫码，或点「登录获取」添加为新账号`)
+      }
+    } catch (e) {
+      if (e instanceof Error && e.message.includes('未覆盖原凭据')) throw e
+      /* 身份查不到不阻断重登 */
+    }
+  }
+  if (byId && await updateTokenAccountSecret(platform, byId.id, secret)) {
+    if (opts?.storeSlot) setTokenStoreSlot(platform, byId.id, opts.storeSlot)
+    return { meta: { ...byId, storeSlot: opts?.storeSlot ?? byId.storeSlot }, updated: true }
+  }
   for (const m of metas) {
     const old = await loadTokenSecret(platform, m.id).catch(() => null)
     if (old && old.trim() === secret.trim()) {
       await updateTokenAccountSecret(platform, m.id, secret)
+      if (opts?.storeSlot) setTokenStoreSlot(platform, m.id, opts.storeSlot)
       return { meta: m, updated: true }
     }
   }
@@ -137,6 +170,7 @@ export async function upsertTokenAccount(
           const old = await loadTokenSecret(platform, m.id).catch(() => null)
           if (old && await xhxUserId(old) === uid) {
             await updateTokenAccountSecret(platform, m.id, secret)
+            if (opts?.storeSlot) setTokenStoreSlot(platform, m.id, opts.storeSlot)
             return { meta: m, updated: true }
           }
         }
@@ -145,7 +179,10 @@ export async function upsertTokenAccount(
   }
   if (opts?.dedupeByLabel) {
     const byLabel = metas.find(m => m.label === label.trim())
-    if (byLabel && await updateTokenAccountSecret(platform, byLabel.id, secret)) return { meta: byLabel, updated: true }
+    if (byLabel && await updateTokenAccountSecret(platform, byLabel.id, secret)) {
+      if (opts?.storeSlot) setTokenStoreSlot(platform, byLabel.id, opts.storeSlot)
+      return { meta: byLabel, updated: true }
+    }
   }
   let finalLabel = label.trim() || '未命名账号'
   if (metas.some(m => m.label === finalLabel)) {
@@ -153,7 +190,7 @@ export async function upsertTokenAccount(
     while (metas.some(m => m.label === `${finalLabel} ${n}`)) n++
     finalLabel = `${finalLabel} ${n}`
   }
-  return { meta: await addTokenAccount(platform, finalLabel, secret), updated: false }
+  return { meta: await addTokenAccount(platform, finalLabel, secret, undefined, opts?.storeSlot), updated: false }
 }
 
 export function removeTokenAccount(platform: string, id: string): void {
@@ -169,9 +206,11 @@ export async function loadTokenSecret(platform: string, id: string, pwd?: string
     const secret = await decryptStoredSecret(entry.cipher, pwd)
     if (!secret) return null
     if (isLegacyCipher(entry.cipher)) {
+      // 700：加密 await 后回读最新表再写，防整表旧快照回滚其他账号
+      const cipher = await encryptLocalSecret(secret)
       const f = readFile()
       const e2 = (f[platform] ?? []).find(a => a.id === id)
-      if (e2) { e2.cipher = await encryptLocalSecret(secret); writeFile(f) }
+      if (e2 && isLegacyCipher(e2.cipher)) { e2.cipher = cipher; writeFile(f) }
     }
     return secret
   } catch { return null }
@@ -185,17 +224,28 @@ export function countLegacyTokenCreds(): number {
 /** 把全部平台的旧格式密文批量迁成本地密文；返回成功迁移数（幂等） */
 export async function migrateTokenCreds(pwd: string): Promise<number> {
   const f = readFile()
-  let n = 0
-  for (const list of Object.values(f)) {
+  const migrated = new Map<string, string>()
+  for (const [platform, list] of Object.entries(f)) {
     for (const a of list ?? []) {
       if (!isLegacyCipher(a.cipher)) continue
       try {
         const next = await migrateCipherValue(a.cipher, pwd)
-        if (next) { a.cipher = next; n++ }
+        if (next) migrated.set(`${platform}:${a.id}`, next)
       } catch { /* 跳过 */ }
     }
   }
-  if (n) writeFile(f)
+  if (!migrated.size) return 0
+  // 700：批量迁移 await 期间可能有新账号写入，合并进最新表再落盘，
+  // 不用迁移开始时的整表旧快照覆盖（防其他账号被回滚消失）
+  const fresh = readFile()
+  let n = 0
+  for (const [platform, list] of Object.entries(fresh)) {
+    for (const a of list ?? []) {
+      const next = migrated.get(`${platform}:${a.id}`)
+      if (next && isLegacyCipher(a.cipher)) { a.cipher = next; n++ }
+    }
+  }
+  if (n) writeFile(fresh)
   return n
 }
 

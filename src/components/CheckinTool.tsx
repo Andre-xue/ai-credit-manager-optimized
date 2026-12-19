@@ -22,7 +22,7 @@ import { platformMeta, TOKEN_PLATFORM_IDS, type CheckinPlatformId } from '../cor
 import { CHECKIN_TAB_LABELS, checkinTabCategories, visibleCheckinTabs, readSavedCheckinTab, saveCheckinTab, resolveCheckinTab, type CheckinRegionFilter } from '../core/checkinTabs'
 import { listTokenMeta, addTokenAccount, upsertTokenAccount, removeTokenAccount, loadTokenSecret, cacheTokenBalance, updateTokenAccountSecret, exportTokenCredentials, importTokenCredentials, type TokenAccountMeta } from '../core/tokenPool'
 import { isQoderPlatform, beginQoderDeviceLogin, pollQoderDeviceLogin } from '../core/qoderLogin'
-import { captureCheckinCredential, checkinLoginSupported } from '../core/checkinLogin'
+import { captureCheckinCredential, checkinLoginSupported, newLoginSlot } from '../core/checkinLogin'
 import { t } from '../core/i18n'
 import { AccountCard, checkinAutoItem, workbuddyAutoItems } from './AccountSettings'
 import { saveExportFile } from '../core/saveFile'
@@ -235,11 +235,14 @@ function TokenPlatformSection({ id, sessionPwd, notify, onMetaChange, bare, comp
         setBusy('')
         return
       }
-      const cred = await captureCheckinCredential(id)
+      // 700 每账号独立存储槽位：重登用该账号原槽位，新账号用新槽位
+      // 捕获后绑定，后登不覆盖先登（桌面 data store / 安卓清存储隔离）
+      const slot = existing?.meta.storeSlot ?? existing?.meta.id ?? newLoginSlot()
+      const cred = await captureCheckinCredential(id, slot)
       const st = await getTokenStatus(id, cred)
       if (st.state === 'unknown') { notify(t('登录凭据验证没通过，未保存：{msg}', { msg: st.message })); return }
       const label = existing?.meta.label || labelInput.trim() || `${meta.name}账号`
-      const r = await upsertTokenAccount(id, label, cred, existing?.meta.id, { dedupeByLabel: !!labelInput.trim() })
+      const r = await upsertTokenAccount(id, label, cred, existing?.meta.id, { dedupeByLabel: !!labelInput.trim(), storeSlot: slot })
       // 663：落盘后回读确认入列，没存进去当场报错，不发假「已添加」
       if (!listTokenMeta(id).some(m => m.id === r.meta.id)) throw new Error(t('账号没存进去，请重试'))
       setAdding(false); setLabelInput('')

@@ -43,6 +43,7 @@ class LoginCapturePlugin : Plugin() {
             putExtra("mode", "manual")
             putStringArrayListExtra("allowedHosts", ArrayList(jsonArrayToList(call, "allowedHosts")))
             putStringArrayListExtra("injectCookies", ArrayList(cookies))
+            putExtra("accountSlot", call.getString("accountSlot") ?: "")
         }
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         context.startActivity(intent)
@@ -81,6 +82,7 @@ class LoginCapturePlugin : Plugin() {
             putStringArrayListExtra("requiredAll", ArrayList(jsonArrayToList(call, "requiredAll")))
             putStringArrayListExtra("cookieUrls", ArrayList(jsonArrayToList(call, "cookieUrls")))
             putStringArrayListExtra("storageKeys", ArrayList(jsonArrayToList(call, "storageKeys")))
+            putExtra("accountSlot", call.getString("accountSlot") ?: "")
         }
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         context.startActivity(intent)

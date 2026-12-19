@@ -9,6 +9,7 @@ import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
+import android.webkit.WebStorage
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.Button
@@ -53,18 +54,18 @@ class LoginCaptureActivity : Activity() {
         title = intent.getStringExtra("title") ?: "登录"
         val injectCookies = intent.getStringArrayListExtra("injectCookies") ?: arrayListOf()
 
-        // 每次登录前清掉旧 cookie，避免抓到已失效凭据；手动领取同口径清后
-        // 只注入本账号 cookie，逐账号隔离防串号
-        CookieManager.getInstance().removeAllCookies(null)
-        CookieManager.getInstance().flush()
-        if (mode == "manual") {
-            LoginCapturePlugin.manualActivity = this
-            for (pair in injectCookies) {
-                CookieManager.getInstance().setCookie("https://xiaohuanxiong.com", "$pair; Path=/; Secure; SameSite=Lax")
-                val i = pair.indexOf('=')
-                if (i > 0 && injectToken.isEmpty()) injectToken = pair.substring(i + 1)
-            }
-            CookieManager.getInstance().flush()
+        // 700 安卓多账号隔离（形态差异明示）：安卓 WebView 无每账号
+        // data store（CookieManager/WebStorage 全局共享），等价隔离 =
+        // 开窗前清 cookie（等回调完成，700 前传 null 回调是异步竞态：
+        // 清除可能在注入/加载之后才生效，旧账号 cookie 残留或新注入
+        // 被清掉）+ 按 origin 清 WebStorage（localStorage/IndexedDB，
+        // 只清目标平台 origin、不动 App 自身存储；700 前 localStorage
+        // 从不清，小浣熊登录态在 localStorage，上个账号自动登录带入、
+        // 只能登一个账号）+ 只注入本账号 cookie + 关窗回存前端按
+        // 服务端用户 id 校验目标账号。清完才注入、才加载页面。
+        var beginLoad: (() -> Unit)? = null
+        CookieManager.getInstance().removeAllCookies {
+            handler.post { beginLoad?.invoke() }
         }
 
         val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
@@ -135,7 +136,6 @@ class LoginCaptureActivity : Activity() {
         }
         root.addView(wv)
         setContentView(root)
-        wv.loadUrl(url)
 
         val poll = object : Runnable {
             override fun run() {
@@ -217,7 +217,23 @@ class LoginCaptureActivity : Activity() {
                 handler.postDelayed(this, 1000)
             }
         }
-        handler.postDelayed(poll, 1000)
+        beginLoad = {
+            for (host in allowed) {
+                WebStorage.getInstance().deleteOrigin("https://$host")
+                WebStorage.getInstance().deleteOrigin("https://www.$host")
+            }
+            if (mode == "manual") {
+                LoginCapturePlugin.manualActivity = this
+                for (pair in injectCookies) {
+                    CookieManager.getInstance().setCookie("https://xiaohuanxiong.com", "$pair; Path=/; Secure; SameSite=Lax")
+                    val i = pair.indexOf('=')
+                    if (i > 0 && injectToken.isEmpty()) injectToken = pair.substring(i + 1)
+                }
+            }
+            CookieManager.getInstance().flush()
+            wv.loadUrl(url)
+            handler.postDelayed(poll, 1000)
+        }
     }
 
     private fun hostAllowed(u: Uri, allowed: List<String>): Boolean {

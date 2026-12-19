@@ -1,7 +1,7 @@
 import { isDesktopApp, isNativeApp } from './openExternal'
 import { registerPlugin } from '@capacitor/core'
 import { listTokenMeta, loadTokenSecret, cacheTokenBalance, updateTokenAccountSecret } from './tokenPool'
-import { getTokenStatus } from './tokenCheckin'
+import { getTokenStatus, xhxUserId } from './tokenCheckin'
 import { recordCheckinOutcome } from './checkinRun'
 
 /**
@@ -37,8 +37,21 @@ export function extractXhxCookies(secret: string): XhxCookie[] {
   return out
 }
 
+/** 700 领取窗新凭据回存串号守卫（纯判定，可单测）：
+ * - 新凭据查不到身份 → 不回存（验证不过不覆盖）；
+ * - 目标账号身份已知且与新凭据不一致 → 串号，不回存；
+ * - 目标身份未知（凭据已失效）但新凭据属于池里其他账号 → 残留串号，不回存；
+ * - 其余（同号，或失效账号扫码登回本人/新号）→ 回存。 */
+export function xhxFreshCredVerdict(args: {
+  targetUid: string; freshUid: string; otherUids: string[]
+}): 'save' | 'reject-unknown' | 'reject-other-account' {
+  if (!args.freshUid) return 'reject-unknown'
+  if (args.targetUid) return args.freshUid === args.targetUid ? 'save' : 'reject-other-account'
+  return args.otherUids.includes(args.freshUid) ? 'reject-other-account' : 'save'
+}
+
 interface AcmManualClaimPlugin {
-  manualClaim(options: { url: string; title: string; cookies: string[]; allowedHosts: string[] }): Promise<{ outcome: string; credential?: string }>
+  manualClaim(options: { url: string; title: string; cookies: string[]; allowedHosts: string[]; accountSlot?: string }): Promise<{ outcome: string; credential?: string }>
   closeManualClaim(): Promise<void>
 }
 
@@ -58,7 +71,7 @@ export function xhxManualClaimSupported(): boolean {
  * 页面 JS 读不到、仍显示未登录要扫码）；窗内若仍需扫码，扫码后新凭据
  * 随关窗事件回传，队列回存账户池。onGuest=页面仍未登录时明示原因。 */
 export async function openXhxManualClaimWindow(
-  secret: string, label: string, onGuest?: () => void,
+  secret: string, label: string, onGuest?: () => void, accountSlot?: string,
 ): Promise<XhxManualWindowResult> {
   const cookies = extractXhxCookies(secret)
   if (!cookies.length) throw new Error('该账号凭据里没有小浣熊登录 token，请在账户池重新登录后再领取')
@@ -67,6 +80,7 @@ export async function openXhxManualClaimWindow(
       url: XHX_WORK_URL,
       title: `商汤小浣熊领取 · ${label}`,
       cookies: cookies.map(c => `${c.name}=${c.value}`),
+      accountSlot,
       allowedHosts: ['xiaohuanxiong.com', 'sensetime.com', 'weixin.qq.com', 'qq.com', 'aliyun.com', 'aliyuncs.com', 'alicdn.com'],
     })
     return { outcome: r.outcome === 'timeout' ? 'timeout' : 'closed', credential: r.credential }
@@ -96,7 +110,7 @@ export async function openXhxManualClaimWindow(
     }).then(u => {
       unlisten = u
       if (done) { u(); return }
-      invoke('open_xhx_manual_claim', { label, cookies })
+      invoke('open_xhx_manual_claim', { label, cookies, accountSlot: accountSlot ?? null })
         .catch(err => finish(new Error(err instanceof Error ? err.message : String(err))))
     }).catch(err => finish(err instanceof Error ? err : new Error('监听领取窗口失败')))
   })
@@ -135,7 +149,7 @@ export async function runXhxManualClaimQueue(opts: {
     .filter(m => !opts.onlyAccountId || m.id === opts.onlyAccountId)
   if (!metas.length) throw new Error('还没有小浣熊账号，账号在账户池统一登录管理')
   const result: XhxManualClaimResult = { claimedLabels: [] }
-  const queue: { id: string; label: string; secret: string }[] = []
+  const queue: { id: string; label: string; secret: string; slot: string }[] = []
   for (const m of metas) {
     const secret = await loadTokenSecret('xiaohuanxiong', m.id, opts.sessionPwd)
     if (!secret) { result.stoppedLabel = m.label; result.stoppedReason = '凭据解不开'; continue }
@@ -152,7 +166,7 @@ export async function runXhxManualClaimQueue(opts: {
       opts.notify(`「${m.label}」${st.message}`)
       continue
     }
-    queue.push({ id: m.id, label: m.label, secret })
+    queue.push({ id: m.id, label: m.label, secret, slot: m.storeSlot ?? m.id })
   }
   if (!queue.length) {
     if (!result.stoppedReason) opts.notify('小浣熊今日积分已全部到账')
@@ -165,7 +179,7 @@ export async function runXhxManualClaimQueue(opts: {
     let windowClosed = false
     const openPromise = openXhxManualClaimWindow(acc.secret, acc.label, () => {
       opts.notify(`「${acc.label}」凭据已失效、页面未登录，扫码重新登录一次即可，登录后新凭据会自动保存、下次免扫`)
-    }).then(r => { windowClosed = true; return r })
+    }, acc.slot).then(r => { windowClosed = true; return r })
     // 轮询检测到账（窗开着期间）；关窗后做最后一查再定性
     while (!windowClosed && !claimed) {
       await new Promise(r => setTimeout(r, opts.pollMs ?? 3000))
@@ -191,11 +205,31 @@ export async function runXhxManualClaimQueue(opts: {
       const fresh = extractXhxCookies(winResult.credential)
       const old = extractXhxCookies(acc.secret)
       if (fresh.length && fresh[0].value !== old[0]?.value) {
-        const vst = await getTokenStatus('xiaohuanxiong', fresh[0].value).catch(() => null)
-        if (vst && vst.state !== 'unknown') {
-          await updateTokenAccountSecret('xiaohuanxiong', acc.id, fresh[0].value).catch(() => false)
-          acc.secret = fresh[0].value
-          opts.notify(`「${acc.label}」新登录凭据已保存，下次领取免扫码`)
+        // 700：回存前按服务端用户 id 校验目标账号——700 前只验「新凭据
+        // 能用」，共享 store 里残留的旧账号 token 会被当新凭据覆盖到
+        // 本账号上（两账号变同号、只能登一个领取）。串号/查不到身份
+        // 都不覆盖，明示原因。
+        const [targetUid, freshUid] = await Promise.all([
+          xhxUserId(acc.secret), xhxUserId(fresh[0].value),
+        ])
+        const otherUids: string[] = []
+        if (!targetUid && freshUid) {
+          for (const m of listTokenMeta('xiaohuanxiong')) {
+            if (m.id === acc.id) continue
+            const sec = await loadTokenSecret('xiaohuanxiong', m.id, opts.sessionPwd).catch(() => null)
+            if (sec) { const u = await xhxUserId(sec); if (u) otherUids.push(u) }
+          }
+        }
+        const verdict = xhxFreshCredVerdict({ targetUid, freshUid, otherUids })
+        if (verdict === 'save') {
+          const vst = await getTokenStatus('xiaohuanxiong', fresh[0].value).catch(() => null)
+          if (vst && vst.state !== 'unknown') {
+            await updateTokenAccountSecret('xiaohuanxiong', acc.id, fresh[0].value).catch(() => false)
+            acc.secret = fresh[0].value
+            opts.notify(`「${acc.label}」新登录凭据已保存，下次领取免扫码`)
+          }
+        } else if (verdict === 'reject-other-account') {
+          opts.notify(`「${acc.label}」领取页登录的是另一个小浣熊账号，未覆盖该账号凭据；请在账户池对该账号重新登录一次`)
         }
       }
     }

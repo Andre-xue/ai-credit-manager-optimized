@@ -16,7 +16,10 @@ const deviceKey = readFileSync(new URL('./deviceKey.ts', import.meta.url), 'utf8
 describe('692 钥匙串密码窗根除', () => {
   it('签到登录窗与 OAuth 窗 macOS 用专用持久 data store，非 macOS incognito', () => {
     expect(rust).toContain('fn login_data_store_id(key: &str) -> [u8; 16]')
-    expect(rust).toContain('builder.data_store_identifier(login_data_store_id(&platform))')
+    // 700 口径更新：有账号槽位走每账号 store，灵犀/无槽位回落 692 平台 store
+    expect(rust).toContain('account_data_store_id(&platform, slot)')
+    expect(rust).toContain('Some(slot) if platform != "lingxi"')
+    expect(rust).toContain('_ => login_data_store_id(&platform)')
     expect(rust).toContain('builder.data_store_identifier(login_data_store_id("oauth"))')
     expect(rust).toContain('#[cfg(target_os = "macos")]')
     expect(rust).toContain('#[cfg(not(target_os = "macos"))]')

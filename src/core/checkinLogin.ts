@@ -78,17 +78,23 @@ export function extractCredentialFromString(cfg: CheckinLoginConfig, raw: string
  * 捕获即瘦身，保存侧 tokenPool 再兜一层（粘贴添加同样生效）。
  */
 
+/** 700 新账号登录的独立 data store 槽位：每次新登录一个新槽位，
+ * 捕获后绑定到新账号（storeSlot），与已有账号存储互不覆盖。 */
+export function newLoginSlot(): string {
+  return `new-${Date.now().toString(36)}-${Math.floor(Math.random() * 1e9).toString(36)}`
+}
+
 export function checkinLoginSupported(id: CheckinPlatformId): boolean {
   return !!platformMeta(id).login && (isDesktopApp() || isNativeApp())
 }
 
 interface AcmLoginCapturePlugin {
-  capture(options: { url: string; cookieUrl: string; cookieUrls: string[]; storageKeys: string[]; allowedHosts: string[]; cookieNames: string[]; cookieNameSuffixes: string[]; successPathPrefixes: string[]; requiredAny: string[]; requiredAll: string[]; mode: string; title: string }): Promise<{ cookie: string }>
+  capture(options: { url: string; cookieUrl: string; cookieUrls: string[]; storageKeys: string[]; allowedHosts: string[]; cookieNames: string[]; cookieNameSuffixes: string[]; successPathPrefixes: string[]; requiredAny: string[]; requiredAll: string[]; mode: string; title: string; accountSlot?: string }): Promise<{ cookie: string }>
 }
 const AcmLoginCapture = registerPlugin<AcmLoginCapturePlugin>('AcmLoginCapture')
 
 /** 打开官方登录页并等凭据抓到；失败抛中文原因（超时/关窗/不支持） */
-export async function captureCheckinCredential(id: CheckinPlatformId): Promise<string> {
+export async function captureCheckinCredential(id: CheckinPlatformId, accountSlot?: string): Promise<string> {
   const meta = platformMeta(id)
   const cfg = meta.login
   if (!cfg) throw new Error(`${meta.name}凭据是个人访问令牌（PAT），没有可抓的登录 Cookie，请按使用说明生成后粘贴`)
@@ -97,7 +103,7 @@ export async function captureCheckinCredential(id: CheckinPlatformId): Promise<s
       url: cfg.loginUrl, cookieUrl: cfg.cookieUrl, cookieUrls: cfg.cookieUrls ?? [cfg.cookieUrl],
       storageKeys: cfg.storageKeys ?? [], allowedHosts: cfg.allowedHosts,
       cookieNames: cfg.cookieNames ?? [], cookieNameSuffixes: cfg.cookieNameSuffixes ?? [], successPathPrefixes: cfg.successPathPrefixes ?? [], requiredAny: cfg.requiredAny ?? [], requiredAll: cfg.requiredAll ?? [], mode: cfg.mode,
-      title: `${meta.name}登录`,
+      title: `${meta.name}登录`, accountSlot,
     })
     const cred = extractCredentialFromString(cfg, r.cookie || '') ?? wholeJarFallback(cfg, r.cookie || '')
     if (!cred) throw new Error('没抓到登录凭据，请确认已登录成功后重试')
@@ -125,7 +131,7 @@ export async function captureCheckinCredential(id: CheckinPlatformId): Promise<s
       unlisten = u
       if (done) { u(); return }
       const open = (retry: boolean) => {
-        invoke('open_checkin_login', { platform: id }).catch(err => {
+        invoke('open_checkin_login', { platform: id, accountSlot: accountSlot ?? null }).catch(err => {
           const msg = err instanceof Error ? err.message : String(err)
           // 684：旧登录窗未销毁干净时 Tauri 报 label already exists，稍等重试一次
           if (retry && msg.includes('already exists')) { window.setTimeout(() => open(false), 900); return }

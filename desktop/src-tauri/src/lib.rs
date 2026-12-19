@@ -7575,6 +7575,41 @@ fn login_data_store_id(key: &str) -> [u8; 16] {
     }
 }
 
+/// 700 多账号隔离：692 每平台一个持久 store 只清 cookie、不清
+/// localStorage/IndexedDB，小浣熊页面登录态在 localStorage（697 实证），
+/// 第二个账号开登录窗被上个账号 localStorage 自动登录带进去、只能登
+/// 一个账号；领取窗同 store 残留旧 token 还会被当新凭据回存串号。
+/// 改每账号独立持久 store：标识由平台+账号稳定槽位（账户池账号 id，
+/// 新账号登录用前端生成的新槽位、捕获后绑定到账号）确定性哈希，
+/// 同账号重启后同一 store、不同账号互不覆盖。持久性不变（IndexedDB
+/// 跨登录保留），只是粒度从平台改账号，钥匙串窗不复发；灵犀例外保留
+/// 692 平台 store（其 WebCrypto 密钥已在该 store 的 IndexedDB 里，
+/// 换新 store 会让页面重新生成密钥、有再弹钥匙串窗的风险），灵犀靠
+/// 开窗清 cookie+初始化脚本清 localStorage/sessionStorage 隔离登录态，
+/// IndexedDB 不动。macOS<14 无 data_store_identifier API（wry 回落
+/// 默认持久 store），等价隔离靠清 cookie+清存储脚本+注入；非 macOS
+/// 桌面保持 incognito 每窗隔离。
+fn account_data_store_id(platform: &str, slot: &str) -> [u8; 16] {
+    // 双路 FNV-1a 64（不同偏移基）拼 16 字节，确定性、无需外部 crate
+    let seed = format!("acm-acct:{platform}:{slot}");
+    let mut out = [0u8; 16];
+    for (half, basis) in [(0usize, 0xcbf29ce484222325u64), (1usize, 0x84222325cbf29ce4u64)] {
+        let mut h = basis;
+        for b in seed.bytes() {
+            h ^= b as u64;
+            h = h.wrapping_mul(0x100000001b3);
+        }
+        out[half * 8..half * 8 + 8].copy_from_slice(&h.to_be_bytes());
+    }
+    out
+}
+
+/// 登录窗开窗清存储脚本（700）：只清 localStorage/sessionStorage，
+/// 不碰 IndexedDB（灵犀 WebCrypto 密钥在里面，清了会再弹钥匙串窗）。
+/// 每窗只清一次（sessionStorage 标记），登录流程中途写的状态不被
+/// 后续导航的初始化脚本反复清掉。
+const LOGIN_CLEAR_STORAGE_SCRIPT: &str = "(function(){try{if(sessionStorage.getItem('acm_login_cleared'))return;try{localStorage.clear();}catch(e){}try{sessionStorage.clear();}catch(e){}sessionStorage.setItem('acm_login_cleared','1');}catch(e){}})();";
+
 /// 清掉登录窗专用存储里的全部 cookie（只清 cookie，IndexedDB 保留），
 /// 保证每次打开都是重新登录、多账号互不串号。须在非主线程调用
 /// （cookies() 走主线程派发），调用方放在轮询线程开头。
@@ -7587,7 +7622,7 @@ fn clear_login_cookies(win: &tauri::WebviewWindow) {
 }
 
 #[tauri::command]
-fn open_checkin_login(app: tauri::AppHandle, platform: String) -> Result<String, String> {
+fn open_checkin_login(app: tauri::AppHandle, platform: String, account_slot: Option<String>) -> Result<String, String> {
     let cfg = checkin_login_cfg(&platform).ok_or("该平台不支持登录获取")?;
     let gen = CHECKIN_LOGIN_GEN.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
     // 684：旧登录窗关闭是异步的（或被用户切到后台未关），固定 label 立刻
@@ -7612,6 +7647,7 @@ fn open_checkin_login(app: tauri::AppHandle, platform: String) -> Result<String,
     let _ = parsed;
     let blank: tauri::Url = "about:blank".parse().map_err(|_| "登录地址不正确".to_string())?;
     let mut builder = tauri::WebviewWindowBuilder::new(&app, &win_label, tauri::WebviewUrl::External(blank))
+        .initialization_script(LOGIN_CLEAR_STORAGE_SCRIPT)
         .title(cfg.title)
         .inner_size(win_w, win_h)
         .min_inner_size(min_w, min_h)
@@ -7624,10 +7660,17 @@ fn open_checkin_login(app: tauri::AppHandle, platform: String) -> Result<String,
         });
     #[cfg(target_os = "macos")]
     {
-        builder = builder.data_store_identifier(login_data_store_id(&platform));
+        // 700：有账号槽位且非灵犀 → 每账号独立持久 store；灵犀/无槽位
+        // 保留 692 每平台 store（理由见 account_data_store_id 注释）
+        let slot = account_slot.as_deref().map(str::trim).filter(|v| !v.is_empty());
+        builder = builder.data_store_identifier(match slot {
+            Some(slot) if platform != "lingxi" => account_data_store_id(&platform, slot),
+            _ => login_data_store_id(&platform),
+        });
     }
     #[cfg(not(target_os = "macos"))]
     {
+        let _ = &account_slot;
         builder = builder.incognito(true);
     }
     let win = builder
@@ -7876,7 +7919,7 @@ struct XhxManualCookie {
 }
 
 #[tauri::command]
-fn open_xhx_manual_claim(app: tauri::AppHandle, label: String, cookies: Vec<XhxManualCookie>) -> Result<String, String> {
+fn open_xhx_manual_claim(app: tauri::AppHandle, label: String, cookies: Vec<XhxManualCookie>, account_slot: Option<String>) -> Result<String, String> {
     if cookies.is_empty() || cookies.iter().any(|c| {
         !(c.name == "xhx_token" || c.name.ends_with("raccoon_token"))
             || c.value.is_empty()
@@ -7932,10 +7975,17 @@ fn open_xhx_manual_claim(app: tauri::AppHandle, label: String, cookies: Vec<XhxM
         });
     #[cfg(target_os = "macos")]
     {
-        builder = builder.data_store_identifier(login_data_store_id("xiaohuanxiong"));
+        // 700：领取窗与该账号登录窗同一独立 store，逐账号互不踢；
+        // 无槽位（旧前端）回落 692 平台 store
+        let slot = account_slot.as_deref().map(str::trim).filter(|v| !v.is_empty());
+        builder = builder.data_store_identifier(match slot {
+            Some(slot) => account_data_store_id("xiaohuanxiong", slot),
+            None => login_data_store_id("xiaohuanxiong"),
+        });
     }
     #[cfg(not(target_os = "macos"))]
     {
+        let _ = &account_slot;
         builder = builder.incognito(true);
     }
     let win = builder.build().map_err(|e| format!("打开领取窗口失败：{e}"))?;

@@ -1,6 +1,6 @@
 import { httpCall, parseJson } from './checkin'
 import { listTokenMeta, loadTokenSecret, upsertTokenAccount, removeTokenAccount } from './tokenPool'
-import { captureCheckinCredential, checkinLoginSupported } from './checkinLogin'
+import { captureCheckinCredential, checkinLoginSupported, newLoginSlot } from './checkinLogin'
 import { recordPoolUsage, pinnedFirst, loadPoolDefaultModel } from './poolCore'
 
 /**
@@ -125,7 +125,10 @@ export async function refreshAllDoubaoQuotas(): Promise<void> {
 }
 
 export async function loginDoubao(existingId?: string): Promise<{ label: string; updated: boolean }> {
-  const cookie = await captureCheckinCredential('doubao')
+  // 700 每账号独立存储槽位，后登不覆盖先登
+  const existingMeta = existingId ? listTokenMeta('doubao').find(m => m.id === existingId) : undefined
+  const slot = existingMeta?.storeSlot ?? existingMeta?.id ?? newLoginSlot()
+  const cookie = await captureCheckinCredential('doubao', slot)
   // 账号名取 passport 接口，拿不到用默认名；保存前验额度接口通不通
   let label = '豆包账号'
   try {
@@ -134,7 +137,7 @@ export async function loginDoubao(existingId?: string): Promise<{ label: string;
     const name = (json?.data as { name?: string } | undefined)?.name
     if (name) label = name
   } catch { /* 用默认名 */ }
-  const saved = await upsertTokenAccount('doubao', label, cookie, existingId, { dedupeByLabel: label !== '豆包账号' })
+  const saved = await upsertTokenAccount('doubao', label, cookie, existingId, { dedupeByLabel: label !== '豆包账号', storeSlot: slot })
   try { await refreshDoubaoQuota(saved.meta.id) } catch { /* 额度错误已标注，账号保留待重试 */ }
   return { label: saved.meta.label, updated: saved.updated }
 }

@@ -109,7 +109,7 @@ export function AccountPoolTool({ sessionPwd, onUnlock, notify, onOpenAgents, vi
         t('{n} 个账号', { n: pid === 'minimax' ? listMmMeta().length : listTokenMeta(pid).length }),
         t('策略 {label}', { label: strategyLabel(pid) }),
         t('合计 {n} 积分', { n: (() => { const accts = pid === 'minimax' ? listMmMeta() : listTokenMeta(pid); return accts.some(a => typeof a.balance === 'number') ? Math.round(accts.reduce((a, m) => a + (m.balance ?? 0), 0)).toLocaleString() : '—' })() }),
-        t('当前使用 {name}', { name: (() => { const accts = pid === 'minimax' ? listMmMeta() : listTokenMeta(pid); const cur = accts.find(a => a.id === currentAccountId(accts, pid)); return cur ? accountDisplayName(pid, cur.id, cur.label) : '—' })() }),
+        t('当前使用 {name}', { name: (() => { const accts = pid === 'minimax' ? listMmMeta() : listTokenMeta(pid); const cur = accts.find(a => a.id === currentAccountId<{ id: string }>(accts, pid)); return cur ? accountDisplayName(pid, cur.id, cur.label) : '—' })() }),
       ]} />
       <CheckinTool sessionPwd={sessionPwd} onUnlock={onUnlock} notify={notify}
         onOpenPool={() => setView('wbpool')} onlyPlatform={pid} poolEntry
@@ -225,7 +225,7 @@ export function AccountPoolTool({ sessionPwd, onUnlock, notify, onOpenAgents, vi
       const accts = pid === 'minimax' ? listMmMeta() : listTokenMeta(pid)
       const known = accts.some(a => typeof a.balance === 'number')
       const total = accts.reduce((a, m) => a + (m.balance ?? 0), 0)
-      const cur = accts.find(a => a.id === currentAccountId(accts, pid))
+      const cur = accts.find(a => a.id === currentAccountId<{ id: string }>(accts, pid))
       return {
         key: pid, name: platformMeta(pid).name, short, color,
         joined: accts.length > 0, badge: accts.length ? t('已接入') : t('未添加'),
