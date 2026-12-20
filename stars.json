@@ -1,6 +1,6 @@
 {
- "updatedAt": "2026-12-19T20:21:46.578Z",
- "date": "2026-12-20",
+ "updatedAt": "2026-12-20T20:37:38.107Z",
+ "date": "2026-12-21",
  "discovered": [
   {
    "repo": "affaan-m/ECC",
@@ -125,7 +125,7 @@
   },
   {
    "repo": "rtk-ai/rtk",
-   "cat": "开发工具",
+   "cat": "AI",
    "plats": [
     "windows",
     "macos",
@@ -213,12 +213,6 @@
    "cat": "游戏",
    "plats": [],
    "desc": "Dear ImGui: Bloat-free Graphical User interface for C++ with minimal dependencies"
-  },
-  {
-   "repo": "hiyouga/LlamaFactory",
-   "cat": "AI",
-   "plats": [],
-   "desc": "Unified Efficient Fine-Tuning of 100+ LLMs & VLMs (ACL 2024)"
   },
   {
    "repo": "LadybirdBrowser/ladybird",
@@ -361,12 +355,6 @@
    "desc": "Xray, Penetrates Everything. Also the best v2ray-core. Where the magic happens. An open p…"
   },
   {
-   "repo": "agno-agi/agno",
-   "cat": "开发工具",
-   "plats": [],
-   "desc": "The proactive agent platform"
-  },
-  {
    "repo": "lightpanda-io/browser",
    "cat": "浏览器",
    "plats": [
@@ -374,6 +362,12 @@
     "linux"
    ],
    "desc": "Lightpanda: the headless browser designed for AI and automation"
+  },
+  {
+   "repo": "agno-agi/agno",
+   "cat": "开发工具",
+   "plats": [],
+   "desc": "The proactive agent platform"
   },
   {
    "repo": "tinyhumansai/openhuman",
@@ -496,7 +490,7 @@
    "plats": [
     "docker"
    ],
-   "desc": "Your AI second brain. Self-hostable. Get answers from the web or your docs. Build custom …"
+   "desc": "Your private AI second brain. Get answers from the web and your docs. Build custom agents…"
   },
   {
    "repo": "continuedev/continue",
@@ -603,16 +597,26 @@
    "desc": "🔒 Consolidating and extending hosts files from several well-curated sources. Optionally …"
   },
   {
+   "repo": "QwenLM/qwen-code",
+   "cat": "开发工具",
+   "plats": [
+    "windows",
+    "macos",
+    "linux"
+   ],
+   "desc": "Open-source AI coding agent for terminal, IDE, desktop, browser & chat — MCP, subagents, …"
+  },
+  {
    "repo": "webtorrent/webtorrent",
    "cat": "浏览器",
    "plats": [],
    "desc": "⚡️ Streaming torrent client for the web"
   },
   {
-   "repo": "QwenLM/qwen-code",
+   "repo": "alirezarezvani/claude-skills",
    "cat": "开发工具",
    "plats": [],
-   "desc": "Open-source AI coding agent for terminal, IDE, desktop, browser & chat — MCP, subagents, …"
+   "desc": "410 Claude Code skills & agent skills & plugins (120+ Agents, custom commands, 410+ skill…"
   },
   {
    "repo": "trailofbits/algo",
@@ -726,6 +730,17 @@
    "desc": "The only downloader you need. 下载器的集大成者。"
   },
   {
+   "repo": "komi-store/komi-store",
+   "cat": "安全隐私",
+   "plats": [
+    "windows",
+    "macos",
+    "linux",
+    "android"
+   ],
+   "desc": "🩵 A free, open-source app store for developers' releases on GitHub, Codeberg & Forgejo —…"
+  },
+  {
    "repo": "libgdx/libgdx",
    "cat": "游戏",
    "plats": [
@@ -741,17 +756,6 @@
    "cat": "浏览器",
    "plats": [],
    "desc": "The official GitHub mirror of the Chromium source"
-  },
-  {
-   "repo": "komi-store/komi-store",
-   "cat": "安全隐私",
-   "plats": [
-    "windows",
-    "macos",
-    "linux",
-    "android"
-   ],
-   "desc": "🩵 A free, open-source app store for developers' releases on GitHub, Codeberg & Forgejo —…"
   },
   {
    "repo": "lexmount/moli",
@@ -817,6 +821,14 @@
    "desc": "☕️ Classic, reliable, trusted test framework for Node.js and the browser"
   },
   {
+   "repo": "ImranR98/Obtainium",
+   "cat": "安全隐私",
+   "plats": [
+    "android"
+   ],
+   "desc": "Get Android app updates straight from the source."
+  },
+  {
    "repo": "wavetermdev/waveterm",
    "cat": "办公",
    "plats": [
@@ -825,14 +837,6 @@
     "linux"
    ],
    "desc": "An open-source, AI-integrated, cross-platform terminal for seamless workflows"
-  },
-  {
-   "repo": "ImranR98/Obtainium",
-   "cat": "安全隐私",
-   "plats": [
-    "android"
-   ],
-   "desc": "Get Android app updates straight from the source."
   },
   {
    "repo": "FreeTubeApp/FreeTube",
@@ -917,6 +921,14 @@
    "desc": "Reverse-engineer any video, shot by shot: filmed, AI-generated or coded, and how to remak…"
   },
   {
+   "repo": "storytold/filmcraft",
+   "cat": "视频",
+   "plats": [
+    "linux"
+   ],
+   "desc": "FilmCraft: An open-source, nonlinear video editor written from scratch in pure Rust"
+  },
+  {
    "repo": "ActivityWatch/activitywatch",
    "cat": "办公",
    "plats": [
@@ -924,14 +936,6 @@
     "linux"
    ],
    "desc": "The best free and open-source automated time tracker. Cross-platform, extensible, privacy…"
-  },
-  {
-   "repo": "storytold/filmcraft",
-   "cat": "视频",
-   "plats": [
-    "linux"
-   ],
-   "desc": "FilmCraft: An open-source, nonlinear video editor written from scratch in pure Rust"
   },
   {
    "repo": "amir1376/ab-download-manager",
@@ -1087,6 +1091,16 @@
    "desc": "Downloads videos and playlists from YouTube"
   },
   {
+   "repo": "gelenmedya/rustyfiles",
+   "cat": "办公",
+   "plats": [
+    "windows",
+    "macos",
+    "linux"
+   ],
+   "desc": "A fast file manager for Windows and macOS that never freezes: tabs, dual panes, archives …"
+  },
+  {
    "repo": "amnezia-vpn/amnezia-client",
    "cat": "网络",
    "plats": [
@@ -1179,16 +1193,6 @@
     "android"
    ],
    "desc": "A simple, decentralized mesh VPN with WireGuard support."
-  },
-  {
-   "repo": "gelenmedya/rustyfiles",
-   "cat": "办公",
-   "plats": [
-    "windows",
-    "macos",
-    "linux"
-   ],
-   "desc": "A fast file manager for Windows and macOS that never freezes: tabs, dual panes, archives …"
   },
   {
    "repo": "Bash-it/bash-it",
@@ -1330,16 +1334,16 @@
    "desc": "小红书（XiaoHongShu、RedNote）链接提取/作品采集工具"
   },
   {
-   "repo": "skypjack/entt",
-   "cat": "游戏",
-   "plats": [],
-   "desc": "Gaming meets modern C++ - a fast and reliable entity component system (ECS) and much more"
-  },
-  {
    "repo": "jrouwe/JoltPhysics",
    "cat": "游戏",
    "plats": [],
    "desc": "A multi core friendly rigid body physics and collision detection library. Written in C++.…"
+  },
+  {
+   "repo": "skypjack/entt",
+   "cat": "游戏",
+   "plats": [],
+   "desc": "Gaming meets modern C++ - a fast and reliable entity component system (ECS) and much more"
   },
   {
    "repo": "codexu/note-gen",
@@ -1425,6 +1429,14 @@
    "desc": "Full-featured audio/video downloader for Android using yt-dlp"
   },
   {
+   "repo": "Tianyu199509/DeskBox",
+   "cat": "办公",
+   "plats": [
+    "windows"
+   ],
+   "desc": "A free, open-source Windows desktop organizer with native-feeling WinUI 3 widgets."
+  },
+  {
    "repo": "AudioKit/AudioKit",
    "cat": "音频",
    "plats": [
@@ -1432,14 +1444,6 @@
     "ios"
    ],
    "desc": "Audio synthesis, processing, & analysis platform for iOS, macOS and tvOS"
-  },
-  {
-   "repo": "Tianyu199509/DeskBox",
-   "cat": "办公",
-   "plats": [
-    "windows"
-   ],
-   "desc": "A free, open-source Windows desktop organizer with native-feeling WinUI 3 widgets."
   },
   {
    "repo": "angristan/wireguard-install",
@@ -1746,10 +1750,10 @@
    "trigger": "用 open-seo-mcp-claude-skills 技能"
   },
   {
-   "repo": "Jeffallan/claude-skills",
-   "func": "开发编程",
-   "desc": "71 Specialized Skills for Full-Stack Developers. Transform Claude Code into your expert p…",
-   "trigger": "用 claude-skills 技能"
+   "repo": "SnailSploit/Claude-Red",
+   "func": "图片设计",
+   "desc": "claude-red is a curated library of offensive security skills designed for the Claude skil…",
+   "trigger": "用 Claude-Red 技能"
   },
   {
    "repo": "doorlessai/stickman-video-director",
@@ -1758,16 +1762,16 @@
    "trigger": "用 stickman-video-director 技能"
   },
   {
-   "repo": "SnailSploit/Claude-Red",
-   "func": "图片设计",
-   "desc": "claude-red is a curated library of offensive security skills designed for the Claude skil…",
-   "trigger": "用 Claude-Red 技能"
-  },
-  {
    "repo": "Jakeschincariol/day-trader-skill",
    "func": "开发编程",
    "desc": "11 Claude skills for day trading: scan thousands of charts, track breaking news, time eve…",
    "trigger": "用 day-trader-skill 技能"
+  },
+  {
+   "repo": "Jeffallan/claude-skills",
+   "func": "开发编程",
+   "desc": "71 Specialized Skills for Full-Stack Developers. Transform Claude Code into your expert p…",
+   "trigger": "用 claude-skills 技能"
   },
   {
    "repo": "Jakeschincariol/replica-skill",
@@ -1850,7 +1854,7 @@
  ],
  "repos": {
   "1j01/jspaint": {
-   "stars": 7947,
+   "stars": 7948,
    "forks": 700,
    "language": "JavaScript",
    "license": "MIT",
@@ -1906,8 +1910,8 @@
    }
   },
   "2dust/v2rayng": {
-   "stars": 68074,
-   "forks": 8939,
+   "stars": 68120,
+   "forks": 8946,
    "language": "Kotlin",
    "license": "GPL-3.0",
    "homepage": "https://v2rayng.2dust.link",
@@ -2027,12 +2031,12 @@
    }
   },
   "activitywatch/activitywatch": {
-   "stars": 20140,
+   "stars": 20150,
    "forks": 1129,
    "language": "Python",
    "license": "MPL-2.0",
    "homepage": "https://activitywatch.net/",
-   "updatedAt": "2026-12-19T17:46:43Z",
+   "updatedAt": "2026-12-19T22:51:11Z",
    "defaultBranch": "master",
    "release": {
     "tag": "v0.14.4",
@@ -2193,8 +2197,8 @@
    }
   },
   "addyosmani/agent-skills": {
-   "stars": 125774,
-   "forks": 13115,
+   "stars": 125908,
+   "forks": 13126,
    "language": "JavaScript",
    "license": "MIT",
    "homepage": "https://skills.addy.ie",
@@ -2202,7 +2206,7 @@
    "defaultBranch": "main"
   },
   "addyosmani/web-quality-skills": {
-   "stars": 3333,
+   "stars": 3336,
    "forks": 284,
    "language": "Shell",
    "license": "MIT",
@@ -2211,8 +2215,8 @@
    "defaultBranch": "main"
   },
   "adguardteam/adguardhome": {
-   "stars": 39406,
-   "forks": 2682,
+   "stars": 39425,
+   "forks": 2680,
    "language": "TypeScript",
    "license": "GPL-3.0",
    "homepage": "https://adguard.com/adguard-home/overview.html",
@@ -2362,12 +2366,12 @@
    }
   },
   "affaan-m/ecc": {
-   "stars": 325071,
-   "forks": 47534,
+   "stars": 325672,
+   "forks": 47609,
    "language": "JavaScript",
    "license": "MIT",
    "homepage": "https://ecc.tools",
-   "updatedAt": "2026-12-19T10:14:38Z",
+   "updatedAt": "2026-12-20T15:03:28Z",
    "defaultBranch": "main",
    "release": {
     "tag": "v2.2.3",
@@ -2377,7 +2381,7 @@
    }
   },
   "aframevr/aframe": {
-   "stars": 17749,
+   "stars": 17752,
    "forks": 4412,
    "language": "JavaScript",
    "license": "MIT",
@@ -2392,8 +2396,8 @@
    }
   },
   "agalwood/motrix": {
-   "stars": 59842,
-   "forks": 5241,
+   "stars": 59894,
+   "forks": 5246,
    "language": "TypeScript",
    "license": "NOASSERTION",
    "homepage": "https://motrix.app",
@@ -2558,12 +2562,12 @@
    }
   },
   "agno-agi/agno": {
-   "stars": 43555,
-   "forks": 6480,
+   "stars": 43560,
+   "forks": 6483,
    "language": "Python",
    "license": "Apache-2.0",
    "homepage": "https://docs.agno.com",
-   "updatedAt": "2026-12-19T14:36:36Z",
+   "updatedAt": "2026-12-20T20:36:52Z",
    "defaultBranch": "main",
    "release": {
     "tag": "v3.3.5",
@@ -2573,7 +2577,7 @@
    }
   },
   "agricidaniel/claude-obsidian": {
-   "stars": 17228,
+   "stars": 17245,
    "forks": 1677,
    "language": "Python",
    "license": "MIT",
@@ -2594,8 +2598,8 @@
    }
   },
   "alacritty/alacritty": {
-   "stars": 66528,
-   "forks": 3741,
+   "stars": 66554,
+   "forks": 3743,
    "language": "Rust",
    "license": "Apache-2.0",
    "homepage": "https://alacritty.org",
@@ -2680,8 +2684,8 @@
    }
   },
   "alchaincyf/darwin-skill": {
-   "stars": 7392,
-   "forks": 748,
+   "stars": 7397,
+   "forks": 747,
    "language": "HTML",
    "license": "MIT",
    "homepage": "https://www.huasheng.ai/skills/darwin-skill/",
@@ -2689,8 +2693,8 @@
    "defaultBranch": "master"
   },
   "alchaincyf/huashu-art-motion": {
-   "stars": 8906,
-   "forks": 865,
+   "stars": 8938,
+   "forks": 867,
    "language": "JavaScript",
    "license": "MIT",
    "homepage": "https://www.huasheng.ai/skills/huashu-art-motion/",
@@ -2698,8 +2702,8 @@
    "defaultBranch": "main"
   },
   "alchaincyf/huashu-design": {
-   "stars": 32556,
-   "forks": 3374,
+   "stars": 32595,
+   "forks": 3378,
    "language": "HTML",
    "license": "MIT",
    "homepage": "https://www.huasheng.ai/skills/huashu-design/",
@@ -2707,8 +2711,8 @@
    "defaultBranch": "master"
   },
   "alchaincyf/huashu-motion": {
-   "stars": 3789,
-   "forks": 393,
+   "stars": 3797,
+   "forks": 396,
    "language": "JavaScript",
    "license": "MIT",
    "homepage": "https://www.huasheng.ai/skills/huashu-motion/",
@@ -2716,7 +2720,7 @@
    "defaultBranch": "main"
   },
   "alchaincyf/huashu-skills": {
-   "stars": 2457,
+   "stars": 2460,
    "forks": 328,
    "language": "Python",
    "license": "MIT",
@@ -2725,8 +2729,8 @@
    "defaultBranch": "master"
   },
   "alchaincyf/nuwa-skill": {
-   "stars": 40798,
-   "forks": 5126,
+   "stars": 40878,
+   "forks": 5130,
    "language": "Python",
    "license": "MIT",
    "homepage": "https://www.huasheng.ai/skills/nuwa-skill/",
@@ -2734,8 +2738,8 @@
    "defaultBranch": "main"
   },
   "alchaincyf/zhangxuefeng-skill": {
-   "stars": 10916,
-   "forks": 2695,
+   "stars": 10917,
+   "forks": 2694,
    "language": "",
    "license": "MIT",
    "homepage": "",
@@ -2743,8 +2747,8 @@
    "defaultBranch": "main"
   },
   "alibaba/open-code-review": {
-   "stars": 59673,
-   "forks": 4724,
+   "stars": 59701,
+   "forks": 4725,
    "language": "Go",
    "license": "Apache-2.0",
    "homepage": "https://open-codereview.ai",
@@ -2752,17 +2756,23 @@
    "defaultBranch": "main"
   },
   "alirezarezvani/claude-skills": {
-   "stars": 31439,
-   "forks": 4284,
+   "stars": 31472,
+   "forks": 4289,
    "language": "Python",
    "license": "MIT",
    "homepage": "https://alirezarezvani.medium.com/",
    "updatedAt": "2026-12-05T05:05:04Z",
-   "defaultBranch": "main"
+   "defaultBranch": "main",
+   "release": {
+    "tag": "v2.14.20",
+    "publishedAt": "2026-12-03T05:15:55Z",
+    "htmlUrl": "https://github.com/alirezarezvani/claude-skills/releases/tag/v2.14.20",
+    "assets": []
+   }
   },
   "allinurl/goaccess": {
-   "stars": 21219,
-   "forks": 1218,
+   "stars": 21223,
+   "forks": 1219,
    "language": "C",
    "license": "MIT",
    "homepage": "https://goaccess.io",
@@ -2771,8 +2781,8 @@
    "release": null
   },
   "alyssaxuu/screenity": {
-   "stars": 19102,
-   "forks": 1567,
+   "stars": 19111,
+   "forks": 1570,
    "language": "JavaScript",
    "license": "GPL-3.0",
    "homepage": "https://screenity.io",
@@ -2792,7 +2802,7 @@
    }
   },
   "amelnagdy/delegate-skills": {
-   "stars": 2901,
+   "stars": 2910,
    "forks": 239,
    "language": "JavaScript",
    "license": "MIT",
@@ -2801,7 +2811,7 @@
    "defaultBranch": "master"
   },
   "amir1376/ab-download-manager": {
-   "stars": 19961,
+   "stars": 19979,
    "forks": 1062,
    "language": "Kotlin",
    "license": "Apache-2.0",
@@ -2927,8 +2937,8 @@
    }
   },
   "amnezia-vpn/amnezia-client": {
-   "stars": 16539,
-   "forks": 1387,
+   "stars": 16551,
+   "forks": 1390,
    "language": "C++",
    "license": "GPL-3.0",
    "homepage": "https://amnezia.org",
@@ -2998,7 +3008,7 @@
    }
   },
   "angristan/openvpn-install": {
-   "stars": 16220,
+   "stars": 16222,
    "forks": 3325,
    "language": "Shell",
    "license": "MIT",
@@ -3008,7 +3018,7 @@
    "release": null
   },
   "angristan/wireguard-install": {
-   "stars": 11509,
+   "stars": 11512,
    "forks": 1674,
    "language": "Shell",
    "license": "MIT",
@@ -3018,8 +3028,8 @@
    "release": null
   },
   "anthropics/skills": {
-   "stars": 209839,
-   "forks": 24547,
+   "stars": 210189,
+   "forks": 24593,
    "language": "Python",
    "license": "",
    "homepage": "",
@@ -3027,7 +3037,7 @@
    "defaultBranch": "main"
   },
   "antonbabenko/terraform-skill": {
-   "stars": 2542,
+   "stars": 2544,
    "forks": 234,
    "language": "",
    "license": "NOASSERTION",
@@ -3036,8 +3046,8 @@
    "defaultBranch": "master"
   },
   "appflowy-io/appflowy": {
-   "stars": 80664,
-   "forks": 6515,
+   "stars": 80710,
+   "forks": 6518,
    "language": "Dart",
    "license": "AGPL-3.0",
    "homepage": "https://appflowy.com",
@@ -3152,12 +3162,12 @@
    }
   },
   "appsmithorg/appsmith": {
-   "stars": 41389,
-   "forks": 4867,
+   "stars": 41390,
+   "forks": 4865,
    "language": "TypeScript",
    "license": "Apache-2.0",
    "homepage": "https://www.appsmith.com",
-   "updatedAt": "2026-12-19T15:50:19Z",
+   "updatedAt": "2026-12-20T17:10:04Z",
    "defaultBranch": "release",
    "release": {
     "tag": "v2.8.3",
@@ -3167,12 +3177,12 @@
    }
   },
   "aprilnea/openlogi": {
-   "stars": 27265,
-   "forks": 1105,
+   "stars": 27312,
+   "forks": 1114,
    "language": "Rust",
    "license": "Apache-2.0",
    "homepage": "https://openlogi.org",
-   "updatedAt": "2026-12-19T09:07:31Z",
+   "updatedAt": "2026-12-20T11:25:06Z",
    "defaultBranch": "master",
    "release": {
     "tag": "v0.9.0",
@@ -3333,17 +3343,17 @@
    }
   },
   "ar9av/obsidian-wiki": {
-   "stars": 4039,
+   "stars": 4049,
    "forks": 402,
    "language": "Python",
    "license": "MIT",
    "homepage": "https://obsidian-wiki.prismor.dev",
-   "updatedAt": "2026-12-14T08:52:23Z",
+   "updatedAt": "2026-12-20T03:33:49Z",
    "defaultBranch": "main"
   },
   "aria2/aria2": {
-   "stars": 43852,
-   "forks": 3967,
+   "stars": 43861,
+   "forks": 3968,
    "language": "C++",
    "license": "GPL-2.0",
    "homepage": "https://aria2.github.io/",
@@ -3388,7 +3398,7 @@
    }
   },
   "atlas-os/atlas": {
-   "stars": 22676,
+   "stars": 22699,
    "forks": 807,
    "language": "PowerShell",
    "license": "GPL-3.0",
@@ -3419,12 +3429,12 @@
    }
   },
   "audacity/audacity": {
-   "stars": 19382,
-   "forks": 2797,
+   "stars": 19396,
+   "forks": 2799,
    "language": "C++",
    "license": "NOASSERTION",
    "homepage": "https://www.audacityteam.org/manual/getting-started/",
-   "updatedAt": "2026-12-18T13:36:40Z",
+   "updatedAt": "2026-12-20T12:14:06Z",
    "defaultBranch": "master",
    "release": {
     "tag": "Audacity-4.0.2",
@@ -3505,8 +3515,8 @@
    }
   },
   "automatic1111/stable-diffusion-webui": {
-   "stars": 165427,
-   "forks": 30370,
+   "stars": 165429,
+   "forks": 30371,
    "language": "Python",
    "license": "AGPL-3.0",
    "homepage": "",
@@ -3520,8 +3530,8 @@
    }
   },
   "avaloniaui/avalonia": {
-   "stars": 31963,
-   "forks": 2943,
+   "stars": 31966,
+   "forks": 2944,
    "language": "C#",
    "license": "MIT",
    "homepage": "https://avaloniaui.net",
@@ -3535,8 +3545,8 @@
    }
   },
   "ayghri/i-have-adhd": {
-   "stars": 67125,
-   "forks": 3968,
+   "stars": 67233,
+   "forks": 3974,
    "language": "Python",
    "license": "MIT",
    "homepage": "",
@@ -3550,7 +3560,7 @@
    }
   },
   "babylonjs/babylon.js": {
-   "stars": 26713,
+   "stars": 26728,
    "forks": 3789,
    "language": "TypeScript",
    "license": "Apache-2.0",
@@ -3571,7 +3581,7 @@
    }
   },
   "balena-io/etcher": {
-   "stars": 34944,
+   "stars": 34950,
    "forks": 2458,
    "language": "TypeScript",
    "license": "Apache-2.0",
@@ -3657,7 +3667,7 @@
    }
   },
   "bash-it/bash-it": {
-   "stars": 15321,
+   "stars": 15322,
    "forks": 2302,
    "language": "Shell",
    "license": "MIT",
@@ -3672,12 +3682,12 @@
    }
   },
   "bevyengine/bevy": {
-   "stars": 50613,
-   "forks": 5212,
+   "stars": 50643,
+   "forks": 5216,
    "language": "Rust",
    "license": "Apache-2.0",
    "homepage": "https://bevy.org",
-   "updatedAt": "2026-12-19T19:55:59Z",
+   "updatedAt": "2026-12-20T08:36:04Z",
    "defaultBranch": "main",
    "release": {
     "tag": "v0.20.1",
@@ -3687,12 +3697,12 @@
    }
   },
   "bitwarden/clients": {
-   "stars": 14470,
-   "forks": 2333,
+   "stars": 14482,
+   "forks": 2332,
    "language": "TypeScript",
    "license": "NOASSERTION",
    "homepage": "https://bitwarden.com",
-   "updatedAt": "2026-12-19T19:34:34Z",
+   "updatedAt": "2026-12-20T12:05:31Z",
    "defaultBranch": "main",
    "release": {
     "tag": "desktop-v2026.11.2",
@@ -3853,27 +3863,27 @@
    }
   },
   "blader/humanizer": {
-   "stars": 82491,
-   "forks": 6567,
+   "stars": 82838,
+   "forks": 6612,
    "language": "Python",
    "license": "MIT",
    "homepage": "https://skills.sh/blader/humanizer",
-   "updatedAt": "2026-12-13T07:49:04Z",
+   "updatedAt": "2026-12-19T23:47:48Z",
    "defaultBranch": "main",
    "release": {
-    "tag": "v5.0.0",
-    "publishedAt": "2026-12-13T07:49:05Z",
-    "htmlUrl": "https://github.com/blader/humanizer/releases/tag/v5.0.0",
+    "tag": "v5.0.2",
+    "publishedAt": "2026-12-19T23:47:49Z",
+    "htmlUrl": "https://github.com/blader/humanizer/releases/tag/v5.0.2",
     "assets": []
    }
   },
   "bleachbit/bleachbit": {
-   "stars": 7835,
-   "forks": 498,
+   "stars": 7845,
+   "forks": 499,
    "language": "Python",
    "license": "GPL-3.0",
    "homepage": "https://www.bleachbit.org",
-   "updatedAt": "2026-12-19T18:13:18Z",
+   "updatedAt": "2026-12-20T19:40:22Z",
    "defaultBranch": "master",
    "release": {
     "tag": "v6.0.6",
@@ -4034,7 +4044,7 @@
    }
   },
   "boardgameio/boardgame.io": {
-   "stars": 12513,
+   "stars": 12512,
    "forks": 840,
    "language": "TypeScript",
    "license": "MIT",
@@ -4044,12 +4054,12 @@
    "release": null
   },
   "brave/brave-browser": {
-   "stars": 24532,
-   "forks": 3324,
+   "stars": 24546,
+   "forks": 3326,
    "language": "",
    "license": "MPL-2.0",
    "homepage": "https://brave.com",
-   "updatedAt": "2026-12-19T00:58:24Z",
+   "updatedAt": "2026-12-19T20:36:38Z",
    "defaultBranch": "master",
    "release": {
     "tag": "v1.101.67",
@@ -4219,8 +4229,8 @@
    "defaultBranch": "main"
   },
   "browser-use/browser-use": {
-   "stars": 123913,
-   "forks": 13912,
+   "stars": 123984,
+   "forks": 13920,
    "language": "Python",
    "license": "MIT",
    "homepage": "https://browser-use.com",
@@ -4234,12 +4244,12 @@
    }
   },
   "browseros-ai/browseros": {
-   "stars": 14741,
-   "forks": 1614,
+   "stars": 14760,
+   "forks": 1617,
    "language": "Rust",
    "license": "AGPL-3.0",
    "homepage": "https://BrowserOS.com",
-   "updatedAt": "2026-12-19T16:19:21Z",
+   "updatedAt": "2026-12-20T15:58:18Z",
    "defaultBranch": "main",
    "release": {
     "tag": "browserclaw/v0.52.0",
@@ -4370,12 +4380,12 @@
    }
   },
   "bytedance/deer-flow": {
-   "stars": 86631,
-   "forks": 12310,
+   "stars": 86650,
+   "forks": 12318,
    "language": "Python",
    "license": "MIT",
    "homepage": "https://deerflow.tech",
-   "updatedAt": "2026-12-19T14:34:00Z",
+   "updatedAt": "2026-12-20T14:29:01Z",
    "defaultBranch": "main",
    "release": {
     "tag": "v2.2.0",
@@ -4386,7 +4396,7 @@
   },
   "bytedance/xgplayer": {
    "stars": 9324,
-   "forks": 955,
+   "forks": 956,
    "language": "JavaScript",
    "license": "MIT",
    "homepage": "https://h5player.bytedance.com/",
@@ -4400,12 +4410,12 @@
    }
   },
   "caddyserver/caddy": {
-   "stars": 80253,
-   "forks": 5442,
+   "stars": 80275,
+   "forks": 5446,
    "language": "Go",
    "license": "Apache-2.0",
    "homepage": "https://caddyserver.com",
-   "updatedAt": "2026-12-19T14:27:34Z",
+   "updatedAt": "2026-12-20T12:39:03Z",
    "defaultBranch": "master",
    "release": {
     "tag": "v2.11.9",
@@ -4566,26 +4576,26 @@
    }
   },
   "career-ops-hq/career-ops": {
-   "stars": 89507,
-   "forks": 16242,
+   "stars": 89681,
+   "forks": 16265,
    "language": "JavaScript",
    "license": "MIT",
    "homepage": "https://career-ops.org",
-   "updatedAt": "2026-12-19T20:17:01Z",
+   "updatedAt": "2026-12-20T19:38:08Z",
    "defaultBranch": "main"
   },
   "cathrynlavery/diagram-design": {
-   "stars": 83002,
-   "forks": 5709,
+   "stars": 83200,
+   "forks": 5725,
    "language": "HTML",
    "license": "MIT",
    "homepage": "https://diagramdesign.dev",
-   "updatedAt": "2026-12-19T15:48:31Z",
+   "updatedAt": "2026-12-19T23:24:47Z",
    "defaultBranch": "main"
   },
   "chatboxai/chatbox": {
-   "stars": 42820,
-   "forks": 4435,
+   "stars": 42825,
+   "forks": 4436,
    "language": "TypeScript",
    "license": "GPL-3.0",
    "homepage": "https://chatboxai.app?utm_medium=github",
@@ -4599,17 +4609,17 @@
    }
   },
   "cherryhq/cherry-studio": {
-   "stars": 54571,
-   "forks": 5418,
+   "stars": 54640,
+   "forks": 5425,
    "language": "TypeScript",
    "license": "AGPL-3.0",
    "homepage": "https://cherryai.com",
-   "updatedAt": "2026-12-19T20:06:17Z",
+   "updatedAt": "2026-12-20T20:17:28Z",
    "defaultBranch": "main"
   },
   "chromedevtools/chrome-devtools-mcp": {
-   "stars": 63962,
-   "forks": 4619,
+   "stars": 64003,
+   "forks": 4626,
    "language": "TypeScript",
    "license": "BSD-3-Clause",
    "homepage": "https://developer.chrome.com/docs/devtools/agents",
@@ -4623,18 +4633,18 @@
    }
   },
   "chromium/chromium": {
-   "stars": 25608,
+   "stars": 25615,
    "forks": 9562,
    "language": "",
    "license": "BSD-3-Clause",
    "homepage": "https://chromium.googlesource.com/chromium/src/",
-   "updatedAt": "2026-12-19T20:16:42Z",
+   "updatedAt": "2026-12-20T20:37:07Z",
    "defaultBranch": "main",
    "release": null
   },
   "ciembor/agent-rules-books": {
-   "stars": 3527,
-   "forks": 617,
+   "stars": 3535,
+   "forks": 619,
    "language": "",
    "license": "MIT",
    "homepage": "https://ciembor.github.io/agent-rules-books/",
@@ -4642,12 +4652,12 @@
    "defaultBranch": "main"
   },
   "citrolabs/ego-lite": {
-   "stars": 28702,
-   "forks": 1613,
+   "stars": 28882,
+   "forks": 1628,
    "language": "JavaScript",
    "license": "MIT",
    "homepage": "https://lite.ego.app",
-   "updatedAt": "2026-12-19T10:56:43Z",
+   "updatedAt": "2026-12-20T04:22:37Z",
    "defaultBranch": "main",
    "release": {
     "tag": "v2.3.0",
@@ -4663,7 +4673,7 @@
    }
   },
   "clappr/clappr": {
-   "stars": 7562,
+   "stars": 7565,
    "forks": 860,
    "language": "JavaScript",
    "license": "BSD-3-Clause",
@@ -4678,12 +4688,12 @@
    }
   },
   "codewhale-hq/codewhale": {
-   "stars": 41282,
-   "forks": 3598,
+   "stars": 41295,
+   "forks": 3600,
    "language": "Rust",
    "license": "MIT",
    "homepage": "https://codewhale.net/",
-   "updatedAt": "2026-12-19T17:02:49Z",
+   "updatedAt": "2026-12-20T13:34:32Z",
    "defaultBranch": "main",
    "release": {
     "tag": "v0.10.5",
@@ -4844,12 +4854,12 @@
    }
   },
   "codexu/note-gen": {
-   "stars": 13144,
-   "forks": 1003,
+   "stars": 13147,
+   "forks": 1002,
    "language": "TypeScript",
    "license": "GPL-3.0",
    "homepage": "https://notegen.top",
-   "updatedAt": "2026-12-19T05:56:26Z",
+   "updatedAt": "2026-12-20T13:46:51Z",
    "defaultBranch": "dev",
    "release": {
     "tag": "note-gen-v0.41.0",
@@ -4940,7 +4950,7 @@
    }
   },
   "coldteadotai/pr-lens": {
-   "stars": 2492,
+   "stars": 2495,
    "forks": 107,
    "language": "TypeScript",
    "license": "MIT",
@@ -4949,12 +4959,12 @@
    "defaultBranch": "main"
   },
   "comfy-org/comfyui": {
-   "stars": 152059,
-   "forks": 18313,
+   "stars": 152197,
+   "forks": 18350,
    "language": "Python",
    "license": "GPL-3.0",
    "homepage": "https://www.comfy.org/",
-   "updatedAt": "2026-12-19T08:37:36Z",
+   "updatedAt": "2026-12-20T09:23:36Z",
    "defaultBranch": "master",
    "release": {
     "tag": "v0.49.0",
@@ -4990,12 +5000,12 @@
    }
   },
   "commitizen/cz-cli": {
-   "stars": 17500,
+   "stars": 17502,
    "forks": 564,
    "language": "JavaScript",
    "license": "MIT",
    "homepage": "http://commitizen.github.io/cz-cli/",
-   "updatedAt": "2026-12-19T19:45:06Z",
+   "updatedAt": "2026-12-20T15:44:29Z",
    "defaultBranch": "master",
    "release": {
     "tag": "v6.1.0",
@@ -5005,8 +5015,8 @@
    }
   },
   "composiohq/awesome-claude-skills": {
-   "stars": 81912,
-   "forks": 10418,
+   "stars": 81972,
+   "forks": 10442,
    "language": "Python",
    "license": "",
    "homepage": "",
@@ -5014,12 +5024,12 @@
    "defaultBranch": "master"
   },
   "composiohq/composio": {
-   "stars": 31662,
-   "forks": 5047,
+   "stars": 31682,
+   "forks": 5051,
    "language": "TypeScript",
    "license": "MIT",
    "homepage": "https://docs.composio.dev",
-   "updatedAt": "2026-12-19T19:35:16Z",
+   "updatedAt": "2026-12-19T21:58:55Z",
    "defaultBranch": "next",
    "release": {
     "tag": "@composio/cli@0.6.8",
@@ -5090,113 +5100,113 @@
    }
   },
   "concord-net/flclash": {
-   "stars": 71448,
-   "forks": 4779,
+   "stars": 71678,
+   "forks": 4787,
    "language": "Dart",
    "license": "GPL-3.0",
    "homepage": "https://concord-net.github.io/FlClash/",
-   "updatedAt": "2026-12-17T12:51:00Z",
+   "updatedAt": "2026-12-20T18:52:49Z",
    "defaultBranch": "main",
    "release": {
-    "tag": "v0.9.6",
-    "publishedAt": "2026-12-15T10:39:25Z",
-    "htmlUrl": "https://github.com/concord-net/FlClash/releases/tag/v0.9.6",
+    "tag": "v0.9.7",
+    "publishedAt": "2026-12-20T19:27:15Z",
+    "htmlUrl": "https://github.com/concord-net/FlClash/releases/tag/v0.9.7",
     "assets": [
      {
-      "name": "FlClash-0.9.6-android-amd64.apk",
-      "url": "https://github.com/concord-net/FlClash/releases/download/v0.9.6/FlClash-0.9.6-android-amd64.apk",
-      "size": 51413531
+      "name": "FlClash-0.9.7-android-amd64.apk",
+      "url": "https://github.com/concord-net/FlClash/releases/download/v0.9.7/FlClash-0.9.7-android-amd64.apk",
+      "size": 51887588
      },
      {
-      "name": "FlClash-0.9.6-android-arm64.apk",
-      "url": "https://github.com/concord-net/FlClash/releases/download/v0.9.6/FlClash-0.9.6-android-arm64.apk",
-      "size": 49437143
+      "name": "FlClash-0.9.7-android-arm64.apk",
+      "url": "https://github.com/concord-net/FlClash/releases/download/v0.9.7/FlClash-0.9.7-android-arm64.apk",
+      "size": 49893320
      },
      {
-      "name": "FlClash-0.9.6-android-armv7.apk",
-      "url": "https://github.com/concord-net/FlClash/releases/download/v0.9.6/FlClash-0.9.6-android-armv7.apk",
-      "size": 47149755
+      "name": "FlClash-0.9.7-android-armv7.apk",
+      "url": "https://github.com/concord-net/FlClash/releases/download/v0.9.7/FlClash-0.9.7-android-armv7.apk",
+      "size": 47507360
      },
      {
-      "name": "FlClash-0.9.6-linux-amd64.AppImage",
-      "url": "https://github.com/concord-net/FlClash/releases/download/v0.9.6/FlClash-0.9.6-linux-amd64.AppImage",
-      "size": 57844928
+      "name": "FlClash-0.9.7-linux-amd64.AppImage",
+      "url": "https://github.com/concord-net/FlClash/releases/download/v0.9.7/FlClash-0.9.7-linux-amd64.AppImage",
+      "size": 58590400
      },
      {
-      "name": "FlClash-0.9.6-linux-amd64.deb",
-      "url": "https://github.com/concord-net/FlClash/releases/download/v0.9.6/FlClash-0.9.6-linux-amd64.deb",
-      "size": 34911916
+      "name": "FlClash-0.9.7-linux-amd64.deb",
+      "url": "https://github.com/concord-net/FlClash/releases/download/v0.9.7/FlClash-0.9.7-linux-amd64.deb",
+      "size": 35560296
      },
      {
-      "name": "FlClash-0.9.6-linux-amd64.rpm",
-      "url": "https://github.com/concord-net/FlClash/releases/download/v0.9.6/FlClash-0.9.6-linux-amd64.rpm",
-      "size": 49108656
+      "name": "FlClash-0.9.7-linux-amd64.rpm",
+      "url": "https://github.com/concord-net/FlClash/releases/download/v0.9.7/FlClash-0.9.7-linux-amd64.rpm",
+      "size": 49879079
      },
      {
-      "name": "FlClash-0.9.6-linux-arm64.AppImage",
-      "url": "https://github.com/concord-net/FlClash/releases/download/v0.9.6/FlClash-0.9.6-linux-arm64.AppImage",
-      "size": 55771520
+      "name": "FlClash-0.9.7-linux-arm64.AppImage",
+      "url": "https://github.com/concord-net/FlClash/releases/download/v0.9.7/FlClash-0.9.7-linux-arm64.AppImage",
+      "size": 56508800
      },
      {
-      "name": "FlClash-0.9.6-linux-arm64.deb",
-      "url": "https://github.com/concord-net/FlClash/releases/download/v0.9.6/FlClash-0.9.6-linux-arm64.deb",
-      "size": 32025544
+      "name": "FlClash-0.9.7-linux-arm64.deb",
+      "url": "https://github.com/concord-net/FlClash/releases/download/v0.9.7/FlClash-0.9.7-linux-arm64.deb",
+      "size": 32501900
      },
      {
-      "name": "FlClash-0.9.6-linux-arm64.rpm",
-      "url": "https://github.com/concord-net/FlClash/releases/download/v0.9.6/FlClash-0.9.6-linux-arm64.rpm",
-      "size": 47269466
+      "name": "FlClash-0.9.7-linux-arm64.rpm",
+      "url": "https://github.com/concord-net/FlClash/releases/download/v0.9.7/FlClash-0.9.7-linux-arm64.rpm",
+      "size": 48006752
      },
      {
-      "name": "FlClash-0.9.6-macos-amd64.dmg",
-      "url": "https://github.com/concord-net/FlClash/releases/download/v0.9.6/FlClash-0.9.6-macos-amd64.dmg",
-      "size": 48845415
+      "name": "FlClash-0.9.7-macos-amd64.dmg",
+      "url": "https://github.com/concord-net/FlClash/releases/download/v0.9.7/FlClash-0.9.7-macos-amd64.dmg",
+      "size": 49920166
      },
      {
-      "name": "FlClash-0.9.6-macos-arm64.dmg",
-      "url": "https://github.com/concord-net/FlClash/releases/download/v0.9.6/FlClash-0.9.6-macos-arm64.dmg",
-      "size": 45501660
+      "name": "FlClash-0.9.7-macos-arm64.dmg",
+      "url": "https://github.com/concord-net/FlClash/releases/download/v0.9.7/FlClash-0.9.7-macos-arm64.dmg",
+      "size": 46557472
      },
      {
-      "name": "FlClash-0.9.6-SHA256SUMS",
-      "url": "https://github.com/concord-net/FlClash/releases/download/v0.9.6/FlClash-0.9.6-SHA256SUMS",
+      "name": "FlClash-0.9.7-SHA256SUMS",
+      "url": "https://github.com/concord-net/FlClash/releases/download/v0.9.7/FlClash-0.9.7-SHA256SUMS",
       "size": 1494
      },
      {
-      "name": "FlClash-0.9.6-windows-amd64-portable.zip",
-      "url": "https://github.com/concord-net/FlClash/releases/download/v0.9.6/FlClash-0.9.6-windows-amd64-portable.zip",
-      "size": 57592013
+      "name": "FlClash-0.9.7-windows-amd64-portable.zip",
+      "url": "https://github.com/concord-net/FlClash/releases/download/v0.9.7/FlClash-0.9.7-windows-amd64-portable.zip",
+      "size": 58399361
      },
      {
-      "name": "FlClash-0.9.6-windows-amd64-setup.exe",
-      "url": "https://github.com/concord-net/FlClash/releases/download/v0.9.6/FlClash-0.9.6-windows-amd64-setup.exe",
-      "size": 37812520
+      "name": "FlClash-0.9.7-windows-amd64-setup.exe",
+      "url": "https://github.com/concord-net/FlClash/releases/download/v0.9.7/FlClash-0.9.7-windows-amd64-setup.exe",
+      "size": 38246079
      },
      {
-      "name": "FlClash-0.9.6-windows-arm64-portable.zip",
-      "url": "https://github.com/concord-net/FlClash/releases/download/v0.9.6/FlClash-0.9.6-windows-arm64-portable.zip",
-      "size": 54609087
+      "name": "FlClash-0.9.7-windows-arm64-portable.zip",
+      "url": "https://github.com/concord-net/FlClash/releases/download/v0.9.7/FlClash-0.9.7-windows-arm64-portable.zip",
+      "size": 55420581
      },
      {
-      "name": "FlClash-0.9.6-windows-arm64-setup.exe",
-      "url": "https://github.com/concord-net/FlClash/releases/download/v0.9.6/FlClash-0.9.6-windows-arm64-setup.exe",
-      "size": 35326497
+      "name": "FlClash-0.9.7-windows-arm64-setup.exe",
+      "url": "https://github.com/concord-net/FlClash/releases/download/v0.9.7/FlClash-0.9.7-windows-arm64-setup.exe",
+      "size": 35783700
      },
      {
       "name": "manifest.json",
-      "url": "https://github.com/concord-net/FlClash/releases/download/v0.9.6/manifest.json",
+      "url": "https://github.com/concord-net/FlClash/releases/download/v0.9.7/manifest.json",
       "size": 5313
      }
     ]
    }
   },
   "consolelabs/hidden": {
-   "stars": 15901,
+   "stars": 15911,
    "forks": 561,
    "language": "Swift",
    "license": "MIT",
    "homepage": "https://d.foundation/opensource",
-   "updatedAt": "2026-12-19T15:32:05Z",
+   "updatedAt": "2026-12-20T20:03:39Z",
    "defaultBranch": "develop",
    "release": {
     "tag": "v1.14.0",
@@ -5222,12 +5232,12 @@
    }
   },
   "continuedev/continue": {
-   "stars": 36698,
-   "forks": 5646,
+   "stars": 36701,
+   "forks": 5648,
    "language": "TypeScript",
    "license": "Apache-2.0",
    "homepage": "https://continue.dev",
-   "updatedAt": "2026-12-19T17:44:05Z",
+   "updatedAt": "2026-12-20T11:00:14Z",
    "defaultBranch": "main",
    "release": {
     "tag": "v2.0.0-vscode",
@@ -5237,8 +5247,8 @@
    }
   },
   "corentinth/it-tools": {
-   "stars": 41531,
-   "forks": 5652,
+   "stars": 41538,
+   "forks": 5654,
    "language": "Vue",
    "license": "GPL-3.0",
    "homepage": "https://it-tools.tech",
@@ -5258,8 +5268,8 @@
    }
   },
   "coreyhaines31/marketingskills": {
-   "stars": 67232,
-   "forks": 10060,
+   "stars": 67419,
+   "forks": 10099,
    "language": "JavaScript",
    "license": "MIT",
    "homepage": "https://marketing-skills.com",
@@ -5267,12 +5277,12 @@
    "defaultBranch": "main"
   },
   "crmne/spotifast": {
-   "stars": 12284,
-   "forks": 801,
+   "stars": 12336,
+   "forks": 808,
    "language": "Rust",
    "license": "MIT",
    "homepage": "https://spotifast.rocks/",
-   "updatedAt": "2026-12-18T19:40:12Z",
+   "updatedAt": "2026-12-20T19:05:44Z",
    "defaultBranch": "main",
    "release": {
     "tag": "v0.18.0",
@@ -5398,8 +5408,8 @@
    }
   },
   "cryptpad/cryptpad": {
-   "stars": 8148,
-   "forks": 889,
+   "stars": 8149,
+   "forks": 888,
    "language": "JavaScript",
    "license": "AGPL-3.0",
    "homepage": "https://cryptpad.org",
@@ -5413,12 +5423,12 @@
    }
   },
   "dani-garcia/vaultwarden": {
-   "stars": 72892,
+   "stars": 72938,
    "forks": 3663,
    "language": "Rust",
    "license": "AGPL-3.0",
    "homepage": "",
-   "updatedAt": "2026-12-18T20:54:48Z",
+   "updatedAt": "2026-12-20T19:51:00Z",
    "defaultBranch": "main",
    "release": {
     "tag": "1.37.5",
@@ -5428,8 +5438,8 @@
    }
   },
   "danielmiessler/lifeos": {
-   "stars": 21001,
-   "forks": 2625,
+   "stars": 21016,
+   "forks": 2620,
    "language": "TypeScript",
    "license": "MIT",
    "homepage": "https://ourlifeos.ai",
@@ -5443,12 +5453,12 @@
    }
   },
   "darktable-org/darktable": {
-   "stars": 13666,
-   "forks": 1556,
+   "stars": 13677,
+   "forks": 1557,
    "language": "C",
    "license": "GPL-3.0",
    "homepage": "https://www.darktable.org",
-   "updatedAt": "2026-12-19T15:50:48Z",
+   "updatedAt": "2026-12-20T17:48:25Z",
    "defaultBranch": "master",
    "release": {
     "tag": "release-5.6.2",
@@ -5504,30 +5514,30 @@
    }
   },
   "davepoon/buildwithclaude": {
-   "stars": 3876,
-   "forks": 917,
+   "stars": 3878,
+   "forks": 924,
    "language": "Python",
    "license": "MIT",
    "homepage": "https://www.buildwithclaude.com",
-   "updatedAt": "2026-12-18T12:09:42Z",
+   "updatedAt": "2026-12-20T13:26:52Z",
    "defaultBranch": "main"
   },
   "davila7/claude-code-templates": {
-   "stars": 35129,
-   "forks": 4419,
+   "stars": 35144,
+   "forks": 4440,
    "language": "Python",
    "license": "MIT",
    "homepage": "https://www.aitmpl.com",
-   "updatedAt": "2026-12-19T03:12:28Z",
+   "updatedAt": "2026-12-20T15:02:38Z",
    "defaultBranch": "main"
   },
   "deniscerri/ytdlnis": {
-   "stars": 11680,
-   "forks": 576,
+   "stars": 11697,
+   "forks": 579,
    "language": "Kotlin",
    "license": "GPL-3.0",
    "homepage": "https://ytdlnis.org",
-   "updatedAt": "2026-12-15T20:50:48Z",
+   "updatedAt": "2026-12-20T15:35:22Z",
    "defaultBranch": "main",
    "release": {
     "tag": "v1.9.1.1",
@@ -5593,12 +5603,12 @@
    }
   },
   "deusdata/codebase-memory-mcp": {
-   "stars": 50178,
+   "stars": 50201,
    "forks": 4182,
    "language": "C",
    "license": "MIT",
    "homepage": "https://deusdata.github.io/codebase-memory-mcp/",
-   "updatedAt": "2026-12-19T16:05:02Z",
+   "updatedAt": "2026-12-20T19:43:04Z",
    "defaultBranch": "main",
    "release": {
     "tag": "v0.13.0",
@@ -5759,8 +5769,8 @@
    }
   },
   "devtoys-app/devtoys": {
-   "stars": 32413,
-   "forks": 1813,
+   "stars": 32417,
+   "forks": 1812,
    "language": "C#",
    "license": "MIT",
    "homepage": "https://devtoys.app/",
@@ -5780,8 +5790,8 @@
    }
   },
   "dietrichgebert/ponytail": {
-   "stars": 216546,
-   "forks": 12741,
+   "stars": 217131,
+   "forks": 12793,
    "language": "JavaScript",
    "license": "MIT",
    "homepage": "https://ponytail.dev",
@@ -5795,36 +5805,36 @@
    }
   },
   "diningfactory/panda-vpn-pro": {
-   "stars": 19216,
+   "stars": 19260,
    "forks": 459,
    "language": "",
    "license": "Apache-2.0",
    "homepage": "https://free-5620788.webadorsite.com/",
-   "updatedAt": "2026-12-19T10:07:37Z",
+   "updatedAt": "2026-12-20T20:09:34Z",
    "defaultBranch": "main",
    "release": null
   },
   "dolphin-emu/dolphin": {
-   "stars": 15987,
-   "forks": 3472,
+   "stars": 15993,
+   "forks": 3474,
    "language": "C++",
    "license": "NOASSERTION",
    "homepage": "https://dolphin-emu.org",
-   "updatedAt": "2026-12-19T11:34:41Z",
+   "updatedAt": "2026-12-19T23:55:58Z",
    "defaultBranch": "master",
    "release": null
   },
   "doorlessai/stickman-video-director": {
-   "stars": 12711,
-   "forks": 2114,
+   "stars": 12859,
+   "forks": 2136,
    "language": "Python",
    "license": "MIT",
    "homepage": "https://doorlessai.github.io/stickman-video-director/",
-   "updatedAt": "2026-12-18T13:13:25Z",
+   "updatedAt": "2026-12-20T12:46:26Z",
    "defaultBranch": "main"
   },
   "drduh/macos-security-and-privacy-guide": {
-   "stars": 22634,
+   "stars": 22633,
    "forks": 1473,
    "language": "Shell",
    "license": "MIT",
@@ -5834,12 +5844,12 @@
    "release": null
   },
   "easytier/easytier": {
-   "stars": 15744,
-   "forks": 1642,
+   "stars": 15769,
+   "forks": 1643,
    "language": "Rust",
    "license": "LGPL-3.0",
    "homepage": "https://easytier.cn",
-   "updatedAt": "2026-12-19T16:32:38Z",
+   "updatedAt": "2026-12-20T20:28:37Z",
    "defaultBranch": "main",
    "release": {
     "tag": "v2.6.4",
@@ -6000,8 +6010,8 @@
    }
   },
   "el4cteo/blender-skills": {
-   "stars": 6825,
-   "forks": 615,
+   "stars": 6925,
+   "forks": 622,
    "language": "Python",
    "license": "MIT",
    "homepage": "",
@@ -6009,17 +6019,17 @@
    "defaultBranch": "main"
   },
   "elementalsouls/claude-bughunter": {
-   "stars": 39668,
-   "forks": 3656,
+   "stars": 39899,
+   "forks": 3667,
    "language": "Python",
    "license": "MIT",
    "homepage": "https://elementalsouls.github.io/Claude-BugHunter/",
-   "updatedAt": "2026-12-19T04:27:39Z",
+   "updatedAt": "2026-12-20T04:28:36Z",
    "defaultBranch": "main"
   },
   "emilkowalski/skills": {
-   "stars": 66807,
-   "forks": 4066,
+   "stars": 66988,
+   "forks": 4078,
    "language": "Markdown",
    "license": "MIT",
    "homepage": "https://aiforui.dev/skills",
@@ -6027,12 +6037,12 @@
    "defaultBranch": "main"
   },
   "ente/ente": {
-   "stars": 31182,
-   "forks": 2009,
+   "stars": 31205,
+   "forks": 2007,
    "language": "Dart",
    "license": "AGPL-3.0",
    "homepage": "https://ente.com",
-   "updatedAt": "2026-12-19T11:09:57Z",
+   "updatedAt": "2026-12-20T10:59:23Z",
    "defaultBranch": "main",
    "release": {
     "tag": "ente-cli-v0.4.9",
@@ -6078,12 +6088,12 @@
    }
   },
   "espanso/espanso": {
-   "stars": 14978,
-   "forks": 520,
+   "stars": 14982,
+   "forks": 522,
    "language": "Rust",
    "license": "GPL-3.0",
    "homepage": "https://espanso.org",
-   "updatedAt": "2026-12-18T19:46:26Z",
+   "updatedAt": "2026-12-20T17:31:07Z",
    "defaultBranch": "dev",
    "release": {
     "tag": "v2.4.1",
@@ -6124,8 +6134,8 @@
    }
   },
   "evil0ctal/douyin_tiktok_download_api": {
-   "stars": 21994,
-   "forks": 3048,
+   "stars": 22019,
+   "forks": 3052,
    "language": "Python",
    "license": "Apache-2.0",
    "homepage": "https://douyin.wtf",
@@ -6139,12 +6149,12 @@
    }
   },
   "excalidraw/excalidraw": {
-   "stars": 137685,
-   "forks": 16682,
+   "stars": 137727,
+   "forks": 16690,
    "language": "TypeScript",
    "license": "MIT",
    "homepage": "https://excalidraw.com",
-   "updatedAt": "2026-12-19T14:43:49Z",
+   "updatedAt": "2026-12-20T12:13:42Z",
    "defaultBranch": "master",
    "release": {
     "tag": "v0.18.1",
@@ -6155,7 +6165,7 @@
   },
   "feathersjs/feathers": {
    "stars": 15264,
-   "forks": 815,
+   "forks": 816,
    "language": "TypeScript",
    "license": "MIT",
    "homepage": "https://feathersjs.com",
@@ -6169,12 +6179,12 @@
    }
   },
   "ffmpeg/ffmpeg": {
-   "stars": 69924,
-   "forks": 15052,
+   "stars": 69997,
+   "forks": 15061,
    "language": "C",
    "license": "NOASSERTION",
    "homepage": "https://ffmpeg.org/",
-   "updatedAt": "2026-12-19T20:18:11Z",
+   "updatedAt": "2026-12-20T20:17:17Z",
    "defaultBranch": "master",
    "release": null
   },
@@ -6184,7 +6194,7 @@
    "language": "C",
    "license": "MIT",
    "homepage": "https://ffmpegwasm.netlify.app",
-   "updatedAt": "2026-12-19T04:17:10Z",
+   "updatedAt": "2026-12-20T19:44:30Z",
    "defaultBranch": "main",
    "release": {
     "tag": "v12.15",
@@ -6194,12 +6204,12 @@
    }
   },
   "files-community/files": {
-   "stars": 47379,
-   "forks": 3093,
+   "stars": 47419,
+   "forks": 3097,
    "language": "C#",
    "license": "MIT",
    "homepage": "https://files.community",
-   "updatedAt": "2026-12-17T23:14:06Z",
+   "updatedAt": "2026-12-20T17:29:26Z",
    "defaultBranch": "main",
    "release": {
     "tag": "v4.4",
@@ -6209,8 +6219,8 @@
    }
   },
   "filosottile/age": {
-   "stars": 24982,
-   "forks": 714,
+   "stars": 24997,
+   "forks": 713,
    "language": "Go",
    "license": "BSD-3-Clause",
    "homepage": "https://age-encryption.org",
@@ -6315,8 +6325,8 @@
    }
   },
   "fingerprintjs/fingerprintjs": {
-   "stars": 29015,
-   "forks": 2664,
+   "stars": 29016,
+   "forks": 2663,
    "language": "TypeScript",
    "license": "MIT",
    "homepage": "https://fingerprint.com/github/",
@@ -6330,12 +6340,12 @@
    }
   },
   "firecrawl/firecrawl": {
-   "stars": 221954,
-   "forks": 11686,
+   "stars": 222315,
+   "forks": 11697,
    "language": "TypeScript",
    "license": "AGPL-3.0",
    "homepage": "https://firecrawl.dev",
-   "updatedAt": "2026-12-18T23:07:23Z",
+   "updatedAt": "2026-12-20T20:35:54Z",
    "defaultBranch": "main",
    "release": {
     "tag": "v2.11.0",
@@ -6345,12 +6355,12 @@
    }
   },
   "floorp-projects/floorp": {
-   "stars": 8546,
-   "forks": 290,
+   "stars": 8552,
+   "forks": 289,
    "language": "TypeScript",
    "license": "MPL-2.0",
    "homepage": "https://floorp.app",
-   "updatedAt": "2026-12-19T18:26:51Z",
+   "updatedAt": "2026-12-20T19:50:23Z",
    "defaultBranch": "main",
    "release": {
     "tag": "v12.21.6",
@@ -6441,7 +6451,7 @@
    }
   },
   "flow-launcher/flow.launcher": {
-   "stars": 16367,
+   "stars": 16377,
    "forks": 718,
    "language": "C#",
    "license": "MIT",
@@ -6477,8 +6487,8 @@
    }
   },
   "freecodecamp/devdocs": {
-   "stars": 39734,
-   "forks": 2665,
+   "stars": 39739,
+   "forks": 2666,
    "language": "Ruby",
    "license": "MPL-2.0",
    "homepage": "https://devdocs.io",
@@ -6487,26 +6497,26 @@
    "release": null
   },
   "freetubeapp/freetube": {
-   "stars": 22756,
+   "stars": 22766,
    "forks": 1659,
    "language": "Vue",
    "license": "AGPL-3.0",
    "homepage": "https://freetubeapp.io/",
-   "updatedAt": "2026-12-19T17:51:50Z",
+   "updatedAt": "2026-12-20T15:51:43Z",
    "defaultBranch": "development",
    "release": null
   },
   "garrytan/gstack": {
-   "stars": 144993,
-   "forks": 21470,
+   "stars": 145126,
+   "forks": 21476,
    "language": "TypeScript",
    "license": "MIT",
    "homepage": "",
-   "updatedAt": "2026-12-19T20:16:42Z",
+   "updatedAt": "2026-12-20T20:31:37Z",
    "defaultBranch": "main"
   },
   "geekjourneyx/md2wechat-skill": {
-   "stars": 3852,
+   "stars": 3856,
    "forks": 428,
    "language": "Go",
    "license": "NOASSERTION",
@@ -6515,139 +6525,154 @@
    "defaultBranch": "main"
   },
   "gelenmedya/rustyfiles": {
-   "stars": 15673,
-   "forks": 936,
+   "stars": 16670,
+   "forks": 985,
    "language": "Rust",
    "license": "MIT",
    "homepage": "https://rustyfiles.com",
-   "updatedAt": "2026-12-19T20:19:06Z",
+   "updatedAt": "2026-12-20T19:26:45Z",
    "defaultBranch": "main",
    "release": {
-    "tag": "v1.3.1",
-    "publishedAt": "2026-12-19T07:18:05Z",
-    "htmlUrl": "https://github.com/gelenmedya/rustyfiles/releases/tag/v1.3.1",
+    "tag": "v1.3.2",
+    "publishedAt": "2026-12-20T18:26:03Z",
+    "htmlUrl": "https://github.com/gelenmedya/rustyfiles/releases/tag/v1.3.2",
     "assets": [
      {
       "name": "assets.osx.json",
-      "url": "https://github.com/gelenmedya/rustyfiles/releases/download/v1.3.1/assets.osx.json",
+      "url": "https://github.com/gelenmedya/rustyfiles/releases/download/v1.3.2/assets.osx.json",
       "size": 210
      },
      {
       "name": "RELEASES",
-      "url": "https://github.com/gelenmedya/rustyfiles/releases/download/v1.3.1/RELEASES",
+      "url": "https://github.com/gelenmedya/rustyfiles/releases/download/v1.3.2/RELEASES",
       "size": 80
      },
      {
       "name": "RELEASES-osx",
-      "url": "https://github.com/gelenmedya/rustyfiles/releases/download/v1.3.1/RELEASES-osx",
+      "url": "https://github.com/gelenmedya/rustyfiles/releases/download/v1.3.2/RELEASES-osx",
       "size": 166
      },
      {
       "name": "releases.osx.json",
-      "url": "https://github.com/gelenmedya/rustyfiles/releases/download/v1.3.1/releases.osx.json",
+      "url": "https://github.com/gelenmedya/rustyfiles/releases/download/v1.3.2/releases.osx.json",
       "size": 751
      },
      {
       "name": "releases.win-arm64.json",
-      "url": "https://github.com/gelenmedya/rustyfiles/releases/download/v1.3.1/releases.win-arm64.json",
+      "url": "https://github.com/gelenmedya/rustyfiles/releases/download/v1.3.2/releases.win-arm64.json",
       "size": 518
      },
      {
       "name": "releases.win.json",
-      "url": "https://github.com/gelenmedya/rustyfiles/releases/download/v1.3.1/releases.win.json",
+      "url": "https://github.com/gelenmedya/rustyfiles/releases/download/v1.3.2/releases.win.json",
       "size": 498
      },
      {
-      "name": "rustyfiles-1.3.1-delta.nupkg",
-      "url": "https://github.com/gelenmedya/rustyfiles/releases/download/v1.3.1/rustyfiles-1.3.1-delta.nupkg",
-      "size": 23708451
+      "name": "rustyfiles-1.3.2-delta.nupkg",
+      "url": "https://github.com/gelenmedya/rustyfiles/releases/download/v1.3.2/rustyfiles-1.3.2-delta.nupkg",
+      "size": 27658606
      },
      {
-      "name": "rustyfiles-1.3.1-full.nupkg",
-      "url": "https://github.com/gelenmedya/rustyfiles/releases/download/v1.3.1/rustyfiles-1.3.1-full.nupkg",
-      "size": 67976544
+      "name": "rustyfiles-1.3.2-full.nupkg",
+      "url": "https://github.com/gelenmedya/rustyfiles/releases/download/v1.3.2/rustyfiles-1.3.2-full.nupkg",
+      "size": 69061406
      },
      {
-      "name": "rustyfiles-1.3.1-osx-delta.nupkg",
-      "url": "https://github.com/gelenmedya/rustyfiles/releases/download/v1.3.1/rustyfiles-1.3.1-osx-delta.nupkg",
-      "size": 7305383
+      "name": "rustyfiles-1.3.2-osx-delta.nupkg",
+      "url": "https://github.com/gelenmedya/rustyfiles/releases/download/v1.3.2/rustyfiles-1.3.2-osx-delta.nupkg",
+      "size": 6704953
      },
      {
-      "name": "rustyfiles-1.3.1-osx-full.nupkg",
-      "url": "https://github.com/gelenmedya/rustyfiles/releases/download/v1.3.1/rustyfiles-1.3.1-osx-full.nupkg",
-      "size": 20708969
+      "name": "rustyfiles-1.3.2-osx-full.nupkg",
+      "url": "https://github.com/gelenmedya/rustyfiles/releases/download/v1.3.2/rustyfiles-1.3.2-osx-full.nupkg",
+      "size": 20817291
      },
      {
-      "name": "rustyfiles-1.3.1-win-arm64-delta.nupkg",
-      "url": "https://github.com/gelenmedya/rustyfiles/releases/download/v1.3.1/rustyfiles-1.3.1-win-arm64-delta.nupkg",
-      "size": 23530922
+      "name": "rustyfiles-1.3.2-win-arm64-delta.nupkg",
+      "url": "https://github.com/gelenmedya/rustyfiles/releases/download/v1.3.2/rustyfiles-1.3.2-win-arm64-delta.nupkg",
+      "size": 27673399
      },
      {
-      "name": "rustyfiles-1.3.1-win-arm64-full.nupkg",
-      "url": "https://github.com/gelenmedya/rustyfiles/releases/download/v1.3.1/rustyfiles-1.3.1-win-arm64-full.nupkg",
-      "size": 65098529
+      "name": "rustyfiles-1.3.2-win-arm64-full.nupkg",
+      "url": "https://github.com/gelenmedya/rustyfiles/releases/download/v1.3.2/rustyfiles-1.3.2-win-arm64-full.nupkg",
+      "size": 66307750
+     },
+     {
+      "name": "rustyfiles-linux-aarch64.AppImage",
+      "url": "https://github.com/gelenmedya/rustyfiles/releases/download/v1.3.2/rustyfiles-linux-aarch64.AppImage",
+      "size": 57616904
+     },
+     {
+      "name": "rustyfiles-linux-aarch64.deb",
+      "url": "https://github.com/gelenmedya/rustyfiles/releases/download/v1.3.2/rustyfiles-linux-aarch64.deb",
+      "size": 40409592
+     },
+     {
+      "name": "rustyfiles-linux-aarch64.rpm",
+      "url": "https://github.com/gelenmedya/rustyfiles/releases/download/v1.3.2/rustyfiles-linux-aarch64.rpm",
+      "size": 62024386
      },
      {
       "name": "rustyfiles-linux-SHA256SUMS",
-      "url": "https://github.com/gelenmedya/rustyfiles/releases/download/v1.3.1/rustyfiles-linux-SHA256SUMS",
-      "size": 287
+      "url": "https://github.com/gelenmedya/rustyfiles/releases/download/v1.3.2/rustyfiles-linux-SHA256SUMS",
+      "size": 577
      },
      {
       "name": "rustyfiles-linux-x86_64.AppImage",
-      "url": "https://github.com/gelenmedya/rustyfiles/releases/download/v1.3.1/rustyfiles-linux-x86_64.AppImage",
-      "size": 58296824
+      "url": "https://github.com/gelenmedya/rustyfiles/releases/download/v1.3.2/rustyfiles-linux-x86_64.AppImage",
+      "size": 60312056
      },
      {
       "name": "rustyfiles-linux-x86_64.deb",
-      "url": "https://github.com/gelenmedya/rustyfiles/releases/download/v1.3.1/rustyfiles-linux-x86_64.deb",
-      "size": 42998808
+      "url": "https://github.com/gelenmedya/rustyfiles/releases/download/v1.3.2/rustyfiles-linux-x86_64.deb",
+      "size": 44378144
      },
      {
       "name": "rustyfiles-linux-x86_64.rpm",
-      "url": "https://github.com/gelenmedya/rustyfiles/releases/download/v1.3.1/rustyfiles-linux-x86_64.rpm",
-      "size": 62635137
+      "url": "https://github.com/gelenmedya/rustyfiles/releases/download/v1.3.2/rustyfiles-linux-x86_64.rpm",
+      "size": 64787762
      },
      {
       "name": "rustyfiles-mac-arm64.dmg",
-      "url": "https://github.com/gelenmedya/rustyfiles/releases/download/v1.3.1/rustyfiles-mac-arm64.dmg",
-      "size": 21018004
+      "url": "https://github.com/gelenmedya/rustyfiles/releases/download/v1.3.2/rustyfiles-mac-arm64.dmg",
+      "size": 21275457
      },
      {
       "name": "rustyfiles-mac.dmg",
-      "url": "https://github.com/gelenmedya/rustyfiles/releases/download/v1.3.1/rustyfiles-mac.dmg",
-      "size": 21018004
+      "url": "https://github.com/gelenmedya/rustyfiles/releases/download/v1.3.2/rustyfiles-mac.dmg",
+      "size": 21275457
      },
      {
       "name": "rustyfiles-osx-Portable.zip",
-      "url": "https://github.com/gelenmedya/rustyfiles/releases/download/v1.3.1/rustyfiles-osx-Portable.zip",
-      "size": 20730316
+      "url": "https://github.com/gelenmedya/rustyfiles/releases/download/v1.3.2/rustyfiles-osx-Portable.zip",
+      "size": 20838870
      },
      {
       "name": "rustyfiles-win-arm64-Portable.zip",
-      "url": "https://github.com/gelenmedya/rustyfiles/releases/download/v1.3.1/rustyfiles-win-arm64-Portable.zip",
-      "size": 63707131
+      "url": "https://github.com/gelenmedya/rustyfiles/releases/download/v1.3.2/rustyfiles-win-arm64-Portable.zip",
+      "size": 64916352
      },
      {
       "name": "rustyfiles-win-arm64-Setup.exe",
-      "url": "https://github.com/gelenmedya/rustyfiles/releases/download/v1.3.1/rustyfiles-win-arm64-Setup.exe",
-      "size": 71387937
+      "url": "https://github.com/gelenmedya/rustyfiles/releases/download/v1.3.2/rustyfiles-win-arm64-Setup.exe",
+      "size": 72597158
      },
      {
       "name": "rustyfiles-win-Portable.zip",
-      "url": "https://github.com/gelenmedya/rustyfiles/releases/download/v1.3.1/rustyfiles-win-Portable.zip",
-      "size": 66585150
+      "url": "https://github.com/gelenmedya/rustyfiles/releases/download/v1.3.2/rustyfiles-win-Portable.zip",
+      "size": 67670011
      },
      {
       "name": "rustyfiles-win-Setup.exe",
-      "url": "https://github.com/gelenmedya/rustyfiles/releases/download/v1.3.1/rustyfiles-win-Setup.exe",
-      "size": 75872096
+      "url": "https://github.com/gelenmedya/rustyfiles/releases/download/v1.3.2/rustyfiles-win-Setup.exe",
+      "size": 76956958
      }
     ]
    }
   },
   "getlantern/lantern": {
-   "stars": 17240,
-   "forks": 11035,
+   "stars": 17256,
+   "forks": 11034,
    "language": "Dart",
    "license": "GPL-3.0",
    "homepage": "",
@@ -6747,12 +6772,12 @@
    }
   },
   "getopenscreen/openscreen": {
-   "stars": 9708,
-   "forks": 706,
+   "stars": 9755,
+   "forks": 711,
    "language": "TypeScript",
    "license": "MIT",
    "homepage": "https://getopenscreen.com/",
-   "updatedAt": "2026-12-19T19:51:32Z",
+   "updatedAt": "2026-12-20T18:44:12Z",
    "defaultBranch": "main",
    "release": {
     "tag": "v2.5.0",
@@ -6843,12 +6868,12 @@
    }
   },
   "ggml-org/llama.cpp": {
-   "stars": 139875,
-   "forks": 27446,
+   "stars": 139986,
+   "forks": 27502,
    "language": "C++",
    "license": "MIT",
    "homepage": "https://llama.app",
-   "updatedAt": "2026-12-19T20:05:56Z",
+   "updatedAt": "2026-12-20T20:31:44Z",
    "defaultBranch": "master",
    "release": {
     "tag": "v1.2.0",
@@ -6864,7 +6889,7 @@
    }
   },
   "gildas-lormeau/singlefile": {
-   "stars": 23201,
+   "stars": 23220,
    "forks": 1455,
    "language": "JavaScript",
    "license": "AGPL-3.0",
@@ -6890,8 +6915,8 @@
    }
   },
   "github/awesome-copilot": {
-   "stars": 42274,
-   "forks": 5606,
+   "stars": 42294,
+   "forks": 5615,
    "language": "JavaScript",
    "license": "MIT",
    "homepage": "https://awesome-copilot.github.com/",
@@ -6899,7 +6924,7 @@
    "defaultBranch": "main"
   },
   "glushchenko/fsnotes": {
-   "stars": 7647,
+   "stars": 7649,
    "forks": 598,
    "language": "Swift",
    "license": "MIT",
@@ -6920,18 +6945,18 @@
    }
   },
   "gnome/gimp": {
-   "stars": 6675,
-   "forks": 942,
+   "stars": 6677,
+   "forks": 943,
    "language": "C",
    "license": "NOASSERTION",
    "homepage": "https://gitlab.gnome.org/GNOME/gimp",
-   "updatedAt": "2026-12-19T20:05:54Z",
+   "updatedAt": "2026-12-20T19:21:12Z",
    "defaultBranch": "master",
    "release": null
   },
   "godotengine/godot": {
-   "stars": 122490,
-   "forks": 28039,
+   "stars": 122551,
+   "forks": 28059,
    "language": "C++",
    "license": "MIT",
    "homepage": "https://godotengine.org",
@@ -7096,17 +7121,17 @@
    }
   },
   "google/elephant-goldfish-model": {
-   "stars": 27645,
-   "forks": 2059,
+   "stars": 27749,
+   "forks": 2069,
    "language": "Python",
    "license": "Apache-2.0",
    "homepage": "https://egm.dev",
-   "updatedAt": "2026-12-19T01:41:07Z",
+   "updatedAt": "2026-12-20T13:32:47Z",
    "defaultBranch": "main"
   },
   "googleworkspace/cli": {
-   "stars": 32834,
-   "forks": 2049,
+   "stars": 32849,
+   "forks": 2054,
    "language": "Rust",
    "license": "Apache-2.0",
    "homepage": "https://developers.google.com/workspace/guides/workspace-cli",
@@ -7114,12 +7139,12 @@
    "defaultBranch": "main"
   },
   "gopeedlab/gopeed": {
-   "stars": 30189,
+   "stars": 30235,
    "forks": 1983,
    "language": "Go",
    "license": "GPL-3.0",
    "homepage": "https://gopeed.com",
-   "updatedAt": "2026-12-19T01:40:33Z",
+   "updatedAt": "2026-12-20T14:21:13Z",
    "defaultBranch": "main",
    "release": {
     "tag": "v2.0.0",
@@ -7280,8 +7305,8 @@
    }
   },
   "gorhill/ublock": {
-   "stars": 70369,
-   "forks": 4496,
+   "stars": 70394,
+   "forks": 4498,
    "language": "JavaScript",
    "license": "GPL-3.0",
    "homepage": "",
@@ -7311,8 +7336,8 @@
    }
   },
   "graphify-labs/graphify": {
-   "stars": 162767,
-   "forks": 15737,
+   "stars": 163165,
+   "forks": 15776,
    "language": "Python",
    "license": "Apache-2.0",
    "homepage": "graphify.com",
@@ -7332,22 +7357,22 @@
    }
   },
   "graphiteeditor/graphite": {
-   "stars": 28291,
-   "forks": 1381,
+   "stars": 28299,
+   "forks": 1382,
    "language": "Rust",
    "license": "Apache-2.0",
    "homepage": "https://graphite.art",
-   "updatedAt": "2026-12-19T17:48:19Z",
+   "updatedAt": "2026-12-20T18:04:05Z",
    "defaultBranch": "master",
    "release": null
   },
   "h4ckf0r0day/obscura": {
-   "stars": 42010,
-   "forks": 3416,
+   "stars": 42212,
+   "forks": 3433,
    "language": "Rust",
    "license": "Apache-2.0",
    "homepage": "https://obscura.sh",
-   "updatedAt": "2026-12-19T20:12:27Z",
+   "updatedAt": "2026-12-20T12:16:00Z",
    "defaultBranch": "main",
    "release": {
     "tag": "v0.2.9",
@@ -7468,23 +7493,23 @@
    }
   },
   "hagezi/dns-blocklists": {
-   "stars": 29932,
+   "stars": 29970,
    "forks": 909,
    "language": "Text",
    "license": "GPL-3.0",
    "homepage": "",
-   "updatedAt": "2026-12-19T15:30:36Z",
+   "updatedAt": "2026-12-20T15:32:37Z",
    "defaultBranch": "main",
    "release": {
-    "tag": "37522026.353.55463",
-    "publishedAt": "2026-12-19T15:24:26Z",
-    "htmlUrl": "https://github.com/hagezi/dns-blocklists/releases/tag/37522026.353.55463",
+    "tag": "37522026.354.55561",
+    "publishedAt": "2026-12-20T15:26:04Z",
+    "htmlUrl": "https://github.com/hagezi/dns-blocklists/releases/tag/37522026.354.55561",
     "assets": []
    }
   },
   "hajimehoshi/ebiten": {
    "stars": 13726,
-   "forks": 824,
+   "forks": 825,
    "language": "Go",
    "license": "Apache-2.0",
    "homepage": "https://ebitengine.org",
@@ -7498,158 +7523,158 @@
    }
   },
   "handbrake/handbrake": {
-   "stars": 25447,
-   "forks": 1795,
+   "stars": 25455,
+   "forks": 1797,
    "language": "C",
    "license": "NOASSERTION",
    "homepage": "https://handbrake.fr",
-   "updatedAt": "2026-12-18T19:57:57Z",
+   "updatedAt": "2026-12-20T17:47:33Z",
    "defaultBranch": "master",
    "release": {
-    "tag": "1.11.2",
-    "publishedAt": "2026-06-07T19:08:25Z",
-    "htmlUrl": "https://github.com/HandBrake/HandBrake/releases/tag/1.11.2",
+    "tag": "1.12.0",
+    "publishedAt": "2026-12-20T19:02:19Z",
+    "htmlUrl": "https://github.com/HandBrake/HandBrake/releases/tag/1.12.0",
     "assets": [
      {
-      "name": "HandBrake-1.11.2-arm64-Win_GUI.exe",
-      "url": "https://github.com/HandBrake/HandBrake/releases/download/1.11.2/HandBrake-1.11.2-arm64-Win_GUI.exe",
-      "size": 18595792
+      "name": "HandBrake-1.12.0-arm64-Win_GUI.exe",
+      "url": "https://github.com/HandBrake/HandBrake/releases/download/1.12.0/HandBrake-1.12.0-arm64-Win_GUI.exe",
+      "size": 19820264
      },
      {
-      "name": "HandBrake-1.11.2-arm64-Win_GUI.exe.sig",
-      "url": "https://github.com/HandBrake/HandBrake/releases/download/1.11.2/HandBrake-1.11.2-arm64-Win_GUI.exe.sig",
+      "name": "HandBrake-1.12.0-arm64-Win_GUI.exe.sig",
+      "url": "https://github.com/HandBrake/HandBrake/releases/download/1.12.0/HandBrake-1.12.0-arm64-Win_GUI.exe.sig",
       "size": 566
      },
      {
-      "name": "HandBrake-1.11.2-arm64-Win_GUI.zip",
-      "url": "https://github.com/HandBrake/HandBrake/releases/download/1.11.2/HandBrake-1.11.2-arm64-Win_GUI.zip",
-      "size": 27418450
+      "name": "HandBrake-1.12.0-arm64-Win_GUI.zip",
+      "url": "https://github.com/HandBrake/HandBrake/releases/download/1.12.0/HandBrake-1.12.0-arm64-Win_GUI.zip",
+      "size": 28963737
      },
      {
-      "name": "HandBrake-1.11.2-arm64-Win_GUI.zip.sig",
-      "url": "https://github.com/HandBrake/HandBrake/releases/download/1.11.2/HandBrake-1.11.2-arm64-Win_GUI.zip.sig",
+      "name": "HandBrake-1.12.0-arm64-Win_GUI.zip.sig",
+      "url": "https://github.com/HandBrake/HandBrake/releases/download/1.12.0/HandBrake-1.12.0-arm64-Win_GUI.zip.sig",
       "size": 566
      },
      {
-      "name": "HandBrake-1.11.2-source.tar.bz2",
-      "url": "https://github.com/HandBrake/HandBrake/releases/download/1.11.2/HandBrake-1.11.2-source.tar.bz2",
-      "size": 11761530
+      "name": "HandBrake-1.12.0-source.tar.bz2",
+      "url": "https://github.com/HandBrake/HandBrake/releases/download/1.12.0/HandBrake-1.12.0-source.tar.bz2",
+      "size": 11834582
      },
      {
-      "name": "HandBrake-1.11.2-source.tar.bz2.sig",
-      "url": "https://github.com/HandBrake/HandBrake/releases/download/1.11.2/HandBrake-1.11.2-source.tar.bz2.sig",
+      "name": "HandBrake-1.12.0-source.tar.bz2.sig",
+      "url": "https://github.com/HandBrake/HandBrake/releases/download/1.12.0/HandBrake-1.12.0-source.tar.bz2.sig",
       "size": 566
      },
      {
-      "name": "HandBrake-1.11.2-x86_64-Win_GUI.exe",
-      "url": "https://github.com/HandBrake/HandBrake/releases/download/1.11.2/HandBrake-1.11.2-x86_64-Win_GUI.exe",
-      "size": 25331264
+      "name": "HandBrake-1.12.0-x86_64-Win_GUI.exe",
+      "url": "https://github.com/HandBrake/HandBrake/releases/download/1.12.0/HandBrake-1.12.0-x86_64-Win_GUI.exe",
+      "size": 26790128
      },
      {
-      "name": "HandBrake-1.11.2-x86_64-Win_GUI.exe.sig",
-      "url": "https://github.com/HandBrake/HandBrake/releases/download/1.11.2/HandBrake-1.11.2-x86_64-Win_GUI.exe.sig",
+      "name": "HandBrake-1.12.0-x86_64-Win_GUI.exe.sig",
+      "url": "https://github.com/HandBrake/HandBrake/releases/download/1.12.0/HandBrake-1.12.0-x86_64-Win_GUI.exe.sig",
       "size": 566
      },
      {
-      "name": "HandBrake-1.11.2-x86_64-Win_GUI.zip",
-      "url": "https://github.com/HandBrake/HandBrake/releases/download/1.11.2/HandBrake-1.11.2-x86_64-Win_GUI.zip",
-      "size": 34937681
+      "name": "HandBrake-1.12.0-x86_64-Win_GUI.zip",
+      "url": "https://github.com/HandBrake/HandBrake/releases/download/1.12.0/HandBrake-1.12.0-x86_64-Win_GUI.zip",
+      "size": 36891345
      },
      {
-      "name": "HandBrake-1.11.2-x86_64-Win_GUI.zip.sig",
-      "url": "https://github.com/HandBrake/HandBrake/releases/download/1.11.2/HandBrake-1.11.2-x86_64-Win_GUI.zip.sig",
+      "name": "HandBrake-1.12.0-x86_64-Win_GUI.zip.sig",
+      "url": "https://github.com/HandBrake/HandBrake/releases/download/1.12.0/HandBrake-1.12.0-x86_64-Win_GUI.zip.sig",
       "size": 566
      },
      {
-      "name": "HandBrake-1.11.2-x86_64.flatpak",
-      "url": "https://github.com/HandBrake/HandBrake/releases/download/1.11.2/HandBrake-1.11.2-x86_64.flatpak",
-      "size": 29772536
+      "name": "HandBrake-1.12.0-x86_64.flatpak",
+      "url": "https://github.com/HandBrake/HandBrake/releases/download/1.12.0/HandBrake-1.12.0-x86_64.flatpak",
+      "size": 33169880
      },
      {
-      "name": "HandBrake-1.11.2-x86_64.flatpak.sig",
-      "url": "https://github.com/HandBrake/HandBrake/releases/download/1.11.2/HandBrake-1.11.2-x86_64.flatpak.sig",
+      "name": "HandBrake-1.12.0-x86_64.flatpak.sig",
+      "url": "https://github.com/HandBrake/HandBrake/releases/download/1.12.0/HandBrake-1.12.0-x86_64.flatpak.sig",
       "size": 566
      },
      {
-      "name": "HandBrake-1.11.2.dmg",
-      "url": "https://github.com/HandBrake/HandBrake/releases/download/1.11.2/HandBrake-1.11.2.dmg",
-      "size": 47978117
+      "name": "HandBrake-1.12.0.dmg",
+      "url": "https://github.com/HandBrake/HandBrake/releases/download/1.12.0/HandBrake-1.12.0.dmg",
+      "size": 51164193
      },
      {
-      "name": "HandBrake-1.11.2.dmg.sig",
-      "url": "https://github.com/HandBrake/HandBrake/releases/download/1.11.2/HandBrake-1.11.2.dmg.sig",
+      "name": "HandBrake-1.12.0.dmg.sig",
+      "url": "https://github.com/HandBrake/HandBrake/releases/download/1.12.0/HandBrake-1.12.0.dmg.sig",
       "size": 566
      },
      {
-      "name": "HandBrake.Plugin.IntelMediaSDK-1.11.2-x86_64.flatpak",
-      "url": "https://github.com/HandBrake/HandBrake/releases/download/1.11.2/HandBrake.Plugin.IntelMediaSDK-1.11.2-x86_64.flatpak",
-      "size": 13242872
+      "name": "HandBrake.Plugin.IntelMediaSDK-1.12.0-x86_64.flatpak",
+      "url": "https://github.com/HandBrake/HandBrake/releases/download/1.12.0/HandBrake.Plugin.IntelMediaSDK-1.12.0-x86_64.flatpak",
+      "size": 14300512
      },
      {
-      "name": "HandBrake.Plugin.IntelMediaSDK-1.11.2-x86_64.flatpak.sig",
-      "url": "https://github.com/HandBrake/HandBrake/releases/download/1.11.2/HandBrake.Plugin.IntelMediaSDK-1.11.2-x86_64.flatpak.sig",
+      "name": "HandBrake.Plugin.IntelMediaSDK-1.12.0-x86_64.flatpak.sig",
+      "url": "https://github.com/HandBrake/HandBrake/releases/download/1.12.0/HandBrake.Plugin.IntelMediaSDK-1.12.0-x86_64.flatpak.sig",
       "size": 566
      },
      {
-      "name": "HandBrakeCLI-1.11.2-win-aarch64.zip",
-      "url": "https://github.com/HandBrake/HandBrake/releases/download/1.11.2/HandBrakeCLI-1.11.2-win-aarch64.zip",
-      "size": 19316730
+      "name": "HandBrakeCLI-1.12.0-win-aarch64.zip",
+      "url": "https://github.com/HandBrake/HandBrake/releases/download/1.12.0/HandBrakeCLI-1.12.0-win-aarch64.zip",
+      "size": 20443202
      },
      {
-      "name": "HandBrakeCLI-1.11.2-win-aarch64.zip.sig",
-      "url": "https://github.com/HandBrake/HandBrake/releases/download/1.11.2/HandBrakeCLI-1.11.2-win-aarch64.zip.sig",
+      "name": "HandBrakeCLI-1.12.0-win-aarch64.zip.sig",
+      "url": "https://github.com/HandBrake/HandBrake/releases/download/1.12.0/HandBrakeCLI-1.12.0-win-aarch64.zip.sig",
       "size": 566
      },
      {
-      "name": "HandBrakeCLI-1.11.2-win-x86_64.zip",
-      "url": "https://github.com/HandBrake/HandBrake/releases/download/1.11.2/HandBrakeCLI-1.11.2-win-x86_64.zip",
-      "size": 25721458
+      "name": "HandBrakeCLI-1.12.0-win-x86_64.zip",
+      "url": "https://github.com/HandBrake/HandBrake/releases/download/1.12.0/HandBrakeCLI-1.12.0-win-x86_64.zip",
+      "size": 27263814
      },
      {
-      "name": "HandBrakeCLI-1.11.2-win-x86_64.zip.sig",
-      "url": "https://github.com/HandBrake/HandBrake/releases/download/1.11.2/HandBrakeCLI-1.11.2-win-x86_64.zip.sig",
+      "name": "HandBrakeCLI-1.12.0-win-x86_64.zip.sig",
+      "url": "https://github.com/HandBrake/HandBrake/releases/download/1.12.0/HandBrakeCLI-1.12.0-win-x86_64.zip.sig",
       "size": 566
      },
      {
-      "name": "HandBrakeCLI-1.11.2.dmg",
-      "url": "https://github.com/HandBrake/HandBrake/releases/download/1.11.2/HandBrakeCLI-1.11.2.dmg",
-      "size": 38186738
+      "name": "HandBrakeCLI-1.12.0.dmg",
+      "url": "https://github.com/HandBrake/HandBrake/releases/download/1.12.0/HandBrakeCLI-1.12.0.dmg",
+      "size": 39832949
      },
      {
-      "name": "HandBrakeCLI-1.11.2.dmg.sig",
-      "url": "https://github.com/HandBrake/HandBrake/releases/download/1.11.2/HandBrakeCLI-1.11.2.dmg.sig",
+      "name": "HandBrakeCLI-1.12.0.dmg.sig",
+      "url": "https://github.com/HandBrake/HandBrake/releases/download/1.12.0/HandBrakeCLI-1.12.0.dmg.sig",
       "size": 566
      },
      {
-      "name": "LibHB-1.11.2-win-aarch64.zip",
-      "url": "https://github.com/HandBrake/HandBrake/releases/download/1.11.2/LibHB-1.11.2-win-aarch64.zip",
-      "size": 19617953
+      "name": "LibHB-1.12.0-win-aarch64.zip",
+      "url": "https://github.com/HandBrake/HandBrake/releases/download/1.12.0/LibHB-1.12.0-win-aarch64.zip",
+      "size": 20721765
      },
      {
-      "name": "LibHB-1.11.2-win-aarch64.zip.sig",
-      "url": "https://github.com/HandBrake/HandBrake/releases/download/1.11.2/LibHB-1.11.2-win-aarch64.zip.sig",
+      "name": "LibHB-1.12.0-win-aarch64.zip.sig",
+      "url": "https://github.com/HandBrake/HandBrake/releases/download/1.12.0/LibHB-1.12.0-win-aarch64.zip.sig",
       "size": 566
      },
      {
-      "name": "LibHB-1.11.2-win-x86_64.zip",
-      "url": "https://github.com/HandBrake/HandBrake/releases/download/1.11.2/LibHB-1.11.2-win-x86_64.zip",
-      "size": 26207897
+      "name": "LibHB-1.12.0-win-x86_64.zip",
+      "url": "https://github.com/HandBrake/HandBrake/releases/download/1.12.0/LibHB-1.12.0-win-x86_64.zip",
+      "size": 27698553
      },
      {
-      "name": "LibHB-1.11.2-win-x86_64.zip.sig",
-      "url": "https://github.com/HandBrake/HandBrake/releases/download/1.11.2/LibHB-1.11.2-win-x86_64.zip.sig",
+      "name": "LibHB-1.12.0-win-x86_64.zip.sig",
+      "url": "https://github.com/HandBrake/HandBrake/releases/download/1.12.0/LibHB-1.12.0-win-x86_64.zip.sig",
       "size": 566
      }
     ]
    }
   },
   "harry0703/moneyprinterturbo": {
-   "stars": 149828,
-   "forks": 24208,
+   "stars": 149989,
+   "forks": 24251,
    "language": "Python",
    "license": "MIT",
    "homepage": "",
-   "updatedAt": "2026-12-19T01:19:19Z",
+   "updatedAt": "2026-12-20T12:41:27Z",
    "defaultBranch": "main",
    "release": {
     "tag": "v1.3.13",
@@ -7675,12 +7700,12 @@
    }
   },
   "headroomlabs-ai/headroom": {
-   "stars": 82325,
-   "forks": 6535,
+   "stars": 82382,
+   "forks": 6543,
    "language": "Python",
    "license": "Apache-2.0",
    "homepage": "https://docs.headroomlabs.ai/docs",
-   "updatedAt": "2026-12-19T20:21:05Z",
+   "updatedAt": "2026-12-20T05:28:43Z",
    "defaultBranch": "main",
    "release": {
     "tag": "v0.46.0",
@@ -7731,8 +7756,8 @@
    }
   },
   "hellzerg/optimizer": {
-   "stars": 18866,
-   "forks": 1250,
+   "stars": 18885,
+   "forks": 1249,
    "language": "C#",
    "license": "GPL-3.0",
    "homepage": "",
@@ -7752,8 +7777,8 @@
    }
   },
   "herdrdev/herdr": {
-   "stars": 55935,
-   "forks": 4509,
+   "stars": 56017,
+   "forks": 4515,
    "language": "Rust",
    "license": "Apache-2.0",
    "homepage": "https://herdr.dev",
@@ -7793,12 +7818,12 @@
    }
   },
   "heroic-games-launcher/heroicgameslauncher": {
-   "stars": 12946,
-   "forks": 734,
+   "stars": 12956,
+   "forks": 735,
    "language": "TypeScript",
    "license": "GPL-3.0",
    "homepage": "https://heroicgameslauncher.com",
-   "updatedAt": "2026-12-18T16:41:01Z",
+   "updatedAt": "2026-12-20T14:22:33Z",
    "defaultBranch": "main",
    "release": {
     "tag": "v2.22.4",
@@ -7954,83 +7979,68 @@
    }
   },
   "hesreallyhim/awesome-claude-code": {
-   "stars": 60352,
-   "forks": 5102,
+   "stars": 60428,
+   "forks": 5107,
    "language": "Python",
    "license": "NOASSERTION",
    "homepage": "",
-   "updatedAt": "2026-12-19T18:06:07Z",
+   "updatedAt": "2026-12-20T18:06:41Z",
    "defaultBranch": "main"
   },
   "heygen-com/hyperframes": {
-   "stars": 110537,
-   "forks": 10319,
+   "stars": 110962,
+   "forks": 10372,
    "language": "TypeScript",
    "license": "Apache-2.0",
    "homepage": "https://hyperframes.studio",
-   "updatedAt": "2026-12-19T20:19:39Z",
+   "updatedAt": "2026-12-20T20:37:06Z",
    "defaultBranch": "main",
    "release": {
-    "tag": "v0.10.52",
-    "publishedAt": "2026-12-19T15:48:02Z",
-    "htmlUrl": "https://github.com/heygen-com/hyperframes/releases/tag/v0.10.52",
+    "tag": "v0.10.57",
+    "publishedAt": "2026-12-20T14:10:58Z",
+    "htmlUrl": "https://github.com/heygen-com/hyperframes/releases/tag/v0.10.57",
     "assets": [
      {
       "name": "hyperframes-agent-plugin.json",
-      "url": "https://github.com/heygen-com/hyperframes/releases/download/v0.10.52/hyperframes-agent-plugin.json",
+      "url": "https://github.com/heygen-com/hyperframes/releases/download/v0.10.57/hyperframes-agent-plugin.json",
       "size": 421
      },
      {
       "name": "hyperframes-agent-plugin.sha256",
-      "url": "https://github.com/heygen-com/hyperframes/releases/download/v0.10.52/hyperframes-agent-plugin.sha256",
+      "url": "https://github.com/heygen-com/hyperframes/releases/download/v0.10.57/hyperframes-agent-plugin.sha256",
       "size": 95
      },
      {
       "name": "hyperframes-agent-plugin.zip",
-      "url": "https://github.com/heygen-com/hyperframes/releases/download/v0.10.52/hyperframes-agent-plugin.zip",
-      "size": 2354218
+      "url": "https://github.com/heygen-com/hyperframes/releases/download/v0.10.57/hyperframes-agent-plugin.zip",
+      "size": 2354229
      },
      {
       "name": "hyperframes-lambda-handler.sha256",
-      "url": "https://github.com/heygen-com/hyperframes/releases/download/v0.10.52/hyperframes-lambda-handler.sha256",
+      "url": "https://github.com/heygen-com/hyperframes/releases/download/v0.10.57/hyperframes-lambda-handler.sha256",
       "size": 97
      },
      {
       "name": "hyperframes-lambda-handler.zip",
-      "url": "https://github.com/heygen-com/hyperframes/releases/download/v0.10.52/hyperframes-lambda-handler.zip",
-      "size": 132547906
+      "url": "https://github.com/heygen-com/hyperframes/releases/download/v0.10.57/hyperframes-lambda-handler.zip",
+      "size": 132552209
      },
      {
       "name": "hyperframes-lambda-video-arm64.oci.tar",
-      "url": "https://github.com/heygen-com/hyperframes/releases/download/v0.10.52/hyperframes-lambda-video-arm64.oci.tar",
-      "size": 396390400
+      "url": "https://github.com/heygen-com/hyperframes/releases/download/v0.10.57/hyperframes-lambda-video-arm64.oci.tar",
+      "size": 396391936
      },
      {
       "name": "hyperframes-lambda-video-arm64.sha256",
-      "url": "https://github.com/heygen-com/hyperframes/releases/download/v0.10.52/hyperframes-lambda-video-arm64.sha256",
+      "url": "https://github.com/heygen-com/hyperframes/releases/download/v0.10.57/hyperframes-lambda-video-arm64.sha256",
       "size": 105
      }
     ]
    }
   },
-  "hiyouga/llamafactory": {
-   "stars": 76624,
-   "forks": 9469,
-   "language": "Python",
-   "license": "Apache-2.0",
-   "homepage": "https://llamafactory.readthedocs.io",
-   "updatedAt": "2026-12-18T12:07:41Z",
-   "defaultBranch": "main",
-   "release": {
-    "tag": "v0.9.5",
-    "publishedAt": "2026-05-30T15:57:58Z",
-    "htmlUrl": "https://github.com/hiyouga/LlamaFactory/releases/tag/v0.9.5",
-    "assets": []
-   }
-  },
   "hoppscotch/hoppscotch": {
-   "stars": 81159,
-   "forks": 6324,
+   "stars": 81183,
+   "forks": 6328,
    "language": "TypeScript",
    "license": "MIT",
    "homepage": "https://hoppscotch.io",
@@ -8044,8 +8054,8 @@
    }
   },
   "huggingface/datasets": {
-   "stars": 22264,
-   "forks": 3742,
+   "stars": 22267,
+   "forks": 3746,
    "language": "Python",
    "license": "Apache-2.0",
    "homepage": "https://huggingface.co/docs/datasets",
@@ -8059,12 +8069,12 @@
    }
   },
   "huggingface/transformers": {
-   "stars": 170024,
-   "forks": 35541,
+   "stars": 170058,
+   "forks": 35548,
    "language": "Python",
    "license": "Apache-2.0",
    "homepage": "https://huggingface.co/transformers",
-   "updatedAt": "2026-12-19T18:36:57Z",
+   "updatedAt": "2026-12-20T17:26:59Z",
    "defaultBranch": "main",
    "release": {
     "tag": "v5.27.1",
@@ -8074,8 +8084,8 @@
    }
   },
   "huggingface/transformers.js": {
-   "stars": 16518,
-   "forks": 1267,
+   "stars": 16522,
+   "forks": 1268,
    "language": "JavaScript",
    "license": "Apache-2.0",
    "homepage": "https://huggingface.co/docs/transformers.js",
@@ -8089,7 +8099,7 @@
    }
   },
   "hynetworks/hysteria": {
-   "stars": 23421,
+   "stars": 23425,
    "forks": 2352,
    "language": "Go",
    "license": "MIT",
@@ -8245,8 +8255,8 @@
    }
   },
   "ianstormtaylor/slate": {
-   "stars": 31760,
-   "forks": 3316,
+   "stars": 31761,
+   "forks": 3317,
    "language": "TypeScript",
    "license": "MIT",
    "homepage": "http://slatejs.org",
@@ -8260,8 +8270,8 @@
    }
   },
   "iart-ai/motion-skills": {
-   "stars": 3378,
-   "forks": 399,
+   "stars": 3437,
+   "forks": 410,
    "language": "JavaScript",
    "license": "MIT",
    "homepage": "https://www.iart.ai/skills",
@@ -8269,8 +8279,8 @@
    "defaultBranch": "master"
   },
   "iawia002/lux": {
-   "stars": 31876,
-   "forks": 3330,
+   "stars": 31879,
+   "forks": 3331,
    "language": "Go",
    "license": "MIT",
    "homepage": "",
@@ -8385,12 +8395,12 @@
    }
   },
   "iina/iina": {
-   "stars": 47601,
-   "forks": 3037,
+   "stars": 47611,
+   "forks": 3042,
    "language": "Swift",
    "license": "GPL-3.0",
    "homepage": "https://iina.io",
-   "updatedAt": "2026-12-19T20:08:26Z",
+   "updatedAt": "2026-12-20T14:35:43Z",
    "defaultBranch": "develop",
    "release": {
     "tag": "v1.5.2",
@@ -8421,8 +8431,8 @@
    }
   },
   "illyism/seo-skills": {
-   "stars": 2639,
-   "forks": 278,
+   "stars": 2647,
+   "forks": 279,
    "language": "",
    "license": "MIT",
    "homepage": "https://il.ly/skills",
@@ -8430,12 +8440,12 @@
    "defaultBranch": "main"
   },
   "immich-app/immich": {
-   "stars": 122215,
-   "forks": 7952,
+   "stars": 122872,
+   "forks": 7975,
    "language": "TypeScript",
    "license": "AGPL-3.0",
    "homepage": "https://immich.app",
-   "updatedAt": "2026-12-19T19:51:47Z",
+   "updatedAt": "2026-12-20T20:12:23Z",
    "defaultBranch": "main",
    "release": {
     "tag": "v4.0.0",
@@ -8496,8 +8506,8 @@
    }
   },
   "imputnet/cobalt": {
-   "stars": 48061,
-   "forks": 4347,
+   "stars": 48076,
+   "forks": 4351,
    "language": "Svelte",
    "license": "AGPL-3.0",
    "homepage": "https://cobalt.tools",
@@ -8506,8 +8516,8 @@
    "release": null
   },
   "imputnet/helium": {
-   "stars": 24036,
-   "forks": 779,
+   "stars": 24082,
+   "forks": 784,
    "language": "C++",
    "license": "GPL-3.0",
    "homepage": "https://helium.computer",
@@ -8521,8 +8531,8 @@
    }
   },
   "imranr98/obtainium": {
-   "stars": 22825,
-   "forks": 761,
+   "stars": 22876,
+   "forks": 767,
    "language": "Dart",
    "license": "GPL-3.0",
    "homepage": "https://obtainium.imranr.dev",
@@ -8687,7 +8697,7 @@
    }
   },
   "instaloader/instaloader": {
-   "stars": 14172,
+   "stars": 14176,
    "forks": 1710,
    "language": "Python",
    "license": "MIT",
@@ -8708,12 +8718,12 @@
    }
   },
   "jackwener/opencli": {
-   "stars": 33627,
-   "forks": 3270,
+   "stars": 33653,
+   "forks": 3275,
    "language": "JavaScript",
    "license": "Apache-2.0",
    "homepage": "https://opencli.info/",
-   "updatedAt": "2026-12-16T12:21:50Z",
+   "updatedAt": "2026-12-20T20:37:18Z",
    "defaultBranch": "main",
    "release": {
     "tag": "v2.1.0",
@@ -8729,8 +8739,8 @@
    }
   },
   "jakeschincariol/day-trader-skill": {
-   "stars": 12657,
-   "forks": 3070,
+   "stars": 12786,
+   "forks": 3106,
    "language": "Python",
    "license": "MIT",
    "homepage": "",
@@ -8738,8 +8748,8 @@
    "defaultBranch": "main"
   },
   "jakeschincariol/linkedin-agent-skill": {
-   "stars": 4662,
-   "forks": 773,
+   "stars": 4688,
+   "forks": 776,
    "language": "Python",
    "license": "MIT",
    "homepage": "https://opusjake.ai/r/linkedin-agent",
@@ -8747,8 +8757,8 @@
    "defaultBranch": "main"
   },
   "jakeschincariol/replica-skill": {
-   "stars": 12604,
-   "forks": 2299,
+   "stars": 12661,
+   "forks": 2306,
    "language": "Python",
    "license": "MIT",
    "homepage": "https://opusjake.ai",
@@ -8756,8 +8766,8 @@
    "defaultBranch": "main"
   },
   "jakubkrehel/skills": {
-   "stars": 14323,
-   "forks": 573,
+   "stars": 14345,
+   "forks": 575,
    "language": "Markdown",
    "license": "MIT",
    "homepage": "https://interfaces.dev/magazine/skills",
@@ -8765,8 +8775,8 @@
    "defaultBranch": "main"
   },
   "jarun/nnn": {
-   "stars": 22193,
-   "forks": 840,
+   "stars": 22205,
+   "forks": 839,
    "language": "C",
    "license": "BSD-2-Clause",
    "homepage": "",
@@ -8821,7 +8831,7 @@
    }
   },
   "javascript-obfuscator/javascript-obfuscator": {
-   "stars": 16378,
+   "stars": 16379,
    "forks": 1759,
    "language": "TypeScript",
    "license": "BSD-2-Clause",
@@ -8836,12 +8846,12 @@
    }
   },
   "jcodesmore/ai-website-cloner-template": {
-   "stars": 41320,
-   "forks": 6072,
+   "stars": 41348,
+   "forks": 6073,
    "language": "TypeScript",
    "license": "MIT",
    "homepage": "https://dsc.gg/jcodesmore",
-   "updatedAt": "2026-12-19T07:26:14Z",
+   "updatedAt": "2026-12-20T07:25:04Z",
    "defaultBranch": "master",
    "release": {
     "tag": "v0.6.2",
@@ -8851,21 +8861,21 @@
    }
   },
   "jeffallan/claude-skills": {
-   "stars": 12751,
-   "forks": 1275,
+   "stars": 12757,
+   "forks": 1276,
    "language": "Python",
    "license": "MIT",
    "homepage": "https://jeffallan.github.io/claude-skills/",
-   "updatedAt": "2026-12-19T20:20:55Z",
+   "updatedAt": "2026-12-20T14:04:02Z",
    "defaultBranch": "main"
   },
   "jellyfin/jellyfin": {
-   "stars": 60700,
-   "forks": 6023,
+   "stars": 60732,
+   "forks": 6024,
    "language": "C#",
    "license": "GPL-2.0",
    "homepage": "https://jellyfin.org",
-   "updatedAt": "2026-12-19T15:55:06Z",
+   "updatedAt": "2026-12-20T20:21:39Z",
    "defaultBranch": "master",
    "release": {
     "tag": "v12.4",
@@ -8875,12 +8885,12 @@
    }
   },
   "jesseduffield/lazygit": {
-   "stars": 84535,
+   "stars": 84571,
    "forks": 3262,
    "language": "Go",
    "license": "MIT",
    "homepage": "",
-   "updatedAt": "2026-12-19T14:15:18Z",
+   "updatedAt": "2026-12-20T18:54:02Z",
    "defaultBranch": "master",
    "release": {
     "tag": "v0.68.0",
@@ -8961,8 +8971,8 @@
    }
   },
   "jimliu/baoyu-skills": {
-   "stars": 28531,
-   "forks": 3080,
+   "stars": 28563,
+   "forks": 3084,
    "language": "TypeScript",
    "license": "MIT",
    "homepage": "",
@@ -8970,12 +8980,12 @@
    "defaultBranch": "main"
   },
   "jimp-dev/jimp": {
-   "stars": 14731,
-   "forks": 795,
+   "stars": 14732,
+   "forks": 796,
    "language": "TypeScript",
    "license": "MIT",
    "homepage": "https://jimp-dev.github.io/jimp/",
-   "updatedAt": "2026-12-13T21:11:36Z",
+   "updatedAt": "2026-12-20T20:19:37Z",
    "defaultBranch": "main",
    "release": {
     "tag": "v2.3.0",
@@ -8985,8 +8995,8 @@
    }
   },
   "joeanamier/tiktokdownloader": {
-   "stars": 18181,
-   "forks": 2933,
+   "stars": 18207,
+   "forks": 2934,
    "language": "JavaScript",
    "license": "GPL-3.0",
    "homepage": "https://discord.com/invite/ZYtmgKud9Y",
@@ -9021,8 +9031,8 @@
    }
   },
   "joeanamier/xhs-downloader": {
-   "stars": 13694,
-   "forks": 1979,
+   "stars": 13701,
+   "forks": 1980,
    "language": "JavaScript",
    "license": "GPL-3.0",
    "homepage": "https://discord.com/invite/ZYtmgKud9Y",
@@ -9072,12 +9082,12 @@
    }
   },
   "jrouwe/joltphysics": {
-   "stars": 13310,
-   "forks": 1156,
+   "stars": 13355,
+   "forks": 1167,
    "language": "C++",
    "license": "MIT",
    "homepage": "",
-   "updatedAt": "2026-12-19T20:18:53Z",
+   "updatedAt": "2026-12-20T14:17:35Z",
    "defaultBranch": "master",
    "release": {
     "tag": "v5.7.0",
@@ -9087,12 +9097,12 @@
    }
   },
   "jub0t/concat": {
-   "stars": 28553,
-   "forks": 3488,
+   "stars": 28724,
+   "forks": 3511,
    "language": "Rust",
    "license": "AGPL-3.0",
    "homepage": "https://concatapp.com",
-   "updatedAt": "2026-12-18T20:08:19Z",
+   "updatedAt": "2026-12-20T04:59:24Z",
    "defaultBranch": "main",
    "release": {
     "tag": "v0.2.14",
@@ -9178,8 +9188,8 @@
    }
   },
   "juliusbrussee/caveman": {
-   "stars": 127642,
-   "forks": 7487,
+   "stars": 127840,
+   "forks": 7499,
    "language": "Go",
    "license": "Apache-2.0",
    "homepage": "https://docs.caveman.so/caveman",
@@ -9193,8 +9203,8 @@
    }
   },
   "juneyaooo/rea-video": {
-   "stars": 20379,
-   "forks": 2877,
+   "stars": 20631,
+   "forks": 2907,
    "language": "Python",
    "license": "Apache-2.0",
    "homepage": "https://www.reavideo.ai/",
@@ -9208,7 +9218,7 @@
    }
   },
   "junkfood02/seal": {
-   "stars": 31786,
+   "stars": 31813,
    "forks": 1676,
    "language": "Kotlin",
    "license": "GPL-3.0",
@@ -9249,8 +9259,8 @@
    }
   },
   "k-dense-ai/scientific-agent-skills": {
-   "stars": 61018,
-   "forks": 5310,
+   "stars": 61109,
+   "forks": 5315,
    "language": "Python",
    "license": "MIT",
    "homepage": "https://arxiv.org/abs/2609.00065",
@@ -9258,8 +9268,8 @@
    "defaultBranch": "main"
   },
   "kaankiziltug/logo-design-skill": {
-   "stars": 9664,
-   "forks": 735,
+   "stars": 9708,
+   "forks": 745,
    "language": "HTML",
    "license": "MIT",
    "homepage": "https://designway.md/logo",
@@ -9267,22 +9277,22 @@
    "defaultBranch": "main"
   },
   "kde/krita": {
-   "stars": 10996,
-   "forks": 964,
+   "stars": 11011,
+   "forks": 968,
    "language": "C++",
    "license": "GPL-3.0",
    "homepage": "https://invent.kde.org/graphics/krita",
-   "updatedAt": "2026-12-19T02:03:21Z",
+   "updatedAt": "2026-12-20T04:03:20Z",
    "defaultBranch": "master",
    "release": null
   },
   "keepassxreboot/keepassxc": {
-   "stars": 30727,
-   "forks": 2162,
+   "stars": 30749,
+   "forks": 2161,
    "language": "C++",
    "license": "NOASSERTION",
    "homepage": "https://keepassxc.org/",
-   "updatedAt": "2026-12-15T23:25:27Z",
+   "updatedAt": "2026-12-20T12:38:15Z",
    "defaultBranch": "develop",
    "release": {
     "tag": "2.8.0",
@@ -9443,39 +9453,39 @@
    }
   },
   "khoj-ai/khoj": {
-   "stars": 38497,
-   "forks": 2610,
+   "stars": 38504,
+   "forks": 2609,
    "language": "Python",
    "license": "AGPL-3.0",
    "homepage": "https://khoj.dev",
-   "updatedAt": "2026-12-18T00:42:19Z",
+   "updatedAt": "2026-12-20T06:51:54Z",
    "defaultBranch": "master",
    "release": {
-    "tag": "2.0.0-beta.28",
-    "publishedAt": "2026-03-26T03:36:04Z",
-    "htmlUrl": "https://github.com/khoj-ai/khoj/releases/tag/2.0.0-beta.28",
+    "tag": "2.0.0",
+    "publishedAt": "2026-12-20T06:52:26Z",
+    "htmlUrl": "https://github.com/khoj-ai/khoj/releases/tag/2.0.0",
     "assets": [
      {
       "name": "main.js",
-      "url": "https://github.com/khoj-ai/khoj/releases/download/2.0.0-beta.28/main.js",
-      "size": 249017
+      "url": "https://github.com/khoj-ai/khoj/releases/download/2.0.0/main.js",
+      "size": 284912
      },
      {
       "name": "manifest.json",
-      "url": "https://github.com/khoj-ai/khoj/releases/download/2.0.0-beta.28/manifest.json",
-      "size": 222
+      "url": "https://github.com/khoj-ai/khoj/releases/download/2.0.0/manifest.json",
+      "size": 214
      },
      {
       "name": "styles.css",
-      "url": "https://github.com/khoj-ai/khoj/releases/download/2.0.0-beta.28/styles.css",
+      "url": "https://github.com/khoj-ai/khoj/releases/download/2.0.0/styles.css",
       "size": 45954
      }
     ]
    }
   },
   "kkkkhazix/khazix-skills": {
-   "stars": 24264,
-   "forks": 2508,
+   "stars": 24315,
+   "forks": 2510,
    "language": "Python",
    "license": "MIT",
    "homepage": "",
@@ -9483,17 +9493,17 @@
    "defaultBranch": "main"
   },
   "knowifylab/understand-anything": {
-   "stars": 97056,
-   "forks": 8248,
+   "stars": 97160,
+   "forks": 8256,
    "language": "TypeScript",
    "license": "MIT",
    "homepage": "https://understand-anything.com/",
-   "updatedAt": "2026-12-19T13:31:13Z",
+   "updatedAt": "2026-12-20T16:24:02Z",
    "defaultBranch": "main"
   },
   "koalaman/shellcheck": {
-   "stars": 40496,
-   "forks": 1996,
+   "stars": 40505,
+   "forks": 1998,
    "language": "Haskell",
    "license": "GPL-3.0",
    "homepage": "https://www.shellcheck.net",
@@ -9573,7 +9583,7 @@
    }
   },
   "koel/koel": {
-   "stars": 17384,
+   "stars": 17388,
    "forks": 2129,
    "language": "PHP",
    "license": "MIT",
@@ -9599,8 +9609,8 @@
    }
   },
   "komako-workshop/stringers": {
-   "stars": 1778,
-   "forks": 150,
+   "stars": 1864,
+   "forks": 156,
    "language": "Python",
    "license": "MIT",
    "homepage": "https://stringers.io/en/styles/",
@@ -9608,8 +9618,8 @@
    "defaultBranch": "main"
   },
   "komi-store/komi-store": {
-   "stars": 25588,
-   "forks": 926,
+   "stars": 25887,
+   "forks": 934,
    "language": "Kotlin",
    "license": "Apache-2.0",
    "homepage": "https://www.komistore.app",
@@ -9689,7 +9699,7 @@
    }
   },
   "kyleneideck/backgroundmusic": {
-   "stars": 19429,
+   "stars": 19430,
    "forks": 791,
    "language": "C++",
    "license": "GPL-2.0",
@@ -9720,12 +9730,12 @@
    }
   },
   "ladybirdbrowser/ladybird": {
-   "stars": 72336,
-   "forks": 3495,
+   "stars": 72461,
+   "forks": 3498,
    "language": "Rust",
    "license": "BSD-2-Clause",
    "homepage": "https://ladybird.org",
-   "updatedAt": "2026-12-19T20:15:44Z",
+   "updatedAt": "2026-12-20T20:10:00Z",
    "defaultBranch": "master",
    "release": {
     "tag": "2026.51.1",
@@ -9735,12 +9745,12 @@
    }
   },
   "langchain-ai/langchain": {
-   "stars": 150953,
-   "forks": 25338,
+   "stars": 150993,
+   "forks": 25347,
    "language": "Python",
    "license": "MIT",
    "homepage": "https://docs.langchain.com/langchain/",
-   "updatedAt": "2026-12-19T09:11:22Z",
+   "updatedAt": "2026-12-20T10:00:18Z",
    "defaultBranch": "master",
    "release": {
     "tag": "langchain-core==1.9.5",
@@ -9761,12 +9771,12 @@
    }
   },
   "langgenius/dify": {
-   "stars": 163347,
-   "forks": 25899,
+   "stars": 163406,
+   "forks": 25904,
    "language": "Python",
    "license": "NOASSERTION",
    "homepage": "https://dify.ai",
-   "updatedAt": "2026-12-19T19:46:38Z",
+   "updatedAt": "2026-12-20T19:22:06Z",
    "defaultBranch": "main",
    "release": {
     "tag": "1.21.0",
@@ -9807,12 +9817,12 @@
    }
   },
   "lapce/lapce": {
-   "stars": 39245,
-   "forks": 1376,
+   "stars": 39256,
+   "forks": 1375,
    "language": "Rust",
    "license": "Apache-2.0",
    "homepage": "https://lap.dev/lapce/",
-   "updatedAt": "2026-12-19T13:03:29Z",
+   "updatedAt": "2026-12-20T16:02:17Z",
    "defaultBranch": "master",
    "release": {
     "tag": "v0.4.6",
@@ -9938,8 +9948,8 @@
    }
   },
   "latent-spaces/brag": {
-   "stars": 24531,
-   "forks": 1921,
+   "stars": 24591,
+   "forks": 1926,
    "language": "Python",
    "license": "MIT",
    "homepage": "https://latent-spaces.github.io/brag/",
@@ -9947,12 +9957,12 @@
    "defaultBranch": "main"
   },
   "laurent22/joplin": {
-   "stars": 57712,
-   "forks": 6567,
+   "stars": 57728,
+   "forks": 6569,
    "language": "TypeScript",
    "license": "NOASSERTION",
    "homepage": "https://joplinapp.org",
-   "updatedAt": "2026-12-19T16:39:49Z",
+   "updatedAt": "2026-12-20T17:15:50Z",
    "defaultBranch": "dev",
    "release": {
     "tag": "v3.7.24",
@@ -10063,7 +10073,7 @@
    }
   },
   "leandromoreira/digital_video_introduction": {
-   "stars": 16451,
+   "stars": 16452,
    "forks": 1383,
    "language": "Jupyter Notebook",
    "license": "BSD-3-Clause",
@@ -10078,31 +10088,31 @@
    }
   },
   "leon-ai/leon": {
-   "stars": 17790,
-   "forks": 1500,
+   "stars": 17793,
+   "forks": 1501,
    "language": "TypeScript",
    "license": "MIT",
    "homepage": "https://getleon.ai",
-   "updatedAt": "2026-12-19T19:29:06Z",
+   "updatedAt": "2026-12-20T15:50:55Z",
    "defaultBranch": "develop",
    "release": null
   },
   "leonxlnx/taste-skill": {
-   "stars": 131330,
-   "forks": 8920,
+   "stars": 131644,
+   "forks": 8952,
    "language": "JavaScript",
    "license": "MIT",
    "homepage": "https://tasteskill.dev",
-   "updatedAt": "2026-12-19T12:30:46Z",
+   "updatedAt": "2026-12-20T20:34:06Z",
    "defaultBranch": "main"
   },
   "lexmount/moli": {
-   "stars": 25271,
-   "forks": 746,
+   "stars": 25303,
+   "forks": 750,
    "language": "Rust",
    "license": "Apache-2.0",
    "homepage": "https://browser.lexmount.com",
-   "updatedAt": "2026-12-19T19:59:38Z",
+   "updatedAt": "2026-12-20T20:35:01Z",
    "defaultBranch": "main",
    "release": {
     "tag": "v1.1.32",
@@ -10158,8 +10168,8 @@
    }
   },
   "lfnovo/open-notebook": {
-   "stars": 43013,
-   "forks": 4962,
+   "stars": 43036,
+   "forks": 4963,
    "language": "TypeScript",
    "license": "MIT",
    "homepage": "https://www.open-notebook.ai",
@@ -10173,7 +10183,7 @@
    }
   },
   "libgdx/libgdx": {
-   "stars": 25631,
+   "stars": 25636,
    "forks": 6533,
    "language": "Java",
    "license": "Apache-2.0",
@@ -10188,22 +10198,22 @@
    }
   },
   "libreoffice/core": {
-   "stars": 4815,
-   "forks": 1061,
+   "stars": 4821,
+   "forks": 1063,
    "language": "C++",
    "license": "GPL-3.0",
    "homepage": "https://www.libreoffice.org/",
-   "updatedAt": "2026-12-19T16:55:29Z",
+   "updatedAt": "2026-12-20T16:50:58Z",
    "defaultBranch": "master",
    "release": null
   },
   "lightpanda-io/browser": {
-   "stars": 43523,
+   "stars": 43566,
    "forks": 2232,
    "language": "Zig",
    "license": "AGPL-3.0",
    "homepage": "https://lightpanda.io",
-   "updatedAt": "2026-12-19T20:10:02Z",
+   "updatedAt": "2026-12-20T17:34:34Z",
    "defaultBranch": "main",
    "release": {
     "tag": "1.0.10",
@@ -10259,8 +10269,8 @@
    }
   },
   "lissy93/web-check": {
-   "stars": 35860,
-   "forks": 2999,
+   "stars": 35870,
+   "forks": 3004,
    "language": "TypeScript",
    "license": "MIT",
    "homepage": "https://web-check.xyz",
@@ -10285,7 +10295,7 @@
    }
   },
   "ljagiello/ctf-skills": {
-   "stars": 3903,
+   "stars": 3905,
    "forks": 458,
    "language": "Python",
    "license": "MIT",
@@ -10294,29 +10304,134 @@
    "defaultBranch": "main"
   },
   "lobehub/lobehub": {
-   "stars": 86779,
-   "forks": 16452,
+   "stars": 86796,
+   "forks": 16460,
    "language": "TypeScript",
    "license": "NOASSERTION",
    "homepage": "https://lobehub.com",
-   "updatedAt": "2026-12-19T20:14:20Z",
+   "updatedAt": "2026-12-20T18:36:53Z",
    "defaultBranch": "canary",
    "release": {
-    "tag": "v2.3.10",
-    "publishedAt": "2026-12-18T14:44:48Z",
-    "htmlUrl": "https://github.com/lobehub/lobehub/releases/tag/v2.3.10",
+    "tag": "v2.3.11",
+    "publishedAt": "2026-12-20T04:00:55Z",
+    "htmlUrl": "https://github.com/lobehub/lobehub/releases/tag/v2.3.11",
     "assets": [
      {
+      "name": "desktop-published.v1.json",
+      "url": "https://github.com/lobehub/lobehub/releases/download/v2.3.11/desktop-published.v1.json",
+      "size": 493
+     },
+     {
       "name": "desktop-sources.v1.json",
-      "url": "https://github.com/lobehub/lobehub/releases/download/v2.3.10/desktop-sources.v1.json",
-      "size": 302
+      "url": "https://github.com/lobehub/lobehub/releases/download/v2.3.11/desktop-sources.v1.json",
+      "size": 602
+     },
+     {
+      "name": "latest-linux.yml",
+      "url": "https://github.com/lobehub/lobehub/releases/download/v2.3.11/latest-linux.yml",
+      "size": 4537
+     },
+     {
+      "name": "latest-mac-arm64.yml",
+      "url": "https://github.com/lobehub/lobehub/releases/download/v2.3.11/latest-mac-arm64.yml",
+      "size": 4006
+     },
+     {
+      "name": "latest-mac-x64.yml",
+      "url": "https://github.com/lobehub/lobehub/releases/download/v2.3.11/latest-mac-x64.yml",
+      "size": 3988
+     },
+     {
+      "name": "latest-mac.yml",
+      "url": "https://github.com/lobehub/lobehub/releases/download/v2.3.11/latest-mac.yml",
+      "size": 4616
+     },
+     {
+      "name": "latest.yml",
+      "url": "https://github.com/lobehub/lobehub/releases/download/v2.3.11/latest.yml",
+      "size": 3533
+     },
+     {
+      "name": "LobeHub-2.3.11-arm64-mac.zip",
+      "url": "https://github.com/lobehub/lobehub/releases/download/v2.3.11/LobeHub-2.3.11-arm64-mac.zip",
+      "size": 187952953
+     },
+     {
+      "name": "LobeHub-2.3.11-arm64-mac.zip.blockmap",
+      "url": "https://github.com/lobehub/lobehub/releases/download/v2.3.11/LobeHub-2.3.11-arm64-mac.zip.blockmap",
+      "size": 196953
+     },
+     {
+      "name": "LobeHub-2.3.11-arm64.dmg",
+      "url": "https://github.com/lobehub/lobehub/releases/download/v2.3.11/LobeHub-2.3.11-arm64.dmg",
+      "size": 177677068
+     },
+     {
+      "name": "LobeHub-2.3.11-arm64.dmg.blockmap",
+      "url": "https://github.com/lobehub/lobehub/releases/download/v2.3.11/LobeHub-2.3.11-arm64.dmg.blockmap",
+      "size": 186535
+     },
+     {
+      "name": "LobeHub-2.3.11-mac.zip",
+      "url": "https://github.com/lobehub/lobehub/releases/download/v2.3.11/LobeHub-2.3.11-mac.zip",
+      "size": 194145671
+     },
+     {
+      "name": "LobeHub-2.3.11-mac.zip.blockmap",
+      "url": "https://github.com/lobehub/lobehub/releases/download/v2.3.11/LobeHub-2.3.11-mac.zip.blockmap",
+      "size": 203287
+     },
+     {
+      "name": "LobeHub-2.3.11-setup.exe",
+      "url": "https://github.com/lobehub/lobehub/releases/download/v2.3.11/LobeHub-2.3.11-setup.exe",
+      "size": 163133154
+     },
+     {
+      "name": "LobeHub-2.3.11-setup.exe.blockmap",
+      "url": "https://github.com/lobehub/lobehub/releases/download/v2.3.11/LobeHub-2.3.11-setup.exe.blockmap",
+      "size": 172479
+     },
+     {
+      "name": "LobeHub-2.3.11-x64.dmg",
+      "url": "https://github.com/lobehub/lobehub/releases/download/v2.3.11/LobeHub-2.3.11-x64.dmg",
+      "size": 182648624
+     },
+     {
+      "name": "LobeHub-2.3.11-x64.dmg.blockmap",
+      "url": "https://github.com/lobehub/lobehub/releases/download/v2.3.11/LobeHub-2.3.11-x64.dmg.blockmap",
+      "size": 193186
+     },
+     {
+      "name": "LobeHub-2.3.11.AppImage",
+      "url": "https://github.com/lobehub/lobehub/releases/download/v2.3.11/LobeHub-2.3.11.AppImage",
+      "size": 193239112
+     },
+     {
+      "name": "lobehub-desktop-2.3.11.tar.gz",
+      "url": "https://github.com/lobehub/lobehub/releases/download/v2.3.11/lobehub-desktop-2.3.11.tar.gz",
+      "size": 183434217
+     },
+     {
+      "name": "lobehub-desktop-2.3.11.x86_64.rpm",
+      "url": "https://github.com/lobehub/lobehub/releases/download/v2.3.11/lobehub-desktop-2.3.11.x86_64.rpm",
+      "size": 135573471
+     },
+     {
+      "name": "lobehub-desktop_2.3.11_amd64.deb",
+      "url": "https://github.com/lobehub/lobehub/releases/download/v2.3.11/lobehub-desktop_2.3.11_amd64.deb",
+      "size": 153836828
+     },
+     {
+      "name": "lobehub-desktop_2.3.11_amd64.snap",
+      "url": "https://github.com/lobehub/lobehub/releases/download/v2.3.11/lobehub-desktop_2.3.11_amd64.snap",
+      "size": 166707200
      }
     ]
    }
   },
   "localsend/localsend": {
-   "stars": 104912,
-   "forks": 6127,
+   "stars": 105126,
+   "forks": 6141,
    "language": "Dart",
    "license": "Apache-2.0",
    "homepage": "https://localsend.org",
@@ -10446,12 +10561,12 @@
    }
   },
   "logseq/logseq": {
-   "stars": 45943,
+   "stars": 45960,
    "forks": 2916,
    "language": "Clojure",
    "license": "AGPL-3.0",
    "homepage": "https://logseq.com",
-   "updatedAt": "2026-12-19T20:13:25Z",
+   "updatedAt": "2026-12-20T20:37:10Z",
    "defaultBranch": "master",
    "release": {
     "tag": "2.0.4",
@@ -10597,8 +10712,8 @@
    }
   },
   "luanti-org/luanti": {
-   "stars": 14005,
-   "forks": 2578,
+   "stars": 14009,
+   "forks": 2577,
    "language": "C++",
    "license": "NOASSERTION",
    "homepage": "https://www.luanti.org/",
@@ -10663,12 +10778,12 @@
    }
   },
   "lutris/lutris": {
-   "stars": 10481,
+   "stars": 10483,
    "forks": 913,
    "language": "Python",
    "license": "GPL-3.0",
    "homepage": "https://lutris.net",
-   "updatedAt": "2026-12-19T19:56:55Z",
+   "updatedAt": "2026-12-19T22:28:37Z",
    "defaultBranch": "master",
    "release": {
     "tag": "v0.5.23",
@@ -10689,153 +10804,173 @@
    }
   },
   "margbug01/mydouyin": {
-   "stars": 5402,
-   "forks": 532,
+   "stars": 5546,
+   "forks": 540,
    "language": "Go",
    "license": "Apache-2.0",
    "homepage": "https://mydouyin.pages.dev/",
-   "updatedAt": "2026-12-19T17:46:51Z",
+   "updatedAt": "2026-12-20T16:38:03Z",
    "defaultBranch": "main",
    "release": {
-    "tag": "v0.3.26",
-    "publishedAt": "2026-12-19T17:49:43Z",
-    "htmlUrl": "https://github.com/margbug01/MyDouyin/releases/tag/v0.3.26",
+    "tag": "v0.3.27",
+    "publishedAt": "2026-12-20T12:38:43Z",
+    "htmlUrl": "https://github.com/margbug01/MyDouyin/releases/tag/v0.3.27",
     "assets": [
      {
+      "name": "companion-latest.json",
+      "url": "https://github.com/margbug01/MyDouyin/releases/download/v0.3.27/companion-latest.json",
+      "size": 456
+     },
+     {
+      "name": "install-companion.sh",
+      "url": "https://github.com/margbug01/MyDouyin/releases/download/v0.3.27/install-companion.sh",
+      "size": 8613
+     },
+     {
       "name": "install.ps1",
-      "url": "https://github.com/margbug01/MyDouyin/releases/download/v0.3.26/install.ps1",
+      "url": "https://github.com/margbug01/MyDouyin/releases/download/v0.3.27/install.ps1",
       "size": 6890
      },
      {
       "name": "install.sh",
-      "url": "https://github.com/margbug01/MyDouyin/releases/download/v0.3.26/install.sh",
+      "url": "https://github.com/margbug01/MyDouyin/releases/download/v0.3.27/install.sh",
       "size": 21457
      },
      {
-      "name": "mydouyin-0.3.25-to-0.3.26-darwin-amd64.delta",
-      "url": "https://github.com/margbug01/MyDouyin/releases/download/v0.3.26/mydouyin-0.3.25-to-0.3.26-darwin-amd64.delta",
-      "size": 3329939
+      "name": "mydouyin-0.3.26-to-0.3.27-darwin-amd64.delta",
+      "url": "https://github.com/margbug01/MyDouyin/releases/download/v0.3.27/mydouyin-0.3.26-to-0.3.27-darwin-amd64.delta",
+      "size": 3103819
      },
      {
-      "name": "mydouyin-0.3.25-to-0.3.26-darwin-arm64.delta",
-      "url": "https://github.com/margbug01/MyDouyin/releases/download/v0.3.26/mydouyin-0.3.25-to-0.3.26-darwin-arm64.delta",
-      "size": 2902380
+      "name": "mydouyin-0.3.26-to-0.3.27-darwin-arm64.delta",
+      "url": "https://github.com/margbug01/MyDouyin/releases/download/v0.3.27/mydouyin-0.3.26-to-0.3.27-darwin-arm64.delta",
+      "size": 2680509
      },
      {
-      "name": "mydouyin-0.3.25-to-0.3.26-linux-amd64.delta",
-      "url": "https://github.com/margbug01/MyDouyin/releases/download/v0.3.26/mydouyin-0.3.25-to-0.3.26-linux-amd64.delta",
-      "size": 2484559
+      "name": "mydouyin-0.3.26-to-0.3.27-linux-amd64.delta",
+      "url": "https://github.com/margbug01/MyDouyin/releases/download/v0.3.27/mydouyin-0.3.26-to-0.3.27-linux-amd64.delta",
+      "size": 2534437
      },
      {
-      "name": "mydouyin-0.3.25-to-0.3.26-windows-amd64.delta",
-      "url": "https://github.com/margbug01/MyDouyin/releases/download/v0.3.26/mydouyin-0.3.25-to-0.3.26-windows-amd64.delta",
-      "size": 2872591
+      "name": "mydouyin-0.3.26-to-0.3.27-windows-amd64.delta",
+      "url": "https://github.com/margbug01/MyDouyin/releases/download/v0.3.27/mydouyin-0.3.26-to-0.3.27-windows-amd64.delta",
+      "size": 2822338
      },
      {
-      "name": "mydouyin-0.3.25-to-0.3.26-windows-arm64.delta",
-      "url": "https://github.com/margbug01/MyDouyin/releases/download/v0.3.26/mydouyin-0.3.25-to-0.3.26-windows-arm64.delta",
-      "size": 2561385
+      "name": "mydouyin-0.3.26-to-0.3.27-windows-arm64.delta",
+      "url": "https://github.com/margbug01/MyDouyin/releases/download/v0.3.27/mydouyin-0.3.26-to-0.3.27-windows-arm64.delta",
+      "size": 2454150
      },
      {
-      "name": "mydouyin-0.3.26-1.x86_64.rpm",
-      "url": "https://github.com/margbug01/MyDouyin/releases/download/v0.3.26/mydouyin-0.3.26-1.x86_64.rpm",
-      "size": 21437367
+      "name": "mydouyin-0.3.27-1.x86_64.rpm",
+      "url": "https://github.com/margbug01/MyDouyin/releases/download/v0.3.27/mydouyin-0.3.27-1.x86_64.rpm",
+      "size": 21522577
      },
      {
-      "name": "mydouyin-0.3.26-amd64.dmg",
-      "url": "https://github.com/margbug01/MyDouyin/releases/download/v0.3.26/mydouyin-0.3.26-amd64.dmg",
-      "size": 18596864
+      "name": "mydouyin-0.3.27-amd64.dmg",
+      "url": "https://github.com/margbug01/MyDouyin/releases/download/v0.3.27/mydouyin-0.3.27-amd64.dmg",
+      "size": 18654720
      },
      {
-      "name": "mydouyin-0.3.26-arm64.dmg",
-      "url": "https://github.com/margbug01/MyDouyin/releases/download/v0.3.26/mydouyin-0.3.26-arm64.dmg",
-      "size": 15607808
+      "name": "mydouyin-0.3.27-arm64.dmg",
+      "url": "https://github.com/margbug01/MyDouyin/releases/download/v0.3.27/mydouyin-0.3.27-arm64.dmg",
+      "size": 15769088
      },
      {
-      "name": "mydouyin-0.3.26-darwin-amd64.tar.gz",
-      "url": "https://github.com/margbug01/MyDouyin/releases/download/v0.3.26/mydouyin-0.3.26-darwin-amd64.tar.gz",
-      "size": 22865655
+      "name": "mydouyin-0.3.27-darwin-amd64.tar.gz",
+      "url": "https://github.com/margbug01/MyDouyin/releases/download/v0.3.27/mydouyin-0.3.27-darwin-amd64.tar.gz",
+      "size": 22955768
      },
      {
-      "name": "mydouyin-0.3.26-darwin-arm64.tar.gz",
-      "url": "https://github.com/margbug01/MyDouyin/releases/download/v0.3.26/mydouyin-0.3.26-darwin-arm64.tar.gz",
-      "size": 20514728
+      "name": "mydouyin-0.3.27-darwin-arm64.tar.gz",
+      "url": "https://github.com/margbug01/MyDouyin/releases/download/v0.3.27/mydouyin-0.3.27-darwin-arm64.tar.gz",
+      "size": 20596997
      },
      {
-      "name": "mydouyin-0.3.26-linux-amd64.tar.gz",
-      "url": "https://github.com/margbug01/MyDouyin/releases/download/v0.3.26/mydouyin-0.3.26-linux-amd64.tar.gz",
-      "size": 21618422
+      "name": "mydouyin-0.3.27-linux-amd64.tar.gz",
+      "url": "https://github.com/margbug01/MyDouyin/releases/download/v0.3.27/mydouyin-0.3.27-linux-amd64.tar.gz",
+      "size": 21704051
      },
      {
-      "name": "mydouyin-0.3.26-windows-amd64.tar.gz",
-      "url": "https://github.com/margbug01/MyDouyin/releases/download/v0.3.26/mydouyin-0.3.26-windows-amd64.tar.gz",
-      "size": 22165116
+      "name": "mydouyin-0.3.27-windows-amd64.tar.gz",
+      "url": "https://github.com/margbug01/MyDouyin/releases/download/v0.3.27/mydouyin-0.3.27-windows-amd64.tar.gz",
+      "size": 22252465
      },
      {
-      "name": "mydouyin-0.3.26-windows-arm64.tar.gz",
-      "url": "https://github.com/margbug01/MyDouyin/releases/download/v0.3.26/mydouyin-0.3.26-windows-arm64.tar.gz",
-      "size": 19805296
+      "name": "mydouyin-0.3.27-windows-arm64.tar.gz",
+      "url": "https://github.com/margbug01/MyDouyin/releases/download/v0.3.27/mydouyin-0.3.27-windows-arm64.tar.gz",
+      "size": 19883535
      },
      {
-      "name": "mydouyin-setup-0.3.26-amd64.exe",
-      "url": "https://github.com/margbug01/MyDouyin/releases/download/v0.3.26/mydouyin-setup-0.3.26-amd64.exe",
-      "size": 16514363
+      "name": "mydouyin-companion-0.3.27-linux-amd64.tar.gz",
+      "url": "https://github.com/margbug01/MyDouyin/releases/download/v0.3.27/mydouyin-companion-0.3.27-linux-amd64.tar.gz",
+      "size": 9103817
      },
      {
-      "name": "mydouyin-setup-0.3.26-arm64.exe",
-      "url": "https://github.com/margbug01/MyDouyin/releases/download/v0.3.26/mydouyin-setup-0.3.26-arm64.exe",
-      "size": 13884996
+      "name": "mydouyin-companion-0.3.27-linux-arm64.tar.gz",
+      "url": "https://github.com/margbug01/MyDouyin/releases/download/v0.3.27/mydouyin-companion-0.3.27-linux-arm64.tar.gz",
+      "size": 8218829
+     },
+     {
+      "name": "mydouyin-setup-0.3.27-amd64.exe",
+      "url": "https://github.com/margbug01/MyDouyin/releases/download/v0.3.27/mydouyin-setup-0.3.27-amd64.exe",
+      "size": 16582655
+     },
+     {
+      "name": "mydouyin-setup-0.3.27-arm64.exe",
+      "url": "https://github.com/margbug01/MyDouyin/releases/download/v0.3.27/mydouyin-setup-0.3.27-arm64.exe",
+      "size": 13937589
      },
      {
       "name": "MyDouyin.exe",
-      "url": "https://github.com/margbug01/MyDouyin/releases/download/v0.3.26/MyDouyin.exe",
-      "size": 53231104
+      "url": "https://github.com/margbug01/MyDouyin/releases/download/v0.3.27/MyDouyin.exe",
+      "size": 53464064
      },
      {
-      "name": "mydouyin_0.3.26_amd64.deb",
-      "url": "https://github.com/margbug01/MyDouyin/releases/download/v0.3.26/mydouyin_0.3.26_amd64.deb",
-      "size": 21433204
+      "name": "mydouyin_0.3.27_amd64.deb",
+      "url": "https://github.com/margbug01/MyDouyin/releases/download/v0.3.27/mydouyin_0.3.27_amd64.deb",
+      "size": 21522340
      },
      {
       "name": "SHA256SUMS",
-      "url": "https://github.com/margbug01/MyDouyin/releases/download/v0.3.26/SHA256SUMS",
+      "url": "https://github.com/margbug01/MyDouyin/releases/download/v0.3.27/SHA256SUMS",
       "size": 1789
      },
      {
       "name": "update-darwin-amd64.json",
-      "url": "https://github.com/margbug01/MyDouyin/releases/download/v0.3.26/update-darwin-amd64.json",
-      "size": 64235
+      "url": "https://github.com/margbug01/MyDouyin/releases/download/v0.3.27/update-darwin-amd64.json",
+      "size": 67662
      },
      {
       "name": "update-darwin-arm64.json",
-      "url": "https://github.com/margbug01/MyDouyin/releases/download/v0.3.26/update-darwin-arm64.json",
-      "size": 64235
+      "url": "https://github.com/margbug01/MyDouyin/releases/download/v0.3.27/update-darwin-arm64.json",
+      "size": 67662
      },
      {
       "name": "update-linux-amd64.json",
-      "url": "https://github.com/margbug01/MyDouyin/releases/download/v0.3.26/update-linux-amd64.json",
-      "size": 64233
+      "url": "https://github.com/margbug01/MyDouyin/releases/download/v0.3.27/update-linux-amd64.json",
+      "size": 67660
      },
      {
       "name": "update-windows-amd64.json",
-      "url": "https://github.com/margbug01/MyDouyin/releases/download/v0.3.26/update-windows-amd64.json",
-      "size": 64237
+      "url": "https://github.com/margbug01/MyDouyin/releases/download/v0.3.27/update-windows-amd64.json",
+      "size": 67664
      },
      {
       "name": "update-windows-arm64.json",
-      "url": "https://github.com/margbug01/MyDouyin/releases/download/v0.3.26/update-windows-arm64.json",
-      "size": 64237
+      "url": "https://github.com/margbug01/MyDouyin/releases/download/v0.3.27/update-windows-arm64.json",
+      "size": 67664
      }
     ]
    }
   },
   "matomo-org/matomo": {
-   "stars": 22103,
+   "stars": 22105,
    "forks": 2953,
    "language": "PHP",
    "license": "GPL-3.0",
    "homepage": "https://matomo.org/",
-   "updatedAt": "2026-12-19T20:18:27Z",
+   "updatedAt": "2026-12-20T04:52:55Z",
    "defaultBranch": "6.x-dev",
    "release": {
     "tag": "6.0.1",
@@ -10886,12 +11021,12 @@
    }
   },
   "metabrainz/picard": {
-   "stars": 5454,
+   "stars": 5456,
    "forks": 493,
    "language": "Python",
    "license": "GPL-2.0",
    "homepage": "https://picard.musicbrainz.org",
-   "updatedAt": "2026-12-18T23:13:57Z",
+   "updatedAt": "2026-12-20T16:13:58Z",
    "defaultBranch": "master",
    "release": {
     "tag": "release-3.0.6",
@@ -10942,12 +11077,12 @@
    }
   },
   "metacubex/mihomo": {
-   "stars": 36808,
-   "forks": 4966,
+   "stars": 36830,
+   "forks": 4970,
    "language": "Python",
    "license": "MIT",
    "homepage": "https://wiki.metacubex.one",
-   "updatedAt": "2026-12-16T13:57:30Z",
+   "updatedAt": "2026-12-20T18:16:47Z",
    "defaultBranch": "main",
    "release": {
     "tag": "v1.19.35",
@@ -11108,8 +11243,8 @@
    }
   },
   "michael-denyer/pstack-claude": {
-   "stars": 5738,
-   "forks": 545,
+   "stars": 5749,
+   "forks": 548,
    "language": "JavaScript",
    "license": "MIT",
    "homepage": "",
@@ -11117,12 +11252,12 @@
    "defaultBranch": "main"
   },
   "microsoft/monaco-editor": {
-   "stars": 47076,
-   "forks": 4191,
+   "stars": 47079,
+   "forks": 4189,
    "language": "JavaScript",
    "license": "MIT",
    "homepage": "https://microsoft.github.io/monaco-editor/",
-   "updatedAt": "2026-12-19T07:53:46Z",
+   "updatedAt": "2026-12-20T18:22:20Z",
    "defaultBranch": "main",
    "release": {
     "tag": "v0.58.0",
@@ -11132,12 +11267,12 @@
    }
   },
   "microsoft/powertoys": {
-   "stars": 142557,
-   "forks": 8775,
+   "stars": 142611,
+   "forks": 8781,
    "language": "C",
    "license": "MIT",
    "homepage": "",
-   "updatedAt": "2026-12-18T16:41:07Z",
+   "updatedAt": "2026-12-20T16:53:18Z",
    "defaultBranch": "main",
    "release": {
     "tag": "v0.102.3290",
@@ -11183,12 +11318,12 @@
    }
   },
   "microsoft/vscode": {
-   "stars": 194575,
-   "forks": 43460,
+   "stars": 194607,
+   "forks": 43471,
    "language": "TypeScript",
    "license": "MIT",
    "homepage": "https://code.visualstudio.com",
-   "updatedAt": "2026-12-19T17:18:23Z",
+   "updatedAt": "2026-12-20T19:36:56Z",
    "defaultBranch": "main",
    "release": {
     "tag": "1.151.1",
@@ -11198,8 +11333,8 @@
    }
   },
   "mifi/lossless-cut": {
-   "stars": 47296,
-   "forks": 2452,
+   "stars": 47345,
+   "forks": 2453,
    "language": "TypeScript",
    "license": "GPL-2.0",
    "homepage": "https://losslesscut.app/",
@@ -11294,8 +11429,8 @@
    }
   },
   "mikf/gallery-dl": {
-   "stars": 20941,
-   "forks": 1554,
+   "stars": 20953,
+   "forks": 1555,
    "language": "Python",
    "license": "GPL-2.0",
    "homepage": "https://discord.gg/rSzQwRvGnE",
@@ -11309,8 +11444,8 @@
    }
   },
   "mlabonne/llm-course": {
-   "stars": 85848,
-   "forks": 9985,
+   "stars": 85873,
+   "forks": 9986,
    "language": "",
    "license": "Apache-2.0",
    "homepage": "https://mlabonne.github.io/blog/",
@@ -11319,12 +11454,12 @@
    "release": null
   },
   "mltframework/shotcut": {
-   "stars": 15989,
-   "forks": 1631,
+   "stars": 16002,
+   "forks": 1634,
    "language": "C++",
    "license": "GPL-3.0",
    "homepage": "https://www.shotcut.org",
-   "updatedAt": "2026-12-19T18:44:36Z",
+   "updatedAt": "2026-12-20T19:11:12Z",
    "defaultBranch": "master",
    "release": {
     "tag": "v26.11.15",
@@ -11391,11 +11526,11 @@
   },
   "mochajs/mocha": {
    "stars": 22902,
-   "forks": 3217,
+   "forks": 3214,
    "language": "JavaScript",
    "license": "MIT",
    "homepage": "https://mochajs.org",
-   "updatedAt": "2026-12-19T01:38:54Z",
+   "updatedAt": "2026-12-20T20:09:31Z",
    "defaultBranch": "main",
    "release": {
     "tag": "v12.0.3",
@@ -11405,12 +11540,12 @@
    }
   },
   "modelscope/funasr": {
-   "stars": 21344,
-   "forks": 2181,
+   "stars": 21352,
+   "forks": 2183,
    "language": "Python",
    "license": "MIT",
    "homepage": "www.funasr.com",
-   "updatedAt": "2026-12-16T13:50:55Z",
+   "updatedAt": "2026-12-20T20:28:20Z",
    "defaultBranch": "main",
    "release": {
     "tag": "v1.4.29",
@@ -11486,8 +11621,8 @@
    }
   },
   "modsetter/surfsense": {
-   "stars": 17522,
-   "forks": 1742,
+   "stars": 17532,
+   "forks": 1741,
    "language": "Python",
    "license": "Apache-2.0",
    "homepage": "https://www.surfsense.com",
@@ -11607,12 +11742,12 @@
    }
   },
   "moond4rk/hackbrowserdata": {
-   "stars": 15070,
+   "stars": 15080,
    "forks": 1863,
    "language": "Go",
    "license": "MIT",
    "homepage": "https://hackbrowserdata.org",
-   "updatedAt": "2026-12-19T18:06:35Z",
+   "updatedAt": "2026-12-19T21:01:00Z",
    "defaultBranch": "main",
    "release": {
     "tag": "v1.2.0",
@@ -11668,17 +11803,17 @@
    }
   },
   "morluto/rea": {
-   "stars": 504714,
-   "forks": 120659,
+   "stars": 505553,
+   "forks": 120768,
    "language": "TypeScript",
    "license": "MIT",
    "homepage": "https://rea.tools",
-   "updatedAt": "2026-12-19T20:16:46Z",
+   "updatedAt": "2026-12-20T20:32:31Z",
    "defaultBranch": "main"
   },
   "mozilla/gecko-dev": {
    "stars": 3680,
-   "forks": 2144,
+   "forks": 2145,
    "language": "JavaScript",
    "license": "NOASSERTION",
    "homepage": "https://firefox-source-docs.mozilla.org/setup/index.html",
@@ -11687,12 +11822,12 @@
    "release": null
   },
   "mpv-player/mpv": {
-   "stars": 38682,
-   "forks": 3766,
+   "stars": 38699,
+   "forks": 3771,
    "language": "C",
    "license": "NOASSERTION",
    "homepage": "https://mpv.io",
-   "updatedAt": "2026-12-19T13:28:24Z",
+   "updatedAt": "2026-12-20T20:27:06Z",
    "defaultBranch": "master",
    "release": {
     "tag": "v0.42.0",
@@ -11853,7 +11988,7 @@
    }
   },
   "mpvnet-player/mpv.net": {
-   "stars": 5649,
+   "stars": 5655,
    "forks": 230,
    "language": "C#",
    "license": "GPL-2.0",
@@ -11884,12 +12019,12 @@
    }
   },
   "mrkai77/loop": {
-   "stars": 12146,
-   "forks": 296,
+   "stars": 12149,
+   "forks": 294,
    "language": "Swift",
    "license": "GPL-3.0",
    "homepage": "",
-   "updatedAt": "2026-12-19T05:15:13Z",
+   "updatedAt": "2026-12-20T06:38:27Z",
    "defaultBranch": "develop",
    "release": {
     "tag": "1.4.2",
@@ -11905,12 +12040,12 @@
    }
   },
   "mudler/localai": {
-   "stars": 50970,
-   "forks": 4714,
+   "stars": 51019,
+   "forks": 4715,
    "language": "Go",
    "license": "MIT",
    "homepage": "https://localai.io",
-   "updatedAt": "2026-12-19T20:08:50Z",
+   "updatedAt": "2026-12-20T20:13:20Z",
    "defaultBranch": "master",
    "release": {
     "tag": "v5.3.0",
@@ -12056,17 +12191,17 @@
    }
   },
   "mvanhorn/last30days-skill": {
-   "stars": 85868,
-   "forks": 7778,
+   "stars": 86142,
+   "forks": 7815,
    "language": "Python",
    "license": "MIT",
    "homepage": "",
-   "updatedAt": "2026-12-19T20:19:36Z",
+   "updatedAt": "2026-12-20T18:42:02Z",
    "defaultBranch": "main"
   },
   "nanocoai/nanoclaw": {
-   "stars": 31320,
-   "forks": 12547,
+   "stars": 31326,
+   "forks": 12545,
    "language": "TypeScript",
    "license": "MIT",
    "homepage": "https://nanoclaw.dev",
@@ -12074,12 +12209,12 @@
    "defaultBranch": "main"
   },
   "navidrome/navidrome": {
-   "stars": 25428,
+   "stars": 25441,
    "forks": 1912,
    "language": "Go",
    "license": "GPL-3.0",
    "homepage": "https://www.navidrome.org",
-   "updatedAt": "2026-12-19T18:53:01Z",
+   "updatedAt": "2026-12-20T20:33:42Z",
    "defaultBranch": "master",
    "release": {
     "tag": "v0.65.0",
@@ -12230,12 +12365,12 @@
    }
   },
   "neovim/neovim": {
-   "stars": 104471,
-   "forks": 7379,
+   "stars": 104498,
+   "forks": 7388,
    "language": "Vim Script",
    "license": "NOASSERTION",
    "homepage": "https://neovim.io",
-   "updatedAt": "2026-12-19T18:33:10Z",
+   "updatedAt": "2026-12-20T16:07:39Z",
    "defaultBranch": "master",
    "release": {
     "tag": "v0.13.0",
@@ -12311,17 +12446,17 @@
    }
   },
   "nexu-io/open-design": {
-   "stars": 112810,
-   "forks": 12641,
+   "stars": 112904,
+   "forks": 12646,
    "language": "TypeScript",
    "license": "Apache-2.0",
    "homepage": "https://open-design.ai",
-   "updatedAt": "2026-12-19T18:03:52Z",
+   "updatedAt": "2026-12-20T18:04:52Z",
    "defaultBranch": "main"
   },
   "nidhinjs/prompt-master": {
-   "stars": 17227,
-   "forks": 1959,
+   "stars": 17291,
+   "forks": 1967,
    "language": "",
    "license": "MIT",
    "homepage": "",
@@ -12329,7 +12464,7 @@
    "defaultBranch": "main"
   },
   "nowork-studio/notfair-plugin": {
-   "stars": 4424,
+   "stars": 4427,
    "forks": 554,
    "language": "",
    "license": "MIT",
@@ -12338,8 +12473,8 @@
    "defaultBranch": "main"
   },
   "nvidia/skillspector": {
-   "stars": 30066,
-   "forks": 2765,
+   "stars": 30122,
+   "forks": 2773,
    "language": "Python",
    "license": "Apache-2.0",
    "homepage": "https://docs.nvidia.com/skills/scanning-agent-skills",
@@ -12357,8 +12492,8 @@
    "release": null
   },
   "obra/superpowers": {
-   "stars": 340847,
-   "forks": 30331,
+   "stars": 341272,
+   "forks": 30360,
    "language": "Shell",
    "license": "MIT",
    "homepage": "",
@@ -12366,8 +12501,8 @@
    "defaultBranch": "main"
   },
   "obsidianmd/obsidian-skills": {
-   "stars": 59326,
-   "forks": 4113,
+   "stars": 59432,
+   "forks": 4122,
    "language": "Shell",
    "license": "MIT",
    "homepage": "",
@@ -12375,8 +12510,8 @@
    "defaultBranch": "main"
   },
   "obsproject/obs-studio": {
-   "stars": 81263,
-   "forks": 11637,
+   "stars": 81338,
+   "forks": 11654,
    "language": "C",
    "license": "GPL-2.0",
    "homepage": "https://obsproject.com",
@@ -12451,8 +12586,8 @@
    }
   },
   "ocornut/imgui": {
-   "stars": 77544,
-   "forks": 12094,
+   "stars": 77558,
+   "forks": 12095,
    "language": "C++",
    "license": "MIT",
    "homepage": "",
@@ -12466,17 +12601,17 @@
    }
   },
   "ohmyzsh/ohmyzsh": {
-   "stars": 191396,
-   "forks": 26492,
+   "stars": 191422,
+   "forks": 26494,
    "language": "Shell",
    "license": "MIT",
    "homepage": "https://ohmyz.sh",
-   "updatedAt": "2026-12-16T20:10:07Z",
+   "updatedAt": "2026-12-20T12:52:08Z",
    "defaultBranch": "master",
    "release": null
   },
   "oil-oil/oil-ui": {
-   "stars": 4737,
+   "stars": 4751,
    "forks": 282,
    "language": "Python",
    "license": "MIT",
@@ -12485,108 +12620,108 @@
    "defaultBranch": "main"
   },
   "ollama/ollama": {
-   "stars": 190758,
-   "forks": 19718,
+   "stars": 190863,
+   "forks": 19744,
    "language": "Go",
    "license": "MIT",
    "homepage": "https://ollama.com",
    "updatedAt": "2026-12-19T20:14:55Z",
    "defaultBranch": "main",
    "release": {
-    "tag": "v0.40.24",
-    "publishedAt": "2026-12-17T22:05:01Z",
-    "htmlUrl": "https://github.com/ollama/ollama/releases/tag/v0.40.24",
+    "tag": "v0.40.25",
+    "publishedAt": "2026-12-19T09:09:59Z",
+    "htmlUrl": "https://github.com/ollama/ollama/releases/tag/v0.40.25",
     "assets": [
      {
       "name": "install.ps1",
-      "url": "https://github.com/ollama/ollama/releases/download/v0.40.24/install.ps1",
+      "url": "https://github.com/ollama/ollama/releases/download/v0.40.25/install.ps1",
       "size": 23242
      },
      {
       "name": "install.sh",
-      "url": "https://github.com/ollama/ollama/releases/download/v0.40.24/install.sh",
+      "url": "https://github.com/ollama/ollama/releases/download/v0.40.25/install.sh",
       "size": 15993
      },
      {
       "name": "ollama-darwin.tgz",
-      "url": "https://github.com/ollama/ollama/releases/download/v0.40.24/ollama-darwin.tgz",
-      "size": 195073699
+      "url": "https://github.com/ollama/ollama/releases/download/v0.40.25/ollama-darwin.tgz",
+      "size": 195338844
      },
      {
       "name": "Ollama-darwin.zip",
-      "url": "https://github.com/ollama/ollama/releases/download/v0.40.24/Ollama-darwin.zip",
-      "size": 238246178
+      "url": "https://github.com/ollama/ollama/releases/download/v0.40.25/Ollama-darwin.zip",
+      "size": 238525777
      },
      {
       "name": "ollama-linux-amd64-mlx.tar.zst",
-      "url": "https://github.com/ollama/ollama/releases/download/v0.40.24/ollama-linux-amd64-mlx.tar.zst",
-      "size": 1122355004
+      "url": "https://github.com/ollama/ollama/releases/download/v0.40.25/ollama-linux-amd64-mlx.tar.zst",
+      "size": 1122354772
      },
      {
       "name": "ollama-linux-amd64-rocm.tar.zst",
-      "url": "https://github.com/ollama/ollama/releases/download/v0.40.24/ollama-linux-amd64-rocm.tar.zst",
-      "size": 1086132695
+      "url": "https://github.com/ollama/ollama/releases/download/v0.40.25/ollama-linux-amd64-rocm.tar.zst",
+      "size": 1088215264
      },
      {
       "name": "ollama-linux-amd64.tar.zst",
-      "url": "https://github.com/ollama/ollama/releases/download/v0.40.24/ollama-linux-amd64.tar.zst",
-      "size": 1727167319
+      "url": "https://github.com/ollama/ollama/releases/download/v0.40.25/ollama-linux-amd64.tar.zst",
+      "size": 1756992961
      },
      {
       "name": "ollama-linux-arm64-jetpack6.tar.zst",
-      "url": "https://github.com/ollama/ollama/releases/download/v0.40.24/ollama-linux-arm64-jetpack6.tar.zst",
-      "size": 289998181
+      "url": "https://github.com/ollama/ollama/releases/download/v0.40.25/ollama-linux-arm64-jetpack6.tar.zst",
+      "size": 292089229
      },
      {
       "name": "ollama-linux-arm64.tar.zst",
-      "url": "https://github.com/ollama/ollama/releases/download/v0.40.24/ollama-linux-arm64.tar.zst",
-      "size": 1795222095
+      "url": "https://github.com/ollama/ollama/releases/download/v0.40.25/ollama-linux-arm64.tar.zst",
+      "size": 1822796688
      },
      {
       "name": "ollama-windows-amd64-mlx.zip",
-      "url": "https://github.com/ollama/ollama/releases/download/v0.40.24/ollama-windows-amd64-mlx.zip",
-      "size": 927087635
+      "url": "https://github.com/ollama/ollama/releases/download/v0.40.25/ollama-windows-amd64-mlx.zip",
+      "size": 927087652
      },
      {
       "name": "ollama-windows-amd64-rocm.zip",
-      "url": "https://github.com/ollama/ollama/releases/download/v0.40.24/ollama-windows-amd64-rocm.zip",
-      "size": 338625683
+      "url": "https://github.com/ollama/ollama/releases/download/v0.40.25/ollama-windows-amd64-rocm.zip",
+      "size": 343002051
      },
      {
       "name": "ollama-windows-amd64.zip",
-      "url": "https://github.com/ollama/ollama/releases/download/v0.40.24/ollama-windows-amd64.zip",
-      "size": 1784363396
+      "url": "https://github.com/ollama/ollama/releases/download/v0.40.25/ollama-windows-amd64.zip",
+      "size": 1808745969
      },
      {
       "name": "ollama-windows-arm64.zip",
-      "url": "https://github.com/ollama/ollama/releases/download/v0.40.24/ollama-windows-arm64.zip",
-      "size": 461115271
+      "url": "https://github.com/ollama/ollama/releases/download/v0.40.25/ollama-windows-arm64.zip",
+      "size": 466513638
      },
      {
       "name": "Ollama.dmg",
-      "url": "https://github.com/ollama/ollama/releases/download/v0.40.24/Ollama.dmg",
-      "size": 239024632
+      "url": "https://github.com/ollama/ollama/releases/download/v0.40.25/Ollama.dmg",
+      "size": 239326175
      },
      {
       "name": "OllamaSetup.exe",
-      "url": "https://github.com/ollama/ollama/releases/download/v0.40.24/OllamaSetup.exe",
-      "size": 2080988552
+      "url": "https://github.com/ollama/ollama/releases/download/v0.40.25/OllamaSetup.exe",
+      "size": 2108669680
      },
      {
       "name": "sha256sum.txt",
-      "url": "https://github.com/ollama/ollama/releases/download/v0.40.24/sha256sum.txt",
+      "url": "https://github.com/ollama/ollama/releases/download/v0.40.25/sha256sum.txt",
       "size": 1368
      }
     ]
    }
   },
   "omnivore-app/omnivore": {
-   "stars": 16459,
-   "forks": 1261,
+   "stars": 16462,
+   "forks": 1262,
    "language": "TypeScript",
    "license": "AGPL-3.0",
    "homepage": "",
-   "updatedAt": "2026-12-16T01:25:22Z",
+   "updatedAt": "2026-12-19T23:56:39Z",
    "defaultBranch": "main",
    "release": {
     "tag": "android-0.230.0",
@@ -12602,8 +12737,8 @@
    }
   },
   "onlyoffice/desktopeditors": {
-   "stars": 5969,
-   "forks": 601,
+   "stars": 5976,
+   "forks": 603,
    "language": "",
    "license": "AGPL-3.0",
    "homepage": "https://www.onlyoffice.com",
@@ -12768,8 +12903,8 @@
    }
   },
   "open-webui/open-webui": {
-   "stars": 161514,
-   "forks": 23411,
+   "stars": 161591,
+   "forks": 23432,
    "language": "Svelte",
    "license": "NOASSERTION",
    "homepage": "https://openwebui.com",
@@ -12783,8 +12918,8 @@
    }
   },
   "openbmb/voxcpm": {
-   "stars": 44318,
-   "forks": 5060,
+   "stars": 44351,
+   "forks": 5065,
    "language": "Python",
    "license": "Apache-2.0",
    "homepage": "https://voxcpm.com",
@@ -12798,12 +12933,12 @@
    }
   },
   "openfilm/openfilm": {
-   "stars": 10929,
-   "forks": 1133,
+   "stars": 10983,
+   "forks": 1135,
    "language": "JavaScript",
    "license": "MIT",
    "homepage": "https://openfilm.dev",
-   "updatedAt": "2026-12-18T11:46:40Z",
+   "updatedAt": "2026-12-20T17:53:24Z",
    "defaultBranch": "main",
    "release": {
     "tag": "v0.5.8",
@@ -12834,12 +12969,12 @@
    }
   },
   "openhands/openhands": {
-   "stars": 95889,
-   "forks": 12901,
+   "stars": 95953,
+   "forks": 12914,
    "language": "TypeScript",
    "license": "MIT",
    "homepage": "https://openhands.dev",
-   "updatedAt": "2026-12-19T19:29:34Z",
+   "updatedAt": "2026-12-20T14:14:44Z",
    "defaultBranch": "main",
    "release": {
     "tag": "v1.57.0",
@@ -12870,12 +13005,12 @@
    }
   },
   "openra/openra": {
-   "stars": 17986,
-   "forks": 3151,
+   "stars": 17993,
+   "forks": 3150,
    "language": "C#",
    "license": "GPL-3.0",
    "homepage": "https://www.openra.net",
-   "updatedAt": "2026-12-19T16:34:07Z",
+   "updatedAt": "2026-12-20T18:27:17Z",
    "defaultBranch": "bleed",
    "release": {
     "tag": "release-20250330",
@@ -12946,7 +13081,7 @@
    }
   },
   "openshot/openshot-qt": {
-   "stars": 6953,
+   "stars": 6958,
    "forks": 881,
    "language": "Python",
    "license": "NOASSERTION",
@@ -13042,8 +13177,8 @@
    }
   },
   "orchestra-research/ai-research-skills": {
-   "stars": 15321,
-   "forks": 1063,
+   "stars": 15336,
+   "forks": 1062,
    "language": "TeX",
    "license": "MIT",
    "homepage": "http://orchestra-research.com",
@@ -13051,12 +13186,12 @@
    "defaultBranch": "main"
   },
   "ossrs/srs": {
-   "stars": 29515,
-   "forks": 5701,
+   "stars": 29529,
+   "forks": 5702,
    "language": "C++",
    "license": "MIT",
    "homepage": "https://ossrs.io",
-   "updatedAt": "2026-12-19T17:55:10Z",
+   "updatedAt": "2026-12-20T19:53:07Z",
    "defaultBranch": "develop",
    "release": {
     "tag": "v6.0-r4",
@@ -13077,7 +13212,7 @@
    }
   },
   "othmanadi/planning-with-files": {
-   "stars": 28683,
+   "stars": 28699,
    "forks": 2369,
    "language": "Shell",
    "license": "MIT",
@@ -13086,12 +13221,12 @@
    "defaultBranch": "master"
   },
   "outline/outline": {
-   "stars": 41608,
-   "forks": 3724,
+   "stars": 41616,
+   "forks": 3727,
    "language": "TypeScript",
    "license": "NOASSERTION",
    "homepage": "https://www.getoutline.com",
-   "updatedAt": "2026-12-19T19:40:56Z",
+   "updatedAt": "2026-12-20T14:49:41Z",
    "defaultBranch": "main",
    "release": {
     "tag": "v1.13.0",
@@ -13101,8 +13236,8 @@
    }
   },
   "owncast/owncast": {
-   "stars": 11773,
-   "forks": 1211,
+   "stars": 11774,
+   "forks": 1213,
    "language": "Go",
    "license": "MIT",
    "homepage": "https://owncast.online",
@@ -13147,8 +13282,8 @@
    }
   },
   "palmier-io/palmier-pro": {
-   "stars": 14871,
-   "forks": 1174,
+   "stars": 14872,
+   "forks": 1173,
    "language": "Swift",
    "license": "GPL-3.0",
    "homepage": "https://palmier.io",
@@ -13168,8 +13303,8 @@
    }
   },
   "panniantong/agent-reach": {
-   "stars": 122191,
-   "forks": 11101,
+   "stars": 122458,
+   "forks": 11124,
    "language": "Python",
    "license": "MIT",
    "homepage": "",
@@ -13177,12 +13312,12 @@
    "defaultBranch": "main"
   },
   "paperclipai/paperclip": {
-   "stars": 123087,
-   "forks": 20568,
+   "stars": 123294,
+   "forks": 20593,
    "language": "TypeScript",
    "license": "MIT",
    "homepage": "https://paperclip.ing",
-   "updatedAt": "2026-12-19T20:06:20Z",
+   "updatedAt": "2026-12-20T20:34:49Z",
    "defaultBranch": "master",
    "release": {
     "tag": "v2026.1214.0",
@@ -13198,12 +13333,12 @@
    }
   },
   "paperless-ngx/paperless-ngx": {
-   "stars": 49465,
-   "forks": 3553,
+   "stars": 49491,
+   "forks": 3558,
    "language": "Python",
    "license": "GPL-3.0",
    "homepage": "http://docs.paperless-ngx.com/",
-   "updatedAt": "2026-12-19T14:59:45Z",
+   "updatedAt": "2026-12-20T15:32:14Z",
    "defaultBranch": "dev",
    "release": {
     "tag": "v3.6.2",
@@ -13220,7 +13355,7 @@
   },
   "parcadei/continuous-claude-v3": {
    "stars": 3965,
-   "forks": 310,
+   "forks": 309,
    "language": "Python",
    "license": "MIT",
    "homepage": "",
@@ -13228,21 +13363,21 @@
    "defaultBranch": "main"
   },
   "pbakaus/impeccable": {
-   "stars": 128494,
-   "forks": 7844,
+   "stars": 128855,
+   "forks": 7876,
    "language": "Rust",
    "license": "Apache-2.0",
    "homepage": "https://impeccable.style",
-   "updatedAt": "2026-12-19T20:17:04Z",
+   "updatedAt": "2026-12-20T18:32:26Z",
    "defaultBranch": "main"
   },
   "pcsx2/pcsx2": {
-   "stars": 16298,
-   "forks": 2582,
+   "stars": 16306,
+   "forks": 2587,
    "language": "C++",
    "license": "GPL-3.0",
    "homepage": "https://pcsx2.net",
-   "updatedAt": "2026-12-19T20:21:12Z",
+   "updatedAt": "2026-12-20T18:18:00Z",
    "defaultBranch": "master",
    "release": {
     "tag": "v2.8.2",
@@ -13283,8 +13418,8 @@
    }
   },
   "peach-mitao/peach": {
-   "stars": 16111,
-   "forks": 1863,
+   "stars": 16123,
+   "forks": 1861,
    "language": "Python",
    "license": "AGPL-3.0",
    "homepage": "https://peach.video",
@@ -13293,8 +13428,8 @@
    "release": null
   },
   "phuryn/pm-skills": {
-   "stars": 28853,
-   "forks": 2900,
+   "stars": 28870,
+   "forks": 2899,
    "language": "",
    "license": "MIT",
    "homepage": "https://www.productcompass.pm/p/pm-skills-2-red-team-ship",
@@ -13302,27 +13437,27 @@
    "defaultBranch": "main"
   },
   "pi-hole/pi-hole": {
-   "stars": 62860,
+   "stars": 62885,
    "forks": 3426,
    "language": "Shell",
    "license": "NOASSERTION",
    "homepage": "https://pi-hole.net",
-   "updatedAt": "2026-12-13T14:33:44Z",
+   "updatedAt": "2026-12-20T15:51:06Z",
    "defaultBranch": "master",
    "release": {
-    "tag": "v6.6",
-    "publishedAt": "2026-11-11T19:20:58Z",
-    "htmlUrl": "https://github.com/pi-hole/pi-hole/releases/tag/v6.6",
+    "tag": "v6.7",
+    "publishedAt": "2026-12-20T15:51:07Z",
+    "htmlUrl": "https://github.com/pi-hole/pi-hole/releases/tag/v6.7",
     "assets": []
    }
   },
   "pion/webrtc": {
-   "stars": 16971,
+   "stars": 16973,
    "forks": 1939,
    "language": "Go",
    "license": "MIT",
    "homepage": "https://pion.ly",
-   "updatedAt": "2026-12-19T03:47:39Z",
+   "updatedAt": "2026-12-20T16:29:58Z",
    "defaultBranch": "main",
    "release": {
     "tag": "v4.2.30",
@@ -13347,8 +13482,8 @@
    }
   },
   "pixijs/pixijs": {
-   "stars": 49179,
-   "forks": 5236,
+   "stars": 49196,
+   "forks": 5239,
    "language": "TypeScript",
    "license": "MIT",
    "homepage": "http://pixijs.com",
@@ -13513,54 +13648,54 @@
    }
   },
   "plainhub/plain-app": {
-   "stars": 7419,
-   "forks": 466,
+   "stars": 7434,
+   "forks": 468,
    "language": "Kotlin",
    "license": "AGPL-3.0",
    "homepage": "https://plainapp.app",
-   "updatedAt": "2026-12-19T19:38:02Z",
+   "updatedAt": "2026-12-20T18:32:45Z",
    "defaultBranch": "main",
    "release": {
-    "tag": "v4.0.10",
-    "publishedAt": "2026-12-17T06:52:52Z",
-    "htmlUrl": "https://github.com/plainhub/plain-app/releases/tag/v4.0.10",
+    "tag": "v4.0.11",
+    "publishedAt": "2026-12-20T04:11:03Z",
+    "htmlUrl": "https://github.com/plainhub/plain-app/releases/tag/v4.0.11",
     "assets": [
      {
       "name": "mapping-github-release.txt",
-      "url": "https://github.com/plainhub/plain-app/releases/download/v4.0.10/mapping-github-release.txt",
-      "size": 174571035
+      "url": "https://github.com/plainhub/plain-app/releases/download/v4.0.11/mapping-github-release.txt",
+      "size": 174669484
      },
      {
-      "name": "PlainApp-4.0.10-64bit-Recommended.apk",
-      "url": "https://github.com/plainhub/plain-app/releases/download/v4.0.10/PlainApp-4.0.10-64bit-Recommended.apk",
-      "size": 79725411
+      "name": "PlainApp-4.0.11-64bit-Recommended.apk",
+      "url": "https://github.com/plainhub/plain-app/releases/download/v4.0.11/PlainApp-4.0.11-64bit-Recommended.apk",
+      "size": 79761547
      },
      {
-      "name": "PlainApp-4.0.10-Old-32bit.apk",
-      "url": "https://github.com/plainhub/plain-app/releases/download/v4.0.10/PlainApp-4.0.10-Old-32bit.apk",
-      "size": 64077273
+      "name": "PlainApp-4.0.11-Old-32bit.apk",
+      "url": "https://github.com/plainhub/plain-app/releases/download/v4.0.11/PlainApp-4.0.11-Old-32bit.apk",
+      "size": 64113409
      },
      {
       "name": "release-manifest.sig",
-      "url": "https://github.com/plainhub/plain-app/releases/download/v4.0.10/release-manifest.sig",
+      "url": "https://github.com/plainhub/plain-app/releases/download/v4.0.11/release-manifest.sig",
       "size": 64
      },
      {
       "name": "release-manifest.txt",
-      "url": "https://github.com/plainhub/plain-app/releases/download/v4.0.10/release-manifest.txt",
+      "url": "https://github.com/plainhub/plain-app/releases/download/v4.0.11/release-manifest.txt",
       "size": 245
      },
      {
       "name": "release-provenance.jsonl",
-      "url": "https://github.com/plainhub/plain-app/releases/download/v4.0.10/release-provenance.jsonl",
-      "size": 10930
+      "url": "https://github.com/plainhub/plain-app/releases/download/v4.0.11/release-provenance.jsonl",
+      "size": 10698
      }
     ]
    }
   },
   "plait-board/drawnix": {
    "stars": 15187,
-   "forks": 1338,
+   "forks": 1341,
    "language": "TypeScript",
    "license": "MIT",
    "homepage": "https://drawnix.com",
@@ -13574,7 +13709,7 @@
    }
   },
   "plausible/analytics": {
-   "stars": 30159,
+   "stars": 30182,
    "forks": 1977,
    "language": "Elixir",
    "license": "AGPL-3.0",
@@ -13589,12 +13724,12 @@
    }
   },
   "playcanvas/engine": {
-   "stars": 17538,
-   "forks": 2103,
+   "stars": 17547,
+   "forks": 2104,
    "language": "JavaScript",
    "license": "MIT",
    "homepage": "https://playcanvas.com",
-   "updatedAt": "2026-12-18T16:26:58Z",
+   "updatedAt": "2026-12-20T16:25:02Z",
    "defaultBranch": "main",
    "release": {
     "tag": "v2.25.0",
@@ -13604,8 +13739,8 @@
    }
   },
   "plotly/dash": {
-   "stars": 24546,
-   "forks": 2373,
+   "stars": 24549,
+   "forks": 2374,
    "language": "Python",
    "license": "MIT",
    "homepage": "https://plotly.com/dash",
@@ -13619,8 +13754,8 @@
    }
   },
   "plugin87/ux-ui-agent-skills": {
-   "stars": 3336,
-   "forks": 325,
+   "stars": 3341,
+   "forks": 326,
    "language": "JavaScript",
    "license": "MIT",
    "homepage": "https://plugin87.github.io/ux-ui-agent-skills/",
@@ -13628,12 +13763,12 @@
    "defaultBranch": "main"
   },
   "puppeteer/puppeteer": {
-   "stars": 95974,
-   "forks": 9583,
+   "stars": 95977,
+   "forks": 9582,
    "language": "TypeScript",
    "license": "Apache-2.0",
    "homepage": "https://pptr.dev",
-   "updatedAt": "2026-12-19T06:09:08Z",
+   "updatedAt": "2026-12-20T03:03:27Z",
    "defaultBranch": "main",
    "release": {
     "tag": "puppeteer-core-v26.3.0",
@@ -13643,8 +13778,8 @@
    }
   },
   "qbittorrent/qbittorrent": {
-   "stars": 42868,
-   "forks": 5098,
+   "stars": 42905,
+   "forks": 5099,
    "language": "C++",
    "license": "NOASSERTION",
    "homepage": "https://www.qbittorrent.org",
@@ -13709,27 +13844,88 @@
    }
   },
   "qwenlm/qwen-code": {
-   "stars": 31482,
-   "forks": 3666,
+   "stars": 31498,
+   "forks": 3672,
    "language": "TypeScript",
    "license": "Apache-2.0",
    "homepage": "https://qwenlm.github.io/qwen-code-docs/en/users/overview",
-   "updatedAt": "2026-12-19T20:21:20Z",
+   "updatedAt": "2026-12-20T20:23:10Z",
    "defaultBranch": "main",
    "release": {
-    "tag": "sdk-typescript-v0.1.57",
-    "publishedAt": "2026-12-17T18:34:01Z",
-    "htmlUrl": "https://github.com/QwenLM/qwen-code/releases/tag/sdk-typescript-v0.1.57",
-    "assets": []
+    "tag": "v0.30.9",
+    "publishedAt": "2026-12-20T18:54:24Z",
+    "htmlUrl": "https://github.com/QwenLM/qwen-code/releases/tag/v0.30.9",
+    "assets": [
+     {
+      "name": "cli.js",
+      "url": "https://github.com/QwenLM/qwen-code/releases/download/v0.30.9/cli.js",
+      "size": 20740
+     },
+     {
+      "name": "qwen-code-darwin-arm64-opentui-preview.tar.gz",
+      "url": "https://github.com/QwenLM/qwen-code/releases/download/v0.30.9/qwen-code-darwin-arm64-opentui-preview.tar.gz",
+      "size": 76733682
+     },
+     {
+      "name": "qwen-code-darwin-arm64.tar.gz",
+      "url": "https://github.com/QwenLM/qwen-code/releases/download/v0.30.9/qwen-code-darwin-arm64.tar.gz",
+      "size": 83017799
+     },
+     {
+      "name": "qwen-code-darwin-x64-opentui-preview.tar.gz",
+      "url": "https://github.com/QwenLM/qwen-code/releases/download/v0.30.9/qwen-code-darwin-x64-opentui-preview.tar.gz",
+      "size": 79292827
+     },
+     {
+      "name": "qwen-code-darwin-x64.tar.gz",
+      "url": "https://github.com/QwenLM/qwen-code/releases/download/v0.30.9/qwen-code-darwin-x64.tar.gz",
+      "size": 83703138
+     },
+     {
+      "name": "qwen-code-linux-arm64-opentui-preview.tar.gz",
+      "url": "https://github.com/QwenLM/qwen-code/releases/download/v0.30.9/qwen-code-linux-arm64-opentui-preview.tar.gz",
+      "size": 88681872
+     },
+     {
+      "name": "qwen-code-linux-arm64.tar.gz",
+      "url": "https://github.com/QwenLM/qwen-code/releases/download/v0.30.9/qwen-code-linux-arm64.tar.gz",
+      "size": 90110037
+     },
+     {
+      "name": "qwen-code-linux-x64-opentui-preview.tar.gz",
+      "url": "https://github.com/QwenLM/qwen-code/releases/download/v0.30.9/qwen-code-linux-x64-opentui-preview.tar.gz",
+      "size": 89455970
+     },
+     {
+      "name": "qwen-code-linux-x64.tar.gz",
+      "url": "https://github.com/QwenLM/qwen-code/releases/download/v0.30.9/qwen-code-linux-x64.tar.gz",
+      "size": 90781139
+     },
+     {
+      "name": "qwen-code-win-x64-opentui-preview.zip",
+      "url": "https://github.com/QwenLM/qwen-code/releases/download/v0.30.9/qwen-code-win-x64-opentui-preview.zip",
+      "size": 146313661
+     },
+     {
+      "name": "qwen-code-win-x64.zip",
+      "url": "https://github.com/QwenLM/qwen-code/releases/download/v0.30.9/qwen-code-win-x64.zip",
+      "size": 71260977
+     },
+     {
+      "name": "SHA256SUMS",
+      "url": "https://github.com/QwenLM/qwen-code/releases/download/v0.30.9/SHA256SUMS",
+      "size": 1012
+     }
+    ]
    }
   },
   "raphire/win11debloat": {
-   "stars": 66237,
-   "forks": 2972,
+   "stars": 66337,
+   "forks": 2978,
    "language": "PowerShell",
    "license": "MIT",
    "homepage": "",
-   "updatedAt": "2026-12-19T20:12:19Z",
+   "updatedAt": "2026-12-20T01:23:45Z",
    "defaultBranch": "master",
    "release": {
     "tag": "2026.12.09",
@@ -13755,7 +13951,7 @@
    }
   },
   "rawtherapee/rawtherapee": {
-   "stars": 4345,
+   "stars": 4346,
    "forks": 441,
    "language": "C++",
    "license": "GPL-3.0",
@@ -13876,8 +14072,8 @@
    }
   },
   "raysan5/raylib": {
-   "stars": 36036,
-   "forks": 3449,
+   "stars": 36049,
+   "forks": 3452,
    "language": "C",
    "license": "Zlib",
    "homepage": "http://www.raylib.com",
@@ -13942,8 +14138,8 @@
    }
   },
   "reactive-resume/reactive-resume": {
-   "stars": 46723,
-   "forks": 5048,
+   "stars": 46742,
+   "forks": 5049,
    "language": "TypeScript",
    "license": "MIT",
    "homepage": "https://rxresu.me",
@@ -13951,8 +14147,8 @@
    "defaultBranch": "main"
   },
   "rebelytics/one-skill-to-rule-them-all": {
-   "stars": 4229,
-   "forks": 435,
+   "stars": 4238,
+   "forks": 438,
    "language": "Markdown",
    "license": "CC-BY-4.0",
    "homepage": "https://www.rebelytics.com/task-observer/",
@@ -13961,7 +14157,7 @@
   },
   "refinedev/refine": {
    "stars": 36157,
-   "forks": 3311,
+   "forks": 3312,
    "language": "TypeScript",
    "license": "MIT",
    "homepage": "https://refine.dev",
@@ -13975,8 +14171,8 @@
    }
   },
   "rohitg00/ai-engineering-from-scratch": {
-   "stars": 83667,
-   "forks": 15110,
+   "stars": 83748,
+   "forks": 15132,
    "language": "Python",
    "license": "MIT",
    "homepage": "https://aiengineeringfromscratch.com",
@@ -14101,8 +14297,8 @@
    }
   },
   "rohitg00/pro-workflow": {
-   "stars": 2994,
-   "forks": 302,
+   "stars": 2995,
+   "forks": 301,
    "language": "JavaScript",
    "license": "",
    "homepage": "https://rohitg00.github.io/pro-workflow/infographic.html",
@@ -14110,12 +14306,12 @@
    "defaultBranch": "main"
   },
   "rowboatlabs/rowboat": {
-   "stars": 18385,
+   "stars": 18391,
    "forks": 1849,
    "language": "TypeScript",
    "license": "Apache-2.0",
    "homepage": "https://www.rowboatlabs.com",
-   "updatedAt": "2026-12-19T19:18:46Z",
+   "updatedAt": "2026-12-20T19:47:37Z",
    "defaultBranch": "main",
    "release": {
     "tag": "v1.1.4",
@@ -14186,8 +14382,8 @@
    }
   },
   "rtk-ai/rtk": {
-   "stars": 90398,
-   "forks": 5882,
+   "stars": 90494,
+   "forks": 5893,
    "language": "Rust",
    "license": "Apache-2.0",
    "homepage": "https://www.rtk-ai.app",
@@ -14352,8 +14548,8 @@
    }
   },
   "ryze-ai-adgent/open-seo-mcp-claude-skills": {
-   "stars": 12901,
-   "forks": 428,
+   "stars": 13067,
+   "forks": 429,
    "language": "Shell",
    "license": "MIT",
    "homepage": "https://www.get-ryze.ai/how-to-connect-claude-to-google-meta-ads-mcp",
@@ -14361,7 +14557,7 @@
    "defaultBranch": "main"
   },
   "sagernet/sing-box": {
-   "stars": 41090,
+   "stars": 41127,
    "forks": 5125,
    "language": "Go",
    "license": "NOASSERTION",
@@ -14527,17 +14723,17 @@
    }
   },
   "scenario-labs/skills": {
-   "stars": 5167,
-   "forks": 506,
+   "stars": 5284,
+   "forks": 525,
    "language": "Python",
    "license": "MIT",
    "homepage": "https://www.skills.sh/scenario-labs/skills",
-   "updatedAt": "2026-12-18T21:37:46Z",
+   "updatedAt": "2026-12-20T18:02:05Z",
    "defaultBranch": "main"
   },
   "scrapecreators/social-media-research-skills": {
-   "stars": 9787,
-   "forks": 399,
+   "stars": 9845,
+   "forks": 402,
    "language": "Python",
    "license": "MIT",
    "homepage": "https://scrapecreators.com",
@@ -14545,17 +14741,17 @@
    "defaultBranch": "main"
   },
   "searxng/searxng": {
-   "stars": 40665,
-   "forks": 3707,
+   "stars": 40691,
+   "forks": 3711,
    "language": "Python",
    "license": "AGPL-3.0",
    "homepage": "https://docs.searxng.org",
-   "updatedAt": "2026-12-19T15:36:40Z",
+   "updatedAt": "2026-12-20T16:06:37Z",
    "defaultBranch": "master",
    "release": null
   },
   "selierlin/share-ssr-v2ray": {
-   "stars": 12870,
+   "stars": 12872,
    "forks": 1181,
    "language": "Python",
    "license": "Apache-2.0",
@@ -14565,8 +14761,8 @@
    "release": null
   },
   "serenityos/serenity": {
-   "stars": 34095,
-   "forks": 3437,
+   "stars": 34098,
+   "forks": 3440,
    "language": "C++",
    "license": "BSD-2-Clause",
    "homepage": "https://serenityos.org",
@@ -14575,12 +14771,12 @@
    "release": null
   },
   "servo/servo": {
-   "stars": 39017,
-   "forks": 3991,
+   "stars": 39035,
+   "forks": 3994,
    "language": "Rust",
    "license": "MPL-2.0",
    "homepage": "https://servo.org",
-   "updatedAt": "2026-12-19T19:38:07Z",
+   "updatedAt": "2026-12-20T19:32:10Z",
    "defaultBranch": "main",
    "release": {
     "tag": "v0.9.0",
@@ -14696,8 +14892,8 @@
    }
   },
   "sfml/sfml": {
-   "stars": 12153,
-   "forks": 1932,
+   "stars": 12152,
+   "forks": 1933,
    "language": "C++",
    "license": "Zlib",
    "homepage": "https://www.sfml-dev.org/",
@@ -14752,17 +14948,17 @@
    }
   },
   "shanraisshan/claude-code-best-practice": {
-   "stars": 74045,
-   "forks": 7175,
+   "stars": 74387,
+   "forks": 7205,
    "language": "HTML",
    "license": "MIT",
    "homepage": "https://linkedin.com/in/shanraisshan",
-   "updatedAt": "2026-12-19T06:33:21Z",
+   "updatedAt": "2026-12-20T06:32:49Z",
    "defaultBranch": "main"
   },
   "shareai-lab/learn-claude-code": {
-   "stars": 81829,
-   "forks": 12996,
+   "stars": 81849,
+   "forks": 12999,
    "language": "Python",
    "license": "MIT",
    "homepage": "https://learn.shareai.run",
@@ -14771,8 +14967,8 @@
    "release": null
   },
   "sharex/sharex": {
-   "stars": 42437,
-   "forks": 4182,
+   "stars": 42468,
+   "forks": 4185,
    "language": "C#",
    "license": "GPL-3.0",
    "homepage": "https://getsharex.com",
@@ -14797,23 +14993,23 @@
    }
   },
   "sickn33/agentic-awesome-skills": {
-   "stars": 52063,
-   "forks": 7587,
+   "stars": 52678,
+   "forks": 7643,
    "language": "Python",
    "license": "MIT",
    "homepage": "https://aaskills.tech/",
-   "updatedAt": "2026-12-19T17:40:11Z",
+   "updatedAt": "2026-12-20T19:05:14Z",
    "defaultBranch": "main",
    "release": {
-    "tag": "v22.8.0",
-    "publishedAt": "2026-12-19T17:45:20Z",
-    "htmlUrl": "https://github.com/sickn33/agentic-awesome-skills/releases/tag/v22.8.0",
+    "tag": "v22.9.0",
+    "publishedAt": "2026-12-20T16:46:12Z",
+    "htmlUrl": "https://github.com/sickn33/agentic-awesome-skills/releases/tag/v22.9.0",
     "assets": []
    }
   },
   "signalapp/signal-android": {
-   "stars": 29827,
-   "forks": 6985,
+   "stars": 29833,
+   "forks": 6988,
    "language": "Kotlin",
    "license": "AGPL-3.0",
    "homepage": "https://signal.org",
@@ -14833,12 +15029,12 @@
    }
   },
   "silverbulletmd/silverbullet": {
-   "stars": 6835,
-   "forks": 587,
+   "stars": 6844,
+   "forks": 589,
    "language": "TypeScript",
    "license": "MIT",
    "homepage": "https://silverbullet.md",
-   "updatedAt": "2026-12-19T17:41:54Z",
+   "updatedAt": "2026-12-20T19:49:27Z",
    "defaultBranch": "main",
    "release": {
     "tag": "3.0.1",
@@ -14929,12 +15125,12 @@
    }
   },
   "simplex-chat/simplex-chat": {
-   "stars": 19920,
+   "stars": 19923,
    "forks": 1296,
    "language": "Haskell",
    "license": "AGPL-3.0",
    "homepage": "https://simplex.chat",
-   "updatedAt": "2026-12-19T20:01:20Z",
+   "updatedAt": "2026-12-20T19:10:12Z",
    "defaultBranch": "master",
    "release": {
     "tag": "v7.1.10",
@@ -15065,7 +15261,7 @@
    }
   },
   "sindresorhus/type-fest": {
-   "stars": 17581,
+   "stars": 17584,
    "forks": 743,
    "language": "TypeScript",
    "license": "CC0-1.0",
@@ -15080,12 +15276,12 @@
    }
   },
   "siyuan-note/siyuan": {
-   "stars": 47751,
-   "forks": 3169,
+   "stars": 47763,
+   "forks": 3174,
    "language": "TypeScript",
    "license": "AGPL-3.0",
    "homepage": "https://b3log.org/siyuan",
-   "updatedAt": "2026-12-19T17:30:06Z",
+   "updatedAt": "2026-12-20T19:13:51Z",
    "defaultBranch": "master",
    "release": {
     "tag": "v3.9.0",
@@ -15167,7 +15363,7 @@
   },
   "skypjack/entt": {
    "stars": 13333,
-   "forks": 1128,
+   "forks": 1127,
    "language": "C++",
    "license": "MIT",
    "homepage": "https://github.com/skypjack/entt/wiki",
@@ -15181,23 +15377,23 @@
    }
   },
   "skyvern-ai/skyvern": {
-   "stars": 23719,
-   "forks": 2288,
+   "stars": 23723,
+   "forks": 2285,
    "language": "Python",
    "license": "AGPL-3.0",
    "homepage": "https://www.skyvern.com",
-   "updatedAt": "2026-12-18T18:04:08Z",
+   "updatedAt": "2026-12-20T20:21:47Z",
    "defaultBranch": "main",
    "release": {
-    "tag": "v1.0.58",
-    "publishedAt": "2026-11-15T00:06:21Z",
-    "htmlUrl": "https://github.com/Skyvern-AI/skyvern/releases/tag/v1.0.58",
+    "tag": "v1.0.59",
+    "publishedAt": "2026-12-19T23:22:24Z",
+    "htmlUrl": "https://github.com/Skyvern-AI/skyvern/releases/tag/v1.0.59",
     "assets": []
    }
   },
   "snailsploit/claude-red": {
-   "stars": 12692,
-   "forks": 1825,
+   "stars": 12875,
+   "forks": 1838,
    "language": "Python",
    "license": "MIT",
    "homepage": "",
@@ -15205,8 +15401,8 @@
    "defaultBranch": "main"
   },
   "softethervpn/softethervpn": {
-   "stars": 13913,
-   "forks": 2832,
+   "stars": 13921,
+   "forks": 2834,
    "language": "C",
    "license": "Apache-2.0",
    "homepage": "",
@@ -15271,8 +15467,8 @@
    }
   },
   "speechbrain/speechbrain": {
-   "stars": 11988,
-   "forks": 1781,
+   "stars": 11991,
+   "forks": 1782,
    "language": "Python",
    "license": "Apache-2.0",
    "homepage": "http://speechbrain.github.io",
@@ -15286,12 +15482,12 @@
    }
   },
   "stdlib-js/stdlib": {
-   "stars": 6055,
-   "forks": 1427,
+   "stars": 6058,
+   "forks": 1435,
    "language": "JavaScript",
    "license": "Apache-2.0",
    "homepage": "https://stdlib.io",
-   "updatedAt": "2026-12-19T14:14:28Z",
+   "updatedAt": "2026-12-20T14:12:26Z",
    "defaultBranch": "develop",
    "release": {
     "tag": "v0.4.1",
@@ -15301,7 +15497,7 @@
    }
   },
   "stevenblack/hosts": {
-   "stars": 31619,
+   "stars": 31626,
    "forks": 2467,
    "language": "Python",
    "license": "MIT",
@@ -15316,12 +15512,12 @@
    }
   },
   "stirling-tools/stirling-pdf": {
-   "stars": 99225,
-   "forks": 8890,
+   "stars": 99318,
+   "forks": 8899,
    "language": "TypeScript",
    "license": "NOASSERTION",
    "homepage": "https://stirling.com",
-   "updatedAt": "2026-12-19T17:45:28Z",
+   "updatedAt": "2026-12-20T13:19:59Z",
    "defaultBranch": "main",
    "release": {
     "tag": "v3.6.2",
@@ -15387,12 +15583,12 @@
    }
   },
   "storytold/filmcraft": {
-   "stars": 20111,
-   "forks": 7926,
+   "stars": 20157,
+   "forks": 7934,
    "language": "Rust",
    "license": "Apache-2.0",
    "homepage": "https://getartcraft.com/apps/filmcraft",
-   "updatedAt": "2026-12-19T18:42:54Z",
+   "updatedAt": "2026-12-20T04:54:27Z",
    "defaultBranch": "main",
    "release": {
     "tag": "v0.21.1",
@@ -15553,12 +15749,12 @@
    }
   },
   "storytold/photocraft": {
-   "stars": 85199,
-   "forks": 14772,
+   "stars": 85287,
+   "forks": 14789,
    "language": "Rust",
    "license": "Apache-2.0",
    "homepage": "https://getartcraft.com/apps/photocraft",
-   "updatedAt": "2026-12-19T20:19:18Z",
+   "updatedAt": "2026-12-20T20:33:32Z",
    "defaultBranch": "main",
    "release": {
     "tag": "v0.24.6",
@@ -15724,7 +15920,7 @@
    "language": "C++",
    "license": "GPL-3.0",
    "homepage": "https://www.strawberrymusicplayer.org/",
-   "updatedAt": "2026-12-19T19:38:02Z",
+   "updatedAt": "2026-12-20T20:12:18Z",
    "defaultBranch": "master",
    "release": {
     "tag": "1.2.31",
@@ -15906,7 +16102,7 @@
    }
   },
   "streamlink/streamlink": {
-   "stars": 12057,
+   "stars": 12059,
    "forks": 1222,
    "language": "Python",
    "license": "BSD-2-Clause",
@@ -15932,12 +16128,12 @@
    }
   },
   "streamlit/streamlit": {
-   "stars": 46835,
-   "forks": 4483,
+   "stars": 46853,
+   "forks": 4481,
    "language": "Python",
    "license": "Apache-2.0",
    "homepage": "https://streamlit.io",
-   "updatedAt": "2026-12-19T20:16:15Z",
+   "updatedAt": "2026-12-20T20:05:59Z",
    "defaultBranch": "develop",
    "release": {
     "tag": "1.68.0",
@@ -15947,7 +16143,7 @@
    }
   },
   "streetwriters/notesnook": {
-   "stars": 15094,
+   "stars": 15102,
    "forks": 1063,
    "language": "TypeScript",
    "license": "GPL-3.0",
@@ -16088,12 +16284,12 @@
    }
   },
   "super-productivity/super-productivity": {
-   "stars": 24779,
-   "forks": 2506,
+   "stars": 24810,
+   "forks": 2512,
    "language": "TypeScript",
    "license": "MIT",
    "homepage": "http://super-productivity.com?ref=github",
-   "updatedAt": "2026-12-19T20:16:29Z",
+   "updatedAt": "2026-12-20T19:35:36Z",
    "defaultBranch": "master",
    "release": {
     "tag": "v20.4.0",
@@ -16214,12 +16410,12 @@
    }
   },
   "sxyazi/yazi": {
-   "stars": 44188,
+   "stars": 44213,
    "forks": 1095,
    "language": "Rust",
    "license": "MIT",
    "homepage": "https://yazi-rs.github.io",
-   "updatedAt": "2026-12-19T06:10:52Z",
+   "updatedAt": "2026-12-20T12:08:42Z",
    "defaultBranch": "main",
    "release": {
     "tag": "v26.9.1",
@@ -16315,8 +16511,8 @@
    }
   },
   "syncthing/syncthing": {
-   "stars": 91857,
-   "forks": 5691,
+   "stars": 91909,
+   "forks": 5694,
    "language": "Go",
    "license": "MPL-2.0",
    "homepage": "https://syncthing.net/",
@@ -16481,12 +16677,12 @@
    }
   },
   "t8rin/imagetoolbox": {
-   "stars": 16157,
+   "stars": 16176,
    "forks": 719,
    "language": "Kotlin",
    "license": "Apache-2.0",
    "homepage": "",
-   "updatedAt": "2026-12-19T02:07:59Z",
+   "updatedAt": "2026-12-20T15:52:40Z",
    "defaultBranch": "master",
    "release": {
     "tag": "4.2.0",
@@ -16537,12 +16733,12 @@
    }
   },
   "tailscale/tailscale": {
-   "stars": 41171,
-   "forks": 3699,
+   "stars": 41238,
+   "forks": 3713,
    "language": "Go",
    "license": "BSD-3-Clause",
    "homepage": "https://tailscale.com",
-   "updatedAt": "2026-12-19T01:25:33Z",
+   "updatedAt": "2026-12-20T16:52:10Z",
    "defaultBranch": "main",
    "release": {
     "tag": "v1.106.7",
@@ -16552,8 +16748,8 @@
    }
   },
   "tauricresearch/tradingagents": {
-   "stars": 126786,
-   "forks": 24193,
+   "stars": 126877,
+   "forks": 24212,
    "language": "TypeScript",
    "license": "Apache-2.0",
    "homepage": "https://tauric.ai",
@@ -16598,8 +16794,8 @@
    }
   },
   "teamnewpipe/newpipe": {
-   "stars": 41500,
-   "forks": 4126,
+   "stars": 41519,
+   "forks": 4129,
    "language": "Java",
    "license": "GPL-3.0",
    "homepage": "https://newpipe.net",
@@ -16629,13 +16825,13 @@
    "language": "C++",
    "license": "NOASSERTION",
    "homepage": "https://codeberg.org/tenacityteam/tenacity",
-   "updatedAt": "2026-12-15T20:41:07Z",
+   "updatedAt": "2026-12-20T17:44:19Z",
    "defaultBranch": "main",
    "release": null
   },
   "teng-lin/notebooklm-py": {
-   "stars": 20619,
-   "forks": 2718,
+   "stars": 20621,
+   "forks": 2717,
    "language": "Python",
    "license": "MIT",
    "homepage": "https://github.com/teng-lin/notebooklm-py",
@@ -16643,7 +16839,7 @@
    "defaultBranch": "main"
   },
   "the-vibe-company/quivr": {
-   "stars": 39705,
+   "stars": 39710,
    "forks": 3724,
    "language": "Go",
    "license": "MIT",
@@ -16799,12 +16995,12 @@
    }
   },
   "thedotmack/claude-mem": {
-   "stars": 123451,
-   "forks": 10860,
+   "stars": 123583,
+   "forks": 10885,
    "language": "TypeScript",
    "license": "Apache-2.0",
    "homepage": "https://claude-mem.ai",
-   "updatedAt": "2026-12-19T20:20:59Z",
+   "updatedAt": "2026-12-20T20:11:35Z",
    "defaultBranch": "main"
   },
   "ther1d/shell_gpt": {
@@ -16844,7 +17040,7 @@
    }
   },
   "tiajinsha/jkvideo": {
-   "stars": 5005,
+   "stars": 5007,
    "forks": 2802,
    "language": "TypeScript",
    "license": "MIT",
@@ -16865,12 +17061,12 @@
    }
   },
   "tianyu199509/deskbox": {
-   "stars": 11518,
-   "forks": 618,
+   "stars": 11596,
+   "forks": 623,
    "language": "C#",
    "license": "GPL-3.0",
    "homepage": "https://deskbox.fun",
-   "updatedAt": "2026-12-19T05:26:50Z",
+   "updatedAt": "2026-12-20T08:25:08Z",
    "defaultBranch": "main",
    "release": {
     "tag": "v1.6.3",
@@ -16901,8 +17097,8 @@
    }
   },
   "tinyhumansai/openhuman": {
-   "stars": 43241,
-   "forks": 4251,
+   "stars": 43255,
+   "forks": 4250,
    "language": "Rust",
    "license": "GPL-3.0",
    "homepage": "https://tinyhumans.ai/openhuman",
@@ -17022,8 +17218,8 @@
    }
   },
   "titanwings/distilly": {
-   "stars": 27247,
-   "forks": 2316,
+   "stars": 27273,
+   "forks": 2317,
    "language": "Python",
    "license": "MIT",
    "homepage": "",
@@ -17031,12 +17227,12 @@
    "defaultBranch": "dot-skill"
   },
   "toeverything/affine": {
-   "stars": 83103,
-   "forks": 6125,
+   "stars": 83123,
+   "forks": 6127,
    "language": "TypeScript",
    "license": "NOASSERTION",
    "homepage": "https://affine.pro",
-   "updatedAt": "2026-12-19T20:03:56Z",
+   "updatedAt": "2026-12-20T20:33:55Z",
    "defaultBranch": "canary",
    "release": {
     "tag": "v0.27.4",
@@ -17137,12 +17333,12 @@
    }
   },
   "tonhowtf/omniget": {
-   "stars": 15008,
-   "forks": 1309,
+   "stars": 15024,
+   "forks": 1308,
    "language": "Rust",
    "license": "GPL-3.0",
    "homepage": "https://getomniget.com/",
-   "updatedAt": "2026-12-16T05:46:14Z",
+   "updatedAt": "2026-12-20T20:04:58Z",
    "defaultBranch": "main",
    "release": {
     "tag": "v1.0.4",
@@ -17278,17 +17474,17 @@
    }
   },
   "topoteretes/cognee": {
-   "stars": 34090,
+   "stars": 34102,
    "forks": 3629,
    "language": "Python",
    "license": "Apache-2.0",
    "homepage": "https://www.cognee.ai",
-   "updatedAt": "2026-12-19T17:15:40Z",
+   "updatedAt": "2026-12-20T14:35:43Z",
    "defaultBranch": "main"
   },
   "trailofbits/algo": {
-   "stars": 30532,
-   "forks": 2367,
+   "stars": 30534,
+   "forks": 2369,
    "language": "Python",
    "license": "AGPL-3.0",
    "homepage": "https://blog.trailofbits.com/2016/12/12/meet-algo-the-vpn-that-works/",
@@ -17302,8 +17498,8 @@
    }
   },
   "trailofbits/skills": {
-   "stars": 9047,
-   "forks": 803,
+   "stars": 9061,
+   "forks": 805,
    "language": "Python",
    "license": "CC-BY-SA-4.0",
    "homepage": "",
@@ -17311,12 +17507,12 @@
    "defaultBranch": "main"
   },
   "transmission/transmission": {
-   "stars": 15581,
-   "forks": 1529,
+   "stars": 15588,
+   "forks": 1530,
    "language": "C++",
    "license": "NOASSERTION",
    "homepage": "https://transmissionbt.com",
-   "updatedAt": "2026-12-08T02:57:35Z",
+   "updatedAt": "2026-12-20T19:32:42Z",
    "defaultBranch": "main",
    "release": {
     "tag": "4.1.5",
@@ -17382,12 +17578,12 @@
    }
   },
   "triliumnext/trilium": {
-   "stars": 39558,
-   "forks": 2677,
+   "stars": 39572,
+   "forks": 2680,
    "language": "TypeScript",
    "license": "AGPL-3.0",
    "homepage": "https://triliumnotes.org",
-   "updatedAt": "2026-12-19T19:39:22Z",
+   "updatedAt": "2026-12-20T20:34:43Z",
    "defaultBranch": "main",
    "release": {
     "tag": "v0.108.1",
@@ -17503,12 +17699,12 @@
    }
   },
   "tt-a1i/archify": {
-   "stars": 112367,
-   "forks": 7710,
+   "stars": 112696,
+   "forks": 7751,
    "language": "JavaScript",
    "license": "Apache-2.0",
    "homepage": "https://archify.si",
-   "updatedAt": "2026-12-19T19:45:06Z",
+   "updatedAt": "2026-12-20T14:47:55Z",
    "defaultBranch": "main",
    "release": {
     "tag": "v3.4.0",
@@ -17524,7 +17720,7 @@
    }
   },
   "txthinking/brook": {
-   "stars": 15222,
+   "stars": 15224,
    "forks": 2353,
    "language": "Go",
    "license": "GPL-3.0",
@@ -17690,8 +17886,8 @@
    }
   },
   "tyrrrz/youtubedownloader": {
-   "stars": 16943,
-   "forks": 2127,
+   "stars": 16952,
+   "forks": 2128,
    "language": "C#",
    "license": "MIT",
    "homepage": "https://github.com/Tyrrrz/YoutubeDownloader/releases",
@@ -17741,8 +17937,8 @@
    }
   },
   "unclecode/crawl4ai": {
-   "stars": 89189,
-   "forks": 9338,
+   "stars": 89238,
+   "forks": 9348,
    "language": "Python",
    "license": "Apache-2.0",
    "homepage": "https://crawl4ai.com/signin/?ref=github-about",
@@ -17756,16 +17952,16 @@
    }
   },
   "underleveledbuilder/awesome-short-drama-skills": {
-   "stars": 3593,
+   "stars": 3611,
    "forks": 419,
    "language": "HTML",
    "license": "CC0-1.0",
    "homepage": "https://shortdramaskills.com",
-   "updatedAt": "2026-12-19T16:40:13Z",
+   "updatedAt": "2026-12-19T21:58:00Z",
    "defaultBranch": "main"
   },
   "ungoogled-software/ungoogled-chromium": {
-   "stars": 28526,
+   "stars": 28537,
    "forks": 1315,
    "language": "Python",
    "license": "BSD-3-Clause",
@@ -17780,12 +17976,12 @@
    }
   },
   "universalmediaserver/universalmediaserver": {
-   "stars": 2687,
+   "stars": 2688,
    "forks": 535,
    "language": "Java",
    "license": "GPL-2.0",
    "homepage": "https://www.universalmediaserver.com",
-   "updatedAt": "2026-12-17T18:46:26Z",
+   "updatedAt": "2026-12-20T10:20:43Z",
    "defaultBranch": "main",
    "release": {
     "tag": "15.10.0",
@@ -17856,12 +18052,12 @@
    }
   },
   "unslothai/unsloth": {
-   "stars": 84710,
-   "forks": 7933,
+   "stars": 84780,
+   "forks": 7944,
    "language": "Python",
    "license": "Apache-2.0",
    "homepage": "https://unsloth.ai",
-   "updatedAt": "2026-12-19T20:19:15Z",
+   "updatedAt": "2026-12-20T20:29:09Z",
    "defaultBranch": "main",
    "release": {
     "tag": "v0.1.939-beta",
@@ -17917,12 +18113,12 @@
    }
   },
   "upscayl/upscayl": {
-   "stars": 54585,
-   "forks": 2919,
+   "stars": 54637,
+   "forks": 2922,
    "language": "TypeScript",
    "license": "AGPL-3.0",
    "homepage": "https://upscayl.org",
-   "updatedAt": "2026-12-18T15:09:14Z",
+   "updatedAt": "2026-12-20T10:52:43Z",
    "defaultBranch": "main",
    "release": {
     "tag": "v2.15.0",
@@ -18003,8 +18199,8 @@
    }
   },
   "usebruno/bruno": {
-   "stars": 48920,
-   "forks": 3279,
+   "stars": 48936,
+   "forks": 3284,
    "language": "JavaScript",
    "license": "MIT",
    "homepage": "https://www.usebruno.com/",
@@ -18164,7 +18360,7 @@
    }
   },
   "usememos/memos": {
-   "stars": 65199,
+   "stars": 65218,
    "forks": 5087,
    "language": "Go",
    "license": "MIT",
@@ -18220,7 +18416,7 @@
    }
   },
   "v2fly/v2ray-core": {
-   "stars": 34862,
+   "stars": 34867,
    "forks": 5083,
    "language": "Go",
    "license": "MIT",
@@ -18386,8 +18582,8 @@
    }
   },
   "ventoy/ventoy": {
-   "stars": 82128,
-   "forks": 5152,
+   "stars": 82162,
+   "forks": 5151,
    "language": "C",
    "license": "GPL-3.0",
    "homepage": "https://www.ventoy.net",
@@ -18422,12 +18618,12 @@
    }
   },
   "vercel/next.js": {
-   "stars": 144067,
-   "forks": 32192,
+   "stars": 144084,
+   "forks": 32190,
    "language": "JavaScript",
    "license": "MIT",
    "homepage": "https://nextjs.org",
-   "updatedAt": "2026-12-19T20:17:20Z",
+   "updatedAt": "2026-12-20T12:01:40Z",
    "defaultBranch": "canary",
    "release": {
     "tag": "v16.5.3",
@@ -18437,22 +18633,22 @@
    }
   },
   "videolan/vlc": {
-   "stars": 20867,
-   "forks": 6534,
+   "stars": 20882,
+   "forks": 6536,
    "language": "C",
    "license": "GPL-2.0",
    "homepage": "http://www.videolan.org/vlc",
-   "updatedAt": "2026-12-19T19:27:35Z",
+   "updatedAt": "2026-12-20T20:01:36Z",
    "defaultBranch": "master",
    "release": null
   },
   "vincentwei1021/video-shotcraft": {
-   "stars": 27966,
-   "forks": 2537,
+   "stars": 28098,
+   "forks": 2550,
    "language": "TypeScript",
    "license": "Apache-2.0",
    "homepage": "https://vincentwei1021.github.io/video-shotcraft/",
-   "updatedAt": "2026-12-17T15:52:51Z",
+   "updatedAt": "2026-12-20T14:49:34Z",
    "defaultBranch": "main",
    "release": {
     "tag": "showcase-media",
@@ -18613,21 +18809,21 @@
    }
   },
   "virgiliojr94/book-to-skill": {
-   "stars": 40589,
-   "forks": 4368,
+   "stars": 40629,
+   "forks": 4371,
    "language": "Python",
    "license": "MIT",
    "homepage": "",
-   "updatedAt": "2026-12-19T04:56:20Z",
+   "updatedAt": "2026-12-20T18:03:28Z",
    "defaultBranch": "master"
   },
   "vllm-project/vllm": {
-   "stars": 99154,
-   "forks": 26472,
+   "stars": 99202,
+   "forks": 26513,
    "language": "Python",
    "license": "Apache-2.0",
    "homepage": "https://vllm.ai",
-   "updatedAt": "2026-12-19T18:24:05Z",
+   "updatedAt": "2026-12-20T20:31:32Z",
    "defaultBranch": "main",
    "release": {
     "tag": "v0.35.0",
@@ -18673,69 +18869,69 @@
    }
   },
   "vnotex/vnote": {
-   "stars": 13111,
+   "stars": 13112,
    "forks": 1299,
    "language": "C++",
    "license": "LGPL-3.0",
    "homepage": "https://docs.vnote.fun",
-   "updatedAt": "2026-12-19T18:53:13Z",
+   "updatedAt": "2026-12-20T15:19:28Z",
    "defaultBranch": "master",
    "release": {
-    "tag": "v4.19.0",
-    "publishedAt": "2026-12-17T06:15:59Z",
-    "htmlUrl": "https://github.com/vnotex/vnote/releases/tag/v4.19.0",
+    "tag": "v4.20.0",
+    "publishedAt": "2026-12-20T13:44:14Z",
+    "htmlUrl": "https://github.com/vnotex/vnote/releases/tag/v4.20.0",
     "assets": [
      {
-      "name": "VNote-4.19.0-linux-arm64.AppImage",
-      "url": "https://github.com/vnotex/vnote/releases/download/v4.19.0/VNote-4.19.0-linux-arm64.AppImage",
-      "size": 230001160
+      "name": "VNote-4.20.0-linux-arm64.AppImage",
+      "url": "https://github.com/vnotex/vnote/releases/download/v4.20.0/VNote-4.20.0-linux-arm64.AppImage",
+      "size": 231631368
      },
      {
-      "name": "VNote-4.19.0-linux-x64.AppImage",
-      "url": "https://github.com/vnotex/vnote/releases/download/v4.19.0/VNote-4.19.0-linux-x64.AppImage",
-      "size": 238307832
+      "name": "VNote-4.20.0-linux-x64.AppImage",
+      "url": "https://github.com/vnotex/vnote/releases/download/v4.20.0/VNote-4.20.0-linux-x64.AppImage",
+      "size": 240097784
      },
      {
-      "name": "VNote-4.19.0-mac-universal-macos12.dmg",
-      "url": "https://github.com/vnotex/vnote/releases/download/v4.19.0/VNote-4.19.0-mac-universal-macos12.dmg",
-      "size": 337555941
+      "name": "VNote-4.20.0-mac-universal-macos12.dmg",
+      "url": "https://github.com/vnotex/vnote/releases/download/v4.20.0/VNote-4.20.0-mac-universal-macos12.dmg",
+      "size": 338907672
      },
      {
-      "name": "VNote-4.19.0-mac-universal.dmg",
-      "url": "https://github.com/vnotex/vnote/releases/download/v4.19.0/VNote-4.19.0-mac-universal.dmg",
-      "size": 341537457
+      "name": "VNote-4.20.0-mac-universal.dmg",
+      "url": "https://github.com/vnotex/vnote/releases/download/v4.20.0/VNote-4.20.0-mac-universal.dmg",
+      "size": 343324928
      },
      {
-      "name": "VNote-4.19.0-win64-arm64.zip",
-      "url": "https://github.com/vnotex/vnote/releases/download/v4.19.0/VNote-4.19.0-win64-arm64.zip",
-      "size": 171490428
+      "name": "VNote-4.20.0-win64-arm64.zip",
+      "url": "https://github.com/vnotex/vnote/releases/download/v4.20.0/VNote-4.20.0-win64-arm64.zip",
+      "size": 172139122
      },
      {
-      "name": "VNote-4.19.0-win64.delta.zip",
-      "url": "https://github.com/vnotex/vnote/releases/download/v4.19.0/VNote-4.19.0-win64.delta.zip",
-      "size": 42520926
+      "name": "VNote-4.20.0-win64.delta.zip",
+      "url": "https://github.com/vnotex/vnote/releases/download/v4.20.0/VNote-4.20.0-win64.delta.zip",
+      "size": 43264482
      },
      {
-      "name": "VNote-4.19.0-win64.manifest.json",
-      "url": "https://github.com/vnotex/vnote/releases/download/v4.19.0/VNote-4.19.0-win64.manifest.json",
-      "size": 25222
+      "name": "VNote-4.20.0-win64.manifest.json",
+      "url": "https://github.com/vnotex/vnote/releases/download/v4.20.0/VNote-4.20.0-win64.manifest.json",
+      "size": 25399
      },
      {
-      "name": "VNote-4.19.0-win64.manifest.json.minisig",
-      "url": "https://github.com/vnotex/vnote/releases/download/v4.19.0/VNote-4.19.0-win64.manifest.json.minisig",
+      "name": "VNote-4.20.0-win64.manifest.json.minisig",
+      "url": "https://github.com/vnotex/vnote/releases/download/v4.20.0/VNote-4.20.0-win64.manifest.json.minisig",
       "size": 339
      },
      {
-      "name": "VNote-4.19.0-win64.zip",
-      "url": "https://github.com/vnotex/vnote/releases/download/v4.19.0/VNote-4.19.0-win64.zip",
-      "size": 192617679
+      "name": "VNote-4.20.0-win64.zip",
+      "url": "https://github.com/vnotex/vnote/releases/download/v4.20.0/VNote-4.20.0-win64.zip",
+      "size": 193340517
      }
     ]
    }
   },
   "voltagent/claude-code-skills": {
-   "stars": 38237,
-   "forks": 4530,
+   "stars": 38333,
+   "forks": 4545,
    "language": "",
    "license": "MIT",
    "homepage": "https://getdesign.md/design-md-pro",
@@ -18743,7 +18939,7 @@
    "defaultBranch": "main"
   },
   "wanshuiyin/auto-claude-code-research-in-sleep": {
-   "stars": 21072,
+   "stars": 21095,
    "forks": 1667,
    "language": "Python",
    "license": "MIT",
@@ -18752,7 +18948,7 @@
    "defaultBranch": "main"
   },
   "wavetermdev/waveterm": {
-   "stars": 22848,
+   "stars": 22853,
    "forks": 1207,
    "language": "Go",
    "license": "Apache-2.0",
@@ -18878,7 +19074,7 @@
    }
   },
   "weizhena/deep-research-skills": {
-   "stars": 2734,
+   "stars": 2739,
    "forks": 221,
    "language": "Python",
    "license": "MIT",
@@ -18887,12 +19083,12 @@
    "defaultBranch": "master"
   },
   "whitetowerai/ohmygame": {
-   "stars": 6536,
-   "forks": 760,
+   "stars": 6559,
+   "forks": 761,
    "language": "TypeScript",
    "license": "Apache-2.0",
    "homepage": "https://ohmygame.ai/",
-   "updatedAt": "2026-12-19T17:06:22Z",
+   "updatedAt": "2026-12-20T19:01:08Z",
    "defaultBranch": "main",
    "release": {
     "tag": "v0.0.0-beta.6.2",
@@ -19018,8 +19214,8 @@
    }
   },
   "wondelai/skills": {
-   "stars": 3604,
-   "forks": 358,
+   "stars": 3634,
+   "forks": 359,
    "language": "Shell",
    "license": "MIT",
    "homepage": "https://skills.wondel.ai",
@@ -19027,12 +19223,12 @@
    "defaultBranch": "main"
   },
   "wox-launcher/wox": {
-   "stars": 27821,
+   "stars": 27833,
    "forks": 2458,
    "language": "Go",
    "license": "GPL-3.0",
    "homepage": "https://woxlauncher.com",
-   "updatedAt": "2026-12-19T18:03:43Z",
+   "updatedAt": "2026-12-20T15:03:45Z",
    "defaultBranch": "master",
    "release": {
     "tag": "v2.5.3",
@@ -19083,8 +19279,8 @@
    }
   },
   "wshobson/agents": {
-   "stars": 43952,
-   "forks": 4644,
+   "stars": 43985,
+   "forks": 4647,
    "language": "Python",
    "license": "MIT",
    "homepage": "https://sethhobson.com",
@@ -19092,12 +19288,12 @@
    "defaultBranch": "main"
   },
   "xbmc/xbmc": {
-   "stars": 21647,
-   "forks": 6752,
+   "stars": 21650,
+   "forks": 6754,
    "language": "C++",
    "license": "GPL-2.0",
    "homepage": "https://kodi.tv/",
-   "updatedAt": "2026-12-19T17:24:28Z",
+   "updatedAt": "2026-12-20T20:26:12Z",
    "defaultBranch": "master",
    "release": {
     "tag": "21.3-Omega",
@@ -19107,8 +19303,8 @@
    }
   },
   "xiaoyouchr/ghost-downloader-3": {
-   "stars": 25988,
-   "forks": 1689,
+   "stars": 26025,
+   "forks": 1690,
    "language": "Python",
    "license": "GPL-3.0",
    "homepage": "https://gd.xychr.com/",
@@ -19213,12 +19409,12 @@
    }
   },
   "xtls/xray-core": {
-   "stars": 43573,
-   "forks": 6285,
+   "stars": 43584,
+   "forks": 6287,
    "language": "Go",
    "license": "MPL-2.0",
    "homepage": "https://t.me/projectXray",
-   "updatedAt": "2026-12-16T23:51:41Z",
+   "updatedAt": "2026-12-20T20:29:11Z",
    "defaultBranch": "main",
    "release": {
     "tag": "v26.11.9",
@@ -19379,7 +19575,7 @@
    }
   },
   "xushengfeng/esearch": {
-   "stars": 7644,
+   "stars": 7641,
    "forks": 542,
    "language": "TypeScript",
    "license": "GPL-3.0",
@@ -19480,7 +19676,7 @@
    }
   },
   "xwmx/nb": {
-   "stars": 8510,
+   "stars": 8511,
    "forks": 263,
    "language": "Shell",
    "license": "AGPL-3.0",
@@ -19501,7 +19697,7 @@
    }
   },
   "yi1108/printfilm": {
-   "stars": 7085,
+   "stars": 7079,
    "forks": 836,
    "language": "Python",
    "license": "MIT",
@@ -19516,8 +19712,8 @@
    }
   },
   "yikart/aitoearn": {
-   "stars": 30494,
-   "forks": 5190,
+   "stars": 30636,
+   "forks": 5225,
    "language": "TypeScript",
    "license": "MIT",
    "homepage": "https://aitoearn.ai/",
@@ -19525,32 +19721,32 @@
    "defaultBranch": "main"
   },
   "yishentu/claudian": {
-   "stars": 16330,
+   "stars": 16341,
    "forks": 1146,
    "language": "TypeScript",
    "license": "MIT",
    "homepage": "",
-   "updatedAt": "2026-12-19T07:45:36Z",
+   "updatedAt": "2026-12-20T17:40:01Z",
    "defaultBranch": "main",
    "release": {
-    "tag": "2.3.61",
-    "publishedAt": "2026-12-16T16:08:03Z",
-    "htmlUrl": "https://github.com/YishenTu/claudian/releases/tag/2.3.61",
+    "tag": "2.3.62",
+    "publishedAt": "2026-12-20T15:48:03Z",
+    "htmlUrl": "https://github.com/YishenTu/claudian/releases/tag/2.3.62",
     "assets": [
      {
       "name": "main.js",
-      "url": "https://github.com/YishenTu/claudian/releases/download/2.3.61/main.js",
-      "size": 2985089
+      "url": "https://github.com/YishenTu/claudian/releases/download/2.3.62/main.js",
+      "size": 3007489
      },
      {
       "name": "manifest.json",
-      "url": "https://github.com/YishenTu/claudian/releases/download/2.3.61/manifest.json",
+      "url": "https://github.com/YishenTu/claudian/releases/download/2.3.62/manifest.json",
       "size": 448
      },
      {
       "name": "styles.css",
-      "url": "https://github.com/YishenTu/claudian/releases/download/2.3.61/styles.css",
-      "size": 203979
+      "url": "https://github.com/YishenTu/claudian/releases/download/2.3.62/styles.css",
+      "size": 212072
      }
     ]
    }
@@ -19571,8 +19767,8 @@
    }
   },
   "yt-dlp/yt-dlp": {
-   "stars": 216776,
-   "forks": 19249,
+   "stars": 217046,
+   "forks": 19265,
    "language": "Python",
    "license": "Unlicense",
    "homepage": "https://discord.gg/H5MNcFW63r",
@@ -19707,7 +19903,7 @@
    }
   },
   "yusufkaraaslan/skill_seekers": {
-   "stars": 15529,
+   "stars": 15534,
    "forks": 1611,
    "language": "Python",
    "license": "MIT",
@@ -19716,7 +19912,7 @@
    "defaultBranch": "development"
   },
   "zebbern/claude-code-guide": {
-   "stars": 4754,
+   "stars": 4755,
    "forks": 477,
    "language": "Python",
    "license": "MIT",
@@ -19725,12 +19921,12 @@
    "defaultBranch": "main"
   },
   "zen-browser/desktop": {
-   "stars": 46436,
-   "forks": 2124,
+   "stars": 46462,
+   "forks": 2129,
    "language": "C++",
    "license": "MPL-2.0",
    "homepage": "https://zen-browser.app",
-   "updatedAt": "2026-12-19T12:27:28Z",
+   "updatedAt": "2026-12-20T19:31:20Z",
    "defaultBranch": "dev",
    "release": {
     "tag": "1.27.1b",
@@ -19816,8 +20012,8 @@
    }
   },
   "zenstory-ai/drama-skills": {
-   "stars": 6011,
-   "forks": 946,
+   "stars": 6048,
+   "forks": 954,
    "language": "Python",
    "license": "MIT",
    "homepage": "https://zenstory.ai/zh/drama-skills",
@@ -19825,17 +20021,17 @@
    "defaultBranch": "main"
   },
   "zenstory-ai/oh-story-claudecode": {
-   "stars": 9570,
-   "forks": 1335,
+   "stars": 9606,
+   "forks": 1339,
    "language": "JavaScript",
    "license": "MIT",
    "homepage": "https://zenstory.ai/zh/oh-story",
-   "updatedAt": "2026-12-19T16:08:02Z",
+   "updatedAt": "2026-12-20T12:07:49Z",
    "defaultBranch": "main"
   },
   "zettlr/zettlr": {
-   "stars": 14042,
-   "forks": 883,
+   "stars": 14048,
+   "forks": 885,
    "language": "TypeScript",
    "license": "GPL-3.0",
    "homepage": "https://www.zettlr.com",
@@ -19900,63 +20096,63 @@
    }
   },
   "zhulinsen/daily_stock_analysis": {
-   "stars": 77630,
-   "forks": 60141,
+   "stars": 77735,
+   "forks": 60203,
    "language": "Python",
    "license": "MIT",
    "homepage": "https://dsa.zhulinsen.tech",
-   "updatedAt": "2026-12-19T16:01:24Z",
+   "updatedAt": "2026-12-20T20:35:37Z",
    "defaultBranch": "main",
    "release": {
-    "tag": "v3.36.0",
-    "publishedAt": "2026-12-06T15:15:25Z",
-    "htmlUrl": "https://github.com/ZhuLinsen/daily_stock_analysis/releases/tag/v3.36.0",
+    "tag": "v3.37.0",
+    "publishedAt": "2026-12-20T14:14:55Z",
+    "htmlUrl": "https://github.com/ZhuLinsen/daily_stock_analysis/releases/tag/v3.37.0",
     "assets": [
      {
-      "name": "daily-stock-analysis-macos-arm64-v3.36.0.dmg",
-      "url": "https://github.com/ZhuLinsen/daily_stock_analysis/releases/download/v3.36.0/daily-stock-analysis-macos-arm64-v3.36.0.dmg",
-      "size": 234981642
+      "name": "daily-stock-analysis-macos-arm64-v3.37.0.dmg",
+      "url": "https://github.com/ZhuLinsen/daily_stock_analysis/releases/download/v3.37.0/daily-stock-analysis-macos-arm64-v3.37.0.dmg",
+      "size": 235331638
      },
      {
-      "name": "daily-stock-analysis-macos-x64-v3.36.0.dmg",
-      "url": "https://github.com/ZhuLinsen/daily_stock_analysis/releases/download/v3.36.0/daily-stock-analysis-macos-x64-v3.36.0.dmg",
-      "size": 247796997
+      "name": "daily-stock-analysis-macos-x64-v3.37.0.dmg",
+      "url": "https://github.com/ZhuLinsen/daily_stock_analysis/releases/download/v3.37.0/daily-stock-analysis-macos-x64-v3.37.0.dmg",
+      "size": 248264443
      },
      {
-      "name": "daily-stock-analysis-windows-installer-v3.36.0.exe",
-      "url": "https://github.com/ZhuLinsen/daily_stock_analysis/releases/download/v3.36.0/daily-stock-analysis-windows-installer-v3.36.0.exe",
-      "size": 197632674
+      "name": "daily-stock-analysis-windows-installer-v3.37.0.exe",
+      "url": "https://github.com/ZhuLinsen/daily_stock_analysis/releases/download/v3.37.0/daily-stock-analysis-windows-installer-v3.37.0.exe",
+      "size": 198005821
      },
      {
-      "name": "daily-stock-analysis-windows-installer-v3.36.0.exe.blockmap",
-      "url": "https://github.com/ZhuLinsen/daily_stock_analysis/releases/download/v3.36.0/daily-stock-analysis-windows-installer-v3.36.0.exe.blockmap",
-      "size": 207920
+      "name": "daily-stock-analysis-windows-installer-v3.37.0.exe.blockmap",
+      "url": "https://github.com/ZhuLinsen/daily_stock_analysis/releases/download/v3.37.0/daily-stock-analysis-windows-installer-v3.37.0.exe.blockmap",
+      "size": 208022
      },
      {
-      "name": "daily-stock-analysis-windows-noinstall-v3.36.0.zip",
-      "url": "https://github.com/ZhuLinsen/daily_stock_analysis/releases/download/v3.36.0/daily-stock-analysis-windows-noinstall-v3.36.0.zip",
-      "size": 264038967
+      "name": "daily-stock-analysis-windows-noinstall-v3.37.0.zip",
+      "url": "https://github.com/ZhuLinsen/daily_stock_analysis/releases/download/v3.37.0/daily-stock-analysis-windows-noinstall-v3.37.0.zip",
+      "size": 264425763
      },
      {
       "name": "latest.yml",
-      "url": "https://github.com/ZhuLinsen/daily_stock_analysis/releases/download/v3.36.0/latest.yml",
+      "url": "https://github.com/ZhuLinsen/daily_stock_analysis/releases/download/v3.37.0/latest.yml",
       "size": 398
      },
      {
       "name": "SHA256SUMS.txt",
-      "url": "https://github.com/ZhuLinsen/daily_stock_analysis/releases/download/v3.36.0/SHA256SUMS.txt",
+      "url": "https://github.com/ZhuLinsen/daily_stock_analysis/releases/download/v3.37.0/SHA256SUMS.txt",
       "size": 657
      }
     ]
    }
   },
   "zhuyansen/awesome-claude-video-skills": {
-   "stars": 4041,
-   "forks": 396,
+   "stars": 4077,
+   "forks": 402,
    "language": "",
    "license": "NOASSERTION",
    "homepage": "https://agentskillshub.top/best/claude-video-skills/",
-   "updatedAt": "2026-12-19T13:34:13Z",
+   "updatedAt": "2026-12-20T13:41:09Z",
    "defaultBranch": "main"
   }
  }
