@@ -200,9 +200,9 @@ describe('freeGames bindEpicWithAuthCode', () => {
     }) as typeof fetch
     try {
       const { initVault } = await import('./crypto')
-      await initVault('testpwd8')
+      await initVault('testpwd8test')
       const { bindEpicWithAuthCode } = await import('./freeGames')
-      const auth = await bindEpicWithAuthCode('CODE123', 'testpwd8')
+      const auth = await bindEpicWithAuthCode('CODE123', 'testpwd8test')
       expect(auth.accountId).toBe('ACC')
       expect(auth.deviceId).toBe('D')
       const tokCall = calls.find(c => c.url.includes('/oauth/token'))
@@ -274,9 +274,9 @@ describe('freeGames bindEpicWithAuthCode 网络失败', () => {
     const origFetch = globalThis.fetch
     globalThis.fetch = (async () => { throw new TypeError('Load failed') }) as typeof fetch
     try {
-      await expect(bindEpicWithAuthCode('CODE123', 'testpwd8')).rejects.toThrow(/Epic 绑定失败/)
-      await expect(bindEpicWithAuthCode('CODE123', 'testpwd8')).rejects.toThrow(/换个节点/)
-      await expect(bindEpicWithAuthCode('CODE123', 'testpwd8')).rejects.not.toThrow(/Load failed/)
+      await expect(bindEpicWithAuthCode('CODE123', 'testpwd8test')).rejects.toThrow(/Epic 绑定失败/)
+      await expect(bindEpicWithAuthCode('CODE123', 'testpwd8test')).rejects.toThrow(/换个节点/)
+      await expect(bindEpicWithAuthCode('CODE123', 'testpwd8test')).rejects.not.toThrow(/Load failed/)
     } finally {
       globalThis.fetch = origFetch
     }
@@ -295,13 +295,13 @@ describe('freeGames bindEpicWithAuthCode 授权码失效映射（v0.1.387）', (
     }
     try {
       stubToken400('errors.com.epicgames.account.oauth.authorization_code_not_found')
-      await expect(bindEpicWithAuthCode('OLDCODE', 'testpwd8')).rejects.toThrow(/授权码已失效或已被使用/)
-      await expect(bindEpicWithAuthCode('OLDCODE', 'testpwd8')).rejects.toThrow(/重新登录获取新码再绑定/)
-      await expect(bindEpicWithAuthCode('OLDCODE', 'testpwd8')).rejects.not.toThrow(/authorization_code_not_found/)
+      await expect(bindEpicWithAuthCode('OLDCODE', 'testpwd8test')).rejects.toThrow(/授权码已失效或已被使用/)
+      await expect(bindEpicWithAuthCode('OLDCODE', 'testpwd8test')).rejects.toThrow(/重新登录获取新码再绑定/)
+      await expect(bindEpicWithAuthCode('OLDCODE', 'testpwd8test')).rejects.not.toThrow(/authorization_code_not_found/)
       stubToken400('invalid_grant')
-      await expect(bindEpicWithAuthCode('OLDCODE', 'testpwd8')).rejects.toThrow(/授权码已失效或已被使用/)
+      await expect(bindEpicWithAuthCode('OLDCODE', 'testpwd8test')).rejects.toThrow(/授权码已失效或已被使用/)
       stubToken400('errors.com.epicgames.account.invalid_client')
-      await expect(bindEpicWithAuthCode('OLDCODE', 'testpwd8')).rejects.toThrow(/Epic 登录失败：errors\.com\.epicgames\.account\.invalid_client/)
+      await expect(bindEpicWithAuthCode('OLDCODE', 'testpwd8test')).rejects.toThrow(/Epic 登录失败：errors\.com\.epicgames\.account\.invalid_client/)
     } finally {
       globalThis.fetch = origFetch
     }
@@ -393,8 +393,8 @@ describe('freeGames bindEpicWithAuthCode 桌面通道', () => {
     globalThis.fetch = (async () => { throw new Error('桌面通道下不应走 fetch') }) as typeof fetch
     try {
       const { initVault } = await import('./crypto')
-      await initVault('testpwd8')
-      const auth = await bindEpicWithAuthCode('CODE123', 'testpwd8')
+      await initVault('testpwd8test')
+      const auth = await bindEpicWithAuthCode('CODE123', 'testpwd8test')
       expect(auth.accountId).toBe('ACC')
       expect(auth.deviceId).toBe('D')
       expect(calls).toHaveLength(2)
@@ -468,7 +468,7 @@ async function setupTestVault389() {
     }
   }
   const { initVault } = await import('./crypto')
-  await initVault('testpwd8')
+  await initVault('testpwd8test')
   testStorage389().removeItem(EPIC_AUTH_KEY)
 }
 function testStorage389() {
@@ -507,9 +507,9 @@ describe('freeGames bindEpicWithAuthCode 403 诊断与 refresh 兜底（v0.1.389
       }
     }) as typeof fetch
     try {
-      await expect(bindEpicWithAuthCode('CODE123', 'testpwd8')).rejects.toThrow(/创建设备授权失败/)
-      await expect(bindEpicWithAuthCode('CODE123', 'testpwd8')).rejects.toThrow(/errors\.com\.epicgames\.account\.device_auth\.forbidden/)
-      await expect(bindEpicWithAuthCode('CODE123', 'testpwd8')).rejects.toThrow(/HTTP 403/)
+      await expect(bindEpicWithAuthCode('CODE123', 'testpwd8test')).rejects.toThrow(/创建设备授权失败/)
+      await expect(bindEpicWithAuthCode('CODE123', 'testpwd8test')).rejects.toThrow(/errors\.com\.epicgames\.account\.device_auth\.forbidden/)
+      await expect(bindEpicWithAuthCode('CODE123', 'testpwd8test')).rejects.toThrow(/HTTP 403/)
       expect(testStorage389().getItem(EPIC_AUTH_KEY)).toBeNull()
       // 设备授权请求带启动器 UA（v0.1.389 新增）
       const daCall = calls.find(c => c.url.includes('deviceAuth'))
@@ -539,11 +539,11 @@ describe('freeGames bindEpicWithAuthCode 403 诊断与 refresh 兜底（v0.1.389
       }
     }) as typeof fetch
     try {
-      const auth = await bindEpicWithAuthCode('CODE123', 'testpwd8')
+      const auth = await bindEpicWithAuthCode('CODE123', 'testpwd8test')
       expect(auth.authMode).toBe('refresh')
       expect(auth.refreshToken).toBe('RT1')
       expect(auth.deviceAuthError).toContain('errors.com.epicgames.account.device_auth.forbidden')
-      const stored = await loadEpicAuth('testpwd8')
+      const stored = await loadEpicAuth('testpwd8test')
       expect(stored?.authMode).toBe('refresh')
       expect(stored?.refreshToken).toBe('RT1')
       // v0.1.404：兜底原因随授权加密存本机，绑定卡重进后可展开查看
@@ -568,8 +568,8 @@ describe('freeGames bindEpicWithAuthCode 403 诊断与 refresh 兜底（v0.1.389
       return { ok: false, status: 403, text: async () => JSON.stringify({ errorCode: 'errors.com.epicgames.account.device_auth.forbidden' }), json: async () => ({}) }
     }) as typeof fetch
     try {
-      await expect(bindEpicWithAuthCode('CODE123', 'testpwd8')).rejects.toThrow(/创建设备授权失败/)
-      await expect(bindEpicWithAuthCode('CODE123', 'testpwd8')).rejects.toThrow(/兜底登录也失败/)
+      await expect(bindEpicWithAuthCode('CODE123', 'testpwd8test')).rejects.toThrow(/创建设备授权失败/)
+      await expect(bindEpicWithAuthCode('CODE123', 'testpwd8test')).rejects.toThrow(/兜底登录也失败/)
       expect(testStorage389().getItem(EPIC_AUTH_KEY)).toBeNull()
     } finally {
       globalThis.fetch = origFetch
@@ -588,11 +588,11 @@ describe('freeGames epicAccessToken refresh 路线（v0.1.389）', () => {
     }) as typeof fetch
     try {
       const auth: EpicDeviceAuth = { accountId: 'ACC', deviceId: 'D', secret: 'S', refreshToken: 'RT1', authMode: 'device' }
-      const { access } = await epicAccessToken(auth, 'testpwd8')
+      const { access } = await epicAccessToken(auth, 'testpwd8test')
       expect(access).toBe('AT2')
       expect(bodies).toHaveLength(1)
       expect(bodies[0]).toContain('grant_type=device_auth')
-      const stored = await loadEpicAuth('testpwd8')
+      const stored = await loadEpicAuth('testpwd8test')
       expect(stored?.refreshToken).toBe('RT2')
       expect(stored?.authMode).toBe('device')
     } finally {
@@ -616,13 +616,13 @@ describe('freeGames epicAccessToken refresh 路线（v0.1.389）', () => {
     }) as typeof fetch
     try {
       const auth: EpicDeviceAuth = { accountId: 'ACC', deviceId: 'D', secret: 'S', refreshToken: 'RT1', authMode: 'device' }
-      const { access } = await epicAccessToken(auth, 'testpwd8')
+      const { access } = await epicAccessToken(auth, 'testpwd8test')
       expect(access).toBe('AT3')
       expect(bodies).toHaveLength(2)
       expect(bodies[0]).toContain('grant_type=device_auth')
       expect(bodies[1]).toContain('grant_type=refresh_token')
       expect(bodies[1]).toContain('refresh_token=RT1')
-      const stored = await loadEpicAuth('testpwd8')
+      const stored = await loadEpicAuth('testpwd8test')
       expect(stored?.authMode).toBe('refresh')
       expect(stored?.refreshToken).toBe('RT3')
     } finally {
@@ -640,7 +640,7 @@ describe('freeGames epicAccessToken refresh 路线（v0.1.389）', () => {
     }) as typeof fetch
     try {
       const auth: EpicDeviceAuth = { accountId: 'ACC', deviceId: '', secret: '', refreshToken: 'RT1', authMode: 'refresh' }
-      const { access } = await epicAccessToken(auth, 'testpwd8')
+      const { access } = await epicAccessToken(auth, 'testpwd8test')
       expect(access).toBe('AT4')
       expect(bodies).toHaveLength(1)
       expect(bodies[0]).toContain('grant_type=refresh_token')
@@ -659,8 +659,8 @@ describe('freeGames epicAccessToken refresh 路线（v0.1.389）', () => {
     })) as unknown as typeof fetch
     try {
       const auth: EpicDeviceAuth = { accountId: 'ACC', deviceId: '', secret: '', refreshToken: 'RT-DEAD', authMode: 'refresh' }
-      await expect(epicAccessToken(auth, 'testpwd8')).rejects.toThrow(/Epic 登录失效，请重新绑定账号/)
-      await expect(epicAccessToken(auth, 'testpwd8')).rejects.not.toThrow(/授权码/)
+      await expect(epicAccessToken(auth, 'testpwd8test')).rejects.toThrow(/Epic 登录失效，请重新绑定账号/)
+      await expect(epicAccessToken(auth, 'testpwd8test')).rejects.not.toThrow(/授权码/)
     } finally {
       globalThis.fetch = origFetch
     }
@@ -678,14 +678,14 @@ describe('freeGames bindEpicWithAuthCode 桌面通道 UA（v0.1.389）', () => {
     const origFetch = globalThis.fetch
     globalThis.fetch = (async () => { throw new Error('桌面通道下不应走 fetch') }) as typeof fetch
     try {
-      const auth = await bindEpicWithAuthCode('CODE123', 'testpwd8')
+      const auth = await bindEpicWithAuthCode('CODE123', 'testpwd8test')
       expect(auth.authMode).toBe('device')
       expect(auth.refreshToken).toBe('RT1')
       expect(auth.deviceAuthError).toBeUndefined()
       const daCall = calls.find(c => String(c.args.url).includes('deviceAuth'))
       expect(daCall).toBeDefined()
       expect(JSON.parse(String(daCall!.args.headersJson))['User-Agent']).toBe(EPIC_LAUNCHER_UA)
-      const stored = await loadEpicAuth('testpwd8')
+      const stored = await loadEpicAuth('testpwd8test')
       expect(stored?.refreshToken).toBe('RT1')
       expect(stored?.deviceId).toBe('D')
     } finally {
@@ -980,7 +980,7 @@ describe('freeGames syncOwnedEpicGames（v0.1.405）', () => {
     Object.defineProperty(globalThis, 'crypto', { value: webcrypto, configurable: true, writable: true })
     ensureLocalStorage()
     const { initVault } = await import('./crypto')
-    await initVault('testpwd8')
+    await initVault('testpwd8test')
     stubTauriInvoke(async (_cmd, args) => {
       const u = String(args.url)
       if (u.includes('/oauth/token')) return pluginEnvelope(200, JSON.stringify({ access_token: 'AT', account_id: 'ACC', refresh_token: 'RT' }))
@@ -990,7 +990,7 @@ describe('freeGames syncOwnedEpicGames（v0.1.405）', () => {
       if (u.includes('freeGamesPromotions')) return pluginEnvelope(200, JSON.stringify(EPIC_FIXTURE))
       return pluginEnvelope(200, JSON.stringify({ deviceId: 'D', secret: 'S', accountId: 'ACC' }))
     })
-    await bindEpicWithAuthCode('CODE123', 'testpwd8')
+    await bindEpicWithAuthCode('CODE123', 'testpwd8test')
   }
 
   it('库房命中本周免费游戏：补 already 记录，第二次同步不再重复', async () => {
@@ -999,13 +999,13 @@ describe('freeGames syncOwnedEpicGames（v0.1.405）', () => {
       const games = parseEpicPromotions(EPIC_FIXTURE).current
       expect(games.map(g => g.title)).toContain('Mark of the Deep')
       localStorage.setItem(CACHE_KEY, JSON.stringify({ at: Date.now(), epicCurrent: games, epicUpcoming: [] }))
-      const res = await syncOwnedEpicGames('testpwd8')
+      const res = await syncOwnedEpicGames('testpwd8test')
       expect(res.synced).toEqual(['Mark of the Deep'])
       expect(res.ownedCount).toBe(1)
       expect(res.source).toBe('library')
       const recs = readRecords()
       expect(recs.some(r => r.title === 'Mark of the Deep' && r.outcome === 'already' && /浏览器领取/.test(r.message))).toBe(true)
-      const res2 = await syncOwnedEpicGames('testpwd8')
+      const res2 = await syncOwnedEpicGames('testpwd8test')
       expect(res2.synced).toEqual([])
       expect(res2.alreadyKnown).toEqual(['Mark of the Deep'])
       expect(readRecords().filter(r => r.title === 'Mark of the Deep')).toHaveLength(1)
@@ -1014,7 +1014,7 @@ describe('freeGames syncOwnedEpicGames（v0.1.405）', () => {
   it('缓存没列表时先拉一份新的再对照', async () => {
     await seedBoundAuth()
     try {
-      const res = await syncOwnedEpicGames('testpwd8')
+      const res = await syncOwnedEpicGames('testpwd8test')
       expect(res.synced).toEqual(['Mark of the Deep'])
     } finally { unStubWindow() }
   })
@@ -1035,7 +1035,7 @@ describe('freeGames syncOwnedEpicGames（v0.1.405）', () => {
   })
   it('未绑定 Epic 时抛错，提示先绑定', async () => {
     ensureLocalStorage()
-    await expect(syncOwnedEpicGames('testpwd8')).rejects.toThrow(/绑定 Epic/)
+    await expect(syncOwnedEpicGames('testpwd8test')).rejects.toThrow(/绑定 Epic/)
   })
 })
 

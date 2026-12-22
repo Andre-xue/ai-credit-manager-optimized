@@ -2,7 +2,10 @@
 // 目的：即使应用更新/重装导致 WebView 的 localStorage 被清空，也能在启动时恢复，
 // 实现"只有本人主动退出才清除；更新安装新包不会清空数据"。
 // - 手机（Capacitor）：用 Preferences（SharedPreferences/NSUserDefaults）。
-// - 桌面（Tauri）：用 plugin-fs 写到 appDataDir 下的 acm-local-backup.json。
+// - 桌面（Tauri）：经 Rust 专用命令写到 appDataDir 下的 acm-local-backup.json
+//   （v0.1.705 SEC-14：落盘 0600、目录 0700，存量文件读时一并收紧；此前
+//   plugin-fs writeTextFile 按默认 umask 创建）。镜像含保险箱盐与校验记录，
+//   与密文同机时可离线猜主密码，权限收紧只防其他本机用户，不防本机用户本人。
 // - Web：无原生存储，降级为无操作（浏览器 localStorage 本身随域名持久）。
 
 import { isNativeApp, isDesktopApp } from './openExternal'
@@ -30,40 +33,37 @@ const KEYS = [
   'acm.tts.clonedVoices.v2',
 ] as const
 
-const BACKUP_FILE = 'acm-local-backup.json'
 
 // ---------- 桌面（Tauri）----------
-async function desktopPaths(): Promise<{ dir: string; file: string } | null> {
-  try {
-    const { appDataDir, join } = await import('@tauri-apps/api/path')
-    const dir = await appDataDir()
-    return { dir, file: await join(dir, BACKUP_FILE) }
-  } catch { return null }
+// 705：只走 Rust 专用命令（路径在 Rust 侧固定为 appDataDir/acm-local-backup.json，
+// 前端不传路径；落盘 0600/目录 0700、读时收紧存量文件权限）。invoke 通道
+// 不在（非桌面壳）时安全无操作，不回落无权限控制的直写。
+type InvokeFn = <T>(cmd: string, args?: Record<string, unknown>) => Promise<T>
+function desktopInvoke(): InvokeFn | null {
+  if (!isDesktopApp()) return null
+  const w = window as unknown as { __TAURI_INTERNALS__?: { invoke?: InvokeFn } }
+  return w.__TAURI_INTERNALS__?.invoke ?? null
 }
 
 async function backupToDesktop(): Promise<void> {
-  const paths = await desktopPaths()
-  if (!paths) return
+  const inv = desktopInvoke()
+  if (!inv) return
   try {
-    const fs = await import('@tauri-apps/plugin-fs')
     const data: Record<string, string> = { __at: new Date().toISOString() }
     for (const key of KEYS) {
       const val = localStorage.getItem(key)
       if (val !== null) data[key] = val
     }
-    // 确保目录存在再写（appDataDir 一般已存在）
-    try { await fs.mkdir(paths.dir, { recursive: true }) } catch { /* 已存在 */ }
-    await fs.writeTextFile(paths.file, JSON.stringify(data))
-  } catch { /* 忽略 */ }
+    await inv('persistence_backup_write', { content: JSON.stringify(data) })
+  } catch { /* 忽略：下个周期再写 */ }
 }
 
 async function restoreFromDesktop(): Promise<void> {
-  const paths = await desktopPaths()
-  if (!paths) return
+  const inv = desktopInvoke()
+  if (!inv) return
   try {
-    const fs = await import('@tauri-apps/plugin-fs')
-    if (!await fs.exists(paths.file)) return
-    const text = await fs.readTextFile(paths.file)
+    const text = await inv<string | null>('persistence_backup_read')
+    if (!text) return
     const data = JSON.parse(text) as Record<string, string>
     for (const key of KEYS) {
       if (localStorage.getItem(key) !== null) continue  // 本地已有，不覆盖
@@ -73,12 +73,9 @@ async function restoreFromDesktop(): Promise<void> {
 }
 
 async function clearDesktopBackup(): Promise<void> {
-  const paths = await desktopPaths()
-  if (!paths) return
-  try {
-    const fs = await import('@tauri-apps/plugin-fs')
-    if (await fs.exists(paths.file)) await fs.remove(paths.file)
-  } catch { /* 忽略 */ }
+  const inv = desktopInvoke()
+  if (!inv) return
+  try { await inv('persistence_backup_delete') } catch { /* 忽略 */ }
 }
 
 // ---------- 手机（Capacitor）----------

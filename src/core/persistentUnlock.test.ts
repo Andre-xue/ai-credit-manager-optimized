@@ -26,7 +26,7 @@ import {
 } from './persistentUnlock'
 import { LOCAL_CIPHER_PREFIX } from './deviceKey'
 
-const PWD = 'test1234'
+const PWD = 'test1234test'
 const NEW_PWD = 'newpass5678'
 
 /** 内存钥匙串替身：模拟系统钥匙串的存/取/删 */
@@ -71,7 +71,7 @@ describe('钥匙串托管与启动自动解锁', () => {
 
   it('自动解锁：开关开 + 条目有效 → 返回主密码恢复 Key 使用能力', async () => {
     await keychainStoreMasterPassword(PWD)
-    expect(keepUnlockedEnabled()).toBe(true) // 默认开
+    expect(keepUnlockedEnabled()).toBe(true) // 705：已建保险箱属存量在用，保留开启（新用户默认关见 security705.test）
     expect(await tryKeychainAutoUnlock()).toBe(PWD)
   })
 

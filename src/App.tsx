@@ -66,6 +66,7 @@ import {
   isVaultInitialized, initVault, verifyVault, encryptSecret, decryptSecret, fingerprint, resetVault,
   changeMasterPassword, saveBiometricPassword, getBiometricPassword, clearBiometricPassword,
   loadBiometricPassword, vaultNeedsIterationUpgrade, upgradeVaultIterations,
+  MASTER_PASSWORD_MIN_LENGTH, assessMasterPasswordStrength,
 } from './core/crypto'
 import { formatUsageBalance, errorText, NO_BALANCE_API_NOTE } from './core/adapters'
 import { PLUGINS_EVENT } from './core/plugins'
@@ -82,7 +83,7 @@ import { UpdateReadyPrompt } from './components/UpdateReadyPrompt'
 import { APP_VERSION, currentPlatform, loadAutoUpdateEnabled, saveAutoUpdateEnabled, onSilentUpdatePrefChange, syncSilentUpdatePrefUi, readUpdateDiag, openUpdateDiagDir } from './core/updater'
 import { SilentUpdateSwitch } from './components/SilentUpdateSwitch'
 import { initAutoUpdate, getAutoUpdateUiState, subscribeAutoUpdate, reopenUpdatePrompt } from './core/autoUpdate'
-import { hydrateLocalStore } from './core/localStore'
+import { hydrateLocalStore, onLocalStoreHydrated } from './core/localStore'
 import { NOTE_CATEGORIES, buildNote, categoryFromNote, splitNote, defaultCategoryForProvider, isVoiceConfigAccount, VOICE_CONFIG_DISPLAY, type NoteCategory } from './core/modelCategories'
 import { classifyModelFunction, functionDistribution, loadFunctionOverrides, saveFunctionOverride, groupByFunction, FUNCTION_LABEL, FUNCTION_ORDER, type ModelFunction } from './core/modelFunctions'
 import { loadAccountModels, saveAccountModels, manualModelsOf, addManualModel, removeManualModel } from './core/accountModels'
@@ -99,7 +100,7 @@ import { migrateAllOperationalCreds } from './core/credMigration'
 import {
   applyKeepUnlockedChange, canUseKeyMaterial, keepUnlockedEnabled, keychainAvailable,
   keychainDeleteMasterPassword, keychainStoreMasterPassword, refreshKeychainAfterPasswordChange,
-  requiresStepUp, tryKeychainAutoUnlock, type UnlockKind,
+  requiresStepUp, tryKeychainAutoUnlock, migrateKeepUnlockedDefault, type UnlockKind,
 } from './core/persistentUnlock'
 import { useServiceController, type ServiceController } from './core/useServiceController'
 import { watchKeyboardVisibility } from './core/keyboardVisibility'
@@ -568,7 +569,12 @@ function App() {
   // 本机关键数据文件层对账（v0.1.510）：Agent 设置/任务/账本与关键偏好以
   // ~/.ai-credit-manager/local-store/ 实体文件为事实源，启动先对账再跑更新链，
   // 更新换包重置 WebView 存储后数据靠文件恢复（2026-11-27 实报的开关全关问题）。
-  useEffect(() => { void hydrateLocalStore().then(() => syncSilentUpdatePrefUi()) }, [])
+  useEffect(() => { void hydrateLocalStore().then(() => {
+    // 705 SEC-05：保持解锁默认关迁移必须等 prefs 文件对账完成再判新老，
+    // 存量在用保留开启、新用户落默认关（见 persistentUnlock 迁移口径）
+    migrateKeepUnlockedDefault()
+    syncSilentUpdatePrefUi()
+  }) }, [])
 
   // 后台自动更新（v0.1.474，仅桌面端，init 内部自检平台）：启动静默检查与
   // 后台下载、待安装恢复、关窗/退出时自动安装的闸门监听都在 core/autoUpdate
@@ -4838,7 +4844,7 @@ function VaultModal({ initialized, currentPwd, onClose, onInit, notify }: {
   const [busy, setBusy] = useState(false)
 
   const submit = async () => {
-    if (pwd.length < 6) { notify('主密码至少 6 位'); return }
+    if (!assessMasterPasswordStrength(pwd).ok) { notify(`主密码至少 ${MASTER_PASSWORD_MIN_LENGTH} 位`); return }
     if (pwd !== confirm) { notify('两次密码不一致'); return }
     setBusy(true)
     try { await onInit(pwd); onClose() } finally { setBusy(false) }
@@ -4894,7 +4900,7 @@ function VaultModal({ initialized, currentPwd, onClose, onInit, notify }: {
       <div className="modal" style={{ maxWidth: 440 }}>
         <div className="modal-head"><h3>{t('创建本地保险箱')}</h3><button className="icon-btn" onClick={onClose}><X size={18} /></button></div>
         <div className="modal-body">
-          <div className="field"><label>{t('设置主密码（至少 6 位）')}</label><input className="input" type="text" value={pwd} onChange={e => setPwd(e.target.value)} /></div>
+          <div className="field"><label>{t('设置主密码（至少 {n} 位）', { n: MASTER_PASSWORD_MIN_LENGTH })}</label><input className="input" type="text" value={pwd} onChange={e => setPwd(e.target.value)} />{pwd && <div style={{ fontSize: 12, color: 'var(--text-2)', marginTop: 6 }}>{t('强度：{label}。{hint}', { label: assessMasterPasswordStrength(pwd).label, hint: assessMasterPasswordStrength(pwd).hint })}</div>}</div>
           <div className="field"><label>{t('确认主密码')}</label><input className="input" type="text" value={confirm} onChange={e => setConfirm(e.target.value)} /></div>
         </div>
         <div className="modal-foot">
@@ -5499,8 +5505,10 @@ function SettingsView({ state, onChange, notify, onOpenVault, onClear, onChangeP
   // 数据清理多选（v0.1.255）：勾选类别 → 确认弹窗 → 执行
   const [clearSel, setClearSel] = useState<ClearCat[]>([])
   const [scanDesktop, setScanDesktopState] = useState(() => comfyScanDesktopEnabled())
-  // v0.1.486「在这台设备上保持解锁」：仅本机偏好（不进云同步/备份），默认开
+  // v0.1.486「在这台设备上保持解锁」：仅本机偏好（不进云同步/备份）；
+  // 705 新用户默认关、存量保留；文件对账/迁移完成后重读一次防首屏镜像旧值
   const [keepUnlocked, setKeepUnlocked] = useState(() => keepUnlockedEnabled())
+  useEffect(() => onLocalStoreHydrated(() => setKeepUnlocked(keepUnlockedEnabled())), [])
   const [launchDesktop, setLaunchDesktopState] = useState(() => comfyLaunchDesktopEnabled())
   // 「静默更新」开关（v0.1.474 建、v0.1.495 改名统一口径；仅桌面、仅本机
   // acm.update.autoEnabled.v1，默认开；与更新弹窗底部的开关同一偏好、广播同步）
@@ -5524,7 +5532,7 @@ function SettingsView({ state, onChange, notify, onOpenVault, onClear, onChangeP
   const doExportBackup = async () => {
     const r = await saveExportFile(`ai-credit-manager-backup-${todayISO()}.json`, buildBackup(state, APP_VERSION))
     if (r.cancelled) return
-    notify(r.ok ? t('完整备份已导出到：{where}（包含全部数据；密钥为加密密文）', { where: r.where ?? '' }) : t('导出失败：{err}', { err: r.error ?? t('未知错误') }))
+    notify(r.ok ? t('完整备份已导出到：{where}（含 Key 密文可离线猜主密码，请妥善保管）', { where: r.where ?? '' }) : t('导出失败：{err}', { err: r.error ?? t('未知错误') }))
   }
   const onBackupFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const f = e.target.files?.[0]
@@ -6415,7 +6423,7 @@ function SettingsView({ state, onChange, notify, onOpenVault, onClear, onChangeP
           )}
 
           {dataSub === 'sync' && (<SettingsSection title="数据备份" desc="导出/导入完整数据文件，不依赖云同步" icon={Database} tone="green">
-            <SettingsRow title="导出完整备份" desc="账户、额度、签到、用量与设置导出为一个 JSON 文件；密钥只含加密密文，文件请妥善保管">
+            <SettingsRow title="导出完整备份" desc="账户、额度、签到、用量与设置导出为一个 JSON 文件。完整备份含 Key 加密密文与保险箱盐/校验记录（不含明文、也不含主密码），拿到文件的人可离线猜测主密码，请像保管密钥一样保管此文件；不含密文的普通导出（CSV 等）则不带密钥材料">
               <button className="btn sm" onClick={doExportBackup}><Download size={13} /> {t('导出备份')}</button>
             </SettingsRow>
             <SettingsRow title="导入备份" desc="用备份文件覆盖当前全部数据；导入前会自动把当前数据另存到本机（localStorage），后悔了可用那份文件再导回">
@@ -6578,13 +6586,13 @@ function SettingsView({ state, onChange, notify, onOpenVault, onClear, onChangeP
               </div>
             )}
             {keychainAvailable() && (
-              <SettingsRow title="在这台设备上保持解锁" desc="在本机手动解锁一次后，主密码会加密保存在这台设备上（桌面端存本机加密文件、手机端存系统钥匙串），不上传云端；以后打开 App 自动解锁，聊天、健康检查不用再输密码。查看 Key 明文和删除 Key 时仍会当场再验一次（只验保险箱主密码或指纹，不会要系统密码）。关掉会立即删掉本机保存的记录，回到每次重启输密码。此设置只保存在本设备">
+              <SettingsRow title="在这台设备上保持解锁" desc="默认关闭，打开才生效。开启后在本机手动解锁一次，主密码会加密保存在这台设备上（桌面端存本机加密文件、手机端存系统钥匙串），不上传云端；以后打开 App 自动解锁，聊天、健康检查不用再输密码。注意：保持解锁不等于主密码保护——能以你的本机用户身份读取这台设备文件的人，可以恢复 Key 的使用能力（查看 Key 明文和删除 Key 时仍会当场再验一次，只验保险箱主密码或指纹，不会要系统密码）。桌面端不使用系统钥匙串（避免更新后弹系统密码窗），副本与设备密钥以仅当前用户可读的本机文件保存。关掉会立即删掉本机保存的记录，回到每次重启输密码。此设置只保存在本设备">
                 <Toggle checked={keepUnlocked} onChange={v => {
                   setKeepUnlocked(v)
                   void applyKeepUnlockedChange(v)
                   // 打开时若本会话已解锁，立即补写钥匙串条目，不必等下次解锁
                   if (v && sessionPwd) void keychainStoreMasterPassword(sessionPwd)
-                  notify(v ? '已开启保持解锁（本机）' : '已关闭保持解锁，本机记录已删除')
+                  notify(v ? '已开启保持解锁（本机；不等于主密码保护）' : '已关闭保持解锁，本机记录已删除')
                 }} />
               </SettingsRow>
             )}
@@ -6628,8 +6636,9 @@ function SettingsView({ state, onChange, notify, onOpenVault, onClear, onChangeP
                 <input className="input" type="text" autoFocus placeholder={t('输入当前主密码')} value={oldPwd} onChange={e => setOldPwd(e.target.value)} />
               </div>
               <div className="field">
-                <label>{t('新主密码（至少 6 位）')}</label>
+                <label>{t('新主密码（至少 {n} 位）', { n: MASTER_PASSWORD_MIN_LENGTH })}</label>
                 <input className="input" type="password" placeholder={t('输入新主密码')} value={newPwd} onChange={e => setNewPwd(e.target.value)} />
+                {newPwd && <div style={{ fontSize: 12, color: 'var(--text-2)', marginTop: 6 }}>{t('强度：{label}。{hint}', { label: assessMasterPasswordStrength(newPwd).label, hint: assessMasterPasswordStrength(newPwd).hint })}</div>}
               </div>
               <div className="field">
                 <label>{t('确认新密码')}</label>
@@ -6639,7 +6648,7 @@ function SettingsView({ state, onChange, notify, onOpenVault, onClear, onChangeP
             <div className="modal-foot" style={{ justifyContent: 'flex-end' }}>
               <button className="btn" onClick={() => { setPwdOpen(false); setOldPwd(''); setNewPwd(''); setConfirmPwd('') }}>{t('取消')}</button>
               <button className="btn primary" disabled={pwdBusy || !oldPwd || !newPwd} onClick={async () => {
-                if (newPwd.length < 6) { notify('新密码至少 6 位'); return }
+                if (!assessMasterPasswordStrength(newPwd).ok) { notify(`新密码至少 ${MASTER_PASSWORD_MIN_LENGTH} 位`); return }
                 if (newPwd !== confirmPwd) { notify('两次新密码不一致'); return }
                 setPwdBusy(true)
                 try {

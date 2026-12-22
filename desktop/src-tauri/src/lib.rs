@@ -5217,6 +5217,9 @@ fn local_store_path(name: &str) -> Result<std::path::PathBuf, String> {
         "agents-flows" => "agents-flows.json",
         // v0.1.525：桌面「保持解锁」的主密码托管副本（deviceKey 加密密文，TS 侧管理）
         "vault-keepalive" => "vault-keepalive.json",
+        // v0.1.705（SEC-06）：桌面设备密钥本体（0600 文件，不进系统钥匙串——
+        // 525 定案自签证书更新读钥匙串必弹系统密码窗，绝不引入）
+        "device-key" => "device-key.json",
         "prefs" => "prefs.json",
         _ => return Err(format!("不允许的本机存储名：{}", name)),
     };
@@ -5227,10 +5230,83 @@ fn local_store_path(name: &str) -> Result<std::path::PathBuf, String> {
         .join(file))
 }
 
-/// 读一份本机存储：文件不存在返回 None；读失败返回 Err（前端据此回落镜像，不静默丢数据）
+/// v0.1.705（SEC-14）：敏感本机文件权限收紧——文件 0600、目录 0700，
+/// 只防其他本机用户读取，不防本机用户本人/已以该用户运行的进程。
+/// Windows 降级明示：无 Unix 模式位，靠用户目录 ACL（%USERPROFILE% 默认
+/// 仅本人与管理员），本函数在 Windows 为无操作，不声称已设 0600。
+#[cfg(unix)]
+fn restrict_file_owner_only(path: &std::path::Path) {
+    use std::os::unix::fs::PermissionsExt;
+    let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
+}
+#[cfg(not(unix))]
+fn restrict_file_owner_only(_path: &std::path::Path) {}
+
+#[cfg(unix)]
+fn restrict_dir_owner_only(path: &std::path::Path) {
+    use std::os::unix::fs::PermissionsExt;
+    let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700));
+}
+#[cfg(not(unix))]
+fn restrict_dir_owner_only(_path: &std::path::Path) {}
+
+/// 收紧敏感文件及其父目录链中 App 自有目录（~/.ai-credit-manager 与
+/// local-store / appDataDir 本身）；只动传入的目录，不向上改用户主目录。
+fn restrict_sensitive_path(path: &std::path::Path) {
+    if path.exists() {
+        restrict_file_owner_only(path);
+    }
+    if let Some(dir) = path.parent() {
+        restrict_dir_owner_only(dir);
+        // local-store 的上一级 ~/.ai-credit-manager 同为 App 自有目录
+        if dir.file_name().map(|n| n == "local-store").unwrap_or(false) {
+            if let Some(parent) = dir.parent() {
+                restrict_dir_owner_only(parent);
+            }
+        }
+    }
+}
+
+/// 原子写敏感文件：临时文件以 0600 创建（Unix OpenOptions mode，写内容前
+/// 就已收紧，不留默认 umask 窗口）、写完 rename、落盘后再收紧一次。
+fn write_sensitive_file_atomic(path: &std::path::Path, content: &str) -> Result<(), String> {
+    use std::io::Write;
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| format!("创建敏感文件目录失败：{}", e))?;
+        restrict_dir_owner_only(dir);
+        if dir.file_name().map(|n| n == "local-store").unwrap_or(false) {
+            if let Some(parent) = dir.parent() {
+                restrict_dir_owner_only(parent);
+            }
+        }
+    }
+    let tmp = path.with_extension("json.tmp");
+    {
+        let mut opts = std::fs::OpenOptions::new();
+        opts.write(true).create(true).truncate(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.mode(0o600);
+        }
+        let mut f = opts.open(&tmp).map_err(|e| format!("创建临时文件失败：{}", e))?;
+        // 临时文件可能是上次崩溃残留的旧文件（mode 只对新建生效），补收紧
+        restrict_file_owner_only(&tmp);
+        f.write_all(content.as_bytes()).map_err(|e| format!("写入敏感文件失败：{}", e))?;
+        let _ = f.sync_all();
+    }
+    std::fs::rename(&tmp, path).map_err(|e| format!("落盘敏感文件失败：{}", e))?;
+    restrict_file_owner_only(path);
+    Ok(())
+}
+
+/// 读一份本机存储：文件不存在返回 None；读失败返回 Err（前端据此回落镜像，不静默丢数据）。
+/// 705：读时一并收紧存量文件/目录权限（旧版按 umask 创建的 vault-keepalive、
+/// prefs 等不等下次写入，启动 hydrate 读到即收紧）。
 #[tauri::command]
 fn local_store_read(name: String) -> Result<Option<String>, String> {
     let path = local_store_path(&name)?;
+    restrict_sensitive_path(&path);
     match std::fs::read_to_string(&path) {
         Ok(text) => Ok(Some(text)),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
@@ -5238,22 +5314,50 @@ fn local_store_read(name: String) -> Result<Option<String>, String> {
     }
 }
 
-/// 写一份本机存储：同目录临时文件写完再 rename（原子替换），防写一半进程退出留下损坏文件
+/// 写一份本机存储：原子替换 + 0600/0700（705 SEC-14，含 vault-keepalive、
+/// device-key、prefs 等全部 local-store 文件）
 #[tauri::command]
 fn local_store_write(name: String, content: String) -> Result<(), String> {
-    use std::io::Write;
     let path = local_store_path(&name)?;
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir).map_err(|e| format!("创建本机存储目录失败：{}", e))?;
+    write_sensitive_file_atomic(&path, &content)
+}
+
+/// v0.1.705（SEC-14）：持久化镜像 acm-local-backup.json 的专用读写命令。
+/// 路径在 Rust 侧固定为 appDataDir 下该文件，前端不传路径（不扩大任意
+/// 路径写面）；含保险箱盐/校验记录，落盘 0600、目录 0700，读时收紧存量。
+fn persistence_backup_path(app: &tauri::AppHandle) -> Result<std::path::PathBuf, String> {
+    use tauri::Manager;
+    app.path()
+        .app_data_dir()
+        .map(|d| d.join("acm-local-backup.json"))
+        .map_err(|e| format!("无法定位应用数据目录：{}", e))
+}
+
+#[tauri::command]
+fn persistence_backup_read(app: tauri::AppHandle) -> Result<Option<String>, String> {
+    let path = persistence_backup_path(&app)?;
+    restrict_sensitive_path(&path);
+    match std::fs::read_to_string(&path) {
+        Ok(text) => Ok(Some(text)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(format!("读取持久化镜像失败：{}", e)),
     }
-    let tmp = path.with_extension("json.tmp");
-    {
-        let mut f = std::fs::File::create(&tmp).map_err(|e| format!("创建临时文件失败：{}", e))?;
-        f.write_all(content.as_bytes()).map_err(|e| format!("写入本机存储失败：{}", e))?;
-        let _ = f.sync_all();
+}
+
+#[tauri::command]
+fn persistence_backup_write(app: tauri::AppHandle, content: String) -> Result<(), String> {
+    let path = persistence_backup_path(&app)?;
+    write_sensitive_file_atomic(&path, &content)
+}
+
+#[tauri::command]
+fn persistence_backup_delete(app: tauri::AppHandle) -> Result<(), String> {
+    let path = persistence_backup_path(&app)?;
+    match std::fs::remove_file(&path) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(format!("删除持久化镜像失败：{}", e)),
     }
-    std::fs::rename(&tmp, &path).map_err(|e| format!("落盘本机存储失败：{}", e))?;
-    Ok(())
 }
 
 /// 删一份本机存储：文件不存在视为成功（幂等）。v0.1.525 为「保持解锁」关开关
@@ -11286,7 +11390,7 @@ pub fn run() {
         .plugin(tauri_plugin_autostart::init(tauri_plugin_autostart::MacosLauncher::LaunchAgent, Some(vec!["--autostart"])))
         .register_uri_scheme_protocol("acmplugin", |_app, request| plugin_frame_response(request))
         .setup(|app| setup_desktop_shell(app))
-        .invoke_handler(tauri::generate_handler![proxy_usage, call_provider_api, call_provider_transcribe, send_notification, open_url, open_protocol_url, open_mic_settings, open_speech_settings, biometric_available, biometric_auth, choose_save_dir, write_file_to_dir, write_binary_to_dir, sync_file_read, sync_file_write, local_store_read, local_store_write, local_store_delete, icloud_drive_dir, video_thumb, media_thumb, asset_scope_allow, gallery_scan, photos_library_dir, update_fast_install, update_fast_download, update_install_downloaded, update_close_arm, update_close_proceed, update_diag_note, update_diag_read, update_diag_dir, photos_db_assets, photos_access_probe, is_app_installed, open_local_app, detect_local_services, get_system_memory_gb, check_local_service, start_local_service, stop_local_service, is_service_app_managed, qwentts_status, qwentts_setup, qwentts_test, qwentts_synthesize, qwentts_cancel_synthesize, tts_test_direct, tts_clone_direct, tts_synthesize_direct, edge_tts_synthesize, voicestudio_test, voicestudio_list, voicestudio_clone, voicestudio_synthesize, fetch_local_models, choose_model_file, ollama_embed, stop_service_by_port, reconcile_local_service, comfyui_api, comfyui_checkpoints, show_main, mini_hide, mini_refresh_balances, quit_app, set_window_glass, autostart_is_enabled, autostart_set, silent_start_get, silent_start_set, shortcuts_apply, mini_hover, mini_interacted, icon_display_apply, gateway_set_routes, gateway_start, gateway_stop, gateway_status, remote_start, remote_stop, remote_status, remote_set_devices, remote_pair_resolve, remote_respond, remote_local_ip, screen_cast_start, screen_cast_stop, screen_cast_status, remote_screen_set_keys, remote_screen_set_control, remote_desktop_set_self, remote_desktop_discover, remote_desktop_connect, remote_desktop_input, remote_desktop_disconnect, plugin_http, plugin_http_b64, plugin_http_media, plugin_frame_put, plugin_frame_remove, plugin_process_start, plugin_process_stop, plugin_process_running, plugin_process_output, skill_install, agent_detect, agent_launch_app, agent_account_probe, agent_account_create_dir, agent_account_delete_dir, agent_dsh_account_patch, agent_which, agent_agy_setup_entry, agent_agy_unlock_keychain, agent_agy_ensure_search_list, agent_list_sessions, agent_git_info, agent_worktree_add, agent_worktree_diff, agent_worktree_merge, agent_worktree_remove, agent_run_start, agent_run_poll, agent_run_stop, agent_vault_scan, agent_vault_baseline, agent_vault_poll, agent_vault_list, agent_vault_restore, agent_vault_delete_entries, agent_vault_prune, agent_vault_stats, agent_vault_delete_baseline, agent_attachment_write, agent_project_import, agent_task_result_list, open_external_path, mcp_start, mcp_write, mcp_read, mcp_stop, mcp_running, mcp_logs, list_media_apps, list_installed_apps, open_media_external, open_epic_browser, open_checkin_login, open_xhx_manual_claim, close_xhx_manual_claim, open_oauth_capture, dlna::dlna_discover, dlna::dlna_play, dlna::dlna_pause, dlna::dlna_resume, dlna::dlna_stop, mail_imap::mail_imap_connect, mail_imap::mail_imap_cancel_connect, mail_imap::mail_imap_disconnect, mail_imap::mail_imap_list_folders, mail_imap::mail_imap_fetch_headers, mail_imap::mail_imap_fetch_message, mail_imap::mail_imap_fetch_structure, mail_imap::mail_imap_fetch_sections, mail_imap::mail_imap_store_flags, mail_imap::mail_imap_delete_messages, mail_imap::mail_imap_folder_counts, mail_imap::mail_imap_idle_start, mail_imap::mail_imap_idle_stop, mail_imap::mail_imap_search_all, mail_imap::mail_oauth_listen_start, mail_imap::mail_oauth_listen_result, mail_imap::mail_oauth_listen_stop, translator::translator_permissions, translator::translator_diag_note, translator::translator_request_accessibility, translator::translator_request_screen, translator::translator_open_settings, translator::translator_shortcuts_apply, translator::translator_get_selection, translator::translator_clipboard_write, translator::translator_clipboard_read, translator::translator_paste_text, translator::translator_show_pop, translator::translator_update_pop, translator::translator_show_input, translator::translator_pop_payload, translator::translator_hide_pop, translator::translator_pop_set_on_top, translator::translator_pop_geom_save, translator::translator_start_capture, translator::translator_capture_finish, translator::translator_capture_cancel, translator::agent_ax_trusted, translator::agent_app_probe, translator::agent_activate_app, translator::agent_paste_deliver])
+        .invoke_handler(tauri::generate_handler![proxy_usage, call_provider_api, call_provider_transcribe, send_notification, open_url, open_protocol_url, open_mic_settings, open_speech_settings, biometric_available, biometric_auth, choose_save_dir, write_file_to_dir, write_binary_to_dir, sync_file_read, sync_file_write, local_store_read, local_store_write, local_store_delete, persistence_backup_read, persistence_backup_write, persistence_backup_delete, icloud_drive_dir, video_thumb, media_thumb, asset_scope_allow, gallery_scan, photos_library_dir, update_fast_install, update_fast_download, update_install_downloaded, update_close_arm, update_close_proceed, update_diag_note, update_diag_read, update_diag_dir, photos_db_assets, photos_access_probe, is_app_installed, open_local_app, detect_local_services, get_system_memory_gb, check_local_service, start_local_service, stop_local_service, is_service_app_managed, qwentts_status, qwentts_setup, qwentts_test, qwentts_synthesize, qwentts_cancel_synthesize, tts_test_direct, tts_clone_direct, tts_synthesize_direct, edge_tts_synthesize, voicestudio_test, voicestudio_list, voicestudio_clone, voicestudio_synthesize, fetch_local_models, choose_model_file, ollama_embed, stop_service_by_port, reconcile_local_service, comfyui_api, comfyui_checkpoints, show_main, mini_hide, mini_refresh_balances, quit_app, set_window_glass, autostart_is_enabled, autostart_set, silent_start_get, silent_start_set, shortcuts_apply, mini_hover, mini_interacted, icon_display_apply, gateway_set_routes, gateway_start, gateway_stop, gateway_status, remote_start, remote_stop, remote_status, remote_set_devices, remote_pair_resolve, remote_respond, remote_local_ip, screen_cast_start, screen_cast_stop, screen_cast_status, remote_screen_set_keys, remote_screen_set_control, remote_desktop_set_self, remote_desktop_discover, remote_desktop_connect, remote_desktop_input, remote_desktop_disconnect, plugin_http, plugin_http_b64, plugin_http_media, plugin_frame_put, plugin_frame_remove, plugin_process_start, plugin_process_stop, plugin_process_running, plugin_process_output, skill_install, agent_detect, agent_launch_app, agent_account_probe, agent_account_create_dir, agent_account_delete_dir, agent_dsh_account_patch, agent_which, agent_agy_setup_entry, agent_agy_unlock_keychain, agent_agy_ensure_search_list, agent_list_sessions, agent_git_info, agent_worktree_add, agent_worktree_diff, agent_worktree_merge, agent_worktree_remove, agent_run_start, agent_run_poll, agent_run_stop, agent_vault_scan, agent_vault_baseline, agent_vault_poll, agent_vault_list, agent_vault_restore, agent_vault_delete_entries, agent_vault_prune, agent_vault_stats, agent_vault_delete_baseline, agent_attachment_write, agent_project_import, agent_task_result_list, open_external_path, mcp_start, mcp_write, mcp_read, mcp_stop, mcp_running, mcp_logs, list_media_apps, list_installed_apps, open_media_external, open_epic_browser, open_checkin_login, open_xhx_manual_claim, close_xhx_manual_claim, open_oauth_capture, dlna::dlna_discover, dlna::dlna_play, dlna::dlna_pause, dlna::dlna_resume, dlna::dlna_stop, mail_imap::mail_imap_connect, mail_imap::mail_imap_cancel_connect, mail_imap::mail_imap_disconnect, mail_imap::mail_imap_list_folders, mail_imap::mail_imap_fetch_headers, mail_imap::mail_imap_fetch_message, mail_imap::mail_imap_fetch_structure, mail_imap::mail_imap_fetch_sections, mail_imap::mail_imap_store_flags, mail_imap::mail_imap_delete_messages, mail_imap::mail_imap_folder_counts, mail_imap::mail_imap_idle_start, mail_imap::mail_imap_idle_stop, mail_imap::mail_imap_search_all, mail_imap::mail_oauth_listen_start, mail_imap::mail_oauth_listen_result, mail_imap::mail_oauth_listen_stop, translator::translator_permissions, translator::translator_diag_note, translator::translator_request_accessibility, translator::translator_request_screen, translator::translator_open_settings, translator::translator_shortcuts_apply, translator::translator_get_selection, translator::translator_clipboard_write, translator::translator_clipboard_read, translator::translator_paste_text, translator::translator_show_pop, translator::translator_update_pop, translator::translator_show_input, translator::translator_pop_payload, translator::translator_hide_pop, translator::translator_pop_set_on_top, translator::translator_pop_geom_save, translator::translator_start_capture, translator::translator_capture_finish, translator::translator_capture_cancel, translator::agent_ax_trusted, translator::agent_app_probe, translator::agent_activate_app, translator::agent_paste_deliver])
         .build(tauri::generate_context!())
         .expect("error while running tauri application");
     // macOS：主窗口隐藏到菜单栏常驻后，点击 Dock 图标只会发来 Reopen 事件；
@@ -11566,6 +11670,7 @@ mod update_relaunch_tests {
             ("agents-draft", "agents-draft.json"),
             ("agents-hidden-sessions", "agents-hidden-sessions.json"),
             ("vault-keepalive", "vault-keepalive.json"),
+            ("device-key", "device-key.json"),
             ("prefs", "prefs.json"),
         ] {
             let p = local_store_path(name).expect("HOME 应已设置");
@@ -11576,6 +11681,28 @@ mod update_relaunch_tests {
         assert!(local_store_path("../etc/passwd").is_err());
         assert!(local_store_path("agents").is_err());
         assert!(local_store_path("").is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn sensitive_file_write_is_owner_only() {
+        // 705 SEC-14：敏感文件落盘 0600、目录 0700，存量宽松文件读路径收紧
+        use std::os::unix::fs::PermissionsExt;
+        let base = std::env::temp_dir().join(format!("acm-perm-test-{}", std::process::id()));
+        let dir = base.join("local-store");
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&dir).expect("建目录");
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).expect("放宽目录");
+        let path = dir.join("vault-keepalive.json");
+        write_sensitive_file_atomic(&path, "cipher").expect("原子写");
+        assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
+        assert_eq!(std::fs::metadata(&dir).unwrap().permissions().mode() & 0o777, 0o700);
+        assert_eq!(std::fs::metadata(&base).unwrap().permissions().mode() & 0o777, 0o700);
+        // 存量宽松文件：restrict_sensitive_path 收紧
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).expect("放宽文件");
+        restrict_sensitive_path(&path);
+        assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]

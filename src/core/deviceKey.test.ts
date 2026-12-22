@@ -21,7 +21,7 @@ import {
 } from './deviceKey'
 import { initVault, encryptSecret } from './crypto'
 
-const PWD = 'test1234'
+const PWD = 'test1234test'
 
 beforeEach(() => { localStorage.clear() })
 

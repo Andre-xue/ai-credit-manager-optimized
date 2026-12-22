@@ -10,6 +10,28 @@ const VERIFY_KEY = 'acm.vault.verify'
 // 记录——旧密文是旧次数密钥加密的，必须与全量重加密原子完成，见
 // upgradeVaultIterations（由 App 在解锁成功后调用）。
 const ITERATIONS = 600_000
+/** v0.1.705（SEC-11）：新设/改密最短 12 位；只对新设与改密生效，存量短密码
+ * 照常验证解锁（verifyVault 无长度门），不锁存量。同步/完整备份含密文+盐+
+ * 校验记录可被离线猜测，长度是主要防线。 */
+export const MASTER_PASSWORD_MIN_LENGTH = 12
+
+export interface MasterPasswordStrength { ok: boolean; score: 0 | 1 | 2 | 3; label: string; hint: string }
+/** 主密码强度提示（新设/改密界面用）：长度门槛 + 字符类别 + 常见弱模式降分 */
+export function assessMasterPasswordStrength(password: string): MasterPasswordStrength {
+  const classes = [/[a-z]/, /[A-Z]/, /\d/, /[^A-Za-z0-9]/].filter(r => r.test(password)).length
+  const weakPattern = /^(\d+|[a-z]+)$/i.test(password)
+    || /^(password|qwerty|123456|abcdef)/i.test(password)
+    || /(.)\1{3,}/.test(password)
+  let score: 0 | 1 | 2 | 3 = 0
+  if (password.length >= MASTER_PASSWORD_MIN_LENGTH) score = 1
+  if (password.length >= 16 && classes >= 2 && !weakPattern) score = 2
+  if (password.length >= 20 && classes >= 3 && !weakPattern) score = 3
+  const label = ['太短', '可用', '较强', '强'][score]
+  const hint = password.length < MASTER_PASSWORD_MIN_LENGTH
+    ? `至少 ${MASTER_PASSWORD_MIN_LENGTH} 位（还差 ${MASTER_PASSWORD_MIN_LENGTH - password.length} 位）；同步与完整备份含密文，可被离线猜测，建议用长短语`
+    : score <= 1 ? '已达最短长度；更长、混合大小写/数字/符号更抗离线猜测' : '长度与混合度较好，请妥善保存、勿与其他网站共用'
+  return { ok: password.length >= MASTER_PASSWORD_MIN_LENGTH, score, label, hint }
+}
 const LEGACY_ITERATIONS = 210_000
 
 const enc = new TextEncoder()
@@ -65,7 +87,7 @@ export function isVaultInitialized(): boolean {
 
 /** 首次设置主密码。校验位用于 subsequent 验证，但不能反推密码。 */
 export async function initVault(password: string): Promise<void> {
-  if (password.length < 8) throw new Error('主密码至少 8 位（云同步后密文可被离线猜测，建议用更长的密码）')
+  if (!assessMasterPasswordStrength(password).ok) throw new Error(`主密码至少 ${MASTER_PASSWORD_MIN_LENGTH} 位（云同步与完整备份含密文，可被离线猜测，建议用长短语）`)
   const salt = crypto.getRandomValues(new Uint8Array(16))
   localStorage.setItem(SALT_KEY, toBase64(salt.buffer))
   await writeVerifyRecord(password, salt, ITERATIONS)
@@ -127,7 +149,7 @@ export async function changeMasterPassword(
   newPassword: string,
   ciphertexts: string[],
 ): Promise<string[]> {
-  if (newPassword.length < 8) throw new Error('新密码至少 8 位（云同步后密文可被离线猜测，建议用更长的密码）')
+  if (!assessMasterPasswordStrength(newPassword).ok) throw new Error(`新密码至少 ${MASTER_PASSWORD_MIN_LENGTH} 位（云同步与完整备份含密文，可被离线猜测，建议用长短语）`)
   if (!(await verifyVault(oldPassword))) throw new Error('原主密码错误')
 
   // 先用旧密码解密全部（失败则中止，不改动保险箱）
@@ -244,7 +266,12 @@ export function loadBiometricPassword(): Promise<string | null> {
       const plain = decodeLegacyBiometricPassword(raw)
       if (plain == null) { clearBiometricPassword(); return null }
       bioPwdCache = plain
-      try { await storeBiometricCipher(plain) } catch { /* 迁移失败不阻塞：本次已解出，下次载入再迁 */ }
+      try { await storeBiometricCipher(plain) } catch {
+        // 705（SEC-21）：启动强制迁移——重存失败也删旧混淆字段，不让可逆
+        // 副本继续留在存储里；本会话缓存仍可用，下次手动解锁会重建 L1 副本，
+        // 保险箱本身不受影响（不锁人）。
+        try { if (localStorage.getItem(BIOMETRIC_PWD_KEY) === raw) localStorage.removeItem(BIOMETRIC_PWD_KEY) } catch { /* ignore */ }
+      }
       return plain
     } catch {
       bioPwdCache = null
@@ -271,7 +298,10 @@ export function getBiometricPassword(): string | null {
   bioPwdCache = plain
   void (async () => {
     // 迁移重存：仅当存储里仍是刚解出的那份旧值时才写，避免盖掉并发的新保存
-    try { if (localStorage.getItem(BIOMETRIC_PWD_KEY) === raw) await storeBiometricCipher(plain) } catch { /* ignore */ }
+    try { if (localStorage.getItem(BIOMETRIC_PWD_KEY) === raw) await storeBiometricCipher(plain) } catch {
+      // SEC-21：迁移重存失败同样删旧混淆字段（本会话缓存保留，见 load 路径）
+      try { if (localStorage.getItem(BIOMETRIC_PWD_KEY) === raw) localStorage.removeItem(BIOMETRIC_PWD_KEY) } catch { /* ignore */ }
+    }
   })()
   return plain
 }

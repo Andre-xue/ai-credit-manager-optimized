@@ -22,7 +22,7 @@ import { poolCredBox } from './wbPool'
 import { loadMailSecret } from './mail'
 import { loadTmdbKey } from './watch'
 
-const PWD = 'test1234'
+const PWD = 'test1234test'
 
 beforeEach(() => { localStorage.clear() })
 

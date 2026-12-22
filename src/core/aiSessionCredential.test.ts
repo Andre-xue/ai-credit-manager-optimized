@@ -12,8 +12,8 @@ describe('aiSessionCredential 会话级存储', () => {
   })
 
   it('写入后读回同一密码（组件重挂载场景）', () => {
-    setAiSessionPassword('test1234')
-    expect(getAiSessionPassword()).toBe('test1234')
+    setAiSessionPassword('test1234test')
+    expect(getAiSessionPassword()).toBe('test1234test')
   })
 
   it('重复写入以后一次为准', () => {
@@ -23,7 +23,7 @@ describe('aiSessionCredential 会话级存储', () => {
   })
 
   it('清除后回空', () => {
-    setAiSessionPassword('test1234')
+    setAiSessionPassword('test1234test')
     clearAiSessionPassword()
     expect(getAiSessionPassword()).toBe('')
   })

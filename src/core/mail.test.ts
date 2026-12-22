@@ -649,17 +649,17 @@ describe('OAuth 注册引导与实现一致性（446）', () => {
 
 describe('OAuth 客户端凭据存储（446）', () => {
   it('加密往返：localStorage 里没有明文、读回一致、清除后读不到', async () => {
-    await initVault('test1234')
-    await saveOAuthClientCreds('google', { clientId: 'cid-xyz', clientSecret: 'sec-xyz' }, 'test1234')
+    await initVault('test1234test')
+    await saveOAuthClientCreds('google', { clientId: 'cid-xyz', clientSecret: 'sec-xyz' }, 'test1234test')
     const raw = localStorage.getItem('acm.mail.oauthClients.v1') ?? ''
     expect(raw).not.toContain('cid-xyz')
     expect(raw).not.toContain('sec-xyz')
-    await expect(loadOAuthClientCreds('google', 'test1234')).resolves.toEqual({ clientId: 'cid-xyz', clientSecret: 'sec-xyz' })
+    await expect(loadOAuthClientCreds('google', 'test1234test')).resolves.toEqual({ clientId: 'cid-xyz', clientSecret: 'sec-xyz' })
     // v0.1.470：OAuth 客户端凭据改设备本地密钥加密，不再绑主密码——不传密码也能读回
     await expect(loadOAuthClientCreds('google')).resolves.toEqual({ clientId: 'cid-xyz', clientSecret: 'sec-xyz' })
-    await expect(loadOAuthClientCreds('microsoft', 'test1234')).resolves.toBeNull()
+    await expect(loadOAuthClientCreds('microsoft', 'test1234test')).resolves.toBeNull()
     clearOAuthClientCreds('google')
-    await expect(loadOAuthClientCreds('google', 'test1234')).resolves.toBeNull()
+    await expect(loadOAuthClientCreds('google', 'test1234test')).resolves.toBeNull()
   })
 })
 
@@ -933,7 +933,7 @@ describe('v0.1.459 Graph 响应映射', () => {
 })
 
 describe('v0.1.459 旧令牌迁移检出与 Graph 同步', () => {
-  const PWD = 'test1234'
+  const PWD = 'test1234test'
   beforeEach(() => localStorage.clear())
 
   it('未过期旧 IMAP 令牌（aud=outlook、无 scope 记录）→ 同步失败给迁移原因 + 打 reauth 标记 + 不发 Graph 请求', async () => {
@@ -1012,7 +1012,7 @@ describe('v0.1.459 旧令牌迁移检出与 Graph 同步', () => {
  * 断言进度事件序列、取消行为与计数口径，而不是只测纯函数。 */
 
 describe('v0.1.466 删除全部（打桩全流程）', () => {
-  const PWD = 'test1234'
+  const PWD = 'test1234test'
   const g = globalThis as unknown as { window?: Record<string, unknown> }
   beforeEach(() => localStorage.clear())
   afterEach(() => { delete g.window })

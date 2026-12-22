@@ -63,28 +63,28 @@ describe('本地保险箱', () => {
 
   it('加密解密往返', async () => {
     resetVault()
-    await initVault('mypassword')
+    await initVault('mypassword12')
     const secret = 'sk-abcdefghijklmnop'
-    const cipher = await encryptSecret(secret, 'mypassword')
+    const cipher = await encryptSecret(secret, 'mypassword12')
     expect(cipher).not.toContain(secret)
     expect(cipher.split(':')).toHaveLength(2)
-    expect(await decryptSecret(cipher, 'mypassword')).toBe(secret)
+    expect(await decryptSecret(cipher, 'mypassword12')).toBe(secret)
   })
 
   it('错误主密码解密失败', async () => {
     resetVault()
-    await initVault('rightpass')
-    const cipher = await encryptSecret('secret-value', 'rightpass')
+    await initVault('rightpass123')
+    const cipher = await encryptSecret('secret-value', 'rightpass123')
     await expect(decryptSecret(cipher, 'wrongpass')).rejects.toThrow()
   })
 
   it('短主密码被拒绝', async () => {
     resetVault()
-    await expect(initVault('123')).rejects.toThrow(/至少 8 位/)
+    await expect(initVault('123')).rejects.toThrow(/至少 12 位/)
   })
 
   it('重置后保险箱不可用', async () => {
-    await initVault('abcdef99')
+    await initVault('abcdef991234')
     resetVault()
     expect(isVaultInitialized()).toBe(false)
     expect(await verifyVault('abcdef')).toBe(false)
@@ -94,37 +94,37 @@ describe('本地保险箱', () => {
 describe('changeMasterPassword', () => {
   it('修改密码后用新密码可解密，旧密码失效', async () => {
     resetVault()
-    await initVault('oldpass8')
-    const cipher = await encryptSecret('sk-secret-value', 'oldpass8')
-    const [newCipher] = await changeMasterPassword('oldpass8', 'newpass8', [cipher])
-    expect(await verifyVault('newpass8')).toBe(true)
-    expect(await verifyVault('oldpass8')).toBe(false)
-    expect(await decryptSecret(newCipher, 'newpass8')).toBe('sk-secret-value')
-    await expect(decryptSecret(newCipher, 'oldpass8')).rejects.toThrow()
+    await initVault('oldpass81234')
+    const cipher = await encryptSecret('sk-secret-value', 'oldpass81234')
+    const [newCipher] = await changeMasterPassword('oldpass81234', 'newpass81234', [cipher])
+    expect(await verifyVault('newpass81234')).toBe(true)
+    expect(await verifyVault('oldpass81234')).toBe(false)
+    expect(await decryptSecret(newCipher, 'newpass81234')).toBe('sk-secret-value')
+    await expect(decryptSecret(newCipher, 'oldpass81234')).rejects.toThrow()
   })
 
   it('原密码错误时抛错且不改动保险箱', async () => {
     resetVault()
-    await initVault('correctpass')
-    const cipher = await encryptSecret('secret', 'correctpass')
-    await expect(changeMasterPassword('wrongpass', 'newpassword', [cipher])).rejects.toThrow(/原主密码错误/)
+    await initVault('correctpass1')
+    const cipher = await encryptSecret('secret', 'correctpass1')
+    await expect(changeMasterPassword('wrongpass', 'newpassword1', [cipher])).rejects.toThrow(/原主密码错误/)
     // 保险箱仍可用原密码
-    expect(await verifyVault('correctpass')).toBe(true)
-    expect(await decryptSecret(cipher, 'correctpass')).toBe('secret')
+    expect(await verifyVault('correctpass1')).toBe(true)
+    expect(await decryptSecret(cipher, 'correctpass1')).toBe('secret')
   })
 
   it('新密码过短被拒绝', async () => {
     resetVault()
-    await initVault('oldpass8')
-    await expect(changeMasterPassword('oldpass8', '123', [])).rejects.toThrow(/至少 8 位/)
+    await initVault('oldpass81234')
+    await expect(changeMasterPassword('oldpass81234', '123', [])).rejects.toThrow(/至少 12 位/)
   })
 
   it('可批量重加密多条密钥', async () => {
     resetVault()
-    await initVault('oldpass8')
-    const ciphers = await Promise.all(['key1', 'key2', 'key3'].map(k => encryptSecret(k, 'oldpass8')))
-    const renewed = await changeMasterPassword('oldpass8', 'newpass8', ciphers)
-    const plains = await Promise.all(renewed.map(c => decryptSecret(c, 'newpass8')))
+    await initVault('oldpass81234')
+    const ciphers = await Promise.all(['key1', 'key2', 'key3'].map(k => encryptSecret(k, 'oldpass81234')))
+    const renewed = await changeMasterPassword('oldpass81234', 'newpass81234', ciphers)
+    const plains = await Promise.all(renewed.map(c => decryptSecret(c, 'newpass81234')))
     expect(plains).toEqual(['key1', 'key2', 'key3'])
   })
 })

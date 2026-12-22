@@ -25,7 +25,7 @@ beforeAll(() => {
   }
 })
 
-const PWD = 'test1234'
+const PWD = 'test1234test'
 const RUN_KEY = 'acm.checkin.lastRun.v1'
 
 function seedLastRun(at: number): void {

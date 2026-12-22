@@ -35,6 +35,7 @@ export const PREFS_KEYS = [
   'acm.update.pending.v1', // 待安装更新状态（更新链关键状态）
   'acm.update.justUpdated.v1', // 「已更新到 vX」一次性标记
   'acm.vault.keepUnlocked.v1', // 在这台设备上保持解锁
+  'acm.vault.keepUnlocked.migrated.v1', // 705 默认关迁移标记（区分新用户与存量在用，见 persistentUnlock）
   'acm.checkin.auto.v1', // 自动签到开关
   'acm.checkin.scheduleTime.v1', // 自动签到每日调度时间（656 统一设置页）
   'acm.accountSettings.v1', // 每账号自动化/停用/留底（656 设置下沉）

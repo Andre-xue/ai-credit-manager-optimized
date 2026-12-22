@@ -6,6 +6,10 @@
 //   副本（桌面=设备密钥加密的本机文件、移动端=系统钥匙串），启动时静默读回并
 //   通过保险箱校验后恢复 Key 使用能力，免去每次重启 App 输主密码。
 // - 存的只有主密码本身，且只存本机：绝不进云同步或备份。
+// - v0.1.705（SEC-05/06）：新用户默认关（存量保留，见 keepUnlockedEnabled）；
+//   桌面设备密钥改存 local-store/device-key.json（0600），不进系统钥匙串——
+//   525 定案下自签证书更新后读钥匙串条目会弹系统密码窗，绝不引入；边界是
+//   能以本机用户身份读文件的人仍可还原，保持解锁不等于主密码保护（界面明示）。
 // - 通道（v0.1.525 起桌面改道）：桌面端走本机文件副本——主密码用 deviceKey 设备
 //   密钥加密（L1 密文）存进 510 的文件存储（vault-keepalive），不再进系统 login
 //   钥匙串。486 的桌面 keyring 托管（service ai-cube-vault）已废弃：App 是自签
@@ -29,12 +33,59 @@ import { encryptLocalSecret, decryptLocalSecret, isLocalCipher } from './deviceK
 export type UnlockKind = 'none' | 'manual' | 'auto'
 
 const PREF_KEY = 'acm.vault.keepUnlocked.v1'
+const MIGRATED_KEY = 'acm.vault.keepUnlocked.migrated.v1'
 const NATIVE_SERVER = 'acm.vault.keepalive'
 const NATIVE_BOUND_KEY = 'acm.vault.keepAliveBound'
 
-/** 「在这台设备上保持解锁」开关（仅本机，默认开；不进云同步/备份；v0.1.510 起 prefs 文件兜底） */
+/**
+ * 存量在用信号（705 迁移判定）：保险箱已建、或已有托管副本/原生绑定。
+ * 这类用户此前在「默认开」口径下使用，默认改关时必须保留开启、不锁人；
+ * 无任何信号 = 新用户（或尚未建保险箱），默认关。
+ */
+function hasLegacyUnlockSignal(): boolean {
+  try {
+    if (isVaultInitialized()) return true
+    return !!localStorage.getItem('acm.vault.keepAliveCopy.v1')
+      || localStorage.getItem(NATIVE_BOUND_KEY) === '1'
+  } catch { return false }
+}
+
+/**
+ * 「在这台设备上保持解锁」开关（仅本机，不进云同步/备份；prefs 文件兜底）。
+ * v0.1.705（SEC-05）：新用户默认关——无偏好记录且无存量信号时返回 false，
+ * 须用户在设置里明确打开；存量已明确设置（'1'/'0'）原样保留，无偏好但
+ * 已在用（保险箱已建/已有托管副本）继续开启，迁移标记落盘后口径不变。
+ * 读失败时回落存量信号判定：已建保险箱者不因读失败被锁，新用户不误开。
+ */
 export function keepUnlockedEnabled(): boolean {
-  try { return readPref(PREF_KEY) !== '0' } catch { return true }
+  try {
+    const pref = readPref(PREF_KEY)
+    if (pref === '1') return true
+    if (pref === '0') return false
+    return hasLegacyUnlockSignal()
+  } catch { return hasLegacyUnlockSignal() }
+}
+
+/**
+ * 705 一次性迁移（App 启动、localStore 文件对账完成后调用，防 prefs 文件里
+ * 的存量偏好还没对账进来就误判新用户并回写覆盖）：
+ * - 已有明确偏好 → 只补迁移标记，偏好原样；
+ * - 无偏好 + 存量信号 → 写入 '1' 保留开启（不锁存量）；
+ * - 无偏好 + 无信号（新用户）→ 写入 '0' 默认关，须明确打开才托管主密码。
+ * 返回迁移后的开关状态。重复调用幂等（标记已在且偏好已定则不重写）。
+ */
+export function migrateKeepUnlockedDefault(): boolean {
+  try {
+    const pref = readPref(PREF_KEY)
+    if (pref === '1' || pref === '0') {
+      if (readPref(MIGRATED_KEY) !== '1') writePref(MIGRATED_KEY, '1')
+      return pref === '1'
+    }
+    const legacy = hasLegacyUnlockSignal()
+    writePref(PREF_KEY, legacy ? '1' : '0')
+    writePref(MIGRATED_KEY, '1')
+    return legacy
+  } catch { return keepUnlockedEnabled() }
 }
 
 export function setKeepUnlockedPref(on: boolean): void {

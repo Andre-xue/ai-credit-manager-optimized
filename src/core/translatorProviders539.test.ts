@@ -88,8 +88,8 @@ function sseOkResponse(): Response {
 }
 
 async function measureFixture(modelId: string) {
-  await initVault('password123')
-  const encryptedKey = await encryptSecret('sk-test', 'password123')
+  await initVault('password1234')
+  const encryptedKey = await encryptSecret('sk-test', 'password1234')
   const account = acct('m1', 'tokenrouter', 'TokenRouter', {
     apiUrl: 'https://api.tokenrouter.com/v1', encryptedKey,
   })
@@ -114,7 +114,7 @@ describe('v0.1.539 测速（关思考 / 首字延迟 / 15 秒硬超时 / 归属�
       return sseOkResponse()
     })
     vi.stubGlobal('fetch', fetchMock)
-    const ms = await measureProviderMs({ accounts: [account], sessionPwd: 'password123', provider, freeOptions: [] })
+    const ms = await measureProviderMs({ accounts: [account], sessionPwd: 'password1234', provider, freeOptions: [] })
     expect(typeof ms).toBe('number')
     expect(lastBody!.model).toBe('deepseek/deepseek-v4.1-flash-1017')
     expect(lastBody!.stream).toBe(true)
@@ -129,7 +129,7 @@ describe('v0.1.539 测速（关思考 / 首字延迟 / 15 秒硬超时 / 归属�
     const { account, provider } = await measureFixture('')
     const fetchMock = vi.fn(async () => sseOkResponse())
     vi.stubGlobal('fetch', fetchMock)
-    await expect(measureProviderMs({ accounts: [account], sessionPwd: 'password123', provider, freeOptions: [] }))
+    await expect(measureProviderMs({ accounts: [account], sessionPwd: 'password1234', provider, freeOptions: [] }))
       .rejects.toThrow(/还没有可选的文本模型/)
     expect(fetchMock).not.toHaveBeenCalled()
   })
@@ -137,7 +137,7 @@ describe('v0.1.539 测速（关思考 / 首字延迟 / 15 秒硬超时 / 归属�
   it('超时如实标注「测速超时」，不停在测速中', async () => {
     const { account, provider } = await measureFixture('deepseek/deepseek-v4.1-flash-1017')
     vi.stubGlobal('fetch', vi.fn(() => new Promise<Response>(() => { /* 永不返回 */ })))
-    await expect(measureProviderMs({ accounts: [account], sessionPwd: 'password123', provider, freeOptions: [], timeoutMs: 60 }))
+    await expect(measureProviderMs({ accounts: [account], sessionPwd: 'password1234', provider, freeOptions: [], timeoutMs: 60 }))
       .rejects.toThrow(/测速超时/)
   })
 
@@ -147,7 +147,7 @@ describe('v0.1.539 测速（关思考 / 首字延迟 / 15 秒硬超时 / 归属�
       JSON.stringify({ error: { code: 'model_not_found', message: 'The requested model does not exist' } }),
       { status: 404, headers: { 'content-type': 'application/json' } },
     )))
-    await expect(measureProviderMs({ accounts: [account], sessionPwd: 'password123', provider, freeOptions: [] }))
+    await expect(measureProviderMs({ accounts: [account], sessionPwd: 'password1234', provider, freeOptions: [] }))
       .rejects.toThrow(/404/)
     const pref = loadProviderPrefs()['acct:m1']?.models?.['deepseek/deepseek-v4.1-flash-1017']
     expect(pref?.bad).toContain('模型不存在')
@@ -159,7 +159,7 @@ describe('v0.1.539 测速（关思考 / 首字延迟 / 15 秒硬超时 / 归属�
     const gated = { ...provider, disabledReason: '移动云 MoMA 额度不足冷却中' }
     const fetchMock = vi.fn(async () => sseOkResponse())
     vi.stubGlobal('fetch', fetchMock)
-    const err = await measureProviderMs({ accounts: [account], sessionPwd: 'password123', provider: gated, freeOptions: [] })
+    const err = await measureProviderMs({ accounts: [account], sessionPwd: 'password1234', provider: gated, freeOptions: [] })
       .catch((e: unknown) => e) as { accountLevel?: boolean; message: string }
     expect(err.message).toContain('冷却中')
     expect(err.accountLevel).toBe(true)
