@@ -1,15 +1,12 @@
 #!/usr/bin/env python3
-"""给 CI 生成的 AndroidManifest.xml 接入 network_security_config，放行明文 http（幂等）。
+"""给 CI 生成的 AndroidManifest.xml 接入 network_security_config（幂等）。
 
-背景（v0.1.554 真机实证）：手机与 Mac 同网段、浏览器打开 Mac 的 /remote/ping 正常、
-LocalSend 可达，但 App 内配对报「连不上 Mac」且 Mac 端无请求到达——卡在安卓传输层：
-CapacitorHttp 底层 HttpURLConnection 同样受应用的 networkSecurityConfig 约束，
-targetSdk 28+ 默认禁止明文，局域网 http://192.168.x.x:18923 被系统直接拦下。
-
-口径：network-security-config 不支持 CIDR 网段写法，配对目标是用户家里任意私有
-地址（192.168/10/172.16 等），无法逐个枚举，故 base-config 放行明文；应用对云端
-服务的请求仍走 https，本配置只为局域网直连兜底。同时给 <application> 补
-usesCleartextTraffic="true" 作双保险（有 networkSecurityConfig 时系统以其为准）。
+704 SEC-08：此前 base-config 全局放行明文 http，任何公网 http 都不被
+系统拦。现收紧为：base-config 禁止明文，仅 localhost/127.0.0.1 域名
+放行（本机服务）。局域网/Tailscale 直连 Mac 的 http://<私有地址> 不走
+系统 HTTP 栈——由原生插件 acm-direct-http 在插件内校验目标为私网地址
+后用 raw socket 发（不受 NSC 约束、且公网地址在插件层被拒），故 NSC
+无需、也不支持 CIDR 网段写法枚举私有段。公网请求一律 https。
 
 用法: python3 assets/inject-android-cleartext.py <AndroidManifest.xml路径>
 res 目录由清单路径推导（.../src/main/AndroidManifest.xml -> .../src/main/res）。
@@ -19,11 +16,14 @@ import re
 import sys
 
 NSC_XML = '''<?xml version="1.0" encoding="utf-8"?>
-<!-- v0.1.554: 局域网配对/屏幕远程需直连 Mac 的 http://<私有地址>:18923。
-     network-security-config 不支持网段写法，配对目标为任意私有局域网地址，
-     故 base-config 放行明文；云端请求仍走 https，本配置仅为局域网直连兜底。 -->
+<!-- 704 SEC-08: 明文默认禁止；仅本机回环放行。局域网/Tailscale 直连
+     经原生插件私网校验 + raw socket，不经系统 HTTP 栈。 -->
 <network-security-config>
-    <base-config cleartextTrafficPermitted="true" />
+    <base-config cleartextTrafficPermitted="false" />
+    <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="false">localhost</domain>
+        <domain includeSubdomains="false">127.0.0.1</domain>
+    </domain-config>
 </network-security-config>
 '''
 
@@ -50,20 +50,25 @@ def main():
         print('networkSecurityConfig attr injected')
     else:
         print('networkSecurityConfig attr already present')
-    if 'android:usesCleartextTraffic' not in new_tag:
+    # 704：显式 usesCleartextTraffic=false（旧版注入的 true 也纠正过来；
+    # 有 networkSecurityConfig 时系统以其为准，此处作双保险口径一致）
+    if 'android:usesCleartextTraffic="true"' in new_tag:
+        new_tag = new_tag.replace(
+            'android:usesCleartextTraffic="true"',
+            'android:usesCleartextTraffic="false"',
+        )
+        print('usesCleartextTraffic corrected to false')
+    elif 'android:usesCleartextTraffic' not in new_tag:
         new_tag = new_tag.replace(
             '<application',
-            '<application android:usesCleartextTraffic="true"',
+            '<application android:usesCleartextTraffic="false"',
             1,
         )
-        print('usesCleartextTraffic attr injected')
-    else:
-        print('usesCleartextTraffic attr already present')
+        print('usesCleartextTraffic=false injected')
     if new_tag != tag:
         content = content[:app_m.start()] + new_tag + content[app_m.end():]
         with open(path, 'w', encoding='utf-8') as f:
             f.write(content)
-    # 写 res/xml/network_security_config.xml（已存在且内容一致则跳过）
     main_dir = os.path.dirname(os.path.abspath(path))
     xml_dir = os.path.join(main_dir, 'res', 'xml')
     os.makedirs(xml_dir, exist_ok=True)

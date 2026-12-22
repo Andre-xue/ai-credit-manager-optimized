@@ -8636,6 +8636,12 @@ struct RemoteDeviceIn {
 struct RemotePairSlot {
     status: String,
     result: String,
+    /// 704 SEC-04：发起方一次性状态密钥的 sha256（旧手机为空 = 不校验，
+    /// 结果信封化后旧路径也只对旧手机明文兼容）
+    secret_hash: String,
+    created: std::time::Instant,
+    /// paired 结果首次被取走时刻：60 秒宽限后清结果（防重复轮询取令牌）
+    delivered: Option<std::time::Instant>,
 }
 
 struct RemoteInner {
@@ -8646,6 +8652,8 @@ struct RemoteInner {
     pairs: std::collections::HashMap<String, RemotePairSlot>,
     responders: std::collections::HashMap<String, std::sync::mpsc::Sender<String>>,
     seq: u64,
+    /// 704 SEC-23：配对请求按来源 IP 限速的时间戳表
+    pair_attempts: std::collections::HashMap<std::net::IpAddr, Vec<std::time::Instant>>,
 }
 
 fn remote_inner() -> &'static std::sync::Mutex<RemoteInner> {
@@ -8658,6 +8666,7 @@ fn remote_inner() -> &'static std::sync::Mutex<RemoteInner> {
         pairs: std::collections::HashMap::new(),
         responders: std::collections::HashMap::new(),
         seq: 0,
+        pair_attempts: std::collections::HashMap::new(),
     }))
 }
 
@@ -8675,11 +8684,128 @@ fn remote_sha256_hex(text: &str) -> String {
     digest.iter().map(|b| format!("{:02x}", b)).collect()
 }
 
+/// 704 SEC-03：远程监听只收私网来源（RFC1918 / Tailscale CGNAT 100.64/10 /
+/// 回环 / 链路本地 / IPv6 ULA·链路本地·回环）。公网来源连接直接丢弃，
+/// 即使端口被路由暴露也不提供服务。198.18/15（Clash TUN）不在内。
+fn remote_is_private_ip(ip: std::net::IpAddr) -> bool {
+    match ip {
+        std::net::IpAddr::V4(v4) => {
+            let o = v4.octets();
+            o[0] == 10
+                || (o[0] == 172 && (16..=31).contains(&o[1]))
+                || (o[0] == 192 && o[1] == 168)
+                || (o[0] == 100 && (64..=127).contains(&o[1]))
+                || o[0] == 127
+                || (o[0] == 169 && o[1] == 254)
+        }
+        std::net::IpAddr::V6(v6) => {
+            v6.is_loopback()
+                || (v6.segments()[0] & 0xfe00) == 0xfc00
+                || (v6.segments()[0] & 0xffc0) == 0xfe80
+        }
+    }
+}
+
+fn remote_hex_bytes(hex: &str) -> Option<Vec<u8>> {
+    if hex.len() % 2 != 0 { return None; }
+    (0..hex.len()).step_by(2)
+        .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).ok())
+        .collect()
+}
+
+/// 704：HMAC-SHA256 设备证明校验。密钥 = 存量 tokenHash 字节（Mac 不存
+/// 令牌本体也能验），消息绑定 deviceId|时间戳|载荷哈希，±120 秒窗防重放。
+fn remote_verify_proof(token_hash: &str, device_id: &str, payload_hash: &str, ts_ms: i64, proof: &str) -> bool {
+    use sha2::Digest;
+    if proof.is_empty() || ts_ms <= 0 { return false; }
+    let now_ms = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0);
+    if (now_ms - ts_ms).abs() > 120_000 { return false; }
+    let key = match remote_hex_bytes(token_hash) { Some(k) if k.len() == 32 => k, _ => return false };
+    let msg = format!("acm-remote-proof:{}:{}:{}", device_id, ts_ms, payload_hash);
+    let mut block = [0u8; 64];
+    block[..key.len()].copy_from_slice(&key);
+    let ipad: Vec<u8> = block.iter().map(|b| b ^ 0x36).collect();
+    let opad: Vec<u8> = block.iter().map(|b| b ^ 0x5c).collect();
+    let mut inner = sha2::Sha256::new();
+    inner.update(&ipad);
+    inner.update(msg.as_bytes());
+    let inner_hash = inner.finalize();
+    let mut outer = sha2::Sha256::new();
+    outer.update(&opad);
+    outer.update(inner_hash);
+    let expected: String = outer.finalize().iter().map(|b| format!("{:02x}", b)).collect();
+    // 常量时间比较
+    if expected.len() != proof.len() { return false; }
+    expected.bytes().zip(proof.bytes()).fold(0u8, |acc, (a, b)| acc | (a ^ b)) == 0
+}
+
+/// 设备鉴权统一口径：新客户端 HMAC 证明优先；旧客户端令牌本体兼容
+/// （升级过渡）。payload_hash 为本次载荷的 sha256 hex。
+fn remote_device_auth(device_id: &str, token: &str, proof: &str, ts_ms: i64, payload_hash: &str) -> bool {
+    let expected = {
+        let g = match remote_inner().lock() { Ok(g) => g, Err(_) => return false };
+        g.devices.get(device_id).cloned()
+    };
+    match expected {
+        Some(hash) => {
+            if !proof.is_empty() {
+                remote_verify_proof(&hash, device_id, payload_hash, ts_ms, proof)
+            } else {
+                !token.is_empty() && hash == remote_sha256_hex(token)
+            }
+        }
+        None => false,
+    }
+}
+
 #[derive(serde::Serialize)]
 struct RemoteStatus {
     running: bool,
     port: u16,
     device_count: usize,
+}
+
+/// 704 SEC-03 绑定收敛：只绑回环 + 私网/Tailscale 接口地址，不再 0.0.0.0
+/// 全网卡。接口枚举不到（非 unix）时回落 0.0.0.0，但 accept 层仍按
+/// remote_is_private_ip 过滤来源，公网来源一律丢弃。
+fn remote_bind_addrs(port: u16) -> Vec<std::net::SocketAddr> {
+    let mut out: Vec<std::net::SocketAddr> = vec![std::net::SocketAddr::from(([127, 0, 0, 1], port))];
+    #[cfg(unix)]
+    {
+        for ip in remote_interface_ips() {
+            if remote_is_private_ip(std::net::IpAddr::V4(ip)) && ip.octets()[0] != 127 {
+                let addr = std::net::SocketAddr::from((ip, port));
+                if !out.contains(&addr) { out.push(addr); }
+            }
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        out = vec![std::net::SocketAddr::from(([0, 0, 0, 0], port))];
+    }
+    out
+}
+
+fn remote_spawn_listener(listener: std::net::TcpListener, stop: std::sync::Arc<std::sync::atomic::AtomicBool>) {
+    std::thread::spawn(move || {
+        while !stop.load(std::sync::atomic::Ordering::SeqCst) {
+            match listener.accept() {
+                Ok((stream, peer)) => {
+                    // 704：公网来源直接丢弃（绑定收敛的第二道）
+                    if !remote_is_private_ip(peer.ip()) { continue; }
+                    // v0.1.560：macOS accept 继承 O_NONBLOCK，恢复阻塞失败丢弃
+                    if stream.set_nonblocking(false).is_ok() {
+                        let peer_ip = peer.ip();
+                        std::thread::spawn(move || remote_handle_conn(stream, peer_ip));
+                    }
+                }
+                Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                    std::thread::sleep(std::time::Duration::from_millis(120));
+                }
+                Err(_) => break,
+            }
+        }
+    });
 }
 
 #[tauri::command]
@@ -8699,39 +8825,49 @@ fn remote_start(app: tauri::AppHandle, port: u16) -> Result<String, String> {
         g.stop = stop.clone();
         g.port = port;
     }
-    let listener = std::net::TcpListener::bind(("0.0.0.0", port))
-        .map_err(|e| format!("端口 {} 绑定失败：{}", port, e))?;
-    listener.set_nonblocking(true).map_err(|e| e.to_string())?;
+    // 首轮绑定：至少一个地址绑上才算开启（全失败如实报错）
+    let mut bound: std::collections::HashSet<std::net::SocketAddr> = std::collections::HashSet::new();
+    let mut last_err = String::new();
+    for addr in remote_bind_addrs(port) {
+        match std::net::TcpListener::bind(addr) {
+            Ok(listener) => {
+                if listener.set_nonblocking(true).is_ok() {
+                    bound.insert(addr);
+                    remote_spawn_listener(listener, stop.clone());
+                }
+            }
+            Err(e) => last_err = format!("{}: {}", addr, e),
+        }
+    }
+    if bound.is_empty() {
+        return Err(format!("端口 {} 绑定失败：{}", port, last_err));
+    }
     {
         let mut g = remote_inner().lock().map_err(|_| "远程服务状态锁定失败".to_string())?;
         g.running = true;
     }
+    // 接口重扫：Wi-Fi 换网 / Tailscale 后上线时新地址自动补绑（15 秒一轮，
+    // stop 即停）。已绑地址不重复绑；消失的接口监听自然失效。
+    let stop_scan = stop.clone();
     std::thread::spawn(move || {
-        while !stop.load(std::sync::atomic::Ordering::SeqCst) {
-            match listener.accept() {
-                Ok((stream, _)) => {
-                    // v0.1.560 同病同修（屏幕助手回环通道根因）：macOS 上 accept
-                    // 出的连接继承监听的 O_NONBLOCK，remote_handle_conn 的阻塞
-                    // 读首读 WouldBlock 就丢连接；/remote/screen 长连接处理
-                    // （remote_screen_conn）共用这条已接受连接，一并覆盖。
-                    // 恢复阻塞失败就丢弃这条连接，不带病处理。
-                    if stream.set_nonblocking(false).is_ok() {
-                        std::thread::spawn(move || remote_handle_conn(stream));
+        let mut bound = bound;
+        while !stop_scan.load(std::sync::atomic::Ordering::SeqCst) {
+            std::thread::sleep(std::time::Duration::from_secs(15));
+            if stop_scan.load(std::sync::atomic::Ordering::SeqCst) { break; }
+            for addr in remote_bind_addrs(port) {
+                if bound.contains(&addr) { continue; }
+                if let Ok(listener) = std::net::TcpListener::bind(addr) {
+                    if listener.set_nonblocking(true).is_ok() {
+                        bound.insert(addr);
+                        remote_spawn_listener(listener, stop_scan.clone());
                     }
                 }
-                Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock => {
-                    std::thread::sleep(std::time::Duration::from_millis(120));
-                }
-                Err(_) => break,
             }
         }
     });
-    let stop_udp = {
-        let g = remote_inner().lock().map_err(|_| "远程服务状态锁定失败".to_string())?;
-        g.stop.clone()
-    };
+    let stop_udp = stop.clone();
     std::thread::spawn(move || desktop_discovery_responder(port, stop_udp));
-    Ok(format!("远程访问已开启：端口 {}", port))
+    Ok(format!("远程访问已开启：端口 {}（仅局域网/Tailscale 接口）", port))
 }
 
 #[tauri::command]
@@ -8742,6 +8878,7 @@ fn remote_stop() -> Result<(), String> {
         g.running = false;
         g.devices.clear();
         g.pairs.clear();
+        g.pair_attempts.clear();
     }
     // 远程总开关关 = 屏幕捕获与推流一起彻底停（开关即权威，不留孤儿助手）
     screen_stop_internal();
@@ -8959,7 +9096,7 @@ fn remote_local_mac() -> String {
     String::new()
 }
 
-fn remote_handle_conn(mut stream: std::net::TcpStream) {
+fn remote_handle_conn(mut stream: std::net::TcpStream, peer_ip: std::net::IpAddr) {
     use std::io::Read;
     let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(150)));
     let mut buf: Vec<u8> = Vec::with_capacity(8192);
@@ -8987,6 +9124,8 @@ fn remote_handle_conn(mut stream: std::net::TcpStream) {
     let path = parts.next().unwrap_or("").to_string();
     let mut content_length: usize = 0;
     let mut screen_device_id = String::new();
+    let mut proof_hdr = String::new();
+    let mut ts_hdr: i64 = 0;
     let mut desktop_client_nonce = String::new();
     let mut desktop_server_nonce = String::new();
     let mut desktop_proof_hdr = String::new();
@@ -9000,12 +9139,15 @@ fn remote_handle_conn(mut stream: std::net::TcpStream) {
                 screen_device_id = v.trim().to_string();
             } else if k.trim().eq_ignore_ascii_case("x-device-token") {
                 screen_device_token = v.trim().to_string();
+            } else if k.trim().eq_ignore_ascii_case("x-proof") {
+                proof_hdr = v.trim().to_string();
+                desktop_proof_hdr = v.trim().to_string();
+            } else if k.trim().eq_ignore_ascii_case("x-ts") {
+                ts_hdr = v.trim().parse().unwrap_or(0);
             } else if k.trim().eq_ignore_ascii_case("x-client-nonce") {
                 desktop_client_nonce = v.trim().to_string();
             } else if k.trim().eq_ignore_ascii_case("x-server-nonce") {
                 desktop_server_nonce = v.trim().to_string();
-            } else if k.trim().eq_ignore_ascii_case("x-proof") {
-                desktop_proof_hdr = v.trim().to_string();
             } else if k.trim().eq_ignore_ascii_case("x-view-only") {
                 desktop_view_only = v.trim() == "1";
             }
@@ -9031,7 +9173,7 @@ fn remote_handle_conn(mut stream: std::net::TcpStream) {
     // 不走请求/响应。只接受直连（局域网/Tailscale 共用本监听）；中转在消息层
     // 的 screen.request 就已被明确拒绝，根本走不到这里。
     if path == "/remote/screen" {
-        remote_screen_conn(stream, screen_device_id, screen_device_token);
+        remote_screen_conn(stream, screen_device_id, screen_device_token, proof_hdr.clone(), ts_hdr);
         return;
     }
 
@@ -9045,14 +9187,21 @@ fn remote_handle_conn(mut stream: std::net::TcpStream) {
         return;
     }
 
-    if method == "GET" && path == "/remote/ping" {
-        let mut body = serde_json::json!({ "ok": true, "service": "ai-cube-remote", "version": 1 });
-        // v0.1.556：随 ping 带上本机网卡硬件地址，手机存下来用于局域网唤醒
-        // （WoL）。已配对设备每 10 秒探测都会路过 ping，不必重新配对就能
-        // 补上；新配对在发请求前也先 ping，同一路径拿到。取不到就不带字段。
-        let mac = remote_local_mac();
-        if !mac.is_empty() {
-            body["macAddr"] = serde_json::Value::String(mac);
+    if path == "/remote/ping" && (method == "GET" || method == "POST") {
+        // 704 SEC-22：未鉴权 ping 只回存活与能力标记，不再带网卡 MAC；
+        // 已配对手机 POST 带 HMAC 证明（或旧版令牌）验过才回 macAddr
+        // 供局域网唤醒，手机配对后存本地记录、探测时自动补上。
+        let mut body = serde_json::json!({ "ok": true, "service": "ai-cube-remote", "version": 2, "auth": "proof-v2" });
+        if method == "POST" {
+            let device_id = field("deviceId");
+            let proof = field("proof");
+            let ts = json.get("ts").and_then(|v| v.as_i64()).unwrap_or(0);
+            if remote_device_auth(&device_id, &field("token"), &proof, ts, &remote_sha256_hex("ping")) {
+                let mac = remote_local_mac();
+                if !mac.is_empty() {
+                    body["macAddr"] = serde_json::Value::String(mac);
+                }
+            }
         }
         gateway_write(&mut stream, 200, "OK", "application/json", body.to_string().as_bytes());
         return;
@@ -9064,20 +9213,43 @@ fn remote_handle_conn(mut stream: std::net::TcpStream) {
             gateway_err_json(&mut stream, 400, "Bad Request", "缺少 pairingId");
             return;
         }
+        // 704 SEC-23：按来源限速（每 IP 60 秒最多 10 次）+ 挂起表过期清理；
+        // 表满（32 条未过期）时拒绝新请求，绝不丢弃正在等待确认的配对。
         {
             let mut g = match remote_inner().lock() { Ok(g) => g, Err(_) => return };
-            g.pairs.insert(pairing_id.clone(), RemotePairSlot { status: "pending".to_string(), result: String::new() });
-            // 挂起表防膨胀：最多保留最近 32 条
-            if g.pairs.len() > 32 {
-                let keys: Vec<String> = g.pairs.keys().cloned().collect();
-                for k in keys.iter().take(keys.len() - 32) { g.pairs.remove(k); }
+            let now = std::time::Instant::now();
+            g.pairs.retain(|_, slot| slot.created.elapsed() < std::time::Duration::from_secs(300));
+            let attempts_len = {
+                let attempts = g.pair_attempts.entry(peer_ip).or_default();
+                attempts.retain(|t| t.elapsed() < std::time::Duration::from_secs(60));
+                attempts.len()
+            };
+            if attempts_len >= 10 {
+                gateway_err_json(&mut stream, 429, "Too Many Requests", "配对请求太频繁，请稍后再试");
+                return;
             }
+            if g.pairs.len() >= 32 && !g.pairs.contains_key(&pairing_id) {
+                gateway_err_json(&mut stream, 429, "Too Many Requests", "同时等待的配对太多，请稍后再试");
+                return;
+            }
+            g.pair_attempts.entry(peer_ip).or_default().push(now);
+            if g.pair_attempts.len() > 1024 {
+                g.pair_attempts.retain(|_, v| v.iter().any(|t| t.elapsed() < std::time::Duration::from_secs(60)));
+            }
+            g.pairs.insert(pairing_id.clone(), RemotePairSlot {
+                status: "pending".to_string(),
+                result: String::new(),
+                secret_hash: field("statusSecretHash"),
+                created: now,
+                delivered: None,
+            });
         }
         remote_emit("remote-pair-request", serde_json::json!({
             "pairingId": pairing_id,
             "deviceName": field("deviceName"),
             "code": field("code"),
             "pubKey": field("pubKey"),
+            "pairV": json.get("pairV").and_then(|v| v.as_u64()).unwrap_or(1),
             "via": "lan",
         }));
         let body = serde_json::json!({ "ok": true, "status": "pending" }).to_string();
@@ -9087,13 +9259,33 @@ fn remote_handle_conn(mut stream: std::net::TcpStream) {
 
     if method == "POST" && path == "/remote/pair/status" {
         let pairing_id = field("pairingId");
-        let slot = {
-            let g = match remote_inner().lock() { Ok(g) => g, Err(_) => return };
-            g.pairs.get(&pairing_id).cloned()
-        };
-        let body = match slot {
-            Some(s) => serde_json::json!({ "status": s.status, "result": s.result }).to_string(),
-            None => serde_json::json!({ "status": "unknown" }).to_string(),
+        // 704 SEC-04：status 必须出示发起时的一次性状态密钥（请求时只登记
+        // 其哈希）；对不上按 unknown 回，不泄露配对存在性与状态。paired
+        // 结果首次取走后 60 秒清掉，防重复轮询取令牌（结果本身另有信封）。
+        let body = {
+            let mut g = match remote_inner().lock() { Ok(g) => g, Err(_) => return };
+            g.pairs.retain(|_, slot| slot.created.elapsed() < std::time::Duration::from_secs(300));
+            match g.pairs.get_mut(&pairing_id) {
+                Some(slot) => {
+                    let secret_ok = slot.secret_hash.is_empty()
+                        || remote_sha256_hex(&field("statusSecret")) == slot.secret_hash;
+                    if !secret_ok {
+                        serde_json::json!({ "status": "unknown" }).to_string()
+                    } else {
+                        if slot.status == "paired" {
+                            match slot.delivered {
+                                None => slot.delivered = Some(std::time::Instant::now()),
+                                Some(at) if at.elapsed() > std::time::Duration::from_secs(60) => {
+                                    slot.result = String::new();
+                                }
+                                _ => {}
+                            }
+                        }
+                        serde_json::json!({ "status": slot.status, "result": slot.result }).to_string()
+                    }
+                }
+                None => serde_json::json!({ "status": "unknown" }).to_string(),
+            }
         };
         gateway_write(&mut stream, 200, "OK", "application/json", body.as_bytes());
         return;
@@ -9103,16 +9295,15 @@ fn remote_handle_conn(mut stream: std::net::TcpStream) {
         let device_id = field("deviceId");
         let token = field("token");
         let envelope = json.get("envelope").cloned().unwrap_or(serde_json::Value::Null);
-        let expected = {
-            let g = match remote_inner().lock() { Ok(g) => g, Err(_) => return };
-            g.devices.get(&device_id).cloned()
-        };
-        match expected {
-            Some(hash) if hash == remote_sha256_hex(&token) => {}
-            _ => {
-                gateway_err_json(&mut stream, 401, "Unauthorized", "设备令牌无效或已撤销");
-                return;
-            }
+        // 704：HMAC 证明（绑定信封哈希）优先，令牌本体仅旧客户端兼容
+        let proof = field("proof");
+        let ts = json.get("ts").and_then(|v| v.as_i64()).unwrap_or(0);
+        let payload_hash = remote_sha256_hex(&format!("{}.{}",
+            envelope.get("iv").and_then(|v| v.as_str()).unwrap_or(""),
+            envelope.get("data").and_then(|v| v.as_str()).unwrap_or("")));
+        if !remote_device_auth(&device_id, &token, &proof, ts, &payload_hash) {
+            gateway_err_json(&mut stream, 401, "Unauthorized", "设备令牌无效或已撤销");
+            return;
         }
         let (tx, rx) = std::sync::mpsc::channel::<String>();
         let req_id = {
@@ -9719,18 +9910,12 @@ fn screen_counter_base() -> u64 {
 /// 屏幕长连接：鉴权（令牌哈希）→ 状态/密钥检查 → 转帧通道。
 /// 下行：小助手的视频帧逐帧密封后写给手机；上行：手机的输入 JSON 解封后
 /// 转交小助手（仅观看档丢弃）。连接全程有真实状态回执（status 记录）。
-fn remote_screen_conn(mut stream: std::net::TcpStream, device_id: String, token: String) {
+fn remote_screen_conn(mut stream: std::net::TcpStream, device_id: String, token: String, proof: String, ts_ms: i64) {
     use std::io::Write;
-    let expected = {
-        let g = match remote_inner().lock() { Ok(g) => g, Err(_) => return };
-        g.devices.get(&device_id).cloned()
-    };
-    match expected {
-        Some(hash) if hash == remote_sha256_hex(&token) => {}
-        _ => {
-            gateway_err_json(&mut stream, 401, "Unauthorized", "设备令牌无效或已撤销");
-            return;
-        }
+    // 704：屏幕握手 HMAC 证明（绑定 'screen'）优先，令牌头仅旧客户端兼容
+    if !remote_device_auth(&device_id, &token, &proof, ts_ms, &remote_sha256_hex("screen")) {
+        gateway_err_json(&mut stream, 401, "Unauthorized", "设备令牌无效或已撤销");
+        return;
     }
     let (state, message, key) = {
         let g = match screen_inner().lock() { Ok(g) => g, Err(_) => return };
@@ -10109,6 +10294,7 @@ fn desktop_discovery_responder(port: u16, stop: std::sync::Arc<std::sync::atomic
     while !stop.load(std::sync::atomic::Ordering::SeqCst) {
         match sock.recv_from(&mut buf) {
             Ok((n, from)) => {
+                if !remote_is_private_ip(from.ip()) { continue; }
                 let text = String::from_utf8_lossy(&buf[..n]).to_string();
                 let mut parts = text.split_whitespace();
                 if parts.next() != Some("ACM-DESKTOP-DISCOVER/1") { continue; }

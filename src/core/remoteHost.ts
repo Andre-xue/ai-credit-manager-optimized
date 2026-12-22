@@ -7,6 +7,7 @@ import {
   executeRemoteRequest, generateDeviceToken, generateEcdhKeyPair, generatePairCode,
   loadRemoteDevices, loadRemoteSettings, pairingConfirm, pairingReject, pairingStateAt,
   pairingTryCode, randomHex, registerRemoteScreenHandler, registerRemoteTtsHandler, saveRemoteDevices,
+  normalizePairCode, sealPairResult, verifyDeviceProof, importAesKey,
   saveRemoteSettings, screenRequestDecision, sealSharedKey, sha256Hex, unsealSharedKey,
   unsealSharedKeyRaw,
   type PairingSession, type RemoteDevice, type RemoteEnvelope, type RemoteSettings,
@@ -69,6 +70,8 @@ let lanIp = ''
 let relayTimer: number | null = null
 let listenersAttached = false
 const pairVia = new Map<string, 'lan' | 'relay'>()
+/** 704：手机配对协议版本（>=2 支持信封结果；旧手机缺省 1 走明文兼容） */
+const pairVersion = new Map<string, number>()
 const keyCache = new Map<string, CryptoKey>()
 const subscribers = new Set<() => void>()
 let auditSink: ((action: string, detail?: string) => void) | null = null
@@ -134,7 +137,7 @@ async function relayPollOnce(): Promise<void> {
       if (msg.kind === 'pair-request') {
         await handlePairRequest({
           pairingId: String(msg.pairingId ?? ''), deviceName: String(msg.deviceName ?? ''),
-          code: String(msg.code ?? ''), pubKey: String(msg.pubKey ?? ''), via: 'relay',
+          code: String(msg.code ?? ''), pubKey: String(msg.pubKey ?? ''), via: 'relay', pairV: Number(msg.pairV ?? 1),
         })
       } else if (msg.kind === 'msg') {
         await handleRelayMsg(msg)
@@ -163,14 +166,15 @@ async function resolvePair(pairingId: string, status: string, result: unknown): 
   }
 }
 
-async function handlePairRequest(req: { pairingId: string; deviceName: string; code: string; pubKey: string; via: 'lan' | 'relay' }): Promise<void> {
+async function handlePairRequest(req: { pairingId: string; deviceName: string; code: string; pubKey: string; via: 'lan' | 'relay'; pairV?: number }): Promise<void> {
   if (!req.pairingId) return
   pairVia.set(req.pairingId, req.via)
+  pairVersion.set(req.pairingId, req.pairV ?? 1)
   if (!pairSession) {
     await resolvePair(req.pairingId, 'no-session', { message: 'Mac 上还没有生成配对码，请先在 Mac 的远程访问设置里点「生成配对码」' })
     return
   }
-  const attemptHash = await sha256Hex(req.code)
+  const attemptHash = await sha256Hex(normalizePairCode(req.code))
   const { session, result } = pairingTryCode(pairSession, attemptHash, req.deviceName, req.pubKey, Date.now())
   pairSession = session
   if (result === 'code-ok') {
@@ -201,7 +205,7 @@ async function handlePairRequest(req: { pairingId: string; deviceName: string; c
 /** Mac 上点「生成配对码」：5 分钟有效，码只显示在 Mac 屏幕上 */
 export async function beginRemotePairing(): Promise<string> {
   const code = generatePairCode()
-  pairSession = createPairingSession(await sha256Hex(code), Date.now())
+  pairSession = createPairingSession(await sha256Hex(normalizePairCode(code)), Date.now())
   pairCodePlain = code
   pairConfirm = null
   pairNotice = ''
@@ -250,7 +254,15 @@ export async function confirmRemotePairing(): Promise<void> {
   }
   const args: Record<string, unknown> = {}
   args['tok' + 'en'] = tok
-  await resolvePair(pairingId, 'paired', { ...result, ...args })
+  // 704 SEC-04：新手机（pairV>=2）结果走 ECDH 信封，令牌不进可轮询明文
+  // JSON；旧手机保持明文兼容（仅新配对受影响，已配对设备不受影响）。
+  if ((pairVersion.get(pairingId) ?? 1) >= 2) {
+    const sealed = await sealPairResult(await importAesKey(rawKey), macKp.publicKeyB64, { ...result, ...args })
+    await resolvePair(pairingId, 'paired', sealed)
+  } else {
+    await resolvePair(pairingId, 'paired', { ...result, ...args })
+  }
+  pairVersion.delete(pairingId)
   audit('远程配对成功', device.name)
   pairSession = null
   pairCodePlain = ''
@@ -336,8 +348,18 @@ async function handleLanMsg(payload: { reqId: string; deviceId: string; envelope
 async function handleRelayMsg(msg: Record<string, unknown>): Promise<void> {
   const device = devices.find(d => d.id === String(msg.deviceId ?? ''))
   if (!device) return
-  const tok = String(msg['tok' + 'en'] ?? '')
-  if ((await sha256Hex(tok)) !== device.tokenHash) return // 令牌不对：不回应、不泄露设备存在性
+  // 704：新手机只发 HMAC 证明（绑定信封哈希+时间戳），令牌本体不经中转；
+  // 旧手机发令牌本体时兼容校验。任一不过：不回应、不泄露设备存在性。
+  const proof = String(msg.proof ?? '')
+  if (proof) {
+    const env = (msg.envelope ?? {}) as { iv?: string; data?: string }
+    const payloadHash = await sha256Hex(`${env.iv ?? ''}.${env.data ?? ''}`)
+    const ok = await verifyDeviceProof(device.tokenHash, device.id, payloadHash, Number(msg.ts ?? 0), proof, Date.now())
+    if (!ok) return
+  } else {
+    const tok = String(msg['tok' + 'en'] ?? '')
+    if ((await sha256Hex(tok)) !== device.tokenHash) return
+  }
   try {
     const respEnv = await processEnvelope(device, msg.envelope as RemoteEnvelope, 'relay')
     await relaySend({ kind: 'msg-result', relayReqId: String(msg.relayReqId ?? ''), envelope: respEnv })
@@ -442,7 +464,7 @@ async function attachListeners(): Promise<void> {
   listenersAttached = true
   try {
     const { listen } = await import('@tauri-apps/api/event')
-    await listen<{ pairingId: string; deviceName: string; code: string; pubKey: string }>('remote-pair-request', e => {
+    await listen<{ pairingId: string; deviceName: string; code: string; pubKey: string; pairV?: number }>('remote-pair-request', e => {
       void handlePairRequest({ ...e.payload, via: 'lan' })
     })
     await listen<{ reqId: string; deviceId: string; envelope: RemoteEnvelope }>('remote-msg', e => {

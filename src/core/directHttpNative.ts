@@ -50,3 +50,22 @@ export async function directHttpRequest(opts: DirectHttpRequestOpts): Promise<{ 
   })
   return { status: r.status, text: r.data }
 }
+
+/**
+ * 704 SEC-08：url 为私网 http（RFC1918/Tailscale CGNAT/回环 IP 字面量）
+ * 时返回目标 IP——这类请求在安卓只能走原生插件私网通道（NSC 已全局
+ * 禁明文）；公网 http / https / 域名返回 null 走原路径（公网 http 会被
+ * 系统拦，如实报错）。
+ */
+export function privateHttpIp(url: string): string | null {
+  const m = url.match(/^http:\/\/([^/:]+)/i)
+  if (!m) return null
+  const host = m[1]
+  if (host === 'localhost') return '127.0.0.1'
+  const ip = host.match(/^(\d+)\.(\d+)\.(\d+)\.(\d+)$/)
+  if (!ip) return null
+  const a = Number(ip[1]); const b = Number(ip[2])
+  const priv = a === 10 || (a === 192 && b === 168) || (a === 172 && b >= 16 && b <= 31) ||
+    (a === 100 && b >= 64 && b <= 127) || a === 127 || (a === 169 && b === 254)
+  return priv ? host : null
+}

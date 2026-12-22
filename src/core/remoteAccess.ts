@@ -5,7 +5,8 @@
 // ① 端到端加密：配对时 ECDH 交换公钥派生 AES-GCM 密钥，业务消息全程密文；
 //    自建中转（Nodaroo relay）只转发密文信封、看不到内容；密钥只存两端本机
 //    （deviceKey 加密落盘），不进云同步/备份。
-// ② 配对码 5 分钟有效、输错 5 次锁定，且码对了还必须 Mac 端人工点确认才
+// ② 配对码 8 位字母数字（32 字符集拒绝采样，704）、5 分钟有效、输错 5 次
+//    锁定，且码对了还必须 Mac 端人工点确认才
 //    完成配对（pairing 状态机，纯函数可测）。
 // ③ 已配对设备可即时撤销：撤销即删设备记录 + 通知 Rust 侧刷新设备表，
 //    旧令牌立即失效。
@@ -175,10 +176,37 @@ export function pairingReject(s: PairingSession): PairingSession {
   return { ...s, state: 'rejected' }
 }
 
-/** 生成 6 位配对码（字符串，允许前导 0） */
+// SEC-16（704）：8 位字母数字配对码。字符集 32 个易读字符（去掉 0/O/1/I
+// 等易混淆），熵 40 bit（旧 6 位数字约 20 bit）；拒绝采样消除取模偏差：
+// 字节 >= 224（32 的最大整倍数）丢弃重抽。显示分组 XXXX-XXXX 便于抄读，
+// 输入归一化去连字符/空格并转大写；旧版 6 位数字码归一化后原样保留，
+// 新手机仍可配旧 Mac。
+export const PAIR_CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
+export const PAIR_CODE_LENGTH = 8
+
 export function generatePairCode(): string {
-  const n = crypto.getRandomValues(new Uint32Array(1))[0] % 1_000_000
-  return String(n).padStart(6, '0')
+  const out: string[] = []
+  const limit = 256 - (256 % PAIR_CODE_ALPHABET.length)
+  while (out.length < PAIR_CODE_LENGTH) {
+    const buf = crypto.getRandomValues(new Uint8Array(PAIR_CODE_LENGTH * 2))
+    for (const b of buf) {
+      if (b >= limit) continue // 拒绝采样：不取模硬凑，保均匀
+      out.push(PAIR_CODE_ALPHABET[b % PAIR_CODE_ALPHABET.length])
+      if (out.length >= PAIR_CODE_LENGTH) break
+    }
+  }
+  return out.join('')
+}
+
+/** 配对码归一化：去分隔符/空格、转大写（旧 6 位数字码不变） */
+export function normalizePairCode(input: string): string {
+  return (input ?? '').replace(/[\s-]/g, '').toUpperCase()
+}
+
+/** 显示分组：8 位显示 XXXX-XXXX，其余原样 */
+export function formatPairCode(code: string): string {
+  const c = normalizePairCode(code)
+  return c.length === PAIR_CODE_LENGTH ? `${c.slice(0, 4)}-${c.slice(4)}` : c
 }
 
 // ---------- 哈希 / 令牌 ----------
@@ -254,6 +282,76 @@ export async function decryptEnvelope(key: CryptoKey, env: RemoteEnvelope): Prom
     { name: 'AES-GCM', iv: b64Decode(env.iv) as BufferSource }, key, b64Decode(env.data) as BufferSource,
   )
   return new TextDecoder().decode(pt)
+}
+
+// ---------- SEC-03/04（704）：令牌不走明文 + 配对结果信封 ----------
+// 设备令牌本体永不再出现在任何传输里（直连/中转/屏幕握手）：手机用
+// sha256(token) 作 HMAC 密钥，对 deviceId|时间戳|载荷哈希 出证明；Mac
+// 侧只存 tokenHash，正好可验 HMAC 而无需令牌本体。旁路观察者截到证明
+// 无法反推令牌，时间窗（±120 秒）+ 载荷绑定防重放。旧客户端仍发令牌
+// 本体时 Mac 兼容接受（升级过渡），新客户端一律只发证明。
+export const DEVICE_PROOF_WINDOW_MS = 120_000
+
+function hexToBytes(hex: string): Uint8Array {
+  const out = new Uint8Array(Math.floor(hex.length / 2))
+  for (let i = 0; i < out.length; i++) out[i] = parseInt(hex.slice(i * 2, i * 2 + 2), 16)
+  return out
+}
+
+async function hmacHex(keyBytes: Uint8Array, message: string): Promise<string> {
+  const key = await crypto.subtle.importKey('raw', keyBytes as BufferSource, { name: 'HMAC', hash: 'SHA-256' }, false, ['sign'])
+  const sig = await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(message))
+  return [...new Uint8Array(sig)].map(b => b.toString(16).padStart(2, '0')).join('')
+}
+
+/** 手机侧：生成设备证明（不含令牌本体）。payloadHashHex 绑定本次载荷 */
+export async function deviceProof(token: string, deviceId: string, payloadHashHex: string, ts: number): Promise<string> {
+  const tokenHash = await sha256Hex(token)
+  return hmacHex(hexToBytes(tokenHash), `acm-remote-proof:${deviceId}:${ts}:${payloadHashHex}`)
+}
+
+/** Mac 前端（中转路径）：用存量 tokenHash 验证明，含时间窗 */
+export async function verifyDeviceProof(
+  tokenHash: string, deviceId: string, payloadHashHex: string, ts: number, proof: string, now: number,
+): Promise<boolean> {
+  if (!proof || !Number.isFinite(ts) || Math.abs(now - ts) > DEVICE_PROOF_WINDOW_MS) return false
+  const expected = await hmacHex(hexToBytes(tokenHash), `acm-remote-proof:${deviceId}:${ts}:${payloadHashHex}`)
+  if (expected.length !== proof.length) return false
+  let diff = 0
+  for (let i = 0; i < expected.length; i++) diff |= expected.charCodeAt(i) ^ proof.charCodeAt(i)
+  return diff === 0
+}
+
+/**
+ * 配对结果信封（704）：含设备令牌的 result 用 ECDH 派生共享密钥加密，
+ * 明文外只留 macPubKey（手机派生密钥所需，本身非秘密）。第三方即使
+ * 拿到 pairingId 轮询到 result，也解不开、取不到令牌。
+ */
+export interface SealedPairResult { v: 2; macPubKey: string; envelope: RemoteEnvelope }
+
+export async function sealPairResult(
+  sharedKey: CryptoKey, macPubKey: string, result: Record<string, unknown>,
+): Promise<SealedPairResult> {
+  return { v: 2, macPubKey, envelope: await encryptEnvelope(sharedKey, JSON.stringify(result)) }
+}
+
+export function isSealedPairResult(x: unknown): x is SealedPairResult {
+  const o = x as Partial<SealedPairResult> | null
+  return !!o && o.v === 2 && typeof o.macPubKey === 'string' && !!o.envelope
+}
+
+/** 手机侧打开配对结果：信封版解密取令牌；旧 Mac 明文版兼容直读 */
+export async function openPairResult(
+  kp: RemoteKeyPair, raw: Record<string, unknown>,
+): Promise<{ result: Record<string, unknown>; rawKey: Uint8Array }> {
+  if (isSealedPairResult(raw)) {
+    const rawKey = await deriveSharedKeyBytes(kp.privateKey, raw.macPubKey)
+    const key = await importAesKey(rawKey)
+    const result = JSON.parse(await decryptEnvelope(key, raw.envelope)) as Record<string, unknown>
+    return { result: { ...result, macPubKey: raw.macPubKey }, rawKey }
+  }
+  const rawKey = await deriveSharedKeyBytes(kp.privateKey, String(raw.macPubKey ?? ''))
+  return { result: raw, rawKey }
 }
 
 /** 共享密钥落盘口径：raw base64 经 deviceKey 加密（仅本机可解） */

@@ -7,7 +7,7 @@ import {
   beginRemotePairing, cancelRemotePairing, getRemoteSnapshot, remoteLanAddress,
   remoteSelfCheck, revokeRemoteDevice, subscribeRemoteHost, updateRemoteSettings,
 } from '../core/remoteHost'
-import { REMOTE_DEFAULT_RELAY } from '../core/remoteAccess'
+import { REMOTE_DEFAULT_RELAY, formatPairCode } from '../core/remoteAccess'
 import { openPermissionSettings } from '../core/translator'
 import { JellyToggle } from './agentUi'
 
@@ -150,7 +150,7 @@ export function RemoteAccessCard({ onOpenAudit }: { onOpenAudit?: () => void }) 
               </div>
             ) : (
               <div style={{ marginTop: 6, display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
-                <span style={{ fontSize: 26, fontWeight: 800, letterSpacing: 6 }}>{snap.pairCode}</span>
+                <span style={{ fontSize: 26, fontWeight: 800, letterSpacing: 6 }}>{formatPairCode(snap.pairCode)}</span>
                 <span className="aw-note">剩余 {fmtLeft(snap.pairExpiresAt - now)} · 在手机上输入这个码</span>
                 <button className="btn sm" onClick={() => cancelRemotePairing()}>取消</button>
               </div>
@@ -178,7 +178,7 @@ export function RemoteAccessCard({ onOpenAudit }: { onOpenAudit?: () => void }) 
             <ShieldCheck size={14} style={{ flex: 'none', marginTop: 1 }} />
             <span>
               安全边界：任务级远程只能派活、看任务与结果、放行/拒绝待放行项；屏幕远程只对已配对设备开放、单独开关、画面帧端到端加密；两者都不能改任何设置、不能看 Key 明文。
-              远程的一切操作（包括屏幕连接/断开）都会记进审计日志。
+              直连只监听局域网/Tailscale 接口、令牌与配对结果已加密/证明化，但直连传输本身仍是明文 HTTP（未做 TLS）：只在可信家庭网络或 Tailscale 下开启，公共 Wi-Fi 下请关总开关或只走中转。远程的一切操作（包括屏幕连接/断开）都会记进审计日志。
               {onOpenAudit && <button className="btn sm" style={{ marginLeft: 8 }} onClick={onOpenAudit}>查看审计日志</button>}
             </span>
           </div>

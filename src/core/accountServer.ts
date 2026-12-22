@@ -21,7 +21,7 @@ import type { SyncPayload } from './sync'
 import { encryptLocalSecret, decryptLocalSecret, isLocalCipher } from './deviceKey'
 import { isDesktopApp, isNativeApp } from './openExternal'
 import { withDirectFallback, DirectFallbackError } from './directFallback'
-import { directHttpRequest } from './directHttpNative'
+import { directHttpRequest, privateHttpIp } from './directHttpNative'
 
 // ---------------- 基础配置 ----------------
 
@@ -252,6 +252,9 @@ async function rawHttpInner(
   if (isNativeApp()) {
     // 安卓直连：CapacitorHttp 改不了 DNS，走原生插件钉 IP（TLS 仍验域名）
     if (opts.directIp) return directHttpRequest({ url, method, headers, bodyText, ip: opts.directIp, timeoutMs })
+    // 704：自建局域网 http 账号服务走原生插件私网通道（NSC 已禁全局明文）
+    const privIp = privateHttpIp(url)
+    if (privIp) return directHttpRequest({ url, method, headers, bodyText, ip: privIp, timeoutMs, allowPrivate: true })
     const { CapacitorHttp } = await import('@capacitor/core')
     const res = await CapacitorHttp.request({
       url, method, headers, data: bodyText,

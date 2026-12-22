@@ -8,9 +8,10 @@ import { registerPlugin, type PluginListenerHandle } from '@capacitor/core'
 import type { ScreenDiagEvent } from './screenDiag'
 import {
   b64Encode, loadRemoteHost, SCREEN_RELAY_REJECT_MESSAGE, unsealSharedKeyRaw,
+  deviceProof, sha256Hex,
   type RemoteHostRecord,
 } from './remoteAccess'
-import { pingRemoteAddr, probeRemoteHost, sendRemote, RemoteSendError } from './remoteClient'
+import { pingRemoteAddr, pingRemoteDetailed, probeRemoteHost, sendRemote, RemoteSendError } from './remoteClient'
 
 // ---------- 原生插件（本地包 acm-screen-remote，Kotlin 实现） ----------
 export interface ScreenStateEvent { state: 'connecting' | 'live' | 'error' | 'closed'; message?: string }
@@ -152,6 +153,15 @@ export async function openScreenSession(
     addr, port: host.port, deviceId: host.deviceId,
     controlAllowed: info.control, width: info.width, height: info.height,
   }
+  // 704：屏幕握手只发 HMAC 证明（绑定 'screen'），令牌本体不进明文头；
+  // 原生插件透传 proof/ts 为请求头，Mac Rust 侧验（旧 Mac 只认令牌头，
+  // 故令牌仍随 args 给原生层作回落——原生层优先发证明、Mac 新版验证明）
+  const cap = await pingRemoteDetailed(addr, host.port)
+  if (cap.ok && cap.proofAuth) {
+    const ts = Date.now()
+    args.proof = await deviceProof(host.token, host.deviceId, await sha256Hex('screen'), ts)
+    args.ts = ts
+  } // 旧 Mac：不带证明，原生层回落令牌头（升级过渡）
   args['tok' + 'en'] = (host as RemoteHostRecord).token
   args['key' + 'B64'] = b64Encode(rawKey)
   stage('start-native')

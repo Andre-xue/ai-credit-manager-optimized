@@ -9,7 +9,11 @@ import com.getcapacitor.Plugin
 import com.getcapacitor.PluginCall
 import com.getcapacitor.PluginMethod
 import com.getcapacitor.annotation.CapacitorPlugin
+import java.io.ByteArrayOutputStream
 import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.Socket
+import java.net.URL
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import okhttp3.Dns
@@ -67,6 +71,21 @@ class DirectHttpPlugin : Plugin() {
 
         executor.execute {
             try {
+                // 704 SEC-08：明文 http 只许私网目标且只走本插件 raw socket
+                // （Android NSC 已全局禁明文，OkHttp/HttpURLConnection 会被
+                // 系统拦；raw socket 不受 NSC 约束，故在此层把关：非私网
+                // http 一律拒绝，公网只能 https）。
+                if (url.startsWith("http://", ignoreCase = true)) {
+                    if (!allowPrivate || !isPrivateDirect(target)) {
+                        call.reject("明文 http 只允许局域网/Tailscale 私网地址，已拒绝"); return@execute
+                    }
+                    val (status, text) = rawHttpRequest(url, target, method, headers, data, bindWifi, connectMs, readMs)
+                    val out = JSObject()
+                    out.put("status", status)
+                    out.put("data", text)
+                    call.resolve(out)
+                    return@execute
+                }
                 // 钉 IP：该客户端只服务这一个目标主机，Dns 对任意查询都回钉住的 IP
                 // （显式 object 实现：OkHttp 4.x 的 Dns 不是 fun interface，SAM lambda 写法编不过）
                 val pinnedDns = object : Dns {
@@ -105,6 +124,116 @@ class DirectHttpPlugin : Plugin() {
                 call.reject(e.message ?: "直连请求失败")
             }
         }
+    }
+
+    /** 私网直连判定：RFC1918 + Tailscale CGNAT 100.64/10 + 回环 + 链路本地 */
+    private fun isPrivateDirect(addr: InetAddress): Boolean {
+        val b = addr.address
+        if (b.size != 4) return addr.isLoopbackAddress
+        val a = b[0].toInt() and 0xff
+        val c = b[1].toInt() and 0xff
+        return a == 10 || (a == 172 && c in 16..31) || (a == 192 && c == 168) ||
+            (a == 100 && c in 64..127) || a == 127 || (a == 169 && c == 254)
+    }
+
+    /** 私网明文 HTTP/1.1 raw socket 请求（704）：Connection: close 读到 EOF，
+     * 支持 Content-Length 与 chunked 响应；上限 16MB 防爆内存。 */
+    private fun rawHttpRequest(
+        urlText: String, target: InetAddress, method: String,
+        headers: Map<String, String>, data: String?, bindWifi: Boolean,
+        connectMs: Long, readMs: Long,
+    ): Pair<Int, String> {
+        val u = URL(urlText)
+        val port = if (u.port > 0) u.port else 80
+        val path = buildString {
+            append(if (u.path.isNullOrEmpty()) "/" else u.path)
+            if (!u.query.isNullOrEmpty()) append("?").append(u.query)
+        }
+        val bodyBytes = data?.toByteArray(Charsets.UTF_8)
+        val socket = Socket()
+        try {
+            if (bindWifi) {
+                val wifi = findWifiNetwork()
+                    ?: throw Exception("没找到 Wi-Fi 网络（手机未连 Wi-Fi 时局域网直连不可用）")
+                wifi.bindSocket(socket)
+            }
+            socket.connect(InetSocketAddress(target, port), connectMs.toInt())
+            socket.soTimeout = readMs.toInt()
+            val head = StringBuilder()
+            head.append(method).append(' ').append(path).append(" HTTP/1.1\r\n")
+            head.append("Host: ").append(u.host)
+            if (u.port > 0) head.append(':').append(u.port)
+            head.append("\r\nConnection: close\r\n")
+            for ((k, v) in headers) {
+                if (k.equals("Host", true) || k.equals("Content-Length", true) ||
+                    k.equals("Connection", true)) continue
+                head.append(k).append(": ").append(v).append("\r\n")
+            }
+            if (bodyBytes != null || method in setOf("POST", "PUT", "PATCH", "PROPFIND")) {
+                head.append("Content-Length: ").append(bodyBytes?.size ?: 0).append("\r\n")
+            }
+            head.append("\r\n")
+            val out = socket.getOutputStream()
+            out.write(head.toString().toByteArray(Charsets.US_ASCII))
+            if (bodyBytes != null) out.write(bodyBytes)
+            out.flush()
+            val buf = ByteArrayOutputStream()
+            val chunk = ByteArray(16384)
+            val inp = socket.getInputStream()
+            while (true) {
+                val n = inp.read(chunk)
+                if (n < 0) break
+                buf.write(chunk, 0, n)
+                if (buf.size() > 16 * 1024 * 1024) throw Exception("响应过大")
+            }
+            val raw = buf.toByteArray()
+            val sep = indexOfHeaderEnd(raw)
+            if (sep < 0) throw Exception("响应格式不对（无 HTTP 头）")
+            val headText = String(raw, 0, sep, Charsets.US_ASCII)
+            val status = headText.lineSequence().firstOrNull()
+                ?.split(" ")?.getOrNull(1)?.toIntOrNull()
+                ?: throw Exception("响应状态行不对")
+            var body = raw.copyOfRange(sep + 4, raw.size)
+            val lower = headText.lowercase()
+            if (lower.contains("transfer-encoding: chunked")) {
+                body = decodeChunked(body)
+            } else {
+                val len = Regex("content-length:\\s*(\\d+)").find(lower)
+                    ?.groupValues?.get(1)?.toIntOrNull()
+                if (len != null && body.size > len) body = body.copyOf(len)
+            }
+            return status to String(body, Charsets.UTF_8)
+        } finally {
+            try { socket.close() } catch (_: Exception) {}
+        }
+    }
+
+    private fun indexOfHeaderEnd(raw: ByteArray): Int {
+        for (i in 0 until raw.size - 3) {
+            if (raw[i] == 13.toByte() && raw[i + 1] == 10.toByte() &&
+                raw[i + 2] == 13.toByte() && raw[i + 3] == 10.toByte()) return i
+        }
+        return -1
+    }
+
+    private fun decodeChunked(raw: ByteArray): ByteArray {
+        val out = ByteArrayOutputStream()
+        var pos = 0
+        while (pos < raw.size) {
+            var eol = -1
+            for (i in pos until raw.size - 1) {
+                if (raw[i] == 13.toByte() && raw[i + 1] == 10.toByte()) { eol = i; break }
+            }
+            if (eol < 0) break
+            val sizeText = String(raw, pos, eol - pos, Charsets.US_ASCII).trim().substringBefore(';')
+            val size = sizeText.toIntOrNull(16) ?: break
+            if (size <= 0) break
+            val start = eol + 2
+            val end = minOf(start + size, raw.size)
+            out.write(raw, start, end - start)
+            pos = end + 2
+        }
+        return out.toByteArray()
     }
 
     /** 找 Wi-Fi 网络（排除 VPN 隧道网络本身）：绑它发包不进 TUN */

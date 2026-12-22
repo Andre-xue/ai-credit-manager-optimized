@@ -474,8 +474,8 @@ export function RemotePhoneView({ speechDeps }: { speechDeps?: SpeechCloudDeps }
             </div>
           )}
           <div className="aw-field">
-            <label className="aw-bind"><span>配对码（Mac 屏幕上的 6 位数字，5 分钟有效）</span>
-              <input value={code} onChange={e => setCode(e.target.value.replace(/\D/g, '').slice(0, 6))} placeholder="6 位数字" inputMode="numeric" />
+            <label className="aw-bind"><span>配对码（Mac 屏幕上的 8 位字母数字，5 分钟有效；旧版 Mac 的 6 位数字也可）</span>
+              <input value={code} onChange={e => setCode(e.target.value.replace(/[^A-Za-z0-9-]/g, '').toUpperCase().slice(0, 9))} placeholder="如 ABCD-EFGH" autoCapitalize="characters" autoCorrect="off" />
             </label>
           </div>
           <div className="aw-field">
@@ -483,7 +483,7 @@ export function RemotePhoneView({ speechDeps }: { speechDeps?: SpeechCloudDeps }
               <input value={deviceName} onChange={e => setDeviceName(e.target.value)} />
             </label>
           </div>
-          <button className="btn primary" disabled={pairBusy || code.length !== 6 || (channel === 'lan' ? !lanAddr.trim() : !relayBox.trim())} onClick={() => void doPair()}>
+          <button className="btn primary" disabled={pairBusy || ![6, 8, 9].includes(code.replace(/-/g, '').length) || (channel === 'lan' ? !lanAddr.trim() : !relayBox.trim())} onClick={() => void doPair()}>
             {pairBusy ? <><Loader2 size={14} className="spin" /> 配对中…</> : '开始配对'}
           </button>
           {pairStatus && (
@@ -505,7 +505,7 @@ export function RemotePhoneView({ speechDeps }: { speechDeps?: SpeechCloudDeps }
               )}
             </div>
           )}
-          <div className="aw-note" style={{ marginTop: 8 }}>全程端到端加密：任务内容只在你的手机和 Mac 上是明文，中转只转发密文。</div>
+          <div className="aw-note" style={{ marginTop: 8 }}>任务内容端到端加密，中转只转发密文；局域网直连本身是明文 HTTP（令牌不走明文），只在可信家庭 Wi-Fi 或 Tailscale 下配对。</div>
         </div>
       </div>
     )

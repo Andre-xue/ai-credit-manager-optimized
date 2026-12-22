@@ -11,7 +11,7 @@ import { getVaultSyncMaterial } from './crypto'
 import { isNativeApp } from './openExternal'
 import { encryptLocalSecret, decryptLocalSecret, isLocalCipher } from './deviceKey'
 import { withDirectFallback } from './directFallback'
-import { directHttpRequest } from './directHttpNative'
+import { directHttpRequest, privateHttpIp } from './directHttpNative'
 import { buildPoolSyncBundle, applyPoolSyncBundle, poolSyncStamp } from './poolSync'
 
 // ---------------- 配置（仅本机） ----------------
@@ -223,6 +223,12 @@ async function davRequestInner(
   if (isNativeApp()) {
     if (opts.directIp) {
       const r = await directHttpRequest({ url, method, headers, bodyText: body, ip: opts.directIp, timeoutMs })
+      return { status: r.status, body: r.text }
+    }
+    // 704：自建局域网 http WebDAV 走原生插件私网通道（NSC 已禁全局明文）
+    const privIp = privateHttpIp(url)
+    if (privIp) {
+      const r = await directHttpRequest({ url, method, headers, bodyText: body, ip: privIp, timeoutMs, allowPrivate: true })
       return { status: r.status, body: r.text }
     }
     const { CapacitorHttp } = await import('@capacitor/core')

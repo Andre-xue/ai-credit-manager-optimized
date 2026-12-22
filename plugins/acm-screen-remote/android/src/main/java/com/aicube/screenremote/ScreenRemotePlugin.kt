@@ -146,7 +146,11 @@ class ScreenRemotePlugin : Plugin() {
             val addr = call.getString("addr") ?: run { call.reject("缺少 Mac 地址"); return }
             val port = call.getInt("port") ?: 18923
             val deviceId = call.getString("deviceId") ?: run { call.reject("缺少设备 id"); return }
-            val token = call.getString("token") ?: run { call.reject("缺少设备令牌"); return }
+            val token = call.getString("token") ?: ""
+            // 704：握手证明（HMAC，JS 侧算好）；有证明时令牌本体不上线
+            val proof = call.getString("proof") ?: ""
+            val proofTs = call.getLong("ts") ?: 0L
+            if (token.isEmpty() && proof.isEmpty()) { call.reject("缺少设备令牌"); return }
             val keyB64 = call.getString("keyB64") ?: run { call.reject("缺少会话密钥"); return }
             val key = try {
                 Base64.decode(keyB64, Base64.DEFAULT)
@@ -173,7 +177,7 @@ class ScreenRemotePlugin : Plugin() {
 
             session?.stop()
             val s = ScreenSession(
-                addr = addr, port = port, deviceId = deviceId, token = token,
+                addr = addr, port = port, deviceId = deviceId, token = token, proof = proof, proofTs = proofTs,
                 key = key, controlAllowedInit = control,
                 streamWidth = width, streamHeight = height, wifiNetwork = findWifiNetwork(),
                 onState = { state, message ->

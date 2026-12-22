@@ -29,6 +29,8 @@ class ScreenSession(
     private val port: Int,
     private val deviceId: String,
     private val token: String,
+    private val proof: String = "",
+    private val proofTs: Long = 0L,
     private val key: ByteArray,
     controlAllowedInit: Boolean,
     private val streamWidth: Int,
@@ -131,10 +133,17 @@ class ScreenSession(
             emitDiag()
             val out = s.getOutputStream()
             outStream = out
+            // 704：有 HMAC 证明只发证明头，令牌本体不走明文；无证明（旧壳）
+            // 才回落令牌头兼容旧 Mac
+            val authHeaders = if (proof.isNotEmpty()) {
+                "X-Proof: $proof\r\nX-Ts: $proofTs\r\n"
+            } else {
+                "X-Device-Token: $token\r\n"
+            }
             val req = "POST /remote/screen HTTP/1.1\r\n" +
                 "Host: $addr:$port\r\n" +
                 "X-Device-Id: $deviceId\r\n" +
-                "X-Device-Token: $token\r\n" +
+                authHeaders +
                 "Content-Length: 0\r\n\r\n"
             out.write(req.toByteArray(Charsets.US_ASCII))
             out.flush()

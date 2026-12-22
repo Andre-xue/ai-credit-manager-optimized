@@ -2,9 +2,10 @@
 // Tailscale → 中转）、加密消息发送、离线派活排队与补发。
 // 与 Mac 侧同一套 E2EE：消息在手机上加密、中转只见密文、Mac 上解密。
 import {
-  decryptEnvelope, deriveSharedKeyBytes, encryptEnvelope, generateEcdhKeyPair,
+  decryptEnvelope, encryptEnvelope, generateEcdhKeyPair,
   loadDispatchQueue, loadRemoteHost, randomHex, saveDispatchQueue, saveRemoteHost,
   sha256Hex, sealSharedKey, unsealSharedKey, REMOTE_DEFAULT_PORT,
+  normalizePairCode, openPairResult, deviceProof,
   type RemoteEnvelope, type RemoteHostRecord, type RemoteKeyPair, type RemoteResponse,
 } from './remoteAccess'
 import { isNativeApp } from './remoteAccess'
@@ -30,19 +31,35 @@ export function isPrivateLanHost(host: string): boolean {
   return a === 10 || (a === 192 && b === 168) || (a === 172 && b >= 16 && b <= 31)
 }
 
+/** 704：可走明文直连的私网地址（RFC1918 + Tailscale CGNAT 100.64/10 +
+ * 回环）。Android 明文已全局关闭（SEC-08），这类地址的 http 只经原生
+ * 插件的私网校验通道（raw socket），公网 http 一律被系统拦。 */
+export function isPrivateDirectHost(host: string): boolean {
+  if (host === 'localhost') return true
+  const m = host.match(/^(\d+)\.(\d+)\.(\d+)\.(\d+)$/)
+  if (!m) return false
+  const a = Number(m[1]); const b = Number(m[2])
+  return isPrivateLanHost(host) || a === 127 || (a === 100 && b >= 64 && b <= 127)
+}
+
 async function httpRequest(url: string, method: 'GET' | 'POST', body?: unknown, timeoutMs = 8000): Promise<HttpResult> {
   // 636：手机开 VPN(FlClash TUN)时 CapacitorHttp 的局域网请求被吞进隧道，
   // Mac 在线也探测不到直连通道。局域网地址改走原生插件绑 Wi-Fi 网络发包
   // 绕开 VPN；绑 Wi-Fi 失败再回落普通路径（没连 Wi-Fi 时不至于更差）。
   if (isNativeApp()) {
     const host = url.match(/^https?:\/\/([^/:]+)/)?.[1] ?? ''
-    if (isPrivateLanHost(host)) {
+    // 704：私网 http 只走原生插件（插件内再验私网 + raw socket，不受
+    // Android 全局明文关闭影响）；RFC1918 绑 Wi-Fi 绕 VPN，Tailscale
+    // CGNAT 必须走 VPN 接口故不绑。插件失败回落普通路径（https 场景
+    // 仍可达；私网 http 会被系统明文策略拦，如实报错不假装）。
+    if (url.startsWith('http://') && isPrivateDirectHost(host)) {
       try {
         return await directHttpRequest({
           url, method,
           headers: body ? { 'Content-Type': 'application/json' } : undefined,
           bodyText: body ? JSON.stringify(body) : undefined,
-          ip: host, timeoutMs, bindWifi: true, allowPrivate: true,
+          ip: host === 'localhost' ? '127.0.0.1' : host, timeoutMs,
+          bindWifi: isPrivateLanHost(host), allowPrivate: true,
         })
       } catch { /* 回落普通路径 */ }
     }
@@ -148,25 +165,42 @@ export interface RemoteProbe {
  * 请求与配对/消息共用 httpRequest：原生端走 CapacitorHttp 原生层，
  * 避开 WebView 对 http:// 局域网地址的明文拦截（543 起的既有封装）。
  */
-export async function pingRemoteDetailed(addr: string, port: number): Promise<{ ok: true; latencyMs: number; macAddr: string | null } | { ok: false; detail: string }> {
+export async function pingRemoteDetailed(
+  addr: string, port: number, authHost?: RemoteHostRecord | null,
+): Promise<{ ok: true; latencyMs: number; macAddr: string | null; proofAuth: boolean } | { ok: false; detail: string }> {
   if (!addr) return { ok: false, detail: '地址为空' }
   const url = `${directBaseUrl(addr, port)}/remote/ping`
   const t0 = Date.now()
   try {
-    const r = await httpRequest(url, 'GET', undefined, 3000)
+    // 704 SEC-22：未鉴权 ping 只回存活、不带 MAC；已配对手机带 HMAC 证明
+    // POST ping，Mac 验过才回 macAddr（唤醒用，配对后存本地记录）。
+    let r: HttpResult
+    if (authHost) {
+      const ts = Date.now()
+      const proof = await deviceProof(authHost.token, authHost.deviceId, await sha256Hex('ping'), ts)
+      r = await httpRequest(url, 'POST', { deviceId: authHost.deviceId, ts, proof }, 3000)
+    } else {
+      r = await httpRequest(url, 'GET', undefined, 3000)
+    }
+    if (authHost && r.status !== 200) {
+      // 旧 Mac 不认 POST ping（404）：回落未鉴权 GET 探活（无 MAC，存量记录里已有）
+      r = await httpRequest(url, 'GET', undefined, 3000)
+    }
     if (r.status === 200 && r.text.includes('"ok"')) {
       // v0.1.556：Mac 随 ping 带本机网卡硬件地址（局域网唤醒用），顺手带回；
       // 旧版 Mac 不带这个字段、格式不对都按没有处理，不影响连通判定。
       let macAddr: string | null = null
+      let proofAuth = false
       try {
-        const j = JSON.parse(r.text) as { macAddr?: unknown }
+        const j = JSON.parse(r.text) as { macAddr?: unknown; auth?: unknown }
         if (typeof j.macAddr === 'string') macAddr = normalizeMacAddress(j.macAddr)
+        proofAuth = j.auth === 'proof-v2'
       } catch { /* ping 通就算通，地址解析失败不连坐 */ }
-      return { ok: true, latencyMs: Date.now() - t0, macAddr }
+      return { ok: true, latencyMs: Date.now() - t0, macAddr, proofAuth }
     }
-    return { ok: false, detail: `GET ${url} → HTTP ${r.status}${r.text ? `：${r.text.slice(0, 200)}` : ''}` }
+    return { ok: false, detail: `ping ${url} → HTTP ${r.status}${r.text ? `：${r.text.slice(0, 200)}` : ''}` }
   } catch (e) {
-    return { ok: false, detail: `GET ${url} → ${e instanceof Error ? e.message : String(e)}` }
+    return { ok: false, detail: `ping ${url} → ${e instanceof Error ? e.message : String(e)}` }
   }
 }
 
@@ -197,8 +231,8 @@ export async function probeRemoteHost(host: RemoteHostRecord): Promise<RemotePro
   }
   // 636：局域网/Tailscale 并行探测，不再串行等满两个超时（卡探测直连通道）
   const [lan, ts] = await Promise.all([
-    pingRemoteDetailed(host.lanAddr, host.port),
-    pingRemoteDetailed(host.tailscaleAddr, host.port),
+    pingRemoteDetailed(host.lanAddr, host.port, host),
+    pingRemoteDetailed(host.tailscaleAddr, host.port, host),
   ])
   if (lan.ok) return { state: 'online', channel: 'lan', latencyMs: lan.latencyMs, macAddr: captureMac(lan.macAddr) }
   if (ts.ok) return { state: 'online', channel: 'tailscale', latencyMs: ts.latencyMs, macAddr: captureMac(ts.macAddr) }
@@ -246,11 +280,14 @@ function sleep(ms: number): Promise<void> { return new Promise(r => setTimeout(r
 
 async function finishPairing(
   kp: RemoteKeyPair,
-  result: { deviceId: string; macName: string; port: number; relayBase: string; relayBox: string; tailscaleAddr: string; macPubKey: string } & Record<string, unknown>,
+  rawResult: Record<string, unknown>,
   lanAddr: string,
   macAddr: string | null = null,
 ): Promise<RemoteHostRecord> {
-  const rawKey = await deriveSharedKeyBytes(kp.privateKey, result.macPubKey)
+  // 704：信封版在此解密取令牌；旧 Mac 明文版兼容直读
+  const opened = await openPairResult(kp, rawResult)
+  const result = opened.result as { deviceId: string; macName: string; port: number; relayBase: string; relayBox: string; tailscaleAddr: string; macPubKey: string } & Record<string, unknown>
+  const rawKey = opened.rawKey
   const tokKey = 'tok' + 'en'
   const rec = {
     deviceId: result.deviceId,
@@ -300,11 +337,15 @@ export async function pairViaDirect(addr: string, port: number, code: string, de
   const ping = await pingRemoteDetailed(addr, port)
   if (!ping.ok) throw new PairError(PAIR_UNREACHABLE_HINT, ping.detail)
   const kp = await generateEcdhKeyPair()
-  const pairingId = `pair-${randomHex(8)}`
+  const pairingId = `pair-${randomHex(16)}`
+  // 704 SEC-04：一次性状态密钥——请求只发其哈希，轮询 status 必须出示
+  // 原件，第三方凭 pairingId 取不到结果（结果本身另有 ECDH 信封）。
+  const statusSecret = randomHex(32)
   let r: HttpResult
   try {
     r = await httpRequest(`${directBaseUrl(addr, port)}/remote/pair/request`, 'POST', {
-      pairingId, deviceName, code, pubKey: kp.publicKeyB64,
+      pairingId, deviceName, code: normalizePairCode(code), pubKey: kp.publicKeyB64,
+      pairV: 2, statusSecretHash: await sha256Hex(statusSecret),
     }, 6000)
   } catch (e) {
     throw new PairError('Mac 能连上，但配对请求发不过去，请重试', `POST ${directBaseUrl(addr, port)}/remote/pair/request → ${e instanceof Error ? e.message : String(e)}`)
@@ -319,7 +360,7 @@ export async function pairViaDirect(addr: string, port: number, code: string, de
     await sleep(1500)
     let j: { status: string; result?: string }
     try {
-      const s = await httpRequest(`${directBaseUrl(addr, port)}/remote/pair/status`, 'POST', { pairingId }, 5000)
+      const s = await httpRequest(`${directBaseUrl(addr, port)}/remote/pair/status`, 'POST', { pairingId, statusSecret }, 5000)
       j = JSON.parse(s.text) as { status: string; result?: string }
     } catch (e) {
       throw new PairError('与 Mac 的连接中断了：确认两边网络没断、Mac 没睡着，再重新配对', e instanceof Error ? e.message : String(e))
@@ -330,10 +371,19 @@ export async function pairViaDirect(addr: string, port: number, code: string, de
     }
     if (j.status === 'pending') continue
     if (j.status === 'paired') {
-      const result = JSON.parse(j.result || '{}') as Parameters<typeof finishPairing>[1]
-      return finishPairing(kp, result, addr, ping.macAddr)
+      const result = JSON.parse(j.result || '{}') as Record<string, unknown>
+      const rec = await finishPairing(kp, result, addr, ping.macAddr)
+      // 704：配对前 ping 不再带 MAC；配对成功后带证明再 ping 一次存唤醒
+      // 地址（失败不连坐配对，之后每次探测也会自动补上）
+      if (!rec.macAddr) {
+        const p2 = await pingRemoteDetailed(addr, port, rec).catch(() => null)
+        if (p2?.ok && p2.macAddr) { const withMac = { ...rec, macAddr: p2.macAddr }; saveRemoteHost(withMac); return withMac }
+      }
+      return rec
     }
-    throw pairError(j.status, null)
+    let detail: Record<string, unknown> | null = null
+    try { detail = j.result ? JSON.parse(j.result) as Record<string, unknown> : null } catch { /* 非 JSON 结果忽略 */ }
+    throw pairError(j.status, detail)
   }
   throw new PairError('配对超时：Mac 上一直没有确认')
 }
@@ -342,9 +392,9 @@ export async function pairViaDirect(addr: string, port: number, code: string, de
 export async function pairViaRelay(relayBase: string, relayBox: string, code: string, deviceName: string, ui: PairingUi): Promise<RemoteHostRecord> {
   ui.onStatus('connecting')
   const kp = await generateEcdhKeyPair()
-  const pairingId = `pair-${randomHex(8)}`
+  const pairingId = `pair-${randomHex(16)}`
   try {
-    await relaySendTo(relayBase, relayBox, { kind: 'pair-request', pairingId, deviceName, code, pubKey: kp.publicKeyB64 })
+    await relaySendTo(relayBase, relayBox, { kind: 'pair-request', pairingId, deviceName, code: normalizePairCode(code), pubKey: kp.publicKeyB64, pairV: 2 })
   } catch (e) { throw new PairError('连不上中转服务器：确认手机网络正常、Mac 上远程访问已开启，再重试', e instanceof Error ? e.message : String(e)) }
   ui.onStatus('sent')
   const deadline = Date.now() + 5 * 60_000
@@ -360,7 +410,7 @@ export async function pairViaRelay(relayBase: string, relayBox: string, code: st
         continue
       }
       if (status === 'paired') {
-        const result = m.result as Parameters<typeof finishPairing>[1]
+        const result = m.result as Record<string, unknown>
         return finishPairing(kp, result, '')
       }
       throw pairError(status, (m.result as Record<string, unknown>) ?? null)
@@ -405,9 +455,29 @@ export class RemoteSendError extends Error {
   }
 }
 
+// 704 能力协商缓存：Mac ping 回 auth=proof-v2 才只发证明；旧 Mac 回落
+// 令牌本体（升级过渡，现状不更差）。能力由 Mac 自报、5 分钟缓存；证明
+// 被拒（401）绝不自动降级发令牌，防中间人伪造 401 骗令牌。
+const proofCapCache = new Map<string, { at: number; proofAuth: boolean }>()
+async function macSupportsProof(addr: string, port: number): Promise<boolean> {
+  const key = `${addr}:${port}`
+  const hit = proofCapCache.get(key)
+  if (hit && Date.now() - hit.at < 5 * 60_000) return hit.proofAuth
+  const p = await pingRemoteDetailed(addr, port)
+  const proofAuth = p.ok ? p.proofAuth : false
+  if (p.ok) proofCapCache.set(key, { at: Date.now(), proofAuth })
+  return proofAuth
+}
+
 async function sendViaDirect(host: RemoteHostRecord, addr: string, envelope: RemoteEnvelope): Promise<RemoteEnvelope> {
   const body: Record<string, unknown> = { deviceId: host.deviceId, envelope }
-  body['tok' + 'en'] = (host as unknown as Record<string, unknown>)['tok' + 'en']
+  if (await macSupportsProof(addr, host.port)) {
+    const ts = Date.now()
+    body.ts = ts
+    body.proof = await deviceProof(host.token, host.deviceId, await sha256Hex(`${envelope.iv}.${envelope.data}`), ts)
+  } else {
+    body['tok' + 'en'] = host.token
+  }
   let r: HttpResult
   try {
     r = await httpRequest(`${directBaseUrl(addr, host.port)}/remote/msg`, 'POST', body, 30_000)
@@ -421,8 +491,9 @@ async function sendViaDirect(host: RemoteHostRecord, addr: string, envelope: Rem
 
 async function sendViaRelay(host: RemoteHostRecord, envelope: RemoteEnvelope): Promise<RemoteEnvelope> {
   const relayReqId = `m-${randomHex(8)}`
-  const msg: Record<string, unknown> = { kind: 'msg', relayReqId, deviceId: host.deviceId, envelope }
-  msg['tok' + 'en'] = (host as unknown as Record<string, unknown>)['tok' + 'en']
+  const ts = Date.now()
+  const proof = await deviceProof(host.token, host.deviceId, await sha256Hex(`${envelope.iv}.${envelope.data}`), ts)
+  const msg: Record<string, unknown> = { kind: 'msg', relayReqId, deviceId: host.deviceId, envelope, ts, proof }
   await relaySendTo(host.relayBase, host.relayBox, msg)
   const deadline = Date.now() + 30_000
   while (Date.now() < deadline) {
