@@ -42,6 +42,9 @@ futures-util = "0.3"
 tauri-plugin-dialog = "2"
 tauri-plugin-fs = "2"
 tauri-plugin-updater = "2.14.1"
+# v0.1.702（SEC-01）：快速更新通道安装前 minisign 验签。
+# 本就在 tauri-plugin-updater 的依赖树里（锁文件 0.3.0），加为直依赖零新增下载。
+minisign-verify = "0.3"
 tauri-plugin-process = "2.4.0"
 tauri-plugin-notification = "2"
 tauri-plugin-global-shortcut = "2"

@@ -4390,23 +4390,227 @@ fn probe_mirror_order(path: &str) -> Vec<String> {
     scored.into_iter().map(|(_, u)| u).collect()
 }
 
-/// 更新包下载（v0.1.346 的下载半段，v0.1.474 拆出）：镜像测速下载更新包
-/// （stall 看门狗：8 秒窗口 <240KB 自动换源重下），用 SHA256SUMS.txt（尽量与
-/// 安装包不同源）校验完整性，落盘到临时目录后返回（绝对路径, 实际下载源）。
-/// 只下载不安装——后台自动更新先把包下好，用户确认或关窗时再调
-/// update_install_downloaded 安装；手动流程仍走 update_fast_install 一步到位。
+/// 更新包临时目录：快速通道下载落盘处，安装时路径必须限在此目录内
+/// （v0.1.702，BUG-07）。下载与安装复核共用同一定义，避免两处口径漂移。
+fn update_tmp_dir() -> std::path::PathBuf {
+    std::env::temp_dir().join("acm-update")
+}
+
+/// 校验快速通道的下载路径形状（v0.1.702，SEC-01）：只允许
+/// `releases/download/v<版本>/<文件名>`，且文件名与 file_name 一致、
+/// 版本与前端声明版本一致。镜像只能加速传输这条固定路径下的字节，
+/// 不能把下载指向别的仓库路径或别的版本。返回路径中的版本号。
+fn validate_update_path(path: &str, file_name: &str, version: Option<&str>) -> Result<String, String> {
+    if file_name.is_empty()
+        || file_name.contains('/')
+        || file_name.contains('\\')
+        || file_name == "."
+        || file_name == ".."
+    {
+        return Err("更新包文件名不合法，已回退官方签名更新通道".into());
+    }
+    let rest = path
+        .strip_prefix("releases/download/v")
+        .ok_or("更新包下载路径不合法，已回退官方签名更新通道")?;
+    let (ver, file) = rest
+        .split_once('/')
+        .ok_or("更新包下载路径不合法，已回退官方签名更新通道")?;
+    if file != file_name
+        || ver.is_empty()
+        || ver.contains("..")
+        || !ver.chars().all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-')
+        || !ver.chars().any(|c| c.is_ascii_digit())
+    {
+        return Err("更新包下载路径不合法，已回退官方签名更新通道".into());
+    }
+    if let Some(v) = version.map(|s| s.trim().trim_start_matches('v')).filter(|s| !s.is_empty()) {
+        if v != ver {
+            return Err("更新包版本与下载路径不一致，已回退官方签名更新通道".into());
+        }
+    }
+    Ok(ver.to_string())
+}
+
+/// 内置 updater 公钥（v0.1.702，SEC-01）：直接读编译期嵌入的
+/// tauri.conf.json 里 plugins.updater.pubkey，与官方签名通道同一把
+/// 公钥、单一来源，不在 Rust 里再抄一份常量防漂移。
+fn updater_pubkey_b64() -> Result<String, String> {
+    let conf: serde_json::Value = serde_json::from_str(include_str!("../tauri.conf.json"))
+        .map_err(|e| format!("内置更新配置解析失败：{e}"))?;
+    conf.get("plugins")
+        .and_then(|p| p.get("updater"))
+        .and_then(|u| u.get("pubkey"))
+        .and_then(|k| k.as_str())
+        .filter(|k| !k.trim().is_empty())
+        .map(|k| k.trim().to_string())
+        .ok_or_else(|| "内置更新公钥缺失，已回退官方签名更新通道".to_string())
+}
+
+/// base64 文本 → 原文（Tauri 的 pubkey 与 .sig 资产都是
+/// 「minisign 文件文本再 base64 一层」的形态）。
+fn decode_b64_text(s: &str) -> Result<String, String> {
+    use base64::Engine;
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(s.trim().as_bytes())
+        .map_err(|e| format!("base64 解码失败：{e}"))?;
+    String::from_utf8(bytes).map_err(|e| format!("解码后不是文本：{e}"))
+}
+
+/// minisign 验签纯函数（v0.1.702，SEC-01）：用给定公钥校验字节与
+/// 签名，成功时返回签名 trusted comment 里声明的版本号（若有）。
+/// trusted comment 本身带全局签名，verify 通过即其内容可信，可用它
+/// 绑定「这份包确实是声明的那个版本」，防镜像拿旧版真包顶替新版。
+fn verify_minisign(pubkey_b64: &str, bytes: &[u8], signature_b64: &str) -> Result<Option<String>, String> {
+    let pk_text = decode_b64_text(pubkey_b64)?;
+    let public_key = minisign_verify::PublicKey::decode(&pk_text)
+        .map_err(|e| format!("内置更新公钥解析失败：{e}"))?;
+    let sig_text = decode_b64_text(signature_b64)?;
+    let signature = minisign_verify::Signature::decode(&sig_text)
+        .map_err(|e| format!("更新包签名解析失败：{e}"))?;
+    public_key
+        .verify(bytes, &signature, false)
+        .map_err(|_| "更新包签名校验失败（minisign），已回退官方签名更新通道".to_string())?;
+    let trusted_version = sig_text
+        .lines()
+        .find(|l| l.starts_with("trusted comment:"))
+        .and_then(|l| {
+            l.split('\t')
+                .find_map(|part| part.trim().strip_prefix("version:").map(|v| v.trim().to_string()))
+        })
+        .filter(|v| !v.is_empty());
+    Ok(trusted_version)
+}
+
+/// 用内置公钥验签并核对版本绑定（v0.1.702）：期望版本给定时，
+/// 签名 trusted comment 必须声明同一版本，否则按校验失败处理。
+fn verify_update_signature(bytes: &[u8], signature_b64: &str, expect_version: Option<&str>) -> Result<(), String> {
+    let trusted = verify_minisign(&updater_pubkey_b64()?, bytes, signature_b64)?;
+    if let Some(expect) = expect_version.map(|s| s.trim().trim_start_matches('v')).filter(|s| !s.is_empty()) {
+        match trusted.as_deref() {
+            Some(v) if v == expect => {}
+            _ => {
+                return Err(format!(
+                    "更新包签名声明的版本与期望版本 {expect} 不一致，已回退官方签名更新通道"
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// 收集签名候选（v0.1.702）：前端从权威 latest.json 带入的签名
+/// 直接用（验签会核对它与包/版本是否匹配，带错只会验不过并回落
+/// 官方通道），不再逐源拉 .sig 拖慢下载；未带签名时才逐源拉
+/// `{path}.sig` 资产——签名自带公钥校验、来源不可信也无妨，
+/// 镜像给假签名只会验不过，逐个候选试到通过为止。
+fn fetch_signature_candidates(
+    client: &reqwest::blocking::Client,
+    path: &str,
+    provided: Option<&str>,
+) -> Vec<String> {
+    if let Some(sig) = provided.map(|s| s.trim()).filter(|s| !s.is_empty()) {
+        return vec![sig.to_string()];
+    }
+    let mut out: Vec<String> = Vec::new();
+    for base in UPDATE_MIRRORS {
+        let url = format!("{base}/{UPDATE_REPO}/{path}.sig");
+        if let Ok(r) = client.get(&url).timeout(std::time::Duration::from_secs(8)).send() {
+            if r.status().is_success() {
+                if let Ok(text) = r.text() {
+                    let sig = text.trim().to_string();
+                    if !sig.is_empty() && !out.contains(&sig) {
+                        out.push(sig);
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+/// 已下载更新包的校验记录侧车文件（v0.1.702，BUG-07）：下载验签
+/// 通过后把版本号/文件名/SHA-256/签名记在包旁，安装前据此复核——
+/// 下载完成到用户确认安装之间包被替换，复核必失败。
+fn update_meta_path(dest: &std::path::Path) -> std::path::PathBuf {
+    std::path::PathBuf::from(format!("{}.acm-meta.json", dest.to_string_lossy()))
+}
+
+/// 安装前复核已下载更新包（v0.1.702，SEC-01/BUG-07）：路径必须
+/// 位于更新临时目录内且文件名一致；侧车记录必须齐全；文件当前
+/// SHA-256 必须与下载时记录一致；minisign 签名必须再次验过且
+/// 版本绑定一致。任一步失败都拒绝安装，由前端回落官方通道。
+fn verify_downloaded_package(
+    dest: &std::path::Path,
+    file_name: &str,
+    expect_version: Option<&str>,
+) -> Result<(), String> {
+    if file_name.is_empty() || file_name.contains('/') || file_name.contains('\\') {
+        return Err("更新包文件名不合法，已回退官方签名更新通道".into());
+    }
+    let canon = dest
+        .canonicalize()
+        .map_err(|_| "已下载的更新包不存在（可能已被系统清理），请重新下载".to_string())?;
+    let tmp = update_tmp_dir()
+        .canonicalize()
+        .map_err(|_| "更新临时目录不存在，请重新下载".to_string())?;
+    if canon.parent() != Some(tmp.as_path())
+        || canon.file_name().map(|n| n.to_string_lossy().to_string()).as_deref() != Some(file_name)
+    {
+        update_diag("install-verify-fail", &format!("file={file_name} reason=path-outside-update-dir"));
+        return Err("更新包不在应用更新目录内，拒绝安装，已回退官方签名更新通道".into());
+    }
+    let meta_text = std::fs::read_to_string(update_meta_path(&canon)).map_err(|_| {
+        update_diag("install-verify-fail", &format!("file={file_name} reason=meta-missing"));
+        "已下载更新包缺少校验记录，拒绝安装，已回退官方签名更新通道".to_string()
+    })?;
+    let meta: serde_json::Value = serde_json::from_str(&meta_text)
+        .map_err(|_| "已下载更新包校验记录损坏，拒绝安装，已回退官方签名更新通道".to_string())?;
+    let meta_version = meta.get("version").and_then(|v| v.as_str()).unwrap_or("");
+    let meta_file = meta.get("fileName").and_then(|v| v.as_str()).unwrap_or("");
+    let meta_sha = meta.get("sha256").and_then(|v| v.as_str()).unwrap_or("").to_lowercase();
+    let meta_sig = meta.get("signature").and_then(|v| v.as_str()).unwrap_or("");
+    if meta_file != file_name || meta_version.is_empty() || meta_sha.is_empty() || meta_sig.is_empty() {
+        update_diag("install-verify-fail", &format!("file={file_name} reason=meta-incomplete"));
+        return Err("已下载更新包校验记录不完整，拒绝安装，已回退官方签名更新通道".into());
+    }
+    if let Some(expect) = expect_version.map(|s| s.trim().trim_start_matches('v')).filter(|s| !s.is_empty()) {
+        if expect != meta_version {
+            update_diag("install-verify-fail", &format!("file={file_name} reason=version-mismatch"));
+            return Err("已下载更新包版本与待安装版本不一致，拒绝安装，已回退官方签名更新通道".into());
+        }
+    }
+    use sha2::Digest;
+    let bytes = std::fs::read(&canon).map_err(|e| e.to_string())?;
+    let got = format!("{:x}", sha2::Sha256::digest(&bytes));
+    if got != meta_sha {
+        update_diag("install-verify-fail", &format!("file={file_name} reason=sha256-mismatch"));
+        return Err("已下载更新包哈希复核不一致（文件可能已被替换），拒绝安装，已回退官方签名更新通道".into());
+    }
+    verify_update_signature(&bytes, meta_sig, Some(meta_version)).inspect_err(|_| {
+        update_diag("install-verify-fail", &format!("file={file_name} reason=signature"));
+    })?;
+    update_diag("install-verify-ok", &format!("file={file_name} version={meta_version}"));
+    Ok(())
+}
+
+/// 更新包下载（v0.1.346 的下载半段，v0.1.474 拆出；v0.1.702 安全
+/// 重做 SEC-01）：镜像只加速传输字节——安装包逐源下载后必须用
+/// 内置公钥验 minisign 签名（.sig 候选逐个试），验过才落盘并写
+/// 校验记录侧车；旧版只比镜像同源的 SHA256SUMS.txt，镜像可同时
+/// 替换清单、校验和与安装包，现已废弃该判定（SHA-256 只在验签
+/// 通过后记录，供安装前复核文件未被替换）。只下载不安装——后台
+/// 自动更新先把包下好，用户确认或关窗时再调
+/// update_install_downloaded 安装；手动流程走 update_fast_install。
 fn download_update_package(
     path: &str,
     file_name: &str,
+    version: Option<&str>,
+    signature: Option<&str>,
     on_progress: &tauri::ipc::Channel<UpdateDlProgress>,
 ) -> Result<(std::path::PathBuf, String), String> {
     use sha2::Digest;
+    let ver = validate_update_path(path, file_name, version)?;
     let order = probe_mirror_order(path);
-    // 1) 取校验和：优先与安装包不同源的 SHA256SUMS.txt
-    let sums_path = path
-        .rsplit_once('/')
-        .map(|(d, _)| format!("{d}/SHA256SUMS.txt"))
-        .unwrap_or_default();
     // v0.1.498：client 本身只设 connect_timeout——正文读取的卡死防护在
     // download_with_watchdog 里用线程监督实现（reqwest blocking 的 read
     // 没有单步超时，代理掐流时可无限阻塞，见该函数注释）。
@@ -4414,71 +4618,84 @@ fn download_update_package(
         .connect_timeout(std::time::Duration::from_secs(8))
         .build()
         .map_err(|e| e.to_string())?;
-    update_diag("download-start", &format!("file={file_name} channel=mirror"));
+    update_diag("download-start", &format!("file={file_name} version={ver} channel=mirror"));
     let dl_t0 = std::time::Instant::now();
-    let mut expected: Option<String> = None;
-    for base in UPDATE_MIRRORS {
-        let url = format!("{base}/{UPDATE_REPO}/{sums_path}");
-        if let Ok(r) = client.get(&url).timeout(std::time::Duration::from_secs(8)).send() {
-            if let Ok(text) = r.text() {
-                for line in text.lines() {
-                    let mut it = line.split_whitespace();
-                    if let (Some(hash), Some(name)) = (it.next(), it.next()) {
-                        if name.trim_start_matches('*') == file_name {
-                            expected = Some(hash.to_lowercase());
-                        }
-                    }
-                }
-            }
-        }
-        if expected.is_some() {
-            break;
-        }
+    // 先备齐签名候选：一个都拿不到就不必下载安装包，直接回落官方通道。
+    let sig_candidates = fetch_signature_candidates(&client, path, signature);
+    if sig_candidates.is_empty() {
+        update_diag("download-signature-missing", &format!("file={file_name} version={ver}"));
+        return Err("拿不到更新包签名（.sig），已回退官方签名更新通道".into());
     }
-    let expected = expected.ok_or("拿不到官方校验和，已回退官方更新通道")?;
-    // 2) 按测速顺序逐源下载，带 stall 看门狗
-    let tmp_dir = std::env::temp_dir().join("acm-update");
+    let tmp_dir = update_tmp_dir();
     let _ = std::fs::create_dir_all(&tmp_dir);
     let dest = tmp_dir.join(file_name);
-    let mut used_url = String::new();
     let mut last_err = String::new();
     for url in &order {
         let _ = std::fs::remove_file(&dest);
-        match download_with_watchdog(&client, url, &dest, on_progress) {
-            Ok(()) => {
-                used_url = url.clone();
-                break;
-            }
-            Err(e) => {
-                update_diag(
-                    "download-attempt-fail",
-                    &format!("host={} err={}", update_url_host(url), e.chars().take(80).collect::<String>()),
-                );
-                last_err = e;
-            }
+        let _ = std::fs::remove_file(update_meta_path(&dest));
+        if let Err(e) = download_with_watchdog(&client, url, &dest, on_progress) {
+            update_diag(
+                "download-attempt-fail",
+                &format!("host={} err={}", update_url_host(url), e.chars().take(80).collect::<String>()),
+            );
+            last_err = e;
+            continue;
         }
+        let bytes = match std::fs::read(&dest) {
+            Ok(b) => b,
+            Err(e) => {
+                last_err = e.to_string();
+                continue;
+            }
+        };
+        // 验签：任一候选签名通过即认定包为官方构建；全不过说明该源
+        // 字节被替换或损坏，删包换下一源，绝不带着未验包往下走。
+        let chosen_sig = sig_candidates
+            .iter()
+            .find(|sig| verify_update_signature(&bytes, sig, Some(&ver)).is_ok());
+        let Some(chosen_sig) = chosen_sig else {
+            update_diag(
+                "download-signature-fail",
+                &format!("file={file_name} version={ver} host={}", update_url_host(url)),
+            );
+            let _ = std::fs::remove_file(&dest);
+            last_err = "更新包签名校验失败（minisign），已回退官方签名更新通道".into();
+            continue;
+        };
+        let sha = format!("{:x}", sha2::Sha256::digest(&bytes));
+        let meta = serde_json::json!({
+            "version": ver,
+            "fileName": file_name,
+            "sha256": sha,
+            "signature": chosen_sig,
+        });
+        if let Err(e) = std::fs::write(update_meta_path(&dest), meta.to_string()) {
+            let _ = std::fs::remove_file(&dest);
+            return Err(format!("更新包校验记录写入失败：{e}，已回退官方签名更新通道"));
+        }
+        update_diag(
+            "download-done",
+            &format!(
+                "file={file_name} version={ver} channel=mirror host={} bytes={} verified=minisign elapsed_ms={}",
+                update_url_host(url),
+                bytes.len(),
+                dl_t0.elapsed().as_millis()
+            ),
+        );
+        return Ok((dest, url.clone()));
     }
-    if used_url.is_empty() {
-        update_diag("download-fail", &format!("file={file_name} channel=mirror elapsed_ms={}", dl_t0.elapsed().as_millis()));
-        return Err(format!("所有镜像下载失败：{last_err}"));
+    update_diag("download-fail", &format!("file={file_name} version={ver} channel=mirror elapsed_ms={}", dl_t0.elapsed().as_millis()));
+    if last_err.contains("签名校验失败") {
+        Err(last_err)
+    } else {
+        Err(format!("所有镜像下载失败：{last_err}，已回退官方签名更新通道"))
     }
-    // 3) 校验完整性
-    let bytes = std::fs::read(&dest).map_err(|e| e.to_string())?;
-    let got = format!("{:x}", sha2::Sha256::digest(&bytes));
-    if got != expected {
-        update_diag("download-checksum-fail", &format!("file={file_name} host={}", update_url_host(&used_url)));
-        return Err("更新包校验不一致，已回退官方更新通道".into());
-    }
-    update_diag(
-        "download-done",
-        &format!("file={file_name} channel=mirror host={} bytes={} elapsed_ms={}", update_url_host(&used_url), bytes.len(), dl_t0.elapsed().as_millis()),
-    );
-    Ok((dest, used_url))
 }
 
-/// 更新快速安装（v0.1.346）：下载（含测速换源与 SHA256 校验）后立即按平台
-/// 安装：macOS 解压替换 .app 并重启；Windows 运行安装器；其他平台报错由
-/// 前端回退官方 updater。
+/// 更新快速安装（v0.1.346）：下载（测速换源 + minisign 验签）后
+/// 安装前再复核一遍（路径/哈希/签名），通过才按平台安装：macOS
+/// 解压替换 .app 并重启；Windows 运行安装器；其他平台报错由前端
+/// 回退官方 updater。
 /// v0.1.503：改 async + spawn_blocking——旧实现是同步命令，Tauri 同步命令
 /// 在主线程执行，整段下载（测速+流式拉包+SHA256）把 UI 线程堵死，真机
 /// 表现为点下载后 macOS 彩色转圈、窗口无响应（2026-11-27 实证）。
@@ -4488,10 +4705,18 @@ async fn update_fast_install(
     path: String,
     file_name: String,
     version: Option<String>,
+    signature: Option<String>,
     on_progress: tauri::ipc::Channel<UpdateDlProgress>,
 ) -> Result<String, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let (dest, used_url) = download_update_package(&path, &file_name, &on_progress)?;
+        let (dest, used_url) = download_update_package(
+            &path,
+            &file_name,
+            version.as_deref(),
+            signature.as_deref(),
+            &on_progress,
+        )?;
+        verify_downloaded_package(&dest, &file_name, version.as_deref())?;
         install_downloaded_update(&app, &dest, &file_name, version.as_deref())?;
         Ok(used_url)
     })
@@ -4499,23 +4724,34 @@ async fn update_fast_install(
     .map_err(|e| format!("更新任务异常结束：{e}"))?
 }
 
-/// 后台下载更新包（v0.1.474）：只下载+校验、落盘，返回绝对路径，不安装。
-/// v0.1.503：同 update_fast_install，改 async + spawn_blocking 离主线程。
+/// 后台下载更新包（v0.1.474）：只下载+验签、落盘，返回绝对路径，
+/// 不安装。v0.1.503：同 update_fast_install，改 async + spawn_blocking
+/// 离主线程。
 #[tauri::command]
 async fn update_fast_download(
     path: String,
     file_name: String,
+    version: Option<String>,
+    signature: Option<String>,
     on_progress: tauri::ipc::Channel<UpdateDlProgress>,
 ) -> Result<String, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let (dest, _used_url) = download_update_package(&path, &file_name, &on_progress)?;
+        let (dest, _used_url) = download_update_package(
+            &path,
+            &file_name,
+            version.as_deref(),
+            signature.as_deref(),
+            &on_progress,
+        )?;
         Ok(dest.to_string_lossy().to_string())
     })
     .await
     .map_err(|e| format!("下载任务异常结束：{e}"))?
 }
 
-/// 安装此前 update_fast_download 已下载并校验过的更新包（v0.1.474）。
+/// 安装此前 update_fast_download 已下载并验签过的更新包（v0.1.474；
+/// v0.1.702 安装前强制复核 BUG-07：路径限更新临时目录、哈希与
+/// 下载记录比对、minisign 签名重验，任一不过拒绝安装）。
 /// macOS/Windows 安装成功即重启进新版（进程在本调用内退出/交棒）。
 /// v0.1.503：改 async + spawn_blocking——解压/校验/替换 .app 同样是耗时
 /// 同步活，留在主线程会冻结界面（安装遮罩动画都转不动）。
@@ -4528,9 +4764,7 @@ async fn update_install_downloaded(
 ) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || {
         let dest = std::path::PathBuf::from(&file_path);
-        if !dest.exists() {
-            return Err("已下载的更新包不存在（可能已被系统清理），请重新下载".into());
-        }
+        verify_downloaded_package(&dest, &file_name, version.as_deref())?;
         install_downloaded_update(&app, &dest, &file_name, version.as_deref())
     })
     .await
@@ -11254,5 +11488,67 @@ mod agent_attachment_tests {
         assert!(agent_safe_join(base, std::path::Path::new("/etc/passwd")).is_err());
         assert!(agent_safe_join(base, std::path::Path::new("a\\..\\secret.txt")).is_err());
         assert!(agent_safe_join(base, std::path::Path::new("")).is_err());
+    }
+}
+
+#[cfg(test)]
+mod update_signature_tests {
+    use super::*;
+
+    // minisign-verify 官方文档示例向量：公钥/签名对明文 "test" 验签通过
+    const DOC_PK_B64: &str = "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXkKUldRZjZMUkNHQTlpNTNtbFllY080SXpUNTFUR1Bwdld1Y05TQ2gxQ0JNMFFUYUxuNzNZN0dGTzMK";
+    const DOC_SIG_B64: &str = "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIG1pbmlzaWduIHNlY3JldCBrZXkKUlVRZjZMUkNHQTlpNTU5cjNnN1YxcU55SkRBcEdpcDhNZnFjYWRJZ1Q5Q3VoVjNFTWhIb04xbUdUa1VpZEYvejdTcmxRZ1hkeThvZmpiN2JOSkp5bERPb2NyQ284S0x6WndvPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNjMzNzAwODM1CWZpbGU6dGVzdAlwcmVoYXNoZWQKd0xNRGp5OUZMQXV4WjNxNE5sRXZrZ3R5aHJyMGd0VHU2S0M0S0JKZElUYmJPZUFpMXpCSVlvMHY0aVRndDhqSnBJaWRSSm5wOTRBQlFrSkFnQW9vQlE9PQo=";
+
+    #[test]
+    fn minisign_doc_vector_verifies_and_tamper_rejected() {
+        assert!(verify_minisign(DOC_PK_B64, b"test", DOC_SIG_B64).is_ok());
+        assert!(verify_minisign(DOC_PK_B64, b"test!", DOC_SIG_B64).is_err());
+        assert!(verify_minisign(DOC_PK_B64, b"test", "not-base64!!").is_err());
+        assert!(verify_minisign("bad", b"test", DOC_SIG_B64).is_err());
+    }
+
+    #[test]
+    fn builtin_pubkey_parses_from_tauri_conf() {
+        // 内置公钥必须能从 tauri.conf.json 读出且可被 minisign 解析
+        let pk_b64 = updater_pubkey_b64().expect("tauri.conf 应带 updater pubkey");
+        let pk_text = decode_b64_text(&pk_b64).expect("pubkey 应为 base64 文本");
+        assert!(minisign_verify::PublicKey::decode(&pk_text).is_ok());
+    }
+
+    #[test]
+    fn validate_update_path_shape() {
+        let ok = validate_update_path(
+            "releases/download/v0.1.702/macOS-arm64-AI.Cube.app.tar.gz",
+            "macOS-arm64-AI.Cube.app.tar.gz",
+            Some("0.1.702"),
+        );
+        assert_eq!(ok.as_deref(), Ok("0.1.702"));
+        // 版本不一致、文件名不一致、路径穿越、异形路径一律拒绝
+        assert!(validate_update_path("releases/download/v0.1.701/x.tar.gz", "x.tar.gz", Some("0.1.702")).is_err());
+        assert!(validate_update_path("releases/download/v0.1.702/y.tar.gz", "x.tar.gz", None).is_err());
+        assert!(validate_update_path("releases/download/v0.1.702/../x.tar.gz", "x.tar.gz", None).is_err());
+        assert!(validate_update_path("releases/latest/download/x.tar.gz", "x.tar.gz", None).is_err());
+        assert!(validate_update_path("releases/download/v0.1.702/x.tar.gz", "../x.tar.gz", None).is_err());
+        assert!(validate_update_path("releases/download/v0.1.702/x.tar.gz", "a/b.tar.gz", None).is_err());
+    }
+
+    #[test]
+    fn verify_downloaded_package_rejects_outside_dir_and_missing_meta() {
+        // 更新目录外的文件：哪怕存在也拒绝
+        let outside = std::env::temp_dir().join(format!("acm-outside-{}.tar.gz", std::process::id()));
+        std::fs::write(&outside, b"fake").unwrap();
+        let name = outside.file_name().unwrap().to_string_lossy().to_string();
+        assert!(verify_downloaded_package(&outside, &name, None).is_err());
+        let _ = std::fs::remove_file(&outside);
+        // 更新目录内但无校验记录侧车：拒绝（旧版待安装包走重新下载/官方通道）
+        let dir = update_tmp_dir();
+        std::fs::create_dir_all(&dir).unwrap();
+        let inside = dir.join("acm-test-nometa.app.tar.gz");
+        std::fs::write(&inside, b"fake").unwrap();
+        let _ = std::fs::remove_file(update_meta_path(&inside));
+        assert!(verify_downloaded_package(&inside, "acm-test-nometa.app.tar.gz", None).is_err());
+        let _ = std::fs::remove_file(&inside);
+        // 不存在的文件：拒绝
+        assert!(verify_downloaded_package(&dir.join("nope.app.tar.gz"), "nope.app.tar.gz", None).is_err());
     }
 }

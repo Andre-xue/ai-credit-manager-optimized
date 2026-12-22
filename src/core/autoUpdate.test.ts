@@ -35,6 +35,7 @@ vi.mock('./updater', () => ({
   onSilentUpdatePrefChange: () => () => {},
   updateDiag: (ev: string, detail = '') => { h.diag.push(`${ev}|${detail}`) },
   getLastInstallError: () => '',
+  getLastInstallNotice: () => '',
 }))
 
 vi.stubGlobal('window', {

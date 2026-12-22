@@ -229,3 +229,99 @@ describe('非桌面更新弹窗走向（v0.1.553 回归：已是最新不许误�
     expect(releaseCheckPhase(got, 'docker')).toBe('manual')
   })
 })
+
+import { pickAuthoritativeLatestJson } from './updater'
+import { readFileSync } from 'node:fs'
+
+describe('更新链签名校验与权威清单（v0.1.702，SEC-01/BUG-07/BUG-11）', () => {
+  const manifest = (v: string) => JSON.stringify({ version: v, notes: 'n', platforms: {} })
+
+  it('pickAuthoritativeLatestJson：单镜像不采信、双镜像一致采信、直连优先', () => {
+    // 单个镜像抢先返回（含伪造高版本）不得决定版本
+    expect(pickAuthoritativeLatestJson([{ source: 'mirror', text: manifest('9.9.9') }])).toBeNull()
+    // 两个镜像逐字一致 → 多源一致采信
+    expect(pickAuthoritativeLatestJson([
+      { source: 'mirror', text: manifest('0.1.702') },
+      { source: 'mirror', text: manifest('0.1.702') },
+    ])).toBe(manifest('0.1.702'))
+    // 镜像互相不一致且无直连 → 无权威结果
+    expect(pickAuthoritativeLatestJson([
+      { source: 'mirror', text: manifest('0.1.702') },
+      { source: 'mirror', text: manifest('9.9.9') },
+    ])).toBeNull()
+    // 直连优先于镜像（哪怕镜像已形成一致）
+    expect(pickAuthoritativeLatestJson([
+      { source: 'mirror', text: manifest('9.9.9') },
+      { source: 'mirror', text: manifest('9.9.9') },
+      { source: 'direct', text: manifest('0.1.702') },
+    ])).toBe(manifest('0.1.702'))
+    // 无效清单不计票
+    expect(pickAuthoritativeLatestJson([
+      { source: 'direct', text: 'not json' },
+      { source: 'mirror', text: manifest('0.1.702') },
+    ])).toBeNull()
+  })
+
+  it('单镜像抢先伪造高版本、直连稍慢返回真版本时，以直连为准', async () => {
+    const fetchMock = vi.fn(async (url: string) => {
+      const u = String(url)
+      if (u.startsWith('https://github.com/')) {
+        await new Promise(r => setTimeout(r, 60))
+        return jsonRes({ version: '0.1.702', notes: 'real', platforms: {} })
+      }
+      if (u.includes('gh-proxy')) return jsonRes({ version: '9.9.9', notes: 'evil', platforms: {} })
+      throw new Error('mirror down')
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    const info = await checkReleaseUpdate(false)
+    expect(info?.latest).toBe('0.1.702')
+  })
+
+  it('直连不可达、双镜像一致时采信多源一致结果', async () => {
+    const fetchMock = vi.fn(async (url: string) => {
+      const u = String(url)
+      if (u.startsWith('https://github.com/')) throw new Error('direct blocked')
+      if (u.includes('gh-proxy') || u.includes('ghproxy')) return jsonRes({ version: '0.1.702', notes: 'n', platforms: {} })
+      throw new Error('mirror down')
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    const info = await checkReleaseUpdate(false)
+    expect(info?.latest).toBe('0.1.702')
+  })
+
+  it('直连不可达且镜像不一致时不采信清单，回退 GitHub API', async () => {
+    const fetchMock = vi.fn(async (url: string) => {
+      const u = String(url)
+      if (u.includes('api.github.com')) return jsonRes(release('v0.1.703', DESKTOP))
+      if (u.startsWith('https://github.com/')) throw new Error('direct blocked')
+      if (u.includes('gh-proxy')) return jsonRes({ version: '9.9.9', notes: 'evil', platforms: {} })
+      if (u.includes('ghproxy')) return jsonRes({ version: '0.1.702', notes: 'n', platforms: {} })
+      throw new Error('mirror down')
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    const info = await checkReleaseUpdate(false)
+    expect(info?.latest).toBe('0.1.703')
+  })
+
+  it('源码口径：无 Promise.any 竞速、官方端点只留直连、Rust 验签与安装复核在位', () => {
+    const updater = readFileSync('src/core/updater.ts', 'utf8')
+    expect(updater).not.toContain('Promise.any(')
+    expect(updater).toContain('fetchAuthoritativeLatestJson')
+    expect(updater).toContain('signature: pkg.signature')
+    expect(updater).toContain('已回落官方签名更新通道')
+    const conf = JSON.parse(readFileSync('desktop/src-tauri/tauri.conf.json', 'utf8'))
+    expect(conf.plugins.updater.endpoints).toEqual([
+      'https://github.com/Andre-xue/ai-credit-manager-optimized/releases/latest/download/latest.json',
+    ])
+    expect(conf.plugins.updater.pubkey).toBeTruthy()
+    const cargo = readFileSync('desktop/src-tauri/Cargo.toml', 'utf8')
+    expect(cargo).toContain('minisign-verify')
+    const lib = readFileSync('desktop/src-tauri/src/lib.rs', 'utf8')
+    expect(lib).toContain('fn verify_minisign')
+    expect(lib).toContain('minisign_verify::PublicKey::decode')
+    expect(lib).toContain('fn verify_downloaded_package')
+    // 下载与安装两条入口都必须过复核/验签，不许只改一处
+    expect(lib).toContain('verify_downloaded_package(&dest, &file_name, version.as_deref())?;\n        install_downloaded_update')
+    expect(lib).not.toContain('SHA256SUMS.txt")')
+  })
+})

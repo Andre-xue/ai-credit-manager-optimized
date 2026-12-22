@@ -5,7 +5,7 @@ import {
   APP_VERSION, currentPlatform, checkDesktopUpdate, checkReleaseUpdate, releaseCheckPhase,
   installDesktopUpdate, relaunchApp, dockerUpdateCommands, latestApkUrl,
   checkMiniappUpdate, markJustUpdated, loadAutoUpdateEnabled, saveAutoUpdateEnabled,
-  onSilentUpdatePrefChange, getLastInstallError, type UpdatePlatform, type DesktopCheckStage,
+  onSilentUpdatePrefChange, getLastInstallError, getLastInstallNotice, type UpdatePlatform, type DesktopCheckStage,
 } from '../core/updater'
 import { SilentUpdateSwitch } from './SilentUpdateSwitch'
 import {
@@ -136,6 +136,9 @@ export function UpdateModal({ onClose, notify }: { onClose: () => void; notify: 
       if (p.total) setDlTotal(p.total)
     })
     if (!ok) { setErrMsg(getLastInstallError() || t('下载安装失败，请稍后重试')); setPhase('error'); return }
+    // 快速通道未通过回落官方签名通道时明示（v0.1.702）
+    const notice = getLastInstallNotice()
+    if (notice) notify(notice)
     // v0.1.474：装完自动重启（旧流程停在「ready」等用户点重启，实机反馈
     // 以为没装上）。先落「刚更新」标记，重启回来会轻提示已更新到新版；
     // 自动重启没生效时 2.5 秒后回落到手动「重启应用」按钮，不卡死。

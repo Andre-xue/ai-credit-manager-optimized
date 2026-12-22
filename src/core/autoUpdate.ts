@@ -22,7 +22,7 @@ import { isDesktopApp } from './openExternal'
 import {
   checkDesktopUpdate, loadAutoUpdateEnabled, loadPendingUpdate, savePendingUpdate,
   downloadUpdateInBackground, installPendingUpdate, consumeJustUpdated,
-  onSilentUpdatePrefChange, updateDiag, getLastInstallError,
+  onSilentUpdatePrefChange, updateDiag, getLastInstallError, getLastInstallNotice,
   type PendingUpdate,
 } from './updater'
 import { shouldPeriodicRecheck } from './updateStall'
@@ -151,6 +151,9 @@ async function runInstall(p: PendingUpdate, mode: InstallMode, source: InstallSo
   setUiState({ kind: 'installing', version: p.version, waitingBusy: false })
   const ok = await installPendingUpdate(p)
   installing = false
+  // 快速通道未通过回落官方签名通道时明示（v0.1.702），不静默换通道
+  const notice = getLastInstallNotice()
+  if (notice) notifyFn(notice)
   if (ok) rememberPending(null)
   else setUiState({ kind: 'ready', version: p.version, promptOpen: false })
   return ok
@@ -263,11 +266,12 @@ async function startBackgroundDownload(version: string): Promise<void> {
   if (uiState.kind === 'downloading' || uiState.kind === 'installing') return
   const since = Date.now()
   setUiState({ kind: 'downloading', version, downloaded: 0, since })
-  const { pending, error } = await downloadUpdateInBackground(pr => {
+  const { pending, error, notice } = await downloadUpdateInBackground(pr => {
     if (uiState.kind === 'downloading') {
       setUiState({ kind: 'downloading', version, downloaded: pr.downloaded, total: pr.total, since })
     }
   })
+  if (notice) notifyFn(notice)
   if (!pending) {
     updateDiag('download-fail', `version=${version} surfaced=1`)
     setUiState({ kind: 'dlError', version, message: error || '下载失败，请检查网络后重试' })

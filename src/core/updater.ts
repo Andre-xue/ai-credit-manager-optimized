@@ -20,14 +20,17 @@ const RELEASES_PAGE = `https://github.com/${REPO}/releases/latest`
 /** Tauri 更新清单直链：走 Release 资产 CDN，不经过 api.github.com（未认证 60 次/小时/IP，极易触发限流） */
 const LATEST_JSON_URL = `https://github.com/${REPO}/releases/latest/download/latest.json`
 
-/** 更新镜像（v0.1.346）：直连 + 公共加速前缀；检查清单多源竞速、下载测速选最快 */
+/** 更新镜像（v0.1.346；v0.1.702 安全收口 SEC-01/BUG-11）：镜像只加速
+ * 下载字节，不决定版本与哈希——latest.json 版本判定以 GitHub 直连为准，
+ * 直连不可达时须至少两个镜像给出逐字一致的清单才采信（多源一致）；
+ * 安装包在 Rust 侧用内置公钥验 minisign 签名后才安装。 */
 export const UPDATE_MIRROR_PREFIXES = [
   'https://gh-proxy.com/https://github.com',
   'https://ghproxy.net/https://github.com',
   'https://ghfast.top/https://github.com',
   'https://github.com',
 ]
-const LATEST_JSON_CANDIDATES = [...UPDATE_MIRROR_PREFIXES.slice(0, 3).map(p => `${p}/${REPO}/releases/latest/download/latest.json`), LATEST_JSON_URL]
+const LATEST_JSON_MIRRORS = UPDATE_MIRROR_PREFIXES.slice(0, 3).map(p => `${p}/${REPO}/releases/latest/download/latest.json`)
 
 /** 拉一个文本 URL：安卓原生端走 CapacitorHttp（原生网络栈、无 CORS 限制）；其余走 fetch */
 export async function fetchUrlText(url: string, timeoutMs = 8000): Promise<string> {
@@ -49,11 +52,59 @@ export async function fetchUrlText(url: string, timeoutMs = 8000): Promise<strin
   } finally { clearTimeout(timer) }
 }
 
-/** 多源竞速拉一个小文件：谁先完整返回用谁（单源 6 秒超时） */
-export async function fetchFastestText(urls: string[], timeoutMs = 6000): Promise<string | null> {
-  try {
-    return await Promise.any(urls.map(u => fetchUrlText(u, timeoutMs)))
-  } catch { return null }
+export type LatestJsonSource = 'direct' | 'mirror'
+export interface LatestJsonResult { source: LatestJsonSource; text: string }
+
+/**
+ * latest.json 权威判定（v0.1.702，SEC-01/BUG-11）：GitHub 直连结果
+ * 优先；直连不可达时，至少两个镜像逐字一致才采信；单个镜像先到
+ * 先用（旧 Promise.any 竞速）已废弃——单个第三方镜像不得决定
+ * 「哪个版本算最新」。无权威结果返回 null，由调用方回退官方通道/API。
+ */
+export function pickAuthoritativeLatestJson(results: LatestJsonResult[]): string | null {
+  const valid = results.filter(r => parseLatestJson(r.text))
+  const direct = valid.find(r => r.source === 'direct')
+  if (direct) return direct.text
+  const counts = new Map<string, number>()
+  for (const r of valid) {
+    if (r.source !== 'mirror') continue
+    const key = r.text.trim()
+    counts.set(key, (counts.get(key) ?? 0) + 1)
+  }
+  for (const [text, n] of counts) if (n >= 2) return text
+  return null
+}
+
+/**
+ * 并发拉 latest.json（直连 + 3 镜像，单源 6 秒超时），按
+ * pickAuthoritativeLatestJson 的口径定论：直连先到用直连，双镜像
+ * 一致先形成用多源一致结果；单个镜像抢先返回不予定论，继续等
+ * 直连或第二个一致镜像。全部失败/不一致返回 null。
+ */
+export async function fetchAuthoritativeLatestJson(timeoutMs = 6000): Promise<string | null> {
+  const sources: Array<{ source: LatestJsonSource; url: string }> = [
+    { source: 'direct', url: LATEST_JSON_URL },
+    ...LATEST_JSON_MIRRORS.map(url => ({ source: 'mirror' as const, url })),
+  ]
+  return new Promise(resolve => {
+    const results: LatestJsonResult[] = []
+    let settled = 0
+    let done = false
+    const finish = (v: string | null) => { if (!done) { done = true; resolve(v) } }
+    for (const { source, url } of sources) {
+      fetchUrlText(url, timeoutMs)
+        .then(text => {
+          results.push({ source, text })
+          const picked = pickAuthoritativeLatestJson(results)
+          if (picked) finish(picked)
+        })
+        .catch(() => { /* 单源失败不影响其余源定论 */ })
+        .finally(() => {
+          settled += 1
+          if (settled === sources.length) finish(pickAuthoritativeLatestJson(results))
+        })
+    }
+  })
 }
 
 /** 解析 latest.json（Tauri updater 清单）；无效返回 null */
@@ -74,7 +125,7 @@ export function apkUrlForVersion(version: string): string {
 
 /** 先经 latest.json 查更新（不限流）；清单存在即说明该版本安装包已就绪 */
 async function checkViaLatestJson(): Promise<UpdateInfo | null> {
-  const text = await fetchFastestText(LATEST_JSON_CANDIDATES)
+  const text = await fetchAuthoritativeLatestJson()
   if (!text) return null
   const parsed = parseLatestJson(text)
   if (!parsed) return null
@@ -292,14 +343,15 @@ export function withTimeout<T>(p: Promise<T>, ms: number): Promise<T> {
 }
 
 /**
- * 桌面端检查更新（v0.1.464 重做检查环节，下载/安装流程不动）：
- * 1) 先走 latest.json 多源竞速（单源 6 秒、谁先完整返回用谁）——已是最新时
- *    立刻回 upToDate，不再等插件串行慢查（旧实现插件回「无更新」后界面还要
- *    再走一遍 GitHub 回退流程，白等十几秒）；
- * 2) 有新版或清单不可达时再调插件 check() 拿可安装的更新对象，单次等待
- *    有上限、失败重试一次，全程不超过 DESKTOP_CHECK_BUDGET_MS；
- * 3) 超时/失败如实回 error（超时有专属文案），插件失败但清单已确认有新版时
- *    把版本号一并交出，界面可直接走手动下载通道。
+ * 桌面端检查更新（v0.1.464 重做检查环节；v0.1.702 安全收口）：
+ * 1) 先走 latest.json 权威判定（GitHub 直连为准、双镜像一致才采信，
+ *    见 fetchAuthoritativeLatestJson）——已是最新立刻回 upToDate，
+ *    有新版立刻回版本号，不再等插件串行慢查；安装环节的快速通道
+ *    在 Rust 侧验 minisign 签名，官方通道由插件验签；
+ * 2) 仅清单无权威结果（直连不可达且镜像不一致）时才调插件 check()
+ *    兜底（端点只留 GitHub 直连，见 tauri.conf），单次等待有上限、
+ *    失败重试一次，全程不超过 DESKTOP_CHECK_BUDGET_MS；
+ * 3) 超时/失败如实回 error（超时有专属文案）。
  */
 export async function checkDesktopUpdate(onStage?: (s: DesktopCheckStage) => void): Promise<{
   version: string; currentVersion: string; body?: string; error?: string; upToDate?: boolean
@@ -313,6 +365,10 @@ export async function checkDesktopUpdate(onStage?: (s: DesktopCheckStage) => voi
   if (viaJson && !viaJson.hasUpdate) {
     updateDiag('check-result', `uptodate latest=${viaJson.latest}`)
     return { version: viaJson.latest, currentVersion: APP_VERSION, upToDate: true }
+  }
+  if (viaJson?.hasUpdate) {
+    updateDiag('check-result', `found version=${viaJson.latest} channel=manifest`)
+    return { version: viaJson.latest, currentVersion: APP_VERSION, body: viaJson.notes }
   }
   onStage?.('comparing')
   let lastErr = ''
@@ -338,10 +394,6 @@ export async function checkDesktopUpdate(onStage?: (s: DesktopCheckStage) => voi
         : friendlyUpdateError(e)
     }
   }
-  if (viaJson?.hasUpdate) {
-    updateDiag('check-result', `found version=${viaJson.latest} channel=manifest-only`)
-    return { version: viaJson.latest, currentVersion: APP_VERSION, body: viaJson.notes, error: lastErr || '自动更新通道暂时不可用' }
-  }
   updateDiag('check-result', `error msg=${(lastErr || 'unknown').slice(0, 80)}`)
   return { version: '', currentVersion: APP_VERSION, error: lastErr || '检查更新失败，请稍后重试' }
 }
@@ -352,26 +404,39 @@ export interface InstallProgress { downloaded: number; total?: number }
 let lastInstallError = ''
 export function getLastInstallError(): string { return lastInstallError }
 
+/** 最近一次「快速通道未通过、已回落官方签名通道」的明示（v0.1.702）：
+ * 回落成功也要让用户知道发生过回落及原因，不静默切换通道。 */
+let lastInstallNotice = ''
+export function getLastInstallNotice(): string { return lastInstallNotice }
+
 /** 桌面端：下载并安装更新。macOS/Linux 安装后需调用 relaunchApp() */
 export async function installDesktopUpdate(onProgress?: (p: InstallProgress) => void): Promise<boolean> {
-  // 先走镜像快速通道（v0.1.346）：测速选源、慢了自动换、SHA256 校验、本地安装；
-  // 任一步失败都回退下面的官方 updater，保证更新不会被镜像问题卡死。
+  // 先走镜像快速通道（v0.1.346；v0.1.702 起 Rust 侧 minisign 验签后才装）：
+  // 测速选源、慢了自动换、验签、本地安装；任一步失败都回退下面的官方
+  // 签名 updater 并明示回落原因，保证更新不会被镜像问题卡死、也不静默换通道。
   // v0.1.498：两条通道都套卡死看门狗（连续 20 秒无字节进展即放弃本通道），
   // 镜像通道内部另有 Rust 线程监督看门狗兜底，两边谁先触发谁生效。
   lastInstallError = ''
+  lastInstallNotice = ''
   let mirrorStalled = false
+  let mirrorFailReason = ''
   try {
     const fast = await withStallWatchdog(note =>
       installViaMirrorFast(p => { note(p.downloaded); onProgress?.(p) }))
     if (fast) { updateDiag('install-done', 'channel=mirror'); return true }
+    mirrorFailReason = '快速通道未拿到可验签的更新包'
   } catch (e) {
     mirrorStalled = e instanceof UpdateStallError
+    mirrorFailReason = mirrorStalled ? UPDATE_STALL_USER_MSG : friendlyUpdateError(e)
     updateDiag(mirrorStalled ? 'download-stall' : 'install-fail', `channel=mirror msg=${String((e as Error)?.message ?? e).slice(0, 80)}`)
   }
+  // 明示回落（v0.1.702）：快速通道未通过的原因留给界面提示与诊断日志
+  lastInstallNotice = `快速更新通道未通过（${mirrorFailReason}），已回落官方签名更新通道`
+  updateDiag('fallback-official', `reason=${mirrorFailReason.slice(0, 80)}`)
   try {
     const { check } = await import('@tauri-apps/plugin-updater')
     const update = await withTimeout(check(), PLUGIN_CHECK_ATTEMPT_MS)
-    if (!update) { lastInstallError = '未找到可安装的更新'; return false }
+    if (!update) { lastInstallError = `${lastInstallNotice}，但官方通道未找到可安装的更新`; return false }
     let downloaded = 0
     let total = 0
     await withStallWatchdog(note => update.downloadAndInstall((event) => {
@@ -390,16 +455,19 @@ export async function installDesktopUpdate(onProgress?: (p: InstallProgress) => 
   } catch (e) {
     const stalled = e instanceof UpdateStallError
     updateDiag(stalled ? 'download-stall' : 'install-fail', `channel=plugin msg=${String((e as Error)?.message ?? e).slice(0, 80)}`)
-    lastInstallError = (stalled || mirrorStalled) ? UPDATE_STALL_USER_MSG : friendlyUpdateError(e)
+    const officialErr = (stalled || mirrorStalled) ? UPDATE_STALL_USER_MSG : friendlyUpdateError(e)
+    lastInstallError = `${lastInstallNotice}，官方通道仍失败：${officialErr}`
     return false
   }
 }
 
-/** 从 latest.json 解析本平台的镜像更新包（版本/相对路径/文件名）；无可用包返回 null */
-async function resolveMirrorPackage(): Promise<{ version: string; notes?: string; path: string; fileName: string } | null> {
-  const text = await fetchFastestText(LATEST_JSON_CANDIDATES)
+/** 从权威 latest.json 解析本平台的更新包（版本/相对路径/文件名/签名）；
+ * 无可用包或清单未带签名返回 null（回落官方签名通道）。版本判定只认
+ * 直连/多源一致的清单，镜像只在 Rust 侧加速下载字节（v0.1.702）。 */
+async function resolveMirrorPackage(): Promise<{ version: string; notes?: string; path: string; fileName: string; signature: string } | null> {
+  const text = await fetchAuthoritativeLatestJson()
   if (!text) return null
-  const manifest = JSON.parse(text) as { version?: string; notes?: string; platforms?: Record<string, { url?: string }> }
+  const manifest = JSON.parse(text) as { version?: string; notes?: string; platforms?: Record<string, { url?: string; signature?: string }> }
   if (!manifest.version || !manifest.platforms) return null
   const ua = typeof navigator !== 'undefined' ? navigator.userAgent : ''
   const keys = /Mac/i.test(ua)
@@ -407,26 +475,27 @@ async function resolveMirrorPackage(): Promise<{ version: string; notes?: string
     : /Win/i.test(ua)
       ? ['windows-x86_64', 'windows-aarch64']
       : ['linux-x86_64', 'linux-aarch64']
-  const key = keys.find(k => manifest.platforms?.[k]?.url)
+  const key = keys.find(k => manifest.platforms?.[k]?.url && manifest.platforms?.[k]?.signature)
   if (!key) return null
   const url = manifest.platforms[key].url as string
+  const signature = manifest.platforms[key].signature as string
   const marker = `github.com/${REPO}/`
   const idx = url.indexOf(marker)
   if (idx < 0) return null
   const path = url.slice(idx + marker.length)
   const fileName = decodeURIComponent(path.split('/').pop() ?? '')
   if (!fileName) return null
-  return { version: manifest.version.replace(/^v/i, ''), notes: manifest.notes, path, fileName }
+  return { version: manifest.version.replace(/^v/i, ''), notes: manifest.notes, path, fileName, signature }
 }
 
-/** 镜像快速更新：交给 Rust 测速下载+校验+安装 */
+/** 镜像快速更新：交给 Rust 测速下载+minisign 验签+复核+安装 */
 async function installViaMirrorFast(onProgress?: (p: InstallProgress) => void): Promise<boolean> {
   const pkg = await resolveMirrorPackage()
-  if (!pkg) return false
+  if (!pkg || !versionGreater(pkg.version, APP_VERSION)) return false
   const { invoke, Channel } = await import('@tauri-apps/api/core')
   const channel = new Channel<InstallProgress>()
   channel.onmessage = (p) => onProgress?.({ downloaded: p.downloaded, total: p.total || undefined })
-  await invoke('update_fast_install', { path: pkg.path, fileName: pkg.fileName, version: pkg.version, onProgress: channel })
+  await invoke('update_fast_install', { path: pkg.path, fileName: pkg.fileName, version: pkg.version, signature: pkg.signature, onProgress: channel })
   return true
 }
 
@@ -554,16 +623,18 @@ export function consumeJustUpdated(): string | null {
 let pluginPendingUpdate: import('@tauri-apps/plugin-updater').Update | null = null
 
 /**
- * 后台下载更新包（不安装）：优先镜像通道（落盘、可跨进程）；镜像卡死/失败
- * 时回退官方 updater 的 download()（只下载、对象留内存）——两条通道互为
+ * 后台下载更新包（不安装）：优先镜像快速通道（落盘、可跨进程，Rust 侧
+ * minisign 验签后才落盘）；镜像卡死/验签失败时回退官方 updater 的
+ * download()（只下载、对象留内存）并在 notice 明示回落原因——两条通道互为
  * 备份，各套 20 秒无进展卡死看门狗（v0.1.498；镜像通道内另有 Rust
  * 线程监督看门狗）。成功后待安装状态已持久化；失败返回人话原因供界面呈现，
  * 不再像旧版那样静默吞掉只留一个红点。
  */
 export async function downloadUpdateInBackground(
   onProgress?: (p: InstallProgress) => void,
-): Promise<{ pending: PendingUpdate | null; error?: string }> {
+): Promise<{ pending: PendingUpdate | null; error?: string; notice?: string }> {
   let mirrorStalled = false
+  let mirrorFailReason = ''
   try {
     const pkg = await resolveMirrorPackage()
     if (pkg && versionGreater(pkg.version, APP_VERSION)) {
@@ -575,7 +646,7 @@ export async function downloadUpdateInBackground(
           note(p.downloaded)
           onProgress?.({ downloaded: p.downloaded, total: p.total || undefined })
         }
-        invoke<string>('update_fast_download', { path: pkg.path, fileName: pkg.fileName, onProgress: channel })
+        invoke<string>('update_fast_download', { path: pkg.path, fileName: pkg.fileName, version: pkg.version, signature: pkg.signature, onProgress: channel })
           .then(resolve, reject)
       }))
       const p: PendingUpdate = {
@@ -587,13 +658,19 @@ export async function downloadUpdateInBackground(
     }
   } catch (e) {
     mirrorStalled = e instanceof UpdateStallError
+    mirrorFailReason = mirrorStalled ? UPDATE_STALL_USER_MSG : friendlyUpdateError(e)
     updateDiag(mirrorStalled ? 'download-stall' : 'download-fail', `channel=mirror msg=${String((e as Error)?.message ?? e).slice(0, 80)}`)
-    /* 镜像不可用 → 回退官方通道 */
+    updateDiag('fallback-official', `reason=${mirrorFailReason.slice(0, 80)}`)
+    /* 镜像不可用/验签未过 → 回退官方签名通道（notice 明示） */
   }
+  const notice = mirrorFailReason
+    ? `快速更新通道未通过（${mirrorFailReason}），已回落官方签名更新通道`
+    : undefined
+  if (notice) lastInstallNotice = notice
   try {
     updateDiag('download-start', 'channel=plugin')
     const update = await downloadViaPlugin(onProgress)
-    if (!update) return { pending: null, error: '未找到可下载的更新' }
+    if (!update) return { pending: null, error: notice ? `${notice}，但官方通道未找到可下载的更新` : '未找到可下载的更新' }
     pluginPendingUpdate = update
     const p: PendingUpdate = {
       version: update.version, notes: update.body, via: 'plugin',
@@ -601,18 +678,20 @@ export async function downloadUpdateInBackground(
     }
     savePendingUpdate(p)
     updateDiag('download-done', `version=${update.version} channel=plugin`)
-    return { pending: p }
+    return { pending: p, notice }
   } catch (e) {
     const stalled = e instanceof UpdateStallError
     updateDiag(stalled ? 'download-stall' : 'download-fail', `channel=plugin msg=${String((e as Error)?.message ?? e).slice(0, 80)}`)
-    return { pending: null, error: (stalled || mirrorStalled) ? UPDATE_STALL_USER_MSG : friendlyUpdateError(e) }
+    const officialErr = (stalled || mirrorStalled) ? UPDATE_STALL_USER_MSG : friendlyUpdateError(e)
+    return { pending: null, error: notice ? `${notice}，官方通道仍失败：${officialErr}` : officialErr }
   }
 }
 
 /**
- * 安装一份待安装更新并重启进新版。镜像包走 Rust 装已落盘文件（macOS/
- * Windows 安装器自带重启）；官方通道走内存对象的 install() + relaunch。
- * 已下载对象丢失（进程重启过）时整段重走「检查+下载+安装」。失败返回
+ * 安装一份待安装更新并重启进新版。镜像包走 Rust 装已落盘文件，安装前
+ * Rust 强制复核路径/哈希/minisign 签名（v0.1.702）；复核未过不装该包，
+ * 明示原因后整段重走官方签名通道。官方通道走内存对象的 install() +
+ * relaunch。已下载对象丢失（进程重启过）时同样整段重走。失败返回
  * false 且保留待安装状态，不静默吞掉（调用方负责报错）。
  */
 export async function installPendingUpdate(p: PendingUpdate): Promise<boolean> {
@@ -633,8 +712,16 @@ export async function installPendingUpdate(p: PendingUpdate): Promise<boolean> {
       await relaunchApp()
       return true
     }
-  } catch { /* 已下载对象不可用 → 整段重走 */ }
+  } catch (e) {
+    // 已下载包复核未过/对象丢失 → 明示后整段重走（快速通道重新验签下载，
+    // 仍未过则 installDesktopUpdate 内回落官方签名通道并再次明示）
+    const reason = friendlyUpdateError(e)
+    lastInstallNotice = `已下载更新包未通过安装前复核（${reason}），已放弃该包并重新走签名更新通道`
+    updateDiag('fallback-official', `stage=install-pending reason=${reason.slice(0, 80)}`)
+  }
+  const noticeBefore = lastInstallNotice
   const ok = await installDesktopUpdate()
+  if (ok && noticeBefore && !lastInstallNotice) lastInstallNotice = noticeBefore
   if (ok) {
     clearPendingUpdate()
     updateDiag('install-done', `version=${p.version} via=refetch`)
@@ -668,9 +755,9 @@ export function dockerUpdateCommands(): string {
 
 /** 获取最新 APK 下载地址 */
 export async function latestApkUrl(): Promise<string | null> {
-  // 同样优先 latest.json（不限流、多源竞速），拿到版本号后拼固定资产直链
+  // 同样优先 latest.json（不限流；版本判定走直连/多源一致口径），拿到版本号后拼固定资产直链
   try {
-    const text = await fetchFastestText(LATEST_JSON_CANDIDATES)
+    const text = await fetchAuthoritativeLatestJson()
     if (text) {
       const parsed = parseLatestJson(text)
       if (parsed) return apkUrlForVersion(parsed.version)
