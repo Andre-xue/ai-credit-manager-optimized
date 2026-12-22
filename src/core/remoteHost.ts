@@ -5,14 +5,14 @@
 import {
   b64Encode, createPairingSession, decryptEnvelope, deriveSharedKeyBytes, encryptEnvelope,
   executeRemoteRequest, generateDeviceToken, generateEcdhKeyPair, generatePairCode,
-  loadRemoteDevices, loadRemoteSettings, pairingConfirm, pairingReject, pairingStateAt,
+  loadRemoteDevices, loadRemoteSettings, hydrateRemoteMac, pairingConfirm, pairingReject, pairingStateAt,
   pairingTryCode, randomHex, registerRemoteScreenHandler, registerRemoteTtsHandler, saveRemoteDevices,
   normalizePairCode, sealPairResult, verifyDeviceProof, importAesKey,
   saveRemoteSettings, screenRequestDecision, sealSharedKey, sha256Hex, unsealSharedKey,
   unsealSharedKeyRaw,
   type PairingSession, type RemoteDevice, type RemoteEnvelope, type RemoteSettings,
 } from './remoteAccess'
-import { activeRemotePassword, readRemoteSelf } from './remoteSelf'
+import { activeRemotePassword, hydrateRemoteSelf } from './remoteSelf'
 import { registerDesktopSignaling } from './desktopSession'
 
 type InvokeFn = (cmd: string, args?: Record<string, unknown>) => Promise<unknown>
@@ -487,6 +487,8 @@ async function attachListeners(): Promise<void> {
 
 /** 打开总开关时调用：推设备表 → 启 Rust 监听 → 启中转轮询（开关即权威的开侧） */
 export async function startRemoteHost(): Promise<void> {
+  // v0.1.707（SEC-09）：远程记录加密存，启动前先解密
+  await hydrateRemoteMac().catch(() => {})
   settings = loadRemoteSettings()
   devices = loadRemoteDevices()
   await attachListeners()
@@ -495,7 +497,7 @@ export async function startRemoteHost(): Promise<void> {
   running = true
   lanIp = await invoke<string>('remote_local_ip').catch(() => '')
   // 随身桌面：本机 ID/当前密码下发 Rust（ID+密码握手校验）+ 信令登记
-  const desktopSelf = readRemoteSelf()
+  const desktopSelf = await hydrateRemoteSelf().catch(() => ({ id: '', fixedPwd: '', randomPwd: '', mode: 'random' as const }))
   await invoke('remote_desktop_set_self', { id: desktopSelf.id, password: activeRemotePassword(desktopSelf) }).catch(() => {})
   if (lanIp) void registerDesktopSignaling(desktopSelf.id, `${lanIp}:${settings.port}`)
   if (settings.relayEnabled) startRelayLoop()
@@ -548,6 +550,7 @@ export async function updateRemoteSettings(next: RemoteSettings): Promise<void> 
 
 /** 工作台挂载时对齐一次：存档里开关是开的就把服务拉起来（App 重启后恢复） */
 export async function syncRemoteHostWithSettings(): Promise<void> {
+  await hydrateRemoteMac().catch(() => {})
   settings = loadRemoteSettings()
   devices = loadRemoteDevices()
   if (settings.enabled && !running) await startRemoteHost()

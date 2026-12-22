@@ -247,7 +247,9 @@ export interface AppSettings {
   memoryTierOverride?: MemoryTier
   /** 本地统一网关监听端口（仅桌面端；缺省 8787） */
   gatewayPort?: number
-  /** 本地统一网关访问令牌（调用方以 Bearer 携带；仅存本机设置，不参与云同步过滤以外的传输） */
+  /** 本地统一网关访问令牌旧字段（v0.1.707 SEC-17 起改设备密钥加密存
+   * 本机专用键 acm.gateway.token.v1，状态里不再保存；此字段仅供存量
+   * 明文令牌启动迁移读取，落盘/同步/备份一律剔除） */
   gatewayToken?: string
   /** 解锁保险箱后自动开启本地网关（仅桌面端） */
   gatewayAutoStart?: boolean

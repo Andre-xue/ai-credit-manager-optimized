@@ -7,7 +7,7 @@
 import { registerPlugin, type PluginListenerHandle } from '@capacitor/core'
 import type { ScreenDiagEvent } from './screenDiag'
 import {
-  b64Encode, loadRemoteHost, SCREEN_RELAY_REJECT_MESSAGE, unsealSharedKeyRaw,
+  b64Encode, loadRemoteHost, hydrateRemoteHost, SCREEN_RELAY_REJECT_MESSAGE, unsealSharedKeyRaw,
   deviceProof, sha256Hex,
   type RemoteHostRecord,
 } from './remoteAccess'
@@ -99,7 +99,7 @@ export async function openScreenSession(
   } catch (e) {
     return { kind: 'error', stage: 'check-plugin', message: e instanceof Error ? e.message : String(e) }
   }
-  const host = loadRemoteHost()
+  const host = loadRemoteHost() ?? await hydrateRemoteHost().catch(() => null)
   if (!host) return { kind: 'error', stage: 'probe-channel', message: '尚未配对 Mac' }
   stage('probe-channel')
 

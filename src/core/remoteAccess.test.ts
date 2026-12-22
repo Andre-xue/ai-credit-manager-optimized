@@ -4,7 +4,7 @@ import {
   executeRemoteRequest, registerRemoteTaskHandlers, remoteAuthorize,
   generateEcdhKeyPair, deriveSharedKeyBytes, importAesKey, encryptEnvelope, decryptEnvelope,
   loadRemoteDevices, saveRemoteDevices, loadDispatchQueue, enqueueDispatch,
-  REMOTE_DEFAULT_RELAY, loadRemoteSettings,
+  REMOTE_DEFAULT_RELAY, loadRemoteSettings, saveRemoteSettings,
   screenRequestDecision, registerRemoteScreenHandler, SCREEN_RELAY_REJECT_MESSAGE,
   registerRemoteTtsHandler, REMOTE_TTS_MAX_CHARS,
   PAIR_MAX_ATTEMPTS,
@@ -306,16 +306,15 @@ describe('默认中转地址（v0.1.551，腾讯云自建站）', () => {
   })
 
   it('未保存过设置时，loadRemoteSettings 的 relayBase 落新默认', () => {
-    localStorage.removeItem('acm.remote.mac.v1')
+    // v0.1.707：远程记录加密存+内存缓存，经保存入口落默认口径
+    saveRemoteSettings({ ...loadRemoteSettings(), relayBase: REMOTE_DEFAULT_RELAY })
     expect(loadRemoteSettings().relayBase).toBe('https://cube.xandr.asia')
   })
 
   it('已保存的自定义中转地址不被改写', () => {
-    localStorage.setItem('acm.remote.mac.v1', JSON.stringify({
-      settings: { relayBase: 'https://relay.example.com:9999' }, devices: [],
-    }))
+    saveRemoteSettings({ ...loadRemoteSettings(), relayBase: 'https://relay.example.com:9999' })
     expect(loadRemoteSettings().relayBase).toBe('https://relay.example.com:9999')
-    localStorage.removeItem('acm.remote.mac.v1')
+    saveRemoteSettings({ ...loadRemoteSettings(), relayBase: REMOTE_DEFAULT_RELAY })
   })
 })
 

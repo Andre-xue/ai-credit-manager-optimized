@@ -237,7 +237,7 @@ export function PluginsView({ notify }: { notify: (msg: string) => void }) {
 
       <div className="plugin-note">
         <ShieldCheck size={15} style={{ flex: 'none', marginTop: 1 }} />
-        <span>{t('插件在沙箱中运行，碰不到保险箱与你的密钥；网络请求只能发往插件清单声明的域名。余额适配器由宿主在解锁后传入单个账户的 Key 查询官方接口。进程插件仅桌面端可运行。')}</span>
+        <span>{t('插件在沙箱中运行，碰不到保险箱与你的密钥；网络请求只能发往插件清单声明的域名。余额适配器的 Key 本体不进插件，由宿主代发请求时注入。进程插件仅桌面端可运行。')}</span>
       </div>
 
       <div className="plugin-url-row">
@@ -313,7 +313,7 @@ export function PluginsView({ notify }: { notify: (msg: string) => void }) {
               </div>
               {pendingInstall.manifest.provides.includes('adapter') && (
                 <p style={{ fontSize: 12.5, color: 'var(--red)', lineHeight: 1.6 }}>
-                  {t('注意：这是余额适配器插件。启用后，App 会在保险箱解锁时把下列平台账户的明文 API Key 交给它查询余额（包括自动巡检）：{providers}', { providers: (pendingInstall.manifest.providers ?? []).join('、') || '—' })}
+                  {t('注意：这是余额适配器插件。启用后，它能以你下列平台账户的 API Key 向它清单里的白名单域名发请求查询余额（包括自动巡检）：{providers}。Key 本体不交给插件——由 App 宿主代发请求时注入、响应只回余额数据；但它仍能用该 Key 调用白名单域名内的接口，只装来源可信的插件。', { providers: (pendingInstall.manifest.providers ?? []).join('、') || '—' })}
                 </p>
               )}
               {pendingInstall.manifest.process && (

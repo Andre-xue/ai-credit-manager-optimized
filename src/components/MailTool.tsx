@@ -13,7 +13,7 @@ import {
   MAIL_PLATFORMS, MAIL_CATEGORIES, MAIL_CATEGORY_LABELS, mailPlatform,
   listMailAccounts, addMailAccount, removeMailAccount,
   loadMailVisibility, saveMailVisibility, isAccountVisible,
-  loadMailCache, applyCategoryOverrides, setCategoryOverride,
+  loadMailCache, hydrateMailCaches, applyCategoryOverrides, setCategoryOverride,
   mailSyncAccount, mailSetFlag, mailMoveMessages, mailDeleteMessages, mailFetchBody, mailSaveAttachment,
   mailDeleteAllPreview, mailDeleteAll, mailDeleteAllSnapshot,
   mailEnsureConnected, mailCancelConnect, prepareMailHtml, htmlHasVisibleText, MAIL_IMG_PLACEHOLDER,
@@ -141,6 +141,8 @@ export function MailTool({ accounts, sessionPwd, onUnlock, notify }: {
 
   const cache = useMemo(() => loadMailCache(), [cacheVersion])
   const refreshCache = useCallback(() => setCacheVersion(v => v + 1), [])
+  // v0.1.707（SEC-18）：邮件缓存加密存，挂载先解密再刷新列表
+  useEffect(() => { void hydrateMailCaches().then(refreshCache).catch(() => {}) }, [refreshCache])
 
   const visibleMetas = useMemo(() => metas.filter(a => isAccountVisible(visibility, a)), [metas, visibility])
   const allMessages = useMemo(() => {

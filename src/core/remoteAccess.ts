@@ -16,7 +16,8 @@
 // ⑤ 总开关关 = Rust 监听根本不启动（开关即权威），见 remoteHost 的启停。
 // 本模块只放纯逻辑与存储；传输（局域网 Rust 服务 / relay 轮询）在
 // remoteHost（Mac 侧）与 remoteClient（手机侧）。
-import { decryptLocalSecret, encryptLocalSecret } from './deviceKey'
+import { decryptLocalSecret, encryptLocalSecret, isLocalCipher } from './deviceKey'
+import { createEncryptedJsonStore } from './encryptedLocal'
 
 // ---------- 常量 ----------
 export const REMOTE_DEFAULT_PORT = 18923
@@ -75,43 +76,44 @@ export function randomHex(bytes: number): string {
   return [...arr].map(b => b.toString(16).padStart(2, '0')).join('')
 }
 
+interface MacRemoteRecord { settings?: Partial<RemoteSettings>; devices?: RemoteDevice[] }
+
+// v0.1.707（SEC-09）：Mac 侧记录含 relayBox 能力凭据、手机侧记录含设备
+// 令牌本体，此前明文 JSON 存 localStorage；改设备密钥加密存，存量明文
+// 首次 hydrate 迁成密文。未 hydrate 前的合并保存先 hydrate 再落，
+// 绝不以空表覆盖存量设备/配对记录。
+const macStore = createEncryptedJsonStore<MacRemoteRecord>(MAC_KEY, () => ({}))
+
+function macCipherPending(): boolean {
+  if (macStore.isHydrated()) return false
+  try { const raw = localStorage.getItem(MAC_KEY); return !!raw && isLocalCipher(raw) } catch { return false }
+}
+
+/** 解密并迁移 Mac 侧远程记录；远程启动/同步设置前先 await */
+export async function hydrateRemoteMac(): Promise<void> { await macStore.hydrate() }
+
 export function loadRemoteSettings(): RemoteSettings {
   const dflt: RemoteSettings = {
     enabled: false, port: REMOTE_DEFAULT_PORT, relayEnabled: true,
     relayBase: REMOTE_DEFAULT_RELAY, relayBox: '', tailscaleAddr: '',
     screenEnabled: false, screenControl: true,
   }
-  try {
-    const raw = localStorage.getItem(MAC_KEY)
-    if (!raw) return dflt
-    const p = JSON.parse(raw) as { settings?: Partial<RemoteSettings> }
-    return { ...dflt, ...(p.settings ?? {}) }
-  } catch { return dflt }
+  return { ...dflt, ...(macStore.load().settings ?? {}) }
 }
 
 export function saveRemoteSettings(s: RemoteSettings): void {
-  try {
-    const raw = localStorage.getItem(MAC_KEY)
-    const p = raw ? (JSON.parse(raw) as { devices?: RemoteDevice[] }) : {}
-    localStorage.setItem(MAC_KEY, JSON.stringify({ settings: s, devices: p.devices ?? [] }))
-  } catch { /* 忽略 */ }
+  if (macCipherPending()) { void macStore.hydrate().then(() => saveRemoteSettings(s)).catch(() => {}); return }
+  macStore.save({ settings: s, devices: macStore.load().devices ?? [] })
 }
 
 export function loadRemoteDevices(): RemoteDevice[] {
-  try {
-    const raw = localStorage.getItem(MAC_KEY)
-    if (!raw) return []
-    const p = JSON.parse(raw) as { devices?: RemoteDevice[] }
-    return Array.isArray(p.devices) ? p.devices : []
-  } catch { return [] }
+  const devices = macStore.load().devices
+  return Array.isArray(devices) ? devices : []
 }
 
 export function saveRemoteDevices(devices: RemoteDevice[]): void {
-  try {
-    const raw = localStorage.getItem(MAC_KEY)
-    const p = raw ? (JSON.parse(raw) as { settings?: RemoteSettings }) : {}
-    localStorage.setItem(MAC_KEY, JSON.stringify({ settings: p.settings ?? loadRemoteSettings(), devices }))
-  } catch { /* 忽略 */ }
+  if (macCipherPending()) { void macStore.hydrate().then(() => saveRemoteDevices(devices)).catch(() => {}); return }
+  macStore.save({ settings: macStore.load().settings ?? loadRemoteSettings(), devices })
 }
 
 // ---------- 配对状态机（纯函数） ----------
@@ -536,20 +538,22 @@ export interface RemoteHostRecord {
 const PHONE_KEY = 'acm.remote.phone.v1'
 const QUEUE_KEY = 'acm.remote.queue.v1'
 
+const phoneStore = createEncryptedJsonStore<RemoteHostRecord | null>(PHONE_KEY, () => null)
+
+/** 解密并迁移手机侧配对记录（含设备令牌）；远程页挂载/发请求前先 await */
+export async function hydrateRemoteHost(): Promise<RemoteHostRecord | null> {
+  await phoneStore.hydrate()
+  return loadRemoteHost()
+}
+
 export function loadRemoteHost(): RemoteHostRecord | null {
-  try {
-    const raw = localStorage.getItem(PHONE_KEY)
-    if (!raw) return null
-    const p = JSON.parse(raw) as RemoteHostRecord
-    return p && p.deviceId ? p : null
-  } catch { return null }
+  const p = phoneStore.load()
+  return p && p.deviceId ? p : null
 }
 
 export function saveRemoteHost(rec: RemoteHostRecord | null): void {
-  try {
-    if (rec) localStorage.setItem(PHONE_KEY, JSON.stringify(rec))
-    else localStorage.removeItem(PHONE_KEY)
-  } catch { /* 忽略 */ }
+  if (rec) phoneStore.save(rec)
+  else phoneStore.clear()
 }
 
 export interface QueuedDispatch { id: string; text: string; queuedAt: number }

@@ -35,7 +35,7 @@ import { applyPayload } from './sync'
 import type { AppState } from './types'
 
 describe('sync 网关令牌本机保留', () => {
-  it('applyPayload 不让远端覆盖本机网关令牌', () => {
+  it('applyPayload 剔除网关令牌（707 起令牌加密存本机专用键、不在状态里）', () => {
     const base = {
       version: 1, accounts: [], quotas: [], checkins: [], benefitMarks: [], usage: [],
       settings: { vaultInitialized: false, monthlyBudget: 0, checkinReminder: true, checkinProviders: [], alertDays: 7, defaultUnit: 'credit', unlockMethod: 'password', uiStyle: 'claude', uiMotion: true, unitPrices: {} },
@@ -43,7 +43,7 @@ describe('sync 网关令牌本机保留', () => {
     const local = { ...base, settings: { ...base.settings, gatewayToken: 'local-token' } } as AppState
     const remote = { ...base, settings: { ...base.settings, gatewayToken: 'remote-token' } } as AppState
     const out = applyPayload({ appState: remote, clientAt: '2026-11-20T00:00:00.000Z', clientId: 'x' } as never, local)
-    expect(out.settings.gatewayToken).toBe('local-token')
+    expect(out.settings.gatewayToken).toBeUndefined()
   })
 
   it('applyPayload 不让远端覆盖本机界面语言（语言不云同步）', () => {

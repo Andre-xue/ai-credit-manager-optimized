@@ -61,6 +61,9 @@ export const LOCAL_CIPHER_STORAGE_KEYS = [
   'acm.webdav.config.v1', 'acm.icloudsync.v1', 'acm.account.session.v1',
   'acm.steam.account.v1', 'acm.freegames.epic.v1', 'acm.watch.tmdb.v1',
   'acm.remote.mac.v1', 'acm.remote.phone.v1',
+  // v0.1.707（SEC-09/17/18）：远程桌面密码、网关令牌、邮件缓存改 L1 加密
+  'acm.remoteDesktop.self.v1', 'acm.gateway.token.v1',
+  'acm.mail.cache.v1', 'acm.mail.bodies.v1',
 ] as const
 
 const LOCAL_CIPHER_RE = /L1\.[A-Za-z0-9+/=_-]{8,}:/

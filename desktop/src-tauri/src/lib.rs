@@ -3766,9 +3766,165 @@ fn mcp_drain<R: std::io::Read + Send + 'static>(stream: R, buf: std::sync::Arc<s
     });
 }
 
+// ---- 写文件目录限制（v0.1.707，SEC-10） ----
+// 此前 write_file_to_dir/write_binary_to_dir/sync_file_* 的目录参数由前端
+// 任意传入，主界面脚本一旦失陷即可写用户可写的任意目录。口径：只许写
+// ①用户经系统目录选择框（choose_save_dir）亲自选定的目录——选定即由
+// Rust 登记进 ~/.ai-credit-manager/local-store/allowed-dirs.json（0600，
+// 前端无登记入口，脚本伪造不了）；②iCloud 同步目录（Rust 按固定路径
+// 推导并登记）；③App 数据目录 ~/.ai-credit-manager。校验时目录先
+// canonicalize 再做前缀判定（符号链接跳出不算），敏感目录
+// （.ssh/.gnupg/.aws/钥匙串等）即使用户选过也拒绝写入。
+// 存量用户旧版选定的保存/存储目录不在登记表里，升级后首次写入会被
+// 拒绝并明示重新选择一次目录（选择即登记，之后照常）。
+
+fn app_data_root() -> Option<std::path::PathBuf> {
+    let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE"))?;
+    Some(std::path::PathBuf::from(home).join(".ai-credit-manager"))
+}
+
+fn allowed_dirs_file() -> Option<std::path::PathBuf> {
+    app_data_root().map(|r| r.join("local-store").join("allowed-dirs.json"))
+}
+
+fn load_allowed_dirs() -> Vec<std::path::PathBuf> {
+    let mut dirs: Vec<std::path::PathBuf> = Vec::new();
+    if let Some(root) = app_data_root() {
+        if let Ok(c) = std::fs::canonicalize(&root) { dirs.push(c); } else { dirs.push(root); }
+    }
+    if let Some(file) = allowed_dirs_file() {
+        if let Ok(text) = std::fs::read_to_string(&file) {
+            if let Ok(serde_json::Value::Array(arr)) = serde_json::from_str::<serde_json::Value>(&text) {
+                for v in arr {
+                    if let Some(p) = v.as_str() {
+                        if let Ok(c) = std::fs::canonicalize(p) { dirs.push(c); }
+                    }
+                }
+            }
+        }
+    }
+    dirs
+}
+
+/// 登记用户亲自选定的目录（仅 choose_save_dir / icloud_drive_dir 调用，
+/// 不暴露给前端）。敏感目录不登记。
+fn register_allowed_dir(dir: &str) {
+    let Ok(canon) = std::fs::canonicalize(dir) else { return };
+    if is_sensitive_path(&canon) { return; }
+    let Some(file) = allowed_dirs_file() else { return };
+    let mut list: Vec<String> = Vec::new();
+    if let Ok(text) = std::fs::read_to_string(&file) {
+        if let Ok(serde_json::Value::Array(arr)) = serde_json::from_str::<serde_json::Value>(&text) {
+            list = arr.iter().filter_map(|v| v.as_str().map(|x| x.to_string())).collect();
+        }
+    }
+    let entry = canon.to_string_lossy().to_string();
+    if list.contains(&entry) { return; }
+    list.push(entry);
+    if list.len() > 64 { list.drain(0..list.len() - 64); }
+    let _ = write_sensitive_file_atomic(&file, &serde_json::Value::Array(
+        list.into_iter().map(serde_json::Value::String).collect(),
+    ).to_string());
+}
+
+/// 敏感目录判定：凭据/钥匙串类目录永不许写、永不许经 open 打开
+fn is_sensitive_path(canon: &std::path::Path) -> bool {
+    let parts: Vec<String> = canon.components()
+        .map(|c| c.as_os_str().to_string_lossy().to_lowercase())
+        .collect();
+    const SENSITIVE: [&str; 8] = [".ssh", ".gnupg", ".aws", ".kube", ".docker", "keychains", ".password-store", ".config/gcloud"];
+    for (i, part) in parts.iter().enumerate() {
+        if SENSITIVE.contains(&part.as_str()) { return true; }
+        if part == ".config" && parts.get(i + 1).map(|n| n == "gcloud").unwrap_or(false) { return true; }
+    }
+    false
+}
+
+/// 目录是否在允许范围内：canonicalize 后须等于或位于某个登记目录之下。
+/// 目录尚不存在时（sync_file_write 建子目录）以最近存在祖先 canonicalize
+/// 后判定，且剩余段不许含 .. 。
+fn dir_within_allowed(dir: &str, allowed: &[std::path::PathBuf]) -> Result<std::path::PathBuf, String> {
+    let path = std::path::Path::new(dir);
+    if !path.is_absolute() {
+        return Err("保存目录必须是绝对路径".into());
+    }
+    // 找最近存在祖先 canonicalize，剩余段逐段拼回（拒绝 .. 与根目录段）
+    let mut ancestor = path;
+    let mut rest: Vec<std::ffi::OsString> = Vec::new();
+    let canon_ancestor = loop {
+        match std::fs::canonicalize(ancestor) {
+            Ok(c) => break c,
+            Err(_) => {
+                match ancestor.file_name() {
+                    Some(name) => {
+                        if name == ".." { return Err("保存目录不合法".into()); }
+                        rest.push(name.to_os_string());
+                        ancestor = ancestor.parent().ok_or("保存目录不合法")?;
+                    }
+                    None => return Err("保存目录不存在".into()),
+                }
+            }
+        }
+    };
+    let mut canon = canon_ancestor;
+    for seg in rest.iter().rev() { canon.push(seg); }
+    if is_sensitive_path(&canon) {
+        return Err("该目录是敏感目录（凭据/钥匙串类），拒绝写入".into());
+    }
+    if allowed.iter().any(|a| canon == *a || canon.starts_with(a)) {
+        Ok(canon)
+    } else {
+        Err("该保存目录未经本机确认：请重新选择一次保存目录（在系统选择框里选定后即可正常写入）".into())
+    }
+}
+
+/// 写/读文件命令共用：校验目录并返回 canonical 目录
+fn checked_write_dir(dir: &str) -> Result<std::path::PathBuf, String> {
+    dir_within_allowed(dir, &load_allowed_dirs())
+}
+
+/// open_external_path 收敛（SEC-10）：只打开真实存在的文件/目录，
+/// 拒绝可执行/脚本/App 包（打开即运行）与敏感目录内文件。
+fn checked_open_path(path: &str) -> Result<std::path::PathBuf, String> {
+    let canon = std::fs::canonicalize(path).map_err(|_| "路径不存在，无法打开".to_string())?;
+    if is_sensitive_path(&canon) {
+        return Err("敏感目录内的文件不经此入口打开".into());
+    }
+    {
+        // .app/.workflow 等包是目录，扩展名检查不分文件/目录
+        const EXEC_EXTS: [&str; 16] = [
+            "app", "sh", "command", "exe", "bat", "cmd", "ps1", "vbs", "js", "jse",
+            "jar", "workflow", "automator", "scpt", "msi", "scr",
+        ];
+        if let Some(ext) = canon.extension().map(|e| e.to_string_lossy().to_lowercase()) {
+            if EXEC_EXTS.contains(&ext.as_str()) {
+                return Err("可执行文件/脚本/App 包不经此入口打开（请在访达里自行确认打开）".into());
+            }
+        }
+    }
+    if canon.is_file() {
+        // 无扩展名但带可执行位的普通文件同样拒绝（Unix）
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            if canon.extension().is_none() {
+                if let Ok(meta) = std::fs::metadata(&canon) {
+                    if meta.permissions().mode() & 0o111 != 0 {
+                        return Err("可执行文件不经此入口打开（请在访达里自行确认打开）".into());
+                    }
+                }
+            }
+        }
+    }
+    Ok(canon)
+}
+
 #[tauri::command]
 fn open_external_path(path: String) -> Result<(), String> {
-    // 用系统默认应用打开本机文件（文件管家「打开」按钮）：路径来自用户自己浏览的目录
+    // 用系统默认应用打开本机文件（文件管家「打开」按钮）：路径来自用户自己
+    // 浏览的目录；707 收敛：须真实存在、拒可执行/脚本/App 包与敏感目录
+    let checked = checked_open_path(&path)?;
+    let path = checked.to_string_lossy().to_string();
     #[cfg(target_os = "macos")]
     let mut cmd = { let mut c = std::process::Command::new("open"); c.arg(&path); c };
     #[cfg(target_os = "windows")]
@@ -3777,6 +3933,36 @@ fn open_external_path(path: String) -> Result<(), String> {
     let mut cmd = { let mut c = std::process::Command::new("xdg-open"); c.arg(&path); c };
     cmd.spawn().map_err(|e| format!("打开失败：{e}"))?;
     Ok(())
+}
+
+/// MCP 启动审计日志（v0.1.707，SEC-24）：每次启动追加一行到
+/// ~/.ai-credit-manager/local-store/mcp-audit.log（0600），含时间/id/
+/// 完整命令；日志封顶约 512KB，超限截断重写尾部。写日志失败不阻断启动
+/// （首次启动确认在前端、是主防线），但尽量落盘。
+fn mcp_audit_log(id: &str, command: &str, args: &[String]) {
+    use std::io::Write;
+    let Some(root) = app_data_root() else { return };
+    let dir = root.join("local-store");
+    if std::fs::create_dir_all(&dir).is_err() { return; }
+    restrict_dir_owner_only(&dir);
+    let file = dir.join("mcp-audit.log");
+    let ts = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let line = format!("{} id={} cmd={} {}\n", ts, id, command, args.join(" "));
+    if let Ok(meta) = std::fs::metadata(&file) {
+        if meta.len() > 512 * 1024 {
+            if let Ok(text) = std::fs::read_to_string(&file) {
+                let tail: String = text.chars().skip(text.chars().count().saturating_sub(256 * 1024)).collect();
+                let _ = std::fs::write(&file, tail);
+            }
+        }
+    }
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&file) {
+        let _ = f.write_all(line.as_bytes());
+    }
+    restrict_file_owner_only(&file);
 }
 
 #[tauri::command]
@@ -3798,6 +3984,7 @@ fn mcp_start(id: String, command: String, args: Vec<String>) -> Result<u32, Stri
         else { a.clone() }
     }).filter(|a| !(is_filesystem && a.starts_with('/') && !std::path::Path::new(a.as_str()).exists()))
     .collect();
+    mcp_audit_log(&id, &command, &args);
     let (cmd_path, child_path) = resolve_command(&command);
     let mut child = Command::new(&cmd_path)
         .args(&args)
@@ -3944,7 +4131,10 @@ async fn choose_save_dir() -> Result<Option<String>, String> {
             return Ok(None) // 用户取消
         }
         let path = String::from_utf8_lossy(&out.stdout).trim().to_string();
-        Ok(if path.is_empty() { None } else { Some(path) })
+        if path.is_empty() { return Ok(None); }
+        // v0.1.707（SEC-10）：用户在系统选择框亲自选定的目录登记进写白名单
+        register_allowed_dir(&path);
+        Ok(Some(path))
     }
     #[cfg(not(target_os = "macos"))]
     { Err("当前平台暂不支持选择保存目录，请使用默认下载".into()) }
@@ -3965,15 +4155,19 @@ fn safe_filename(filename: &str) -> Result<String, String> {
 /// Windows 为 iCloud for Windows 的 %USERPROFILE%\\iCloudDrive；目录不存在（未开启 iCloud Drive）返回 None
 #[tauri::command]
 fn icloud_drive_dir() -> Option<String> {
+    // v0.1.707（SEC-10）：iCloud 同步目录由 Rust 按固定路径推导，登记进
+    // 写白名单后 sync_file_* 才能写（前端传的任意目录仍被拒）
     if let Ok(home) = std::env::var("HOME") {
         let mac = format!("{home}/Library/Mobile Documents/com~apple~CloudDocs");
         if std::path::Path::new(&mac).is_dir() {
+            register_allowed_dir(&mac);
             return Some(mac);
         }
     }
     if let Ok(profile) = std::env::var("USERPROFILE") {
         let win = format!("{profile}\\iCloudDrive");
         if std::path::Path::new(&win).is_dir() {
+            register_allowed_dir(&win);
             return Some(win);
         }
     }
@@ -5128,7 +5322,7 @@ fn find_app_bundle(dir: &std::path::Path) -> Option<std::path::PathBuf> {
 #[tauri::command]
 async fn write_file_to_dir(dir: String, filename: String, content: String) -> Result<String, String> {
     use std::io::Write;
-    let path = std::path::Path::new(&dir).join(safe_filename(&filename)?);
+    let path = checked_write_dir(&dir)?.join(safe_filename(&filename)?);
     let mut f = std::fs::File::create(&path).map_err(|e| format!("创建文件失败：{}", e))?;
     f.write_all(content.as_bytes()).map_err(|e| format!("写入失败：{}", e))?;
     Ok(path.to_string_lossy().to_string())
@@ -5139,7 +5333,7 @@ async fn write_file_to_dir(dir: String, filename: String, content: String) -> Re
 async fn write_binary_to_dir(dir: String, filename: String, content_base64: String) -> Result<String, String> {
     use std::io::Write;
     let bytes = base64_decode(&content_base64)?;
-    let path = std::path::Path::new(&dir).join(safe_filename(&filename)?);
+    let path = checked_write_dir(&dir)?.join(safe_filename(&filename)?);
     let mut f = std::fs::File::create(&path).map_err(|e| format!("创建文件失败：{}", e))?;
     f.write_all(&bytes).map_err(|e| format!("写入失败：{}", e))?;
     Ok(path.to_string_lossy().to_string())
@@ -5150,7 +5344,7 @@ async fn write_binary_to_dir(dir: String, filename: String, content_base64: Stri
 /// 读取要等云端下载，在 async 命令里直接整读会堵住 async 运行时（Sonar rust:S7487 同族）。
 #[tauri::command]
 async fn sync_file_read(dir: String, filename: String) -> Result<Option<String>, String> {
-    let path = std::path::Path::new(&dir).join(safe_filename(&filename)?);
+    let path = checked_write_dir(&dir)?.join(safe_filename(&filename)?);
     tauri::async_runtime::spawn_blocking(move || {
         match std::fs::read_to_string(&path) {
             Ok(text) => Ok(Some(text)),
@@ -5166,8 +5360,9 @@ async fn sync_file_read(dir: String, filename: String) -> Result<Option<String>,
 #[tauri::command]
 async fn sync_file_write(dir: String, filename: String, content: String) -> Result<String, String> {
     use std::io::Write;
-    std::fs::create_dir_all(&dir).map_err(|e| format!("创建目录失败：{}", e))?;
-    let path = std::path::Path::new(&dir).join(safe_filename(&filename)?);
+    let checked = checked_write_dir(&dir)?;
+    std::fs::create_dir_all(&checked).map_err(|e| format!("创建目录失败：{}", e))?;
+    let path = checked.join(safe_filename(&filename)?);
     let mut f = std::fs::File::create(&path).map_err(|e| format!("创建文件失败：{}", e))?;
     f.write_all(content.as_bytes()).map_err(|e| format!("写入失败：{}", e))?;
     Ok(path.to_string_lossy().to_string())
@@ -11801,6 +11996,60 @@ mod agent_attachment_tests {
         assert!(agent_safe_join(base, std::path::Path::new("/etc/passwd")).is_err());
         assert!(agent_safe_join(base, std::path::Path::new("a\\..\\secret.txt")).is_err());
         assert!(agent_safe_join(base, std::path::Path::new("")).is_err());
+    }
+}
+
+#[cfg(test)]
+mod write_dir_guard_tests {
+    use super::*;
+
+    fn tmp_dir(tag: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("acm-guard-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::canonicalize(&dir).unwrap()
+    }
+
+    #[test]
+    fn dir_within_allowed_prefix_and_rejects_outside() {
+        let allowed = tmp_dir("allowed");
+        let outside = tmp_dir("outside");
+        let list = vec![allowed.clone()];
+        assert!(dir_within_allowed(allowed.to_str().unwrap(), &list).is_ok());
+        let sub = allowed.join("sub");
+        std::fs::create_dir_all(&sub).unwrap();
+        assert!(dir_within_allowed(sub.to_str().unwrap(), &list).is_ok());
+        // 尚不存在的子目录（sync 建目录）以祖先判定放行
+        assert!(dir_within_allowed(allowed.join("new/nested").to_str().unwrap(), &list).is_ok());
+        assert!(dir_within_allowed(outside.to_str().unwrap(), &list).is_err());
+        assert!(dir_within_allowed("relative/path", &list).is_err());
+        assert!(dir_within_allowed(allowed.join("../outside").to_str().unwrap(), &list).is_err());
+        let _ = std::fs::remove_dir_all(&allowed);
+        let _ = std::fs::remove_dir_all(&outside);
+    }
+
+    #[test]
+    fn sensitive_dirs_rejected_even_when_allowed() {
+        let base = tmp_dir("sens");
+        let ssh = base.join(".ssh");
+        std::fs::create_dir_all(&ssh).unwrap();
+        assert!(is_sensitive_path(&ssh));
+        assert!(dir_within_allowed(ssh.to_str().unwrap(), &[base.clone()]).is_err());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn checked_open_path_rejects_executables_and_missing() {
+        let base = tmp_dir("open");
+        let doc = base.join("报告.pdf");
+        std::fs::write(&doc, b"x").unwrap();
+        assert!(checked_open_path(doc.to_str().unwrap()).is_ok());
+        assert!(checked_open_path(base.to_str().unwrap()).is_ok());
+        let script = base.join("run.sh");
+        std::fs::write(&script, b"#!/bin/sh\n").unwrap();
+        assert!(checked_open_path(script.to_str().unwrap()).is_err());
+        assert!(checked_open_path(base.join("不存在.pdf").to_str().unwrap()).is_err());
+        let _ = std::fs::remove_dir_all(&base);
     }
 }
 

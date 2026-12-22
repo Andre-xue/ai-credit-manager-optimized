@@ -57,7 +57,10 @@ import { rankProvidersByValue, rankModelsByValue } from './core/valueRank'
 import { summarizeSubscriptions } from './core/subscriptions'
 import { summarizeByProject, projectSuggestions } from './core/projectStats'
 import { forecastMonthSpend } from './core/spendForecast'
-import { buildGatewayRoutes, gatewaySetRoutes, gatewayStart, gatewayStop, gatewayStatus, genGatewayToken, type GatewayStatusInfo } from './core/gateway'
+import { buildGatewayRoutes, gatewaySetRoutes, gatewayStart, gatewayStop, gatewayStatus, genGatewayToken, loadGatewayToken, saveGatewayToken, peekGatewayToken, type GatewayStatusInfo } from './core/gateway'
+import { hydrateRemoteHost, hydrateRemoteMac } from './core/remoteAccess'
+import { hydrateRemoteSelf } from './core/remoteSelf'
+import { hydrateMailCaches } from './core/mail'
 import { bindVaultPasswordNative, resolveBiometricVaultPassword, unbindVaultPasswordNative } from './core/biometric'
 import { copyKeyWithAutoClear } from './core/clipboard'
 import { buildBackup, parseBackup, type ParseBackupResult } from './core/backup'
@@ -1090,20 +1093,40 @@ function App() {
     void runPriceCheck(false, true)
   }, [runPriceCheck])
 
+  // ---- v0.1.707（SEC-09/17/18）：加密本机存储启动 hydrate + 存量迁移 ----
+  // 远程令牌/桌面密码/邮件缓存/网关令牌改设备密钥加密存；启动即解密进
+  // 内存并把存量明文迁成密文，组件同步读才不落空。网关令牌存量明文在
+  // 状态里：迁入加密键后从状态清除（落盘口径 store.stateForDisk 兜底）。
+  const encryptedHydrateRef = useRef(false)
+  useEffect(() => {
+    if (encryptedHydrateRef.current) return
+    encryptedHydrateRef.current = true
+    void (async () => {
+      await Promise.allSettled([hydrateRemoteHost(), hydrateRemoteMac(), hydrateRemoteSelf(), hydrateMailCaches(), loadGatewayToken()])
+      const legacyTok = stateRef.current.settings.gatewayToken
+      if (legacyTok) {
+        if (!peekGatewayToken()) saveGatewayToken(legacyTok)
+        setState(prev => updateSettings(prev, { gatewayToken: undefined }))
+      }
+    })()
+  }, [])
+
   // ---- 本地网关自动开启：解锁保险箱后（且设置开启）注册路由并启动（仅桌面端） ----
   const gatewayAutoRef = useRef(false)
   useEffect(() => {
     if (!sessionPwd) { gatewayAutoRef.current = false; return }
     if (gatewayAutoRef.current) return
     const st = stateRef.current
-    if (!('__TAURI_INTERNALS__' in window) || !st.settings.gatewayAutoStart || !st.settings.gatewayToken) return
+    if (!('__TAURI_INTERNALS__' in window) || !st.settings.gatewayAutoStart) return
     gatewayAutoRef.current = true
     void (async () => {
       try {
+        const tok = (await loadGatewayToken()) || st.settings.gatewayToken || ''
+        if (!tok) return
         const routes = await buildGatewayRoutes(st, sessionPwd)
         if (!Object.keys(routes).length) return
         await gatewaySetRoutes(routes)
-        await gatewayStart(st.settings.gatewayPort || 8787, st.settings.gatewayToken!)
+        await gatewayStart(st.settings.gatewayPort || 8787, tok)
       } catch { /* 网关是增强功能，失败静默 */ }
     })()
   }, [sessionPwd])
@@ -1999,8 +2022,10 @@ function App() {
           onClearAudit={() => { setState(s => ({ ...s, audit: [] })); notify('审计日志已清空') }}
           onImportBackup={(imported) => {
             try { localStorage.setItem('acm.state.pre-import-backup', JSON.stringify(state)) } catch { /* 存不下就忽略，不阻断导入 */ }
-            // 网关令牌是本机凭据、界面语言是本机偏好：导入备份不覆盖本机的这两项
-            setState({ ...imported, settings: { ...imported.settings, gatewayToken: state.settings.gatewayToken, language: state.settings.language } })
+            // 界面语言是本机偏好：导入备份不覆盖本机值。网关令牌 707 起
+            // 加密存本机专用键、不在状态里，导入不触碰、旧备份带入的
+            // 明文令牌字段直接剔除
+            setState({ ...imported, settings: { ...imported.settings, gatewayToken: undefined, language: state.settings.language } })
             lockSession()
             // 备份里的保险箱材料属于来源设备/旧密码：本机钥匙串托管的旧主密码随之失效，清掉避免下次启动白试
             void keychainDeleteMasterPassword()
@@ -5838,6 +5863,10 @@ function SettingsView({ state, onChange, notify, onOpenVault, onClear, onChangeP
   }
   // ---- 本地统一网关（仅桌面端） ----
   const [gwStatus, setGwStatus] = useState<GatewayStatusInfo | null>(null)
+  // v0.1.707（SEC-17）：网关令牌加密存本机专用键，不再进应用状态
+  const [gwToken, setGwToken] = useState(() => peekGatewayToken())
+  useEffect(() => { let live = true; void loadGatewayToken().then(tok => { if (live && tok) setGwToken(tok) }).catch(() => {}); return () => { live = false } }, [])
+  const patchGwToken = (tok: string) => { setGwToken(tok); saveGatewayToken(tok) }
   const [gwBusy, setGwBusy] = useState(false)
   const refreshGw = async () => { try { setGwStatus(await gatewayStatus()) } catch { setGwStatus(null) } }
   useEffect(() => { if (desktopShell) void refreshGw() }, [desktopShell])
@@ -5845,8 +5874,8 @@ function SettingsView({ state, onChange, notify, onOpenVault, onClear, onChangeP
     if (!sessionPwd) { notify('请先解锁保险箱，再开启网关（需要解密各账户的 Key 来注册路由）'); return }
     setGwBusy(true)
     try {
-      let tok = s.gatewayToken
-      if (!tok) { tok = genGatewayToken(); onChange({ gatewayToken: tok }) }
+      let tok = (await loadGatewayToken()) || gwToken
+      if (!tok) { tok = genGatewayToken(); patchGwToken(tok) }
       const routes = await buildGatewayRoutes(state, sessionPwd)
       const models = Object.keys(routes).length
       if (!models) { notify('没有可注册的模型：需要已配 Key、且平台在引擎目录里的账户'); setGwBusy(false); return }
@@ -6423,9 +6452,9 @@ function SettingsView({ state, onChange, notify, onOpenVault, onClear, onChangeP
             </SettingsRow>
             <SettingsRow title="访问令牌（工具里的 API Key 填这个）" desc="不是你的真实平台 Key；泄露了重新生成即可（生成后需重启网关生效）">
               <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
-                <input className="input" style={{ width: 190 }} value={s.gatewayToken ?? ''} placeholder={t('尚未生成')} onChange={e => onChange({ gatewayToken: e.target.value })} />
-                <button className="btn sm" onClick={() => onChange({ gatewayToken: genGatewayToken() })}>{t('生成')}</button>
-                <button className="btn sm" onClick={() => { void navigator.clipboard?.writeText(s.gatewayToken ?? ''); notify('令牌已复制') }}>{t('复制')}</button>
+                <input className="input" style={{ width: 190 }} value={gwToken} placeholder={t('尚未生成')} onChange={e => patchGwToken(e.target.value)} />
+                <button className="btn sm" onClick={() => patchGwToken(genGatewayToken())}>{t('生成')}</button>
+                <button className="btn sm" onClick={() => { void navigator.clipboard?.writeText(gwToken); notify('令牌已复制') }}>{t('复制')}</button>
               </div>
             </SettingsRow>
             <SettingsRow title="监听端口" desc="改端口后需停止再重新开启网关">

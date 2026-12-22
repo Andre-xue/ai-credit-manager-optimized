@@ -93,10 +93,11 @@ export function applyPayload(payload: SyncPayload, local: AppState): AppState {
   // 若云端已包含同一账户（用户开启了「同步本地模型账户」），以云端为准，不重复保留
   const remoteIds = new Set(payload.appState.accounts.map(a => a.id))
   const localAccounts = local.accounts.filter(a => isLocalProvider(a.providerId) && !remoteIds.has(a.id))
-  // 网关令牌与界面语言只认本机的：远端（已剥离）不覆盖本机值
+  // 界面语言只认本机的；网关令牌 v0.1.707 起不在状态里（加密存本机
+  // 专用键），合并结果一律剔除，远端旧状态带入的明文令牌不落地
   const withLocalToken = (s: AppState): AppState => ({
     ...s,
-    settings: { ...s.settings, gatewayToken: local.settings.gatewayToken, language: local.settings.language },
+    settings: { ...s.settings, gatewayToken: undefined, language: local.settings.language },
   })
   if (!localAccounts.length) return withLocalToken(payload.appState)
   const localIds = new Set(localAccounts.map(a => a.id))

@@ -29,18 +29,76 @@ export const ACCOUNT_DEFAULT_BASE = 'https://cube.xandr.asia'
 const BASE_KEY = 'acm.account.baseUrl.v1'
 const SESSION_KEY = 'acm.account.session.v1'
 
+export interface AccountBaseUrlCheck {
+  ok: boolean
+  /** 归一化后的地址（ok 时） */
+  url: string
+  /** 完整主机（含端口，保存前展示给用户确认） */
+  host: string
+  error?: string
+}
+
+const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '::1', '[::1]'])
+
+/**
+ * 账号服务器地址校验（v0.1.707，SEC-13）：此前任意字符串都接受，
+ * 登录令牌与同步数据会发往该地址。口径：默认只 https；http 只许本机
+ * 回环（本地调试）；非本机 http 一律拒绝；地址不得带账号密码/查询串/
+ * 片段。传空 = 恢复默认。
+ */
+export function validateAccountBaseUrl(v: string | null | undefined): AccountBaseUrlCheck {
+  const raw = (v ?? '').trim()
+  if (!raw) return { ok: true, url: ACCOUNT_DEFAULT_BASE, host: new URL(ACCOUNT_DEFAULT_BASE).host }
+  let u: URL
+  try { u = new URL(raw) } catch {
+    return { ok: false, url: '', host: '', error: '服务器地址不是合法 URL（示例：https://cube.xandr.asia）' }
+  }
+  if (u.username || u.password) {
+    return { ok: false, url: '', host: u.host, error: '服务器地址不能带账号密码' }
+  }
+  if (u.search || u.hash) {
+    return { ok: false, url: '', host: u.host, error: '服务器地址不能带查询参数或 # 片段' }
+  }
+  if (u.protocol === 'http:') {
+    if (!LOOPBACK_HOSTS.has(u.hostname.toLowerCase())) {
+      return { ok: false, url: '', host: u.host, error: `非本机服务器必须用 https（当前主机 ${u.host} 是 http，登录令牌与同步数据会明文传输，已拒绝保存）` }
+    }
+  } else if (u.protocol !== 'https:') {
+    return { ok: false, url: '', host: u.host, error: '服务器地址只支持 https（本机调试可用 http://127.0.0.1）' }
+  }
+  const url = (u.origin + u.pathname).replace(/\/+$/, '')
+  return { ok: true, url, host: u.host }
+}
+
 export function getAccountBaseUrl(): string {
   try {
     const v = localStorage.getItem(BASE_KEY)
-    if (v && v.trim()) return v.trim().replace(/\/+$/, '')
+    if (v && v.trim()) {
+      const check = validateAccountBaseUrl(v)
+      // 存量不合规地址（旧版存入的非本机 http 等）不再使用：回落默认，
+      // 界面经 accountBaseUrlIssue 明示，不静默把令牌发往明文地址
+      if (check.ok) return check.url
+    }
   } catch { /* 忽略 */ }
   return ACCOUNT_DEFAULT_BASE
 }
 
-/** 设置服务器地址覆盖（仅本机）；传空恢复默认。返回归一化后的实际地址。 */
-export function setAccountBaseUrlOverride(v: string | null): string {
+/** 存量地址不合规时的人话说明（合规/未设置返回空串），界面明示用 */
+export function accountBaseUrlIssue(): string {
   try {
-    if (v && v.trim()) localStorage.setItem(BASE_KEY, v.trim().replace(/\/+$/, ''))
+    const v = localStorage.getItem(BASE_KEY)
+    if (!v || !v.trim()) return ''
+    const check = validateAccountBaseUrl(v)
+    return check.ok ? '' : `已保存的服务器地址不合规（${check.error}），当前已回落默认 ${ACCOUNT_DEFAULT_BASE}，请改成 https 后重新保存`
+  } catch { return '' }
+}
+
+/** 设置服务器地址覆盖（仅本机）；传空恢复默认。不合规抛错明示原因。 */
+export function setAccountBaseUrlOverride(v: string | null): string {
+  const check = validateAccountBaseUrl(v)
+  if (!check.ok) throw new Error(check.error)
+  try {
+    if (v && v.trim()) localStorage.setItem(BASE_KEY, check.url)
     else localStorage.removeItem(BASE_KEY)
   } catch { /* 忽略 */ }
   return getAccountBaseUrl()

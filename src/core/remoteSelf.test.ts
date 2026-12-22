@@ -36,6 +36,9 @@ describe('随身桌面本机身份', () => {
   })
 
   it('密码校验按当前模式', () => {
+    // v0.1.707：本机身份加密存+内存缓存，清 localStorage 不重置内存身份；
+    // 显式切回随机模式再校验
+    saveRemoteSelf({ ...readRemoteSelf(), mode: 'random' })
     const self = readRemoteSelf()
     expect(verifyRemotePassword(self, self.randomPwd)).toBe(true)
     expect(verifyRemotePassword(self, 'wrong')).toBe(false)

@@ -32,6 +32,95 @@ export interface McpConnection {
 }
 
 const SERVERS_KEY = 'acm.mcp.servers.v1'
+const APPROVED_KEY = 'acm.mcp.approved.v1'
+
+/**
+ * MCP 首次启动确认（v0.1.707，SEC-24）：stdio MCP 是启动本机任意命令的
+ * 入口。某个命令+参数组合首次启动前必须经用户确认（完整命令展示），
+ * 批准按指纹记住；命令或参数改了指纹变化、重新确认。每次启动另由
+ * Rust 侧写审计日志（~/.ai-credit-manager/local-store/mcp-audit.log）。
+ */
+export function mcpCommandLine(cfg: McpServerConfig): string {
+  return [cfg.command ?? '', ...(cfg.args ?? [])].join(' ').trim()
+}
+
+export function mcpCommandFingerprint(cfg: McpServerConfig): string {
+  return JSON.stringify([cfg.command ?? '', cfg.args ?? []])
+}
+
+export function loadApprovedMcpCommands(): string[] {
+  try {
+    const arr = JSON.parse(localStorage.getItem(APPROVED_KEY) ?? '[]')
+    return Array.isArray(arr) ? arr.filter(v => typeof v === 'string') : []
+  } catch { return [] }
+}
+
+export function isMcpCommandApproved(cfg: McpServerConfig): boolean {
+  return loadApprovedMcpCommands().includes(mcpCommandFingerprint(cfg))
+}
+
+export function approveMcpCommand(cfg: McpServerConfig): void {
+  const fp = mcpCommandFingerprint(cfg)
+  const list = loadApprovedMcpCommands()
+  if (list.includes(fp)) return
+  try { localStorage.setItem(APPROVED_KEY, JSON.stringify([...list, fp].slice(-100))) } catch { /* 忽略 */ }
+}
+
+/** 首次启动确认弹窗（自包含 DOM，Tauri WebView 里 window.confirm 不可靠） */
+export function confirmMcpCommandStart(cfg: McpServerConfig): Promise<boolean> {
+  return new Promise(resolve => {
+    const overlay = document.createElement('div')
+    overlay.className = 'overlay'
+    overlay.style.zIndex = '9999'
+    const modal = document.createElement('div')
+    modal.className = 'modal'
+    modal.style.maxWidth = '520px'
+    const head = document.createElement('div')
+    head.className = 'modal-head'
+    const title = document.createElement('h3')
+    title.style.margin = '0'
+    title.textContent = '确认启动 MCP 服务器'
+    head.appendChild(title)
+    const body = document.createElement('div')
+    body.className = 'modal-body'
+    const p1 = document.createElement('p')
+    p1.style.cssText = 'font-size:13px;line-height:1.6'
+    p1.textContent = `「${cfg.name}」将以你的用户身份在本机启动下面的命令。只确认你自己配置、来源可信的命令；命令或参数变更后会重新确认，每次启动都会记审计日志。`
+    const code = document.createElement('code')
+    code.style.cssText = 'display:block;font-size:12.5px;word-break:break-all;background:var(--surface-2, rgba(127,127,127,.12));padding:10px;border-radius:8px'
+    code.textContent = mcpCommandLine(cfg)
+    body.append(p1, code)
+    const foot = document.createElement('div')
+    foot.className = 'modal-foot'
+    const cancel = document.createElement('button')
+    cancel.className = 'btn'
+    cancel.textContent = '取消'
+    const ok = document.createElement('button')
+    ok.className = 'btn primary'
+    ok.textContent = '确认启动'
+    foot.append(cancel, ok)
+    modal.append(head, body, foot)
+    overlay.appendChild(modal)
+    const done = (v: boolean) => { overlay.remove(); resolve(v) }
+    cancel.onclick = () => done(false)
+    ok.onclick = () => done(true)
+    overlay.onmousedown = e => { if (e.target === overlay) done(false) }
+    document.body.appendChild(overlay)
+    ok.focus()
+  })
+}
+
+/** stdio 启动前过确认门：已批准直接放行，首次弹窗、拒绝抛错明示 */
+export async function ensureMcpCommandApproved(
+  cfg: McpServerConfig,
+  confirmFn: (cfg: McpServerConfig) => Promise<boolean> = confirmMcpCommandStart,
+): Promise<void> {
+  if (cfg.transport !== 'stdio') return
+  if (isMcpCommandApproved(cfg)) return
+  const ok = await confirmFn(cfg)
+  if (!ok) throw new Error(`已取消启动 MCP 服务器「${cfg.name}」：命令未经确认（${mcpCommandLine(cfg)}）`)
+  approveMcpCommand(cfg)
+}
 export const MCP_EVENT = 'acm-mcp-changed'
 
 function emitMcpChanged(): void {
@@ -230,6 +319,7 @@ class McpClient {
   async connect(): Promise<{ tools: McpTool[]; serverInfo?: string }> {
     if (this.cfg.transport === 'stdio') {
       if (!isDesktopShell()) throw new Error('stdio 类型的 MCP 服务器只能在桌面端运行')
+      await ensureMcpCommandApproved(this.cfg)
       await tauriInvoke('mcp_start', { id: this.cfg.id, command: this.cfg.command ?? '', args: this.cfg.args ?? [] })
       // 轮询 stdout 行
       this.pollTimer = window.setInterval(() => {

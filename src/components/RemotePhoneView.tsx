@@ -9,7 +9,7 @@ import { nativeTtsAvailable, nativeTtsSpeak, nativeTtsStop } from '../core/nativ
 import { MarkdownText } from './MarkdownText'
 import { wakeMac } from '../core/wol'
 import {
-  enqueueDispatch, loadDispatchQueue, loadRemoteHost, saveRemoteHost,
+  enqueueDispatch, loadDispatchQueue, loadRemoteHost, saveRemoteHost, hydrateRemoteHost,
   REMOTE_DEFAULT_RELAY,
   type RemoteHostRecord,
 } from '../core/remoteAccess'
@@ -86,6 +86,12 @@ interface RemoteDetail {
 
 export function RemotePhoneView({ speechDeps }: { speechDeps?: SpeechCloudDeps }) {
   const [host, setHost] = useState<RemoteHostRecord | null>(() => loadRemoteHost())
+  // v0.1.707（SEC-09）：配对记录加密存，挂载先解密刷新
+  useEffect(() => {
+    let live = true
+    void hydrateRemoteHost().then(h => { if (live && h) setHost(h) }).catch(() => {})
+    return () => { live = false }
+  }, [])
   const [probe, setProbe] = useState<RemoteProbe | null>(null)
   const [tasks, setTasks] = useState<RemoteTaskView[]>([])
   const [detail, setDetail] = useState<RemoteDetail | null>(null)

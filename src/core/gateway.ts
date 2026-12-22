@@ -6,6 +6,7 @@ import type { AppState } from './types'
 import { PROVIDER_MAP } from '../data/providers'
 import { enginesFor } from '../data/engines'
 import { decryptSecret } from './crypto'
+import { createEncryptedJsonStore } from './encryptedLocal'
 
 export interface GatewayRouteIn {
   baseUrl: string
@@ -63,6 +64,27 @@ export async function gatewayStop(): Promise<void> {
 
 export async function gatewayStatus(): Promise<GatewayStatusInfo> {
   return tauriInvoke()('gateway_status') as Promise<GatewayStatusInfo>
+}
+
+// v0.1.707（SEC-17）：网关令牌此前明文存应用状态 acm.state.v1（同步/备份
+// 虽已剔除，本机状态里仍是明文）。改设备密钥加密存本机专用键，状态里
+// 不再保存；存量状态里的明文令牌由 App 启动时迁入后从状态清除。
+const gatewayTokenStore = createEncryptedJsonStore<string>('acm.gateway.token.v1', () => '')
+
+/** 读网关令牌（解密后）；未生成返回空串 */
+export async function loadGatewayToken(): Promise<string> {
+  return gatewayTokenStore.hydrate()
+}
+
+/** 保存网关令牌（加密落盘）；传空串清除 */
+export function saveGatewayToken(tok: string): void {
+  if (tok) gatewayTokenStore.save(tok)
+  else gatewayTokenStore.clear()
+}
+
+/** 同步读内存中的令牌（hydrate 后有效；设置页初始化用，空串=未生成/未 hydrate） */
+export function peekGatewayToken(): string {
+  return gatewayTokenStore.load()
 }
 
 export function genGatewayToken(): string {

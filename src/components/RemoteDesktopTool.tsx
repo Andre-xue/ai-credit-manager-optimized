@@ -6,9 +6,9 @@ import { isDesktopApp, isNativeApp } from '../core/openExternal'
 import { ScreenRemoteView } from './ScreenRemoteView'
 import { DesktopSessionView } from './DesktopSessionView'
 import { lookupDesktopSignaling, registerDesktopSignaling } from '../core/desktopSession'
-import { loadRemoteHost, REMOTE_DEFAULT_PORT } from '../core/remoteAccess'
+import { loadRemoteHost, hydrateRemoteHost, REMOTE_DEFAULT_PORT } from '../core/remoteAccess'
 import { parseRemoteAddr } from '../core/remoteClient'
-import { readRemoteSelf, saveRemoteSelf, genRemotePassword, formatRemoteId, activeRemotePassword, type RemoteSelfInfo } from '../core/remoteSelf'
+import { readRemoteSelf, saveRemoteSelf, hydrateRemoteSelf, genRemotePassword, formatRemoteId, activeRemotePassword, type RemoteSelfInfo } from '../core/remoteSelf'
 import {
   listRemoteDevices, addRemoteDevice, removeRemoteDevice, patchRemoteDevice,
   type RemoteDevice,
@@ -56,7 +56,7 @@ export function RemoteDesktopTool({ notify, onBack }: { notify: (m: string) => v
   }
   // 本机 ID/密码同步给 Rust 握手校验 + 信令登记（改密码立即生效）
   useEffect(() => {
-    if (!desktop) return
+    if (!desktop || !self.id) return
     void invokeCmd('remote_desktop_set_self', { id: self.id, password: activeRemotePassword(self) }).catch(() => {})
     void invokeCmd<string>('remote_local_ip').then(ip => {
       if (ip) void registerDesktopSignaling(self.id, `${ip}:${REMOTE_DEFAULT_PORT}`)
@@ -65,6 +65,13 @@ export function RemoteDesktopTool({ notify, onBack }: { notify: (m: string) => v
   }, [desktop, self])
 
 
+  // v0.1.707（SEC-09）：本机身份加密存，挂载先解密刷新（首屏可能是占位）
+  useEffect(() => {
+    let live = true
+    void hydrateRemoteSelf().then(v => { if (live && v.id) setSelf(v) }).catch(() => {})
+    void hydrateRemoteHost().catch(() => {})
+    return () => { live = false }
+  }, [])
   const saveSelf = (next: RemoteSelfInfo) => { setSelf(next); saveRemoteSelf(next) }
   const refresh = () => setDevices(listRemoteDevices())
   const copy = (text: string, msg: string) => {

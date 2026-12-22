@@ -169,6 +169,13 @@ function isQuotaError(e: unknown): boolean {
  * 可弃缓存重试一次（691 同口径，只清可重拉缓存）、仍失败明示并返回
  * false，pending 保留待重试。损坏冻结期间一律不写（BUG-01）。
  */
+/** v0.1.707（SEC-17）：网关令牌改加密存本机专用键，状态落盘一律剔除，
+ * 存量明文令牌由 App 启动迁移后清除、此后状态里不再出现。 */
+function stateForDisk(state: AppState): AppState {
+  if (!state.settings.gatewayToken) return state
+  return { ...state, settings: { ...state.settings, gatewayToken: undefined } }
+}
+
 export function saveState(state: AppState): boolean {
   if (corruption) {
     setSaveIssue({
@@ -180,7 +187,7 @@ export function saveState(state: AppState): boolean {
   }
   let text = ''
   try {
-    text = JSON.stringify(state)
+    text = JSON.stringify(stateForDisk(state))
     localStorage.setItem(STORAGE_KEY, text)
     setSaveIssue(null)
     return true
@@ -210,7 +217,7 @@ export function saveState(state: AppState): boolean {
  * 不假装重建成功。
  */
 export function confirmRebuildState(state: AppState): boolean {
-  const text = JSON.stringify(state)
+  const text = JSON.stringify(stateForDisk(state))
   try {
     localStorage.setItem(STORAGE_KEY, text)
   } catch (e) {

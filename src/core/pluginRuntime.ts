@@ -7,8 +7,11 @@
 // - acm.storage：插件私有 localStorage 命名空间。
 // - acm.digest：脱敏数据摘要（与 AI 助手「引用我的数据」同一份，绝不含密钥）。
 // - acm.notify / acm.openUrl。
-// 余额适配器：宿主在保险箱解锁后把单个账户的明文 Key 作为一次性调用参数传入沙箱，
-// 插件代码注册的 fetchBalance(ctx) 用 ctx.http（仍受白名单约束）查官方接口并返回结构化结果。
+// 余额适配器（v0.1.707 SEC-12 改宿主代发）：明文 Key 不再进沙箱。
+// ctx.apiKey 只是占位符，插件拼进 URL/请求头/请求体后经 ctx.http 回到
+// 宿主，宿主校验域名白名单后才把占位符替换成真实 Key 发出，响应文本
+// 里若回显 Key 先擦除再交回插件。插件仍能以该 Key 向清单白名单域名
+// 发请求（查余额的必要能力），安装确认页明示这一口径。
 // ============================================================
 import type { AppState, DataSourceAdapter } from './types'
 import { PROVIDER_MAP } from '../data/providers'
@@ -19,6 +22,24 @@ import {
 } from './plugins'
 import { buildDataDigest } from './dataDigest'
 import { isNativeApp } from './openExternal'
+
+/** 插件拿到的 Key 占位符（真实 Key 只在宿主内存，见文件头注） */
+export const PLUGIN_KEY_PLACEHOLDER = '__ACM_ACCOUNT_KEY__'
+
+/** 把占位符替换成真实 Key（纯函数可测）；无占位符原样返回 */
+export function substitutePluginKey(text: string, apiKey: string): string {
+  return text.split(PLUGIN_KEY_PLACEHOLDER).join(apiKey)
+}
+
+export function containsPluginKeyPlaceholder(text: string): boolean {
+  return text.includes(PLUGIN_KEY_PLACEHOLDER)
+}
+
+/** 响应文本擦除真实 Key 回显，防止插件借服务器回显拿到 Key 本体 */
+export function scrubPluginKey(text: string, apiKey: string): string {
+  if (!apiKey) return text
+  return text.split(apiKey).join(PLUGIN_KEY_PLACEHOLDER)
+}
 
 // ---------------- 宿主回调（App 注入：通知与状态源） ----------------
 let notifyHandler: ((msg: string) => void) | null = null
@@ -125,26 +146,56 @@ function tauriInvokeRaw(cmd: string, args: Record<string, unknown>): Promise<unk
 
 interface HttpOpts { method?: string; headers?: Record<string, string>; body?: string }
 
-async function hostHttp(plugin: InstalledPlugin, url: string, opts: HttpOpts): Promise<{ status: number; text: string }> {
+async function hostHttp(
+  plugin: InstalledPlugin, url: string, opts: HttpOpts, activeKey: string,
+): Promise<{ status: number; text: string }> {
   if (!plugin.manifest.permissions.includes('network')) throw new Error('插件未声明 network 权限')
   if (!isHostAllowed(url, plugin.manifest.hosts)) throw new Error(`域名不在插件白名单内：${safeHost(url)}`)
   const method = (opts.method ?? 'GET').toUpperCase()
-  const headers = opts.headers ?? {}
-  if (isDesktopShell()) return pluginHttpDesktop(url, method, headers, opts.body)
-  if (isNativeApp()) {
-    const { CapacitorHttp } = await import('@capacitor/core')
-    const res = await CapacitorHttp.request({ url, method, headers, data: opts.body, responseType: 'text' })
-    return { status: res.status, text: typeof res.data === 'string' ? res.data : JSON.stringify(res.data ?? '') }
+  // 宿主代发注入：占位符只在本次余额查询的白名单请求里换成真实 Key；
+  // 面板等无 Key 上下文里出现占位符直接拒绝，不发半截请求
+  const headerEntries = Object.entries(opts.headers ?? {})
+  const usesKey = containsPluginKeyPlaceholder(url)
+    || headerEntries.some(([, v]) => containsPluginKeyPlaceholder(String(v)))
+    || containsPluginKeyPlaceholder(opts.body ?? '')
+  if (usesKey && !activeKey) {
+    throw new Error('该请求引用了账户 Key 占位符，但当前不在余额查询上下文中，宿主未注入 Key')
   }
-  const res = await fetch(url, { method, headers, body: opts.body })
-  return { status: res.status, text: await res.text() }
+  const finalUrl = usesKey ? substitutePluginKey(url, activeKey) : url
+  const headers: Record<string, string> = {}
+  for (const [k, v] of headerEntries) headers[k] = usesKey ? substitutePluginKey(String(v), activeKey) : String(v)
+  const body = opts.body !== undefined && usesKey ? substitutePluginKey(opts.body, activeKey) : opts.body
+  let result: { status: number; text: string }
+  if (isDesktopShell()) {
+    result = await pluginHttpDesktop(finalUrl, method, headers, body)
+  } else if (isNativeApp()) {
+    const { CapacitorHttp } = await import('@capacitor/core')
+    const res = await CapacitorHttp.request({ url: finalUrl, method, headers, data: body, responseType: 'text' })
+    result = { status: res.status, text: typeof res.data === 'string' ? res.data : JSON.stringify(res.data ?? '') }
+  } else {
+    const res = await fetch(finalUrl, { method, headers, body })
+    result = { status: res.status, text: await res.text() }
+  }
+  if (activeKey) {
+    const withHeaders = result as { status: number; text: string; headers?: Record<string, string> }
+    result = {
+      ...result,
+      text: scrubPluginKey(result.text, activeKey),
+      ...(withHeaders.headers
+        ? { headers: Object.fromEntries(Object.entries(withHeaders.headers).map(([k, v]) => [k, scrubPluginKey(String(v), activeKey)])) }
+        : {}),
+    } as typeof result
+  }
+  return result
 }
 
 function safeHost(url: string): string {
   try { return new URL(url).hostname } catch { return url }
 }
 
-async function hostRpc(plugin: InstalledPlugin, method: string, args: Record<string, unknown>): Promise<unknown> {
+async function hostRpc(
+  plugin: InstalledPlugin, method: string, args: Record<string, unknown>, activeKey = '',
+): Promise<unknown> {
   switch (method) {
     case 'notify': {
       if (!plugin.manifest.permissions.includes('notify')) throw new Error('插件未声明 notify 权限')
@@ -170,11 +221,12 @@ async function hostRpc(plugin: InstalledPlugin, method: string, args: Record<str
       return pluginSettingsValues(plugin)
     }
     case 'http': {
-      return hostHttp(plugin, String(args.url ?? ''), (args.opts ?? {}) as HttpOpts)
+      return hostHttp(plugin, String(args.url ?? ''), (args.opts ?? {}) as HttpOpts, activeKey)
     }
     case 'openUrl': {
       if (!plugin.manifest.permissions.includes('openUrl')) throw new Error('插件未声明 openUrl 权限')
       const url = String(args.url ?? '')
+      if (containsPluginKeyPlaceholder(url)) throw new Error('链接里不能带账户 Key 占位符')
       if (!/^https?:\/\//i.test(url)) throw new Error('只允许打开 http(s) 链接')
       if (isDesktopShell()) {
         const w = window as unknown as { __TAURI_INTERNALS__?: { invoke?: (c: string, a: Record<string, unknown>) => Promise<unknown> } }
@@ -195,6 +247,8 @@ interface FrameHandle {
   iframe: HTMLIFrameElement
   nonce: string
   plugin: InstalledPlugin
+  /** 本次余额查询的真实 Key（只在宿主内存，查询结束即清；插件只见占位符） */
+  activeKey: string
   ready: Promise<void>
   callSeq: number
   pendingCalls: Map<string, { resolve: (v: unknown) => void; reject: (e: Error) => void }>
@@ -219,6 +273,7 @@ function createFrame(plugin: InstalledPlugin, visible: boolean): FrameHandle {
     iframe.style.display = 'none'
   }
   const pendingCalls = new Map<string, { resolve: (v: unknown) => void; reject: (e: Error) => void }>()
+  const frameActiveKey = { value: '' }
   let readyResolve!: () => void
   const ready = new Promise<void>(r => { readyResolve = r })
   const onMessage = (ev: MessageEvent) => {
@@ -227,7 +282,7 @@ function createFrame(plugin: InstalledPlugin, visible: boolean): FrameHandle {
     if (!d || d.nonce !== nonce) return
     if (d.kind === 'acm-ready') readyResolve()
     else if (d.kind === 'acm-rpc' && typeof d.id === 'string') {
-      void hostRpc(plugin, String(d.method), (d.args ?? {}) as Record<string, unknown>).then(
+      void hostRpc(plugin, String(d.method), (d.args ?? {}) as Record<string, unknown>, frameActiveKey.value).then(
         v => iframe.contentWindow?.postMessage({ kind: 'acm-rpc-result', nonce, id: d.id, ok: true, value: v }, '*'),
         // Tauri invoke 失败时 reject 的是 Rust 返回的字符串而非 Error 对象，
         // 取 e.message 会得到 undefined、真错误被吞成 'RPC failed'（v0.1.287 修复）
@@ -278,6 +333,8 @@ function createFrame(plugin: InstalledPlugin, visible: boolean): FrameHandle {
   }
   const handle: FrameHandle = {
     iframe, nonce, plugin, ready,
+    get activeKey() { return frameActiveKey.value },
+    set activeKey(v: string) { frameActiveKey.value = v },
     callSeq: 0,
     pendingCalls,
     destroy: () => {
@@ -324,15 +381,18 @@ export async function runPluginBalanceAdapter(plugin: InstalledPlugin, providerI
     await withTimeout(frame.ready, 6000, '插件加载超时')
     const id = `c${++frame.callSeq}`
     const result = new Promise<unknown>((resolve, reject) => frame.pendingCalls.set(id, { resolve, reject }))
+    // 真实 Key 只留宿主内存供代发注入；进沙箱的只有占位符
+    frame.activeKey = apiKey
     frame.iframe.contentWindow?.postMessage({
       kind: 'acm-call', nonce: frame.nonce, id, method: 'fetchBalance',
-      providerId, apiKey, baseUrl: PROVIDER_MAP[providerId]?.apiBaseUrl ?? '',
+      providerId, apiKey: PLUGIN_KEY_PLACEHOLDER, baseUrl: PROVIDER_MAP[providerId]?.apiBaseUrl ?? '',
       settings: pluginSettingsValues(plugin),
     }, '*')
     const v = await withTimeout(result, 30000, '插件查询超时（30 秒）')
     if (!v || typeof v !== 'object') throw new Error('插件适配器没有返回有效的余额结果')
     return v as PluginBalanceResult
   } finally {
+    frame.activeKey = ''
     frame.destroy()
   }
 }

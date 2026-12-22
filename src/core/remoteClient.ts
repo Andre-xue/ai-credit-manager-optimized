@@ -3,7 +3,7 @@
 // 与 Mac 侧同一套 E2EE：消息在手机上加密、中转只见密文、Mac 上解密。
 import {
   decryptEnvelope, encryptEnvelope, generateEcdhKeyPair,
-  loadDispatchQueue, loadRemoteHost, randomHex, saveDispatchQueue, saveRemoteHost,
+  loadDispatchQueue, loadRemoteHost, hydrateRemoteHost, randomHex, saveDispatchQueue, saveRemoteHost,
   sha256Hex, sealSharedKey, unsealSharedKey, REMOTE_DEFAULT_PORT,
   normalizePairCode, openPairResult, deviceProof,
   type RemoteEnvelope, type RemoteHostRecord, type RemoteKeyPair, type RemoteResponse,
@@ -510,7 +510,7 @@ async function sendViaRelay(host: RemoteHostRecord, envelope: RemoteEnvelope): P
 
 /** 发送一个远程动作：智能通道顺序局域网 → Tailscale → 中转 */
 export async function sendRemote(action: string, payload?: Record<string, unknown>, prefer?: 'lan' | 'tailscale' | 'relay'): Promise<RemoteResponse> {
-  const host = loadRemoteHost()
+  const host = loadRemoteHost() ?? await hydrateRemoteHost().catch(() => null)
   if (!host) throw new RemoteSendError('remote', '尚未配对 Mac')
   const key = await hostKey(host)
   const req = { id: `r-${randomHex(6)}`, action, payload }

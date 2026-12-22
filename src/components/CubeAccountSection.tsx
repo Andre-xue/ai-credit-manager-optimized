@@ -9,7 +9,8 @@ import { useEffect, useRef, useState } from 'react'
 import { Camera, Loader2, QrCode, X } from 'lucide-react'
 import jsQR from 'jsqr'
 import {
-  getAccountBaseUrl, setAccountBaseUrlOverride, bindPasskey, fetchMyDevices,
+  getAccountBaseUrl, setAccountBaseUrlOverride, validateAccountBaseUrl, accountBaseUrlIssue,
+  bindPasskey, fetchMyDevices,
   qrConfirm, parseQrTicket, AccountApiError,
   passkeyBindVisible, passkeyWebOnlyNote,
   fetchProviders, bindIdentity, telegramBind, telegramTicketStart, runTelegramTicketFlow,
@@ -69,7 +70,23 @@ export function CubeSyncSectionBody({ cubeUser, accountSyncText, altSyncing, onL
   onSyncNow: () => void
 }) {
   const [base, setBase] = useState(() => getAccountBaseUrl())
-  const [baseMsg, setBaseMsg] = useState('')
+  const [baseMsg, setBaseMsg] = useState(() => accountBaseUrlIssue())
+  // v0.1.707（SEC-13）：保存前展示完整主机，主机变化须二次点击确认
+  const [pendingBase, setPendingBase] = useState('')
+  const saveBase = () => {
+    const check = validateAccountBaseUrl(base)
+    if (!check.ok) { setBaseMsg(check.error ?? '地址不合规'); setPendingBase(''); return }
+    const currentHost = validateAccountBaseUrl(getAccountBaseUrl()).host
+    if (check.host !== currentHost && pendingBase !== check.url) {
+      setPendingBase(check.url)
+      setBaseMsg(`将保存为 ${check.url}（完整主机 ${check.host}）：登录令牌与同步数据将发往该主机，确认无误再点一次「保存」`)
+      return
+    }
+    try {
+      const v = setAccountBaseUrlOverride(base)
+      setBase(v); setPendingBase(''); setBaseMsg(`已保存（主机 ${validateAccountBaseUrl(v).host}）`)
+    } catch (e) { setBaseMsg(e instanceof Error ? e.message : String(e)) }
+  }
   return (
     <div>
       <div style={rowWrap}>
@@ -89,11 +106,11 @@ export function CubeSyncSectionBody({ cubeUser, accountSyncText, altSyncing, onL
       <div style={rowWrap}>
         <div style={rowText}>
           <div style={rowTitle}>服务器地址</div>
-          <div style={rowDesc}>默认 cube.xandr.asia；自建了同款账号服务可改这里。只保存在本机，不进同步与备份{baseMsg ? ` · ${baseMsg}` : ''}</div>
+          <div style={rowDesc}>默认 cube.xandr.asia；自建了同款账号服务可改这里（只支持 https，本机调试可用 http://127.0.0.1）。只保存在本机，不进同步与备份{baseMsg ? ` · ${baseMsg}` : ''}</div>
         </div>
         <div style={{ display: 'flex', gap: 6, flexShrink: 0 }}>
-          <input className="input" style={{ width: 210 }} value={base} onChange={e => { setBase(e.target.value); setBaseMsg('') }} placeholder="https://cube.xandr.asia" />
-          <button className="btn sm" onClick={() => { const v = setAccountBaseUrlOverride(base); setBase(v); setBaseMsg('已保存') }}>保存</button>
+          <input className="input" style={{ width: 210 }} value={base} onChange={e => { setBase(e.target.value); setBaseMsg(''); setPendingBase('') }} placeholder="https://cube.xandr.asia" />
+          <button className="btn sm" onClick={saveBase}>{pendingBase ? '确认保存' : '保存'}</button>
         </div>
       </div>
       <p className="set-note">登录令牌只保存在本机（设备密钥加密），不进任何同步与备份；账号密码不落盘。与保险箱主密码是两套体系，互不影响。</p>

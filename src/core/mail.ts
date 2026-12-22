@@ -6,6 +6,7 @@
 
 import DOMPurify from 'dompurify'
 import { encryptLocalSecret, decryptStoredSecret, isLegacyCipher, migrateCipherValue } from './deviceKey'
+import { createEncryptedJsonStore } from './encryptedLocal'
 import { isDesktopApp, openExternal } from './openExternal'
 import { pluginHttpDesktop } from './plugins'
 
@@ -200,8 +201,8 @@ function writeJsonStrict(key: string, value: unknown, errLabel: string): void {
   }
   if (attempt()) return
   // 凭据不可再生、正文/头部缓存可再生：清掉让路后重试一次
-  try { localStorage.removeItem(BODIES_KEY) } catch { /* 忽略 */ }
-  try { localStorage.removeItem(CACHE_KEY) } catch { /* 忽略 */ }
+  // v0.1.707：缓存改加密存，清缓存须连内存一起清，否则落盘队列会写回
+  clearMailCaches()
   if (attempt()) return
   throw new Error(`${errLabel}：本机存储空间不足，清掉邮件正文缓存后仍写不下（请清理本机存储后重试）`)
 }
@@ -253,10 +254,11 @@ export async function removeMailAccount(id: string): Promise<void> {
     accounts.splice(idx, 1)
     return { result: undefined, dirty: true }
   })
-  const cache = readJson<Record<string, MailAccountCache>>(CACHE_KEY, {})
+  await hydrateMailCaches().catch(() => {})
+  const cache = loadMailCache()
   delete cache[id]
-  writeJson(CACHE_KEY, cache)
-  dropCachedBodies(Object.keys(readJson<Record<string, CachedBody>>(BODIES_KEY, {})).filter(k => k.startsWith(`${id}|`)))
+  saveMailCache(cache)
+  dropCachedBodies(Object.keys(mailBodiesStore.load()).filter(k => k.startsWith(`${id}|`)))
 }
 
 export async function loadMailSecret(id: string, pwd?: string): Promise<MailSecret | null> {
@@ -433,8 +435,25 @@ export interface MailAccountCache {
   updatedAt: number
 }
 
+// v0.1.707（SEC-18）：邮件列表/正文缓存此前明文 JSON 存 localStorage，
+// 改设备密钥加密存；存量明文首次 hydrate 迁成密文。退出/清缓存走
+// clearMailCaches（内存+落盘一起清）。
+const mailCacheStore = createEncryptedJsonStore<Record<string, MailAccountCache>>(CACHE_KEY, () => ({}))
+const mailBodiesStore = createEncryptedJsonStore<Record<string, CachedBody>>(BODIES_KEY, () => ({}))
+
+/** 解密并迁移邮件缓存；邮件页挂载与同步入口先 await */
+export async function hydrateMailCaches(): Promise<void> {
+  await Promise.all([mailCacheStore.hydrate(), mailBodiesStore.hydrate()])
+}
+
+/** 清空邮件列表与正文缓存（内存与落盘密文一起清；缓存可重新同步） */
+export function clearMailCaches(): void {
+  mailCacheStore.clear()
+  mailBodiesStore.clear()
+}
+
 export function loadMailCache(): Record<string, MailAccountCache> {
-  return readJson<Record<string, MailAccountCache>>(CACHE_KEY, {})
+  return mailCacheStore.load()
 }
 export function saveMailCache(cache: Record<string, MailAccountCache>): void {
   // 每账户最多留最新 300 封，防止 localStorage 膨胀
@@ -442,7 +461,7 @@ export function saveMailCache(cache: Record<string, MailAccountCache>): void {
   for (const [id, c] of Object.entries(cache)) {
     trimmed[id] = { ...c, messages: [...c.messages].sort((a, b) => b.date - a.date).slice(0, 300) }
   }
-  writeJson(CACHE_KEY, trimmed)
+  mailCacheStore.save(trimmed)
 }
 
 export function loadCategoryOverrides(): Record<string, MailCategory> {
@@ -1788,6 +1807,7 @@ export interface MailSyncOutcome {
 
 /** 连接并同步一个账户（全部文件夹的头部，统一进缓存）；失败返回服务器真实原因 */
 export async function mailSyncAccount(account: MailAccountMeta, pwd: string, headerLimit = 60): Promise<MailSyncOutcome> {
+  await hydrateMailCaches().catch(() => {})
   try {
     const session = await mailEnsureConnected(account, pwd)
     // v0.1.459：Graph 账户同步——文件夹/计数与逐文件夹邮件头都走 Graph REST，
@@ -1953,26 +1973,25 @@ const BODY_CACHE_MAX_CHARS = 256_000
 export const MAIL_PREFETCH_COUNT = 8
 
 export function loadCachedBody(key: string): MailBodyResult | null {
-  const all = readJson<Record<string, CachedBody>>(BODIES_KEY, {})
-  return all[key]?.body ?? null
+  return mailBodiesStore.load()[key]?.body ?? null
 }
 
 export function saveCachedBody(key: string, body: MailBodyResult): void {
   try {
     if (JSON.stringify(body).length > BODY_CACHE_MAX_CHARS) return // 巨型内嵌图等不进缓存
-    const all = readJson<Record<string, CachedBody>>(BODIES_KEY, {})
+    const all = { ...mailBodiesStore.load() }
     all[key] = { at: Date.now(), body }
     const kept = Object.entries(all).sort((a, b) => b[1].at - a[1].at).slice(0, BODY_CACHE_MAX)
-    writeJson(BODIES_KEY, Object.fromEntries(kept))
+    mailBodiesStore.save(Object.fromEntries(kept))
   } catch { /* 缓存可再生，失败静默 */ }
 }
 
 export function dropCachedBodies(keys: string[]): void {
   if (!keys.length) return
-  const all = readJson<Record<string, CachedBody>>(BODIES_KEY, {})
+  const all = { ...mailBodiesStore.load() }
   let changed = false
   for (const k of keys) if (all[k]) { delete all[k]; changed = true }
-  if (changed) writeJson(BODIES_KEY, all)
+  if (changed) mailBodiesStore.save(all)
 }
 
 /**
