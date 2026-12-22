@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <title>AI 魔方插件</title>
+  </head>
+  <body>
+    <script>
+      // v0.1.703（SEC-07）：网页/手机版主页面加 CSP script-src 'self' 后，
+      // srcdoc 子文档会继承该 CSP，插件桥与插件代码的内联脚本会被全部拦截
+      // （桌面端 v0.1.284 已实测同类问题，改走 acmplugin 协议单独成页）。
+      // 非桌面端改走本独立静态页：父页面 postMessage 送入插件文档 HTML，
+      // 本页 document.write 展开。帧仍带 sandbox="allow-scripts"（无
+      // allow-same-origin），插件运行在不透明源里，碰不到主站存储。
+      // 安全闸：只接受「与本页同源的父页面」发来的初始化消息——用本页
+      // location.href 的源与消息 ev.origin 比对（沙箱帧自身 origin 为
+      // 不透明值，不能用 location.origin）。第三方站点嵌入本页并伪造
+      // 初始化消息时 ev.origin 与本页源不一致，直接拒绝，避免借本页源
+      // 执行任意脚本读主站 localStorage。
+      ;(function () {
+        var done = false
+        window.addEventListener('message', function (ev) {
+          if (done || ev.source !== window.parent) return
+          var data = ev.data
+          if (!data || data.kind !== 'acm-plugin-frame-init' || typeof data.html !== 'string') return
+          var selfOrigin = ''
+          try { selfOrigin = new URL(window.location.href).origin } catch (e) { /* 忽略 */ }
+          if (!selfOrigin || ev.origin !== selfOrigin) return
+          done = true
+          document.open()
+          document.write(data.html)
+          document.close()
+        })
+        window.parent.postMessage({ kind: 'acm-plugin-frame-ready' }, '*')
+      })()
+    </script>
+  </body>
+</html>

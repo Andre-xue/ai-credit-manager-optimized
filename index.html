@@ -2,6 +2,13 @@
 <html lang="zh-CN">
   <head>
     <meta charset="UTF-8" />
+    <!-- v0.1.703（SEC-07）网页/Docker/手机版 CSP；Docker nginx 头同口径（另加 frame-ancestors，
+         meta 不支持该指令）。script-src 只放同源脚本 + 启动计时内联脚本的哈希 + WASM 编译
+         （pdf 解析），不放 unsafe-inline/eval，邮件/Markdown 注入的内联脚本与事件一律拦截。
+         connect/img/media/frame 保留 https:/http: 是实际需要：用户自配 API 端点、局域网远程、
+         远程图片/播放源与官方播放页 iframe 的域名不可预先枚举（桌面端 CSP 仍更严，取交集）。
+         插件帧已改独立页 plugin-frame.html，不继承本 CSP。开发服务器由 vite.config 剥掉本 meta 保 HMR。 -->
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-VO1ZjD+81xTsvsqT4hSjKp0nOHKkS0UoZYqIjG3PUNQ=' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https: http: asset: http://asset.localhost; font-src 'self' data:; connect-src 'self' https: http: ws: wss: data: blob: ipc: http://ipc.localhost; media-src 'self' data: blob: https: http: asset: http://asset.localhost; worker-src 'self' blob:; frame-src 'self' https: http: blob: data: acmplugin: http://acmplugin.localhost; object-src 'none'; base-uri 'self'; form-action 'self'; manifest-src 'self'" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, minimum-scale=1.0, user-scalable=no, viewport-fit=cover" />
     <meta name="description" content="AI 魔方：一个 App 装下所有 AI 工具——对话、生图、视频、翻译、语音、文档问答与各平台额度 / API Key 管理" />
     <link rel="icon" type="image/x-icon" href="./favicon.ico" />

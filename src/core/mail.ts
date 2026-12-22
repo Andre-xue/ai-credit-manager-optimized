@@ -4,6 +4,7 @@
 // 凭据用保险箱主密码加密、只存本机 localStorage（与 WorkBuddy 账号池同等待遇），不进云同步。
 // 同步方式如实标注：服务器支持 IDLE → 实时推送；不支持 → 轮询；连接失败显示服务器原文。
 
+import DOMPurify from 'dompurify'
 import { encryptLocalSecret, decryptStoredSecret, isLegacyCipher, migrateCipherValue } from './deviceKey'
 import { isDesktopApp, openExternal } from './openExternal'
 import { pluginHttpDesktop } from './plugins'
@@ -962,13 +963,45 @@ export function htmlToText(html: string): string {
     .trim()
 }
 
-/** 阅读页可安全渲染的 HTML：去掉脚本/框架/事件属性/javascript: 链接 */
+/** 邮件链接 target=_blank 时补 rel（防新页反向操纵 opener；钩子只注册一次，
+ * 与 Markdown 共用同一 DOMPurify 实例时该行为同样有益）。 */
+let mailPurifyHookReady = false
+function ensureMailPurifyHook(): void {
+  if (mailPurifyHookReady) return
+  mailPurifyHookReady = true
+  DOMPurify.addHook('afterSanitizeAttributes', node => {
+    if (node.tagName === 'A' && node.getAttribute('target') === '_blank') {
+      node.setAttribute('rel', 'noopener noreferrer')
+    }
+  })
+}
+
+/**
+ * 阅读页可安全渲染的 HTML（v0.1.703，SEC-02）：与 Markdown 同走 DOMPurify，
+ * 不再用正则消毒——正则漏未加引号的 href/src、实体编码的 javascript:、
+ * vbscript: 与 svg/math 等名单外标签，恶意邮件可借此在主界面同源执行脚本。
+ * 配置口径：
+ * - 保留邮件排版：表格/内联 style/class/图片尺寸等默认白名单属性照旧，
+ *   cid: 在 DOMPurify 默认 URI 白名单内，内嵌图预处理不受影响；
+ * - style/form 控件显式禁掉（与旧正则行为一致：<style> 进同源页面可做
+ *   CSS 注入与 url() 追踪加载，表单可钓鱼提交）；
+ * - srcset/ping 禁掉：srcset 会绕过远程图片占位，ping 是点击追踪信标；
+ * - target 保留（邮件链接惯例新开），rel 由钩子补齐。
+ * 无 DOM 环境（DOMPurify 不可用）时绝不回落正则消毒：只回转义后的纯文本。
+ */
 export function sanitizeMailHtml(html: string): string {
-  return html
-    .replace(/<(script|style|iframe|object|embed|form|link|meta|base)[^>]*>[\s\S]*?<\/\1>/gi, ' ')
-    .replace(/<(script|style|iframe|object|embed|form|link|meta|base)[^>]*\/?>/gi, ' ')
-    .replace(/\son\w+\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi, ' ')
-    .replace(/(href|src)\s*=\s*(["'])\s*javascript:[^"']*\2/gi, '$1="#"')
+  if (!html) return ''
+  if (!DOMPurify.isSupported) {
+    return htmlToText(html)
+      .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+      .replace(/\n/g, '<br>')
+  }
+  ensureMailPurifyHook()
+  return DOMPurify.sanitize(html, {
+    ADD_ATTR: ['target'],
+    FORBID_TAGS: ['style', 'form', 'input', 'button', 'select', 'textarea', 'option', 'iframe', 'object', 'embed', 'link', 'meta', 'base', 'title'],
+    FORBID_ATTR: ['srcset', 'ping', 'formaction'],
+  })
 }
 
 /** 远程图片占位图：浅灰块 + 图片字样。data: 必达，不会出现浏览器原生破图图标。 */
@@ -993,17 +1026,27 @@ export interface PreparedMailHtml {
 }
 
 /**
- * 阅读页渲染前的正文预处理（v0.1.449）：
+ * 阅读页渲染前的正文预处理（v0.1.449；v0.1.703 先 DOMPurify 消毒再预处理，
+ * 消毒输出属性已规范化为带引号，未加引号的远程 src 也拦得住）：
  * - cid: 内嵌图换成 data: URL（解析不到的换占位图）；
  * - 远程图（http/https）：默认不加载——换成占位图并把原地址存进 data-remote-src，
  *   showRemote=true 时才保留原地址真正加载；srcset 一律剥掉防绕过；
+ * - 未放行远程图时，style 里的 url(...) 与 background 属性一并剥掉，
+ *   否则背景图追踪加载会绕过占位（放行后保留，显示效果不变）；
  * - data: 图与相对地址：data: 保留，相对地址无从解析换占位图。
  */
 export function prepareMailHtml(html: string, inlineImages: MailInlineImage[], showRemote: boolean): PreparedMailHtml {
   const byCid = new Map(inlineImages.map(i => [i.cid, i]))
   let remoteCount = 0
-  const out = sanitizeMailHtml(html).replace(/<img\b[^>]*>/gi, tag => {
-    let t = tag.replace(/\s+srcset\s*=\s*("[^"]*"|'[^']*')/gi, '')
+  let clean = sanitizeMailHtml(html)
+  if (!showRemote) {
+    clean = clean
+      .replace(/\sbackground\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi, '')
+      .replace(/(\sstyle\s*=\s*")([^"]*)(")/gi, (_m, pre: string, css: string, post: string) =>
+        `${pre}${css.replace(/url\(\s*(?:&quot;.*?&quot;|&#39;.*?&#39;|[^)]*)\)/gi, 'none')}${post}`)
+  }
+  const out = clean.replace(/<img\b[^>]*>/gi, tag => {
+    let t = tag.replace(/\s+srcset\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi, '')
     const m = t.match(/\ssrc\s*=\s*("([^"]*)"|'([^']*)')/i)
     if (!m) return t
     const src = (m[2] ?? m[3] ?? '').trim()

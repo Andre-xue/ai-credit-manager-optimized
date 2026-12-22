@@ -101,10 +101,18 @@ function buildSrcdoc(plugin: InstalledPlugin, nonce: string): string {
 
 /** 桌面端插件帧的文档地址：自定义协议 acmplugin 单独成页，文档自带 CSP，不继承主窗口的 script-src 'self'
  *  （srcdoc 子文档会继承嵌入方 CSP，桥与插件的内联脚本会被全部拦截、面板点了没反应——v0.1.284 修复）；
- *  Windows 上该协议以 http://<scheme>.localhost 形式提供。非桌面端返回空串，沿用 srcdoc（网页/手机没有这层 CSP）。 */
+ *  Windows 上该协议以 http://<scheme>.localhost 形式提供。非桌面端返回空串，改走 pluginFramePageUrl 的独立静态页。 */
 export function pluginFrameUrl(nonce: string, desktop: boolean, platform: string): string {
   if (!desktop) return ''
   return /win/i.test(platform) ? `http://acmplugin.localhost/frame/${nonce}` : `acmplugin://localhost/frame/${nonce}`
+}
+
+/** 非桌面端插件帧的独立静态页地址（v0.1.703，SEC-07）：网页/手机版主页面
+ *  已加 CSP script-src 'self'，srcdoc 会继承并拦截插件内联脚本，故与桌面端
+ *  同理单独成页（public/plugin-frame.html，父页面 postMessage 送入文档）。
+ *  按 document.baseURI 解析，兼容 GitHub Pages 子路径与 Capacitor 本地源。 */
+export function pluginFramePageUrl(baseUri: string): string {
+  try { return new URL('plugin-frame.html', baseUri).toString() } catch { return 'plugin-frame.html' }
 }
 
 function tauriInvokeRaw(cmd: string, args: Record<string, unknown>): Promise<unknown> {
@@ -238,13 +246,35 @@ function createFrame(plugin: InstalledPlugin, visible: boolean): FrameHandle {
   window.addEventListener('message', onMessage)
   const html = buildSrcdoc(plugin, nonce)
   const frameUrl = pluginFrameUrl(nonce, isDesktopShell(), typeof navigator !== 'undefined' ? navigator.platform : '')
+  // 非桌面端独立帧页的就绪握手（v0.1.703）：帧页加载后发 ready，父页面回送
+  // 插件文档；3 秒未就绪（旧缓存缺帧页等）回退 srcdoc，至少面板可见。
+  let framePageSettled = false
+  let framePageTimer: ReturnType<typeof setTimeout> | null = null
+  const onFramePageReady = (ev: MessageEvent) => {
+    if (ev.source !== iframe.contentWindow) return
+    const d = ev.data as Record<string, unknown> | null
+    if (!d || d.kind !== 'acm-plugin-frame-ready') return
+    framePageSettled = true
+    window.removeEventListener('message', onFramePageReady)
+    if (framePageTimer) clearTimeout(framePageTimer)
+    // 沙箱帧为不透明源，targetOrigin 只能用 '*'；只发给本帧窗口句柄，
+    // 内容仅插件自身文档（含一次性 nonce），无宿主凭据。
+    iframe.contentWindow?.postMessage({ kind: 'acm-plugin-frame-init', html }, '*')
+  }
   if (frameUrl) {
     // 桌面端：文档先交给 Rust 暂存，再指向自定义协议地址单独成页；暂存失败（旧壳）时回退 srcdoc
     void tauriInvokeRaw('plugin_frame_put', { id: nonce, html })
       .then(() => { iframe.src = frameUrl })
       .catch(() => { iframe.srcdoc = html })
   } else {
-    iframe.srcdoc = html
+    window.addEventListener('message', onFramePageReady)
+    framePageTimer = setTimeout(() => {
+      if (framePageSettled) return
+      window.removeEventListener('message', onFramePageReady)
+      iframe.removeAttribute('src')
+      iframe.srcdoc = html
+    }, 3000)
+    iframe.src = pluginFramePageUrl(document.baseURI)
   }
   const handle: FrameHandle = {
     iframe, nonce, plugin, ready,
@@ -252,6 +282,8 @@ function createFrame(plugin: InstalledPlugin, visible: boolean): FrameHandle {
     pendingCalls,
     destroy: () => {
       window.removeEventListener('message', onMessage)
+      window.removeEventListener('message', onFramePageReady)
+      if (framePageTimer) clearTimeout(framePageTimer)
       if (frameUrl) void tauriInvokeRaw('plugin_frame_remove', { id: nonce }).catch(() => undefined)
       pendingCalls.forEach(p => p.reject(new Error('插件帧已关闭')))
       pendingCalls.clear()

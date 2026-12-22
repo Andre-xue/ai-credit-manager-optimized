@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 // 邮箱工具 v0.1.436 单元测试：预设 / 验证码提取 / 自动分类 / 编码解码 /
 // IMAP 报文解析（报文形态与本地假 IMAP 服务器 verify436 的真实输出一致）/ MIME 解析 / 删除方式决策。
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
@@ -201,6 +202,91 @@ describe('MIME 正文解析', () => {
     expect(clean).not.toContain('script')
     expect(clean).not.toContain('onclick')
     expect(clean).not.toContain('javascript:')
+  })
+
+  // v0.1.703（SEC-02）：旧正则消毒漏掉的形态，DOMPurify 必须全部挡住
+  it('净化：未加引号的 href/src 与事件属性', () => {
+    const clean = sanitizeMailHtml('<a href=javascript:evil()>u</a><img src=x onerror=evil()><p onclick=evil()>t</p>')
+    expect(clean).not.toContain('javascript:')
+    expect(clean).not.toContain('onerror')
+    expect(clean).not.toContain('onclick')
+    expect(clean).toContain('>u</a>')
+  })
+
+  it('净化：实体编码与空白混淆的 javascript: 协议', () => {
+    const clean = sanitizeMailHtml(
+      '<a href="&#106;avascript:evil()">a</a>'
+      + '<a href="jav&#x09;ascript:evil()">b</a>'
+      + '<a href=" &#14; javascript:evil()">c</a>',
+    )
+    expect(clean.toLowerCase()).not.toContain('javascript:')
+    expect(clean).not.toContain('href')
+  })
+
+  it('净化：vbscript: 与 data:text/html 链接', () => {
+    const clean = sanitizeMailHtml('<a href="vbscript:evil">v</a><a href="data:text/html,<script>1</script>">d</a>')
+    expect(clean).not.toContain('vbscript:')
+    expect(clean).not.toContain('data:text/html')
+    expect(clean).not.toContain('<script')
+  })
+
+  it('净化：svg/math 名单外标签内的脚本与事件', () => {
+    const clean = sanitizeMailHtml(
+      '<svg onload=evil()><script>bad</script><a xlink:href="javascript:evil()"><text>x</text></a>'
+      + '<animate onbegin=evil() /></svg>'
+      + '<math><mtext><script>bad</script><img src=x onerror=evil()></mtext></math>',
+    )
+    expect(clean).not.toContain('<script')
+    expect(clean).not.toContain('onload')
+    expect(clean).not.toContain('onbegin')
+    expect(clean).not.toContain('onerror')
+    expect(clean).not.toContain('javascript:')
+  })
+
+  it('净化：iframe/object/form/style 与 ping/srcset 不进页面', () => {
+    const clean = sanitizeMailHtml(
+      '<style>.x{background:url(https://tracker.example/p)}</style>'
+      + '<iframe srcdoc="<script>1</script>"></iframe><object data="x.swf"></object>'
+      + '<form action="https://evil.example"><input type="text" name="pwd"><button>提交</button></form>'
+      + '<a href="https://example.com" ping="https://tracker.example/ping">l</a>'
+      + '<img src="https://cdn.example.com/a.png" srcset="https://cdn.example.com/a2x.png 2x">',
+    )
+    expect(clean).not.toContain('<style')
+    expect(clean).not.toContain('<iframe')
+    expect(clean).not.toContain('<object')
+    expect(clean).not.toContain('<form')
+    expect(clean).not.toContain('<input')
+    expect(clean).not.toContain('ping=')
+    expect(clean).not.toContain('srcset')
+    expect(clean).toContain('href="https://example.com"')
+  })
+
+  it('净化：邮件排版保留（表格/内联样式/cid/target+rel）', () => {
+    const clean = sanitizeMailHtml(
+      '<table bgcolor="#ffffff" cellpadding="0"><tr><td style="color:#111;font-size:14px" class="c">你好</td></tr></table>'
+      + '<img src="cid:photo1@acm" alt="照片" width="600">'
+      + '<a href="https://example.com" target="_blank">打开</a>',
+    )
+    expect(clean).toContain('bgcolor="#ffffff"')
+    expect(clean).toContain('style="color:#111;font-size:14px"')
+    expect(clean).toContain('src="cid:photo1@acm"')
+    expect(clean).toContain('target="_blank"')
+    expect(clean).toContain('rel="noopener noreferrer"')
+  })
+
+  it('prepareMailHtml：未加引号的远程 src 也被占位；背景追踪未放行时剥掉、放行保留', () => {
+    const html = '<img src=https://cdn.example.com/a.png>'
+      + '<table background="https://tracker.example/bg.png"><tr>'
+      + '<td style="background-image:url(https://tracker.example/p.png);color:red">x</td></tr></table>'
+    const blocked = prepareMailHtml(html, [], false)
+    expect(blocked.remoteCount).toBe(1)
+    expect(blocked.html).not.toMatch(/\ssrc="https:/)
+    expect(blocked.html).toContain('data-remote-src="https://cdn.example.com/a.png"')
+    expect(blocked.html).not.toContain('tracker.example')
+    expect(blocked.html).toContain('color:red')
+    const shown = prepareMailHtml(html, [], true)
+    expect(shown.html).toContain('src="https://cdn.example.com/a.png"')
+    expect(shown.html).toContain('https://tracker.example/bg.png')
   })
 })
 
