@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { loadState } from '../core/store'
+import { loadState, getStateCorruption } from '../core/store'
 import { getBiometricPassword } from '../core/crypto'
 import { hasLegacyOperationalCreds } from '../core/credMigration'
 import {
@@ -242,6 +242,12 @@ export function MiniView() {
         <span style={{ marginLeft: 'auto', fontSize: 11, color: c.faint }}>{dataTime ? `余额数据 ${dataTime}` : '暂无余额数据'}</span>
         <button onClick={hide} title={t('收起')} style={{ ...btn, padding: '2px 8px', fontSize: 13 }}>×</button>
       </div>
+
+      {getStateCorruption() && (
+        <div role="alert" style={{ fontSize: 12, lineHeight: 1.5, padding: '8px 10px', borderRadius: 10, background: c.card, border: `1px solid ${c.border}` }}>
+          {t('本机数据已损坏，自动保存已暂停，请打开主窗口处理')}
+        </div>
+      )}
 
       {/* v0.1.595：迷你窗同样停挂 WebGL 画布层 */}
       <div role="tablist" data-lg={miniLiquid || undefined} style={{ display: 'flex', gap: 4, background: c.card, border: `1px solid ${c.border}`, borderRadius: 12, padding: 4 }}>

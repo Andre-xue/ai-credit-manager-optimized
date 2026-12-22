@@ -38,9 +38,14 @@ import {
 import type { LocalServiceKey, MemoryTier } from './core/types'
 import { PROVIDERS, PROVIDER_MAP, CATEGORY_LABEL, CATEGORY_ORDER } from './data/providers'
 import {
-  loadState, saveStateDebounced, flushState, uid, updateAccount, removeAccount, upsertQuota, latestQuota,
+  loadState, saveState, saveStateDebounced, flushState, uid, updateAccount, removeAccount, upsertQuota, latestQuota,
   importState, mergeState, addUsageEvent, updateSettings, clearAllData,
+  getStateCorruption, getStateSaveIssue, STATE_SAVE_ISSUE_EVENT,
+  confirmRebuildState, restoreStateFromRaw,
+  type StateCorruption, type StateSaveIssue,
 } from './core/store'
+import { readNativeMirror, backupToNative } from './core/persistence'
+import { hasOrphanLocalCiphertext, peekDeviceKeyMaterial, resetDeviceKeyExplicit } from './core/deviceKey'
 import { HoldToConfirm } from './components/HoldToConfirm'
 import { TranslatorHost } from './components/TranslatorHost'
 import { acceleratorFromEvent, isValidAccelerator } from './core/hotkey'
@@ -292,6 +297,18 @@ function SidebarHistory({ open, onToggle, onNavigate }: { open: boolean; onToggl
 function App() {
   const [state, setState] = useState<AppState>(() => loadState())
 
+  // 706 BUG-01/02/03：数据损坏冻结/保存失败/设备密钥缺失的界面状态。
+  // 损坏时自动保存已在 store 层冻结，这里弹窗让用户导出原始副本、从镜像
+  // 恢复或确认重建；保存失败横幅明示未保存；设备密钥缺失横幅明示重新登录。
+  const [corruption, setCorruptionUi] = useState<StateCorruption | null>(() => getStateCorruption())
+  const [saveIssue, setSaveIssueUi] = useState<StateSaveIssue | null>(() => getStateSaveIssue())
+  const [corruptModalOpen, setCorruptModalOpen] = useState(() => !!getStateCorruption())
+  const [mirrorStateRaw, setMirrorStateRaw] = useState<string | null>(null)
+  const [mirrorChecked, setMirrorChecked] = useState(false)
+  const [rebuildConfirm, setRebuildConfirm] = useState(false)
+  const [deviceKeyMissing, setDeviceKeyMissing] = useState(false)
+  const [resetKeyConfirm, setResetKeyConfirm] = useState(false)
+
   // 界面语言：settings.language 为准（仅本机，不云同步、不进备份），驱动 i18n 当前语言；useLang 让全树随切换重渲染
   useLang()
   useEffect(() => {
@@ -517,6 +534,7 @@ function App() {
   const apikeySyncHashRef = useRef('')
   useEffect(() => {
     if (!isDesktopApp()) return
+    if (getStateCorruption()) return // 706 BUG-01：损坏期间空状态不覆盖 Key 清单文件
     const prefs = loadStoragePrefs()
     if (!storageDir('apikey', prefs)) return
     const hash = JSON.stringify(state.accounts.map(a => [a.id, a.updatedAt, a.encryptedKey, a.label]))
@@ -566,6 +584,92 @@ function App() {
     window.setTimeout(() => setToasts(prev => prev.filter(x => x.id !== id)), kind === 'err' ? 4500 : 2600)
   }, [])
 
+  // 706 BUG-01/02：订阅 store 的损坏/保存失败事实，横幅与弹窗据此明示；
+  // 配额/保存失败当场 toast 一次（store 只在问题变化时发事件，不刷屏）
+  useEffect(() => {
+    const onIssue = () => {
+      const c = getStateCorruption()
+      const issue = getStateSaveIssue()
+      setCorruptionUi(c)
+      setSaveIssueUi(issue)
+      if (c) setCorruptModalOpen(true)
+      if (issue && issue.kind !== 'blocked-corrupt') notify(issue.message, 'err')
+    }
+    window.addEventListener(STATE_SAVE_ISSUE_EVENT, onIssue)
+    return () => window.removeEventListener(STATE_SAVE_ISSUE_EVENT, onIssue)
+  }, [notify])
+
+  // 706 BUG-01：损坏时查恢复镜像里有没有可用状态串，弹窗据此启用恢复
+  useEffect(() => {
+    if (!corruption) { setMirrorStateRaw(null); setMirrorChecked(false); return }
+    let alive = true
+    void readNativeMirror().then(mirror => {
+      if (!alive) return
+      const raw = mirror?.['acm.state.v1']
+      let usable: string | null = null
+      if (typeof raw === 'string' && raw !== corruption.raw) {
+        try {
+          const parsed = JSON.parse(raw) as unknown
+          if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) usable = raw
+        } catch { /* 镜像也损坏则不可用 */ }
+      }
+      setMirrorStateRaw(usable)
+      setMirrorChecked(true)
+    })
+    return () => { alive = false }
+  }, [corruption])
+
+  // 706 BUG-03：设备密钥缺失但存量 L1 凭据还在 → 横幅明示重新登录，
+  // 绝不静默生成新密钥（deviceKey 层已抛错拦截生成）
+  const checkDeviceKeyMissing = useCallback(async () => {
+    // 读失败（权限等）不判缺失：密钥可能还在，只是读不了，绝不引导重置
+    let material: string | null
+    try { material = await peekDeviceKeyMaterial() } catch { setDeviceKeyMissing(false); return }
+    setDeviceKeyMissing(!material && hasOrphanLocalCiphertext())
+  }, [])
+  useEffect(() => { void checkDeviceKeyMissing() }, [checkDeviceKeyMissing])
+
+  const exportCorruptRaw = async () => {
+    if (!corruption) return
+    const r = await saveExportFile(`ai-cube-corrupt-state-${todayISO()}.txt`, corruption.raw)
+    if (r.ok) notify(t('原始副本已导出到：{where}（含加密数据，请妥善保管）', { where: r.where ?? '' }))
+    else if (!r.cancelled) notify(t('导出失败：{err}', { err: r.error ?? '' }), 'err')
+  }
+  const restoreFromMirrorState = () => {
+    if (!mirrorStateRaw) return
+    const restored = restoreStateFromRaw(mirrorStateRaw)
+    if (restored) {
+      setState(restored)
+      setCorruptModalOpen(false)
+      setRebuildConfirm(false)
+      notify(t('已从恢复镜像恢复数据'))
+      void backupToNative()
+    } else {
+      notify(t('从镜像恢复失败，原始数据仍保留未覆盖'), 'err')
+    }
+  }
+  const rebuildStateConfirmed = () => {
+    if (confirmRebuildState(stateRef.current)) {
+      setCorruptModalOpen(false)
+      setRebuildConfirm(false)
+      notify(t('已重建数据，原始副本保留在本机可导出'))
+      void backupToNative()
+    } else {
+      notify(getStateSaveIssue()?.message ?? t('重建保存失败，原始数据仍保留未覆盖'), 'err')
+    }
+  }
+  const resetDeviceKeyConfirmed = async () => {
+    try {
+      await resetDeviceKeyExplicit()
+      setDeviceKeyMissing(false)
+      setResetKeyConfirm(false)
+      notify(t('设备密钥已重置，请重新登录各账号'))
+      void backupToNative()
+    } catch (e) {
+      notify(t('设备密钥重置失败：{err}', { err: e instanceof Error ? e.message : String(e) }), 'err')
+    }
+  }
+
   // 本机关键数据文件层对账（v0.1.510）：Agent 设置/任务/账本与关键偏好以
   // ~/.ai-credit-manager/local-store/ 实体文件为事实源，启动先对账再跑更新链，
   // 更新换包重置 WebView 存储后数据靠文件恢复（2026-11-27 实报的开关全关问题）。
@@ -574,6 +678,7 @@ function App() {
     // 存量在用保留开启、新用户落默认关（见 persistentUnlock 迁移口径）
     migrateKeepUnlockedDefault()
     syncSilentUpdatePrefUi()
+    void checkDeviceKeyMissing()
   }) }, [])
 
   // 后台自动更新（v0.1.474，仅桌面端，init 内部自检平台）：启动静默检查与
@@ -665,6 +770,8 @@ function App() {
   const [altStatus, setAltStatus] = useState(loadAltStatus)
   const runAltSync = useCallback(async (manual = false) => {
     if (altSyncBusy.current) return
+    // 706 BUG-01：状态损坏未处理期间暂停同步，空状态绝不推送覆盖云端数据
+    if (getStateCorruption()) { if (manual) notify('本机数据已损坏，处理完成前已暂停同步'); return }
     const jobs: { label: string; io: ChannelIO }[] = []
     const wcfg = await loadWebdavConfig()
     if (wcfg.enabled && wcfg.username.trim()) jobs.push({ label: 'WebDAV', io: webdavIO(wcfg) })
@@ -1289,7 +1396,7 @@ function App() {
   }, [state])
 
   // 安卓端：把额度摘要同步给桌面小组件（原生小组件读 Preferences 渲染）
-  useEffect(() => { if (isNativeApp()) syncWidgetData(state) }, [state])
+  useEffect(() => { if (isNativeApp() && !getStateCorruption()) syncWidgetData(state) }, [state]) // 706 损坏期间空状态不覆盖小组件数据
 
   // 安卓端：同步每日签到定时通知（App 关闭也能提醒）
   useEffect(() => {
@@ -1615,6 +1722,39 @@ function App() {
 
       <main className="main">
         <div className={`content ${tab === 'ai' ? 'content-ai' : ''}`}>
+          {/* 706 BUG-01/02/03：数据损坏/未保存/设备密钥缺失常驻横幅，
+              处理入口常驻可见（隐藏状态必须留找回入口） */}
+          {corruption && (
+            <div className="banner warn" role="alert">
+              <AlertTriangle size={15} />
+              <span style={{ flex: 1 }}>{t('本机数据已损坏，自动保存已暂停，原始数据未被覆盖')}</span>
+              <button className="btn sm" onClick={() => setCorruptModalOpen(true)}>{t('处理')}</button>
+            </div>
+          )}
+          {!corruption && saveIssue && (
+            <div className="banner warn" role="alert">
+              <AlertTriangle size={15} />
+              <span style={{ flex: 1 }}>{t(saveIssue.message)}</span>
+              <button className="btn sm" onClick={() => {
+                if (saveState(stateRef.current)) notify(t('已保存'))
+                else notify(getStateSaveIssue()?.message ?? t('保存失败'), 'err')
+              }}>{t('重试保存')}</button>
+            </div>
+          )}
+          {deviceKeyMissing && (
+            <div className="banner warn" role="alert">
+              <AlertTriangle size={15} />
+              <span style={{ flex: 1 }}>{t('设备密钥缺失，存量登录凭据无法解密，需要重新登录各账号')}</span>
+              {resetKeyConfirm ? (
+                <>
+                  <button className="btn sm danger" onClick={() => void resetDeviceKeyConfirmed()}>{t('确认重置并重新登录')}</button>
+                  <button className="btn sm ghost" onClick={() => setResetKeyConfirm(false)}>{t('取消')}</button>
+                </>
+              ) : (
+                <button className="btn sm" onClick={() => setResetKeyConfirm(true)}>{t('重置设备密钥')}</button>
+              )}
+            </div>
+          )}
           <Suspense fallback={<div className="view-skeleton" aria-label={t('加载中…')}><div className="skel-bar w40" /><div className="skel-bar w80" /><div className="skel-bar w65" /><div className="skel-bar w80" /></div>}>
           {tab === 'ai' && <AIView notify={notify} accounts={state.accounts} settings={state.settings} serviceController={isPhone ? undefined : serviceController} prompts={state.prompts ?? []} onPromptsChange={(prompts) => setState(s => ({ ...s, prompts }))}
             phoneShell={isPhone}
@@ -2155,6 +2295,42 @@ function App() {
                 <div className="about-note">{t('本地优先 · 个人资源管理工具')}</div>
                 <div className="set-about-note"><ShieldCheck size={14} /> {t('数据仅存本机，密钥经 AES-256-GCM 加密，不上传明文')}</div>
               </div>
+            </div>
+          </div>
+        </div>
+      )}
+      {/* 706 BUG-01：状态损坏处理弹窗——导出原始副本/从镜像恢复/确认重建，
+          确认前自动保存冻结、原始数据不被覆盖；暂不处理则横幅常驻 */}
+      {corruptModalOpen && corruption && (
+        <div className="overlay">
+          <div className="modal" style={{ maxWidth: 480 }} role="alertdialog" aria-label={t('本机数据已损坏')}>
+            <div className="modal-head">
+              <h3>{t('本机数据已损坏')}</h3>
+              <button className="icon-btn" onClick={() => { setCorruptModalOpen(false); setRebuildConfirm(false) }} title={t('暂不处理')}><X size={18} /></button>
+            </div>
+            <div className="modal-body">
+              <p>{t('自动保存已暂停，原始数据未被覆盖。')}</p>
+              <p>{t('解析失败原因：{err}', { err: corruption.error })}</p>
+              <p>{corruption.backupSaved
+                ? t('原始副本已另存本机备份，可导出后人工修复。')
+                : t('原始副本未能另存备份（存储空间不足），原始数据仍保留在原处未被覆盖。')}</p>
+              {mirrorChecked && !mirrorStateRaw && <p>{t('恢复镜像里没有可用的数据副本。')}</p>}
+              {rebuildConfirm && <p>{t('重建将以当前界面状态覆盖损坏数据，原始副本仍保留在本机可导出。确认重建？')}</p>}
+            </div>
+            <div className="modal-foot" style={{ flexWrap: 'wrap', gap: 8 }}>
+              {rebuildConfirm ? (
+                <>
+                  <button className="btn danger" onClick={rebuildStateConfirmed}>{t('确认重建')}</button>
+                  <button className="btn ghost" onClick={() => setRebuildConfirm(false)}>{t('返回')}</button>
+                </>
+              ) : (
+                <>
+                  <button className="btn" onClick={() => void exportCorruptRaw()}>{t('导出原始副本')}</button>
+                  <button className="btn primary" disabled={!mirrorStateRaw} onClick={restoreFromMirrorState}>{t('从镜像恢复')}</button>
+                  <button className="btn danger" onClick={() => setRebuildConfirm(true)}>{t('以当前状态重建')}</button>
+                  <button className="btn ghost" onClick={() => setCorruptModalOpen(false)}>{t('暂不处理')}</button>
+                </>
+              )}
             </div>
           </div>
         </div>

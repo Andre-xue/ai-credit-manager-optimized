@@ -1650,3 +1650,41 @@ Object.assign(D, {
   '按分组看剩余额度并筛选': { 'zh-TW': '按分組看剩餘額度並篩選', en: 'View remaining quota by group and filter', ja: 'グループ別の残りクォータ表示と絞り込み', ko: '그룹별 잔액 보기 및 필터' },
   '点任意 Key 的「编辑」填写分组（如 工作 / 个人 / 项目），或添加账户时直接填；分好组后上方「额度」下拉会按组统计剩余额度，也可按组筛选。': { 'zh-TW': '點任意 Key 的「編輯」填寫分組（如 工作 / 個人 / 專案），或新增帳戶時直接填；分好組後上方「額度」下拉會按組統計剩餘額度，也可按組篩選。', en: 'Click Edit on any key to set its group (e.g. Work / Personal / Project), or set it when adding an account. Once grouped, the Quota dropdown above totals the remaining quota per group and can filter by group.', ja: '任意のキーの「編集」からグループ（例：仕事 / 個人 / プロジェクト）を入力するか、アカウント追加時に入力してください。グループ分け後は上部の「クォータ」ドロップダウンでグループ別の残量集計と絞り込みができます。', ko: '아무 키의 「편집」에서 그룹(예: 업무 / 개인 / 프로젝트)을 입력하거나 계정 추가 시 바로 입력하세요. 그룹을 나누면 위쪽 「할당량」 드롭다운에서 그룹별 잔액을 집계하고 그룹으로 필터링할 수 있습니다.' },
 })
+
+// ---- 补齐批次 49：数据损坏/未保存/设备密钥缺失（v0.1.706） ----
+Object.assign(D, {
+  '本机数据已损坏，自动保存已暂停，原始数据未被覆盖': { 'zh-TW': '本機資料已損壞，自動儲存已暫停，原始資料未被覆蓋', en: 'Local data is corrupted. Auto-save is paused and the original data has not been overwritten', ja: 'ローカルデータが破損しています。自動保存を停止し、元のデータは上書きされていません', ko: '로컬 데이터가 손상되었습니다. 자동 저장이 중지되었고 원본 데이터는 덮어쓰지 않았습니다' },
+  '处理': { 'zh-TW': '處理', en: 'Resolve', ja: '対処', ko: '처리' },
+  '重试保存': { 'zh-TW': '重試儲存', en: 'Retry save', ja: '保存を再試行', ko: '저장 다시 시도' },
+  '已保存': { 'zh-TW': '已儲存', en: 'Saved', ja: '保存しました', ko: '저장됨' },
+  '保存失败': { 'zh-TW': '儲存失敗', en: 'Save failed', ja: '保存に失敗', ko: '저장 실패' },
+  '设备密钥缺失，存量登录凭据无法解密，需要重新登录各账号': { 'zh-TW': '裝置金鑰缺失，存量登入憑據無法解密，需要重新登入各帳號', en: 'The device key is missing, so stored sign-in credentials cannot be decrypted. Sign in to each account again', ja: 'デバイスキーが欠落しているため、保存済みログイン資格情報を復号できません。各アカウントに再ログインしてください', ko: '기기 키가 없어 저장된 로그인 자격 증명을 복호화할 수 없습니다. 각 계정에 다시 로그인하세요' },
+  '确认重置并重新登录': { 'zh-TW': '確認重置並重新登入', en: 'Reset and sign in again', ja: 'リセットして再ログイン', ko: '초기화하고 다시 로그인' },
+  '重置设备密钥': { 'zh-TW': '重置裝置金鑰', en: 'Reset device key', ja: 'デバイスキーをリセット', ko: '기기 키 초기화' },
+  '本机数据已损坏': { 'zh-TW': '本機資料已損壞', en: 'Local data is corrupted', ja: 'ローカルデータが破損しています', ko: '로컬 데이터가 손상되었습니다' },
+  '暂不处理': { 'zh-TW': '暫不處理', en: 'Not now', ja: '後で対処', ko: '나중에 처리' },
+  '自动保存已暂停，原始数据未被覆盖。': { 'zh-TW': '自動儲存已暫停，原始資料未被覆蓋。', en: 'Auto-save is paused and the original data has not been overwritten.', ja: '自動保存を停止し、元のデータは上書きされていません。', ko: '자동 저장이 중지되었고 원본 데이터는 덮어쓰지 않았습니다.' },
+  '解析失败原因：{err}': { 'zh-TW': '解析失敗原因：{err}', en: 'Parse failure: {err}', ja: '解析失敗の原因：{err}', ko: '파싱 실패 원인: {err}' },
+  '原始副本已另存本机备份，可导出后人工修复。': { 'zh-TW': '原始副本已另存本機備份，可匯出後人工修復。', en: 'The original copy has been kept in a local backup and can be exported for manual repair.', ja: '元のデータはローカルバックアップに保持されており、エクスポートして手動で修復できます。', ko: '원본 사본이 로컬 백업에 보관되어 있으며 내보내어 수동으로 복구할 수 있습니다.' },
+  '原始副本未能另存备份（存储空间不足），原始数据仍保留在原处未被覆盖。': { 'zh-TW': '原始副本未能另存備份（儲存空間不足），原始資料仍保留在原處未被覆蓋。', en: 'The original copy could not be backed up (not enough storage), but the original data remains in place and has not been overwritten.', ja: '元のデータをバックアップできませんでした（容量不足）が、元のデータはそのまま残っており上書きされていません。', ko: '원본 사본을 백업하지 못했지만(저장 공간 부족) 원본 데이터는 그대로 남아 덮어쓰지 않았습니다.' },
+  '恢复镜像里没有可用的数据副本。': { 'zh-TW': '恢復鏡像裡沒有可用的資料副本。', en: 'The recovery mirror has no usable data copy.', ja: '復旧ミラーに利用可能なデータがありません。', ko: '복구 미러에 사용할 수 있는 데이터 사본이 없습니다.' },
+  '重建将以当前界面状态覆盖损坏数据，原始副本仍保留在本机可导出。确认重建？': { 'zh-TW': '重建將以目前介面狀態覆蓋損壞資料，原始副本仍保留在本機可匯出。確認重建？', en: 'Rebuilding overwrites the corrupted data with the current in-app state. The original copy stays on this device and can be exported. Rebuild now?', ja: '再構築すると、破損データが現在のアプリ内状態で上書きされます。元のデータはこのデバイスに残り、エクスポートできます。再構築しますか？', ko: '재구축하면 손상된 데이터가 현재 앱 상태로 덮어써집니다. 원본 사본은 이 기기에 남아 내보낼 수 있습니다. 재구축할까요?' },
+  '确认重建': { 'zh-TW': '確認重建', en: 'Rebuild', ja: '再構築する', ko: '재구축' },
+  '导出原始副本': { 'zh-TW': '匯出原始副本', en: 'Export original copy', ja: '元のデータをエクスポート', ko: '원본 사본 내보내기' },
+  '从镜像恢复': { 'zh-TW': '從鏡像恢復', en: 'Restore from mirror', ja: 'ミラーから復旧', ko: '미러에서 복구' },
+  '以当前状态重建': { 'zh-TW': '以目前狀態重建', en: 'Rebuild from current state', ja: '現在の状態で再構築', ko: '현재 상태로 재구축' },
+  '原始副本已导出到：{where}（含加密数据，请妥善保管）': { 'zh-TW': '原始副本已匯出到：{where}（含加密資料，請妥善保管）', en: 'Original copy exported to {where} (contains encrypted data; keep it safe)', ja: '元のデータを {where} にエクスポートしました（暗号化データを含むため厳重に保管してください）', ko: '원본 사본을 {where}에 내보냈습니다(암호화된 데이터가 포함되어 있으니 안전하게 보관하세요)' },
+  '导出失败：{err}': { 'zh-TW': '匯出失敗：{err}', en: 'Export failed: {err}', ja: 'エクスポートに失敗：{err}', ko: '내보내기 실패: {err}' },
+  '已从恢复镜像恢复数据': { 'zh-TW': '已從恢復鏡像恢復資料', en: 'Data restored from the recovery mirror', ja: '復旧ミラーからデータを復旧しました', ko: '복구 미러에서 데이터를 복구했습니다' },
+  '从镜像恢复失败，原始数据仍保留未覆盖': { 'zh-TW': '從鏡像恢復失敗，原始資料仍保留未覆蓋', en: 'Restore from mirror failed; the original data is still preserved', ja: 'ミラーからの復旧に失敗しました。元のデータは保持されています', ko: '미러 복구에 실패했습니다. 원본 데이터는 그대로 보존되어 있습니다' },
+  '已重建数据，原始副本保留在本机可导出': { 'zh-TW': '已重建資料，原始副本保留在本機可匯出', en: 'Data rebuilt; the original copy stays on this device and can be exported', ja: 'データを再構築しました。元のデータはこのデバイスに残り、エクスポートできます', ko: '데이터를 재구축했습니다. 원본 사본은 이 기기에 남아 내보낼 수 있습니다' },
+  '重建保存失败，原始数据仍保留未覆盖': { 'zh-TW': '重建儲存失敗，原始資料仍保留未覆蓋', en: 'Rebuild save failed; the original data is still preserved', ja: '再構築の保存に失敗しました。元のデータは保持されています', ko: '재구축 저장에 실패했습니다. 원본 데이터는 그대로 보존되어 있습니다' },
+  '设备密钥已重置，请重新登录各账号': { 'zh-TW': '裝置金鑰已重置，請重新登入各帳號', en: 'Device key reset. Sign in to each account again', ja: 'デバイスキーをリセットしました。各アカウントに再ログインしてください', ko: '기기 키를 초기화했습니다. 각 계정에 다시 로그인하세요' },
+  '设备密钥重置失败：{err}': { 'zh-TW': '裝置金鑰重置失敗：{err}', en: 'Device key reset failed: {err}', ja: 'デバイスキーのリセットに失敗：{err}', ko: '기기 키 초기화 실패: {err}' },
+})
+
+// ---- 补齐批次 50：迷你窗损坏提示（v0.1.706） ----
+Object.assign(D, {
+  '本机数据已损坏，自动保存已暂停，请打开主窗口处理': { 'zh-TW': '本機資料已損壞，自動儲存已暫停，請打開主視窗處理', en: 'Local data is corrupted and auto-save is paused. Open the main window to resolve it', ja: 'ローカルデータが破損し、自動保存を停止しています。メインウィンドウで対処してください', ko: '로컬 데이터가 손상되어 자동 저장이 중지되었습니다. 메인 창에서 처리하세요' },
+  '本机数据已损坏，处理完成前已暂停同步': { 'zh-TW': '本機資料已損壞，處理完成前已暫停同步', en: 'Local data is corrupted; sync is paused until it is resolved', ja: 'ローカルデータが破損しているため、対処が終わるまで同期を停止しています', ko: '로컬 데이터가 손상되어 처리 완료 전까지 동기화를 중지했습니다' },
+})

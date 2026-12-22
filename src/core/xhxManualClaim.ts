@@ -50,6 +50,34 @@ export function xhxFreshCredVerdict(args: {
   return args.otherUids.includes(args.freshUid) ? 'reject-other-account' : 'save'
 }
 
+/**
+ * 706 BUG-04：新凭据回存判定（可单测）。此前保存失败被 catch 吞掉后仍
+ * 更新内存 acc.secret 并提示「已保存」，重启回旧凭据。改：持久化成功
+ * 才更新内存并提示已保存；失败保留旧凭据并明示原因原文。
+ */
+export async function persistFreshXhxSecret(args: {
+  acc: { id: string; label: string; secret: string }
+  freshSecret: string
+  save: (id: string, secret: string) => Promise<boolean>
+  notify: (msg: string) => void
+}): Promise<boolean> {
+  let ok = false
+  let reason = ''
+  try {
+    ok = await args.save(args.acc.id, args.freshSecret)
+    if (!ok) reason = '本地存储写入未生效'
+  } catch (e) {
+    reason = e instanceof Error ? e.message : String(e)
+  }
+  if (ok) {
+    args.acc.secret = args.freshSecret
+    args.notify(`「${args.acc.label}」新登录凭据已保存，下次领取免扫码`)
+    return true
+  }
+  args.notify(`「${args.acc.label}」新登录凭据保存失败，已保留旧凭据，下次领取可能仍需扫码（${reason}）`)
+  return false
+}
+
 interface AcmManualClaimPlugin {
   manualClaim(options: { url: string; title: string; cookies: string[]; allowedHosts: string[]; accountSlot?: string }): Promise<{ outcome: string; credential?: string }>
   closeManualClaim(): Promise<void>
@@ -149,12 +177,28 @@ export async function runXhxManualClaimQueue(opts: {
     .filter(m => !opts.onlyAccountId || m.id === opts.onlyAccountId)
   if (!metas.length) throw new Error('还没有小浣熊账号，账号在账户池统一登录管理')
   const result: XhxManualClaimResult = { claimedLabels: [] }
+  // 706 BUG-04 同口径：服务端轮换凭据回存失败不再静默，每账号明示一次
+  const rotatedSaveNotified = new Set<string>()
+  const onRotated = (id: string, label: string) => async (ns: string): Promise<void> => {
+    let ok = false
+    let reason = ''
+    try {
+      ok = await updateTokenAccountSecret('xiaohuanxiong', id, ns)
+      if (!ok) reason = '本地存储写入未生效'
+    } catch (e) {
+      reason = e instanceof Error ? e.message : String(e)
+    }
+    if (!ok && !rotatedSaveNotified.has(id)) {
+      rotatedSaveNotified.add(id)
+      opts.notify(`「${label}」轮换后的新凭据保存失败，已保留旧凭据，下次领取可能需扫码（${reason}）`)
+    }
+  }
   const queue: { id: string; label: string; secret: string; slot: string }[] = []
   for (const m of metas) {
     const secret = await loadTokenSecret('xiaohuanxiong', m.id, opts.sessionPwd)
     if (!secret) { result.stoppedLabel = m.label; result.stoppedReason = '凭据解不开'; continue }
     const st = await getTokenStatus('xiaohuanxiong', secret, {
-      onSecretRotated: ns => updateTokenAccountSecret('xiaohuanxiong', m.id, ns).then(() => undefined),
+      onSecretRotated: onRotated(m.id, m.label),
     })
     cacheTokenBalance('xiaohuanxiong', m.id, st.balance)
     if (st.state === 'claimed') continue
@@ -185,7 +229,7 @@ export async function runXhxManualClaimQueue(opts: {
       await new Promise(r => setTimeout(r, opts.pollMs ?? 3000))
       if (windowClosed) break
       const st = await getTokenStatus('xiaohuanxiong', acc.secret, {
-        onSecretRotated: ns => updateTokenAccountSecret('xiaohuanxiong', acc.id, ns).then(() => undefined),
+        onSecretRotated: onRotated(acc.id, acc.label),
       }).catch(() => null)
       if (st?.state === 'claimed') {
         claimed = true
@@ -224,9 +268,15 @@ export async function runXhxManualClaimQueue(opts: {
         if (verdict === 'save') {
           const vst = await getTokenStatus('xiaohuanxiong', fresh[0].value).catch(() => null)
           if (vst && vst.state !== 'unknown') {
-            await updateTokenAccountSecret('xiaohuanxiong', acc.id, fresh[0].value).catch(() => false)
-            acc.secret = fresh[0].value
-            opts.notify(`「${acc.label}」新登录凭据已保存，下次领取免扫码`)
+            // 706 BUG-04：保存成功才更新内存并提示已保存，失败保留旧凭据明示原因
+            await persistFreshXhxSecret({
+              acc,
+              freshSecret: fresh[0].value,
+              save: (id, secret) => updateTokenAccountSecret('xiaohuanxiong', id, secret),
+              notify: opts.notify,
+            })
+          } else {
+            opts.notify(`「${acc.label}」新登录凭据验证未通过，未保存，已保留旧凭据；请在账户池重新登录一次`)
           }
         } else if (verdict === 'reject-other-account') {
           opts.notify(`「${acc.label}」领取页登录的是另一个小浣熊账号，未覆盖该账号凭据；请在账户池对该账号重新登录一次`)

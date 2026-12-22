@@ -22,13 +22,59 @@ import { isDesktopApp } from './openExternal'
  * 必弹「输入钥匙串 login 的密码」窗且无「始终允许」，绝不引入系统密码窗。
  * 网页/移动端无此文件层，仍在 WebView localStorage（移动端靠系统沙盒），
  * 边界在设置界面与 README 明示。
+ * v0.1.706（BUG-03）：设备密钥进恢复镜像（桌面镜像文件 0600 与
+ * device-key.json 同级、安卓 Preferences 应用私有），WebView 存储被清
+ * 后镜像恢复密钥、存量 L1 照常解；密钥与镜像都丢而密文还在时绝不
+ * 静默生成新密钥，抛 DEVICE_KEY_MISSING 明示重新登录，用户确认才重置。
  *
  * 密文格式：新格式带 `L1.` 前缀（`L1.<iv b64>:<cipher b64>`），与保险箱旧
  * 格式（无前缀的 `<iv>:<cipher>`）可机械区分，迁移逻辑据此判定。
  */
 
 const DEVICE_KEY_KEY = 'acm.device.key.v1'
+/** 706 BUG-03：设备密钥进恢复镜像时用的键名（桌面镜像文件 0600 / 安卓
+ * Preferences 应用私有存储；桌面恢复时写回 local-store/device-key.json，
+ * 不落 localStorage）。 */
+export const DEVICE_KEY_STORAGE_KEY = DEVICE_KEY_KEY
 export const LOCAL_CIPHER_PREFIX = 'L1.'
+
+/** 706 BUG-03：设备密钥缺失但存量 L1 密文还在时抛此错，绝不静默生成
+ * 新密钥（新密钥解不开存量凭据，静默生成等于把「需重新登录」伪装成
+ * 凭据失效）。界面据 code 明示重新登录，用户确认后才重置新密钥。 */
+export const DEVICE_KEY_MISSING = 'DEVICE_KEY_MISSING'
+export function deviceKeyMissingError(): Error {
+  const e = new Error('设备密钥缺失，存量登录凭据无法解密，需要重新登录各账号（确认重置设备密钥后重新登录）')
+  ;(e as Error & { code?: string }).code = DEVICE_KEY_MISSING
+  return e
+}
+export function isDeviceKeyMissingError(e: unknown): boolean {
+  return !!e && typeof e === 'object' && (e as { code?: string }).code === DEVICE_KEY_MISSING
+}
+
+/** 可能含 L1 运营凭据密文的本机键（706 BUG-03 孤儿密文探测清单） */
+export const LOCAL_CIPHER_STORAGE_KEYS = [
+  'acm.tokenpool.v1', 'acm.marvispool.v1', 'acm.autoclawpool.v1',
+  'acm.mmpool.v1', 'acm.wbpool.v1', 'acm.checkin.creds.v1',
+  'acm.mail.accounts.v1', 'acm.mail.oauthClients.v1',
+  'acm.vault.bioPwd', 'acm.vault.keepAliveCopy.v1',
+  'acm.volc.config.v1', 'acm.tts.provider.config', 'acm.tts.proxySecret.v1',
+  'acm.webdav.config.v1', 'acm.icloudsync.v1', 'acm.account.session.v1',
+  'acm.steam.account.v1', 'acm.freegames.epic.v1', 'acm.watch.tmdb.v1',
+  'acm.remote.mac.v1', 'acm.remote.phone.v1',
+] as const
+
+const LOCAL_CIPHER_RE = /L1\.[A-Za-z0-9+/=_-]{8,}:/
+
+/** 本机是否还有解不开的存量 L1 密文（设备密钥缺失时据此拒绝静默生成） */
+export function hasOrphanLocalCiphertext(
+  getItem: (key: string) => string | null = (k) => { try { return localStorage.getItem(k) } catch { return null } },
+): boolean {
+  for (const k of LOCAL_CIPHER_STORAGE_KEYS) {
+    const v = getItem(k)
+    if (v && LOCAL_CIPHER_RE.test(v)) return true
+  }
+  return false
+}
 
 const enc = new TextEncoder()
 const dec = new TextDecoder()
@@ -62,6 +108,9 @@ export interface DeviceKeyStoreDeps {
   writeLocal: (raw: string) => void
   removeLocal: () => void
   generate: () => string
+  /** 706 BUG-03：存量 L1 密文还在时返回 true——此时绝不生成新密钥，
+   * 抛 DEVICE_KEY_MISSING 明示重新登录（用户确认重置走 resetDeviceKeyExplicit） */
+  hasOrphanCiphertext?: () => boolean
 }
 
 /**
@@ -88,6 +137,7 @@ export async function resolveDeviceKeyMaterial(deps: DeviceKeyStoreDeps): Promis
     catch { /* 迁入失败先继续用本地副本，下次启动再迁，不阻断 */ }
     return local
   }
+  if (deps.hasOrphanCiphertext?.()) throw deviceKeyMissingError()
   const raw = deps.generate()
   try {
     await deps.writeFile(raw)
@@ -122,11 +172,20 @@ function getDeviceKey(): Promise<CryptoKey> {
           writeLocal: (v) => localStorage.setItem(DEVICE_KEY_KEY, v),
           removeLocal: () => { try { localStorage.removeItem(DEVICE_KEY_KEY) } catch { /* ignore */ } },
           generate: () => toBase64(crypto.getRandomValues(new Uint8Array(32))),
+          hasOrphanCiphertext: () => hasOrphanLocalCiphertext(),
         })
       } else {
         const existing = (() => { try { return localStorage.getItem(DEVICE_KEY_KEY) } catch { return null } })()
-        raw = isValidRawKey(existing) ? existing : toBase64(crypto.getRandomValues(new Uint8Array(32)))
-        if (raw !== existing) { try { localStorage.setItem(DEVICE_KEY_KEY, raw) } catch { /* 存不下也先用内存里的这把 */ } }
+        if (isValidRawKey(existing)) {
+          raw = existing
+        } else {
+          // 706 BUG-03：此前密钥缺失/损坏时静默生成新密钥，存量 L1 凭据
+          // 全部解不开还伪装成凭据失效。存量密文还在就抛错明示重新登录，
+          // 用户确认重置（resetDeviceKeyExplicit）后才生成。
+          if (hasOrphanLocalCiphertext()) throw deviceKeyMissingError()
+          raw = toBase64(crypto.getRandomValues(new Uint8Array(32)))
+          try { localStorage.setItem(DEVICE_KEY_KEY, raw) } catch { /* 存不下也先用内存里的这把 */ }
+        }
       }
       return crypto.subtle.importKey('raw', fromBase64(raw) as BufferSource, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt'])
     })()
@@ -134,6 +193,65 @@ function getDeviceKey(): Promise<CryptoKey> {
     deviceKeyPromise.catch(() => { deviceKeyPromise = null })
   }
   return deviceKeyPromise
+}
+
+/**
+ * 706 BUG-03 镜像备份用：读当前设备密钥材料（桌面读 0600 文件、其余读
+ * localStorage），没有/损坏返回 null。不触发生成。
+ */
+export async function peekDeviceKeyMaterial(): Promise<string | null> {
+  const inv = desktopInvoke()
+  let readError: unknown = null
+  if (inv) {
+    try {
+      const fileRaw = await inv<string | null>('local_store_read', { name: 'device-key' })
+      if (isValidRawKey(fileRaw)) return fileRaw
+    } catch (e) { readError = e }
+  }
+  try {
+    const local = localStorage.getItem(DEVICE_KEY_KEY)
+    if (isValidRawKey(local)) return local
+  } catch { /* ignore */ }
+  // 文件读失败与文件不存在严格区分：读失败抛错，调用方不得据此判缺失/重置
+  if (readError) throw readError instanceof Error ? readError : new Error('设备密钥文件读取失败')
+  return null
+}
+
+/**
+ * 706 BUG-03 镜像恢复用：把镜像里的设备密钥写回本机（桌面写 0600 文件、
+ * 其余写 localStorage）。本机已有有效密钥时绝不覆盖（覆盖会让现有 L1
+ * 密文解不开）；镜像材料无效返回 false。
+ */
+export async function restoreDeviceKeyMaterial(raw: string): Promise<boolean> {
+  if (!isValidRawKey(raw)) return false
+  const current = await peekDeviceKeyMaterial()
+  if (current) return current === raw
+  const inv = desktopInvoke()
+  if (inv) {
+    await inv('local_store_write', { name: 'device-key', content: raw })
+    try { localStorage.removeItem(DEVICE_KEY_KEY) } catch { /* ignore */ }
+  } else {
+    localStorage.setItem(DEVICE_KEY_KEY, raw)
+  }
+  deviceKeyPromise = null
+  return true
+}
+
+/**
+ * 706 BUG-03 用户确认重置：设备密钥已丢失、存量 L1 凭据解不开时，
+ * 用户在界面确认「重置并重新登录」后才生成新密钥。旧密文仍解不开，
+ * 各账号重新登录后以新密钥重存。
+ */
+export async function resetDeviceKeyExplicit(): Promise<void> {
+  const raw = toBase64(crypto.getRandomValues(new Uint8Array(32)))
+  const inv = desktopInvoke()
+  if (inv) {
+    await inv('local_store_write', { name: 'device-key', content: raw })
+    try { localStorage.removeItem(DEVICE_KEY_KEY) } catch { /* ignore */ }
+  } else {
+    localStorage.setItem(DEVICE_KEY_KEY, raw)
+  }
+  deviceKeyPromise = null
 }
 
 /** 本地密钥加密（运营凭据专用）。 */

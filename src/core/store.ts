@@ -1,6 +1,88 @@
 import type { AppState, Account, QuotaSnapshot, CheckinRecord, UsageEvent, AccountMode, BenefitMark } from './types'
+import { evictDisposableCaches } from './localStore'
 
 const STORAGE_KEY = 'acm.state.v1'
+/** 706 BUG-01：解析失败的原始副本备份键（JSON 数组 {at, raw}，最多留 3 份）。
+ * 原始键本身在用户确认前绝不覆盖，备份键是第二份保险（导出/人工修复用）。 */
+export const CORRUPT_STATE_BACKUP_KEY = 'acm.state.v1.corrupt-backups'
+const CORRUPT_BACKUP_LIMIT = 3
+
+export interface StateCorruption {
+  /** 损坏的原始字符串（原样保留，未被自动保存覆盖） */
+  raw: string
+  /** 解析失败原因原文 */
+  error: string
+  at: number
+  /** 原始副本是否已另存备份键（配额满时可能存不下，原键仍保留） */
+  backupSaved: boolean
+}
+
+export interface StateSaveIssue {
+  kind: 'quota' | 'error' | 'blocked-corrupt'
+  message: string
+  at: number
+}
+
+// 706 BUG-01/02：损坏冻结与保存失败都是模块级事实，界面订阅后明示，
+// 绝不假装已保存、绝不静默覆盖。事件名供 App 监听刷新横幅/弹窗。
+export const STATE_SAVE_ISSUE_EVENT = 'acm-state-save-issue'
+let corruption: StateCorruption | null = null
+let saveIssue: StateSaveIssue | null = null
+
+export function getStateCorruption(): StateCorruption | null { return corruption }
+export function getStateSaveIssue(): StateSaveIssue | null { return saveIssue }
+/** 损坏未处理期间自动保存冻结（防空状态覆盖原始数据） */
+export function isStateSaveBlocked(): boolean { return corruption !== null }
+
+function emitSaveIssue(): void {
+  try { window.dispatchEvent(new Event(STATE_SAVE_ISSUE_EVENT)) } catch { /* 非浏览器环境（单测）无 window */ }
+}
+
+function setSaveIssue(issue: StateSaveIssue | null): void {
+  const changed = (saveIssue?.kind ?? null) !== (issue?.kind ?? null)
+    || (saveIssue?.message ?? null) !== (issue?.message ?? null)
+  saveIssue = issue
+  if (changed) emitSaveIssue()
+}
+
+/** 把损坏原始副本另存备份键（去重、封顶 3 份只裁最旧）；存不下返回 false，
+ * 调用方据此明示——原键未被覆盖，原始数据仍在原地。 */
+function preserveCorruptRaw(raw: string): boolean {
+  try {
+    let list: { at: number; raw: string }[] = []
+    try {
+      const prev = JSON.parse(localStorage.getItem(CORRUPT_STATE_BACKUP_KEY) ?? '[]') as unknown
+      if (Array.isArray(prev)) list = prev.filter(x => !!x && typeof x === 'object' && typeof (x as { raw?: unknown }).raw === 'string') as { at: number; raw: string }[]
+    } catch { list = [] }
+    if (list.some(x => x.raw === raw)) return true
+    list.push({ at: Date.now(), raw })
+    localStorage.setItem(CORRUPT_STATE_BACKUP_KEY, JSON.stringify(list.slice(-CORRUPT_BACKUP_LIMIT)))
+    return true
+  } catch { return false }
+}
+
+/** 已保留的损坏原始副本（导出用，最新一份在最后） */
+export function listCorruptStateBackups(): { at: number; raw: string }[] {
+  try {
+    const prev = JSON.parse(localStorage.getItem(CORRUPT_STATE_BACKUP_KEY) ?? '[]') as unknown
+    if (!Array.isArray(prev)) return []
+    return prev.filter(x => !!x && typeof x === 'object' && typeof (x as { raw?: unknown }).raw === 'string') as { at: number; raw: string }[]
+  } catch { return [] }
+}
+
+function markCorrupt(raw: string, error: string): AppState {
+  if (corruption?.raw === raw) return emptyState()
+  const backupSaved = preserveCorruptRaw(raw)
+  corruption = { raw, error, at: Date.now(), backupSaved }
+  setSaveIssue({
+    kind: 'blocked-corrupt',
+    message: '本机数据已损坏，自动保存已暂停，原始数据未被覆盖',
+    at: Date.now(),
+  })
+  emitSaveIssue()
+  // 内存里先给空状态让界面能打开处理弹窗；落盘被冻结，不会覆盖原始数据
+  return emptyState()
+}
 
 export function todayISO(): string {
   const d = new Date()
@@ -28,10 +110,29 @@ function emptyState(): AppState {
 }
 
 export function loadState(): AppState {
+  let raw: string | null
   try {
-    const raw = localStorage.getItem(STORAGE_KEY)
-    if (!raw) return emptyState()
-    const parsed = JSON.parse(raw) as AppState
+    raw = localStorage.getItem(STORAGE_KEY)
+  } catch (e) {
+    // 存储本身读不了（隐私模式等）：不判损坏、不冻结保存，内存空状态先行，
+    // 保存时再按 BUG-02 口径明示失败
+    console.warn('[store] 本机状态读取失败', e)
+    return emptyState()
+  }
+  if (!raw) return emptyState()
+  let parsed: AppState
+  try {
+    parsed = JSON.parse(raw) as AppState
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      throw new Error('状态内容不是有效对象')
+    }
+  } catch (e) {
+    // 706 BUG-01：此前解析失败直接 return emptyState()，随后自动保存把
+    // 空状态写回、原始数据被覆盖。改：原始副本另存备份键、冻结自动保存、
+    // 界面弹窗让用户导出/从镜像恢复/确认重建，确认前原键一字不动。
+    return markCorrupt(raw, e instanceof Error ? e.message : String(e))
+  }
+  try {
     const merged: AppState = {
       ...emptyState(),
       ...parsed,
@@ -49,14 +150,113 @@ export function loadState(): AppState {
     // v0.1.539（M2/M4）：存量若已超保留上限，加载时一并收敛（只裁最旧的）
     if (merged.usage.length > USAGE_EVENT_LIMIT) merged.usage = merged.usage.slice(-USAGE_EVENT_LIMIT)
     if (merged.benefitMarks.length > BENEFIT_MARK_LIMIT) merged.benefitMarks = merged.benefitMarks.slice(-BENEFIT_MARK_LIMIT)
+    // 原键已恢复可读（从镜像恢复/外部修复后重读）：解除冻结
+    if (corruption) { corruption = null; setSaveIssue(null); emitSaveIssue() }
     return merged
-  } catch {
-    return emptyState()
+  } catch (e) {
+    return markCorrupt(raw, e instanceof Error ? e.message : String(e))
   }
 }
 
-export function saveState(state: AppState): void {
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(state))
+function isQuotaError(e: unknown): boolean {
+  const err = e as { name?: string; message?: string } | null
+  return /quota/i.test(err?.name ?? '') || /quota/i.test(err?.message ?? '')
+}
+
+/**
+ * 保存状态（706 BUG-02）：此前 setItem 配额超限异常发生在防抖定时器里，
+ * 界面无提示、内存与磁盘不一致还假装已保存。改：捕获失败、配额满先清
+ * 可弃缓存重试一次（691 同口径，只清可重拉缓存）、仍失败明示并返回
+ * false，pending 保留待重试。损坏冻结期间一律不写（BUG-01）。
+ */
+export function saveState(state: AppState): boolean {
+  if (corruption) {
+    setSaveIssue({
+      kind: 'blocked-corrupt',
+      message: '本机数据已损坏，自动保存已暂停，原始数据未被覆盖',
+      at: Date.now(),
+    })
+    return false
+  }
+  let text = ''
+  try {
+    text = JSON.stringify(state)
+    localStorage.setItem(STORAGE_KEY, text)
+    setSaveIssue(null)
+    return true
+  } catch (e) {
+    if (isQuotaError(e) && evictDisposableCaches() > 0) {
+      try {
+        localStorage.setItem(STORAGE_KEY, text)
+        setSaveIssue(null)
+        return true
+      } catch (e2) { e = e2 }
+    }
+    const err = e instanceof Error ? e : new Error(String(e))
+    setSaveIssue({
+      kind: isQuotaError(err) ? 'quota' : 'error',
+      message: isQuotaError(err)
+        ? `本机存储空间不足，最新修改未保存（${err.name}: ${err.message}）`
+        : `本机数据保存失败，最新修改未保存（${err.name}: ${err.message}）`,
+      at: Date.now(),
+    })
+    return false
+  }
+}
+
+/**
+ * 用户确认后重建（706 BUG-01）：以当前内存状态覆盖损坏原键并解除冻结。
+ * 原始副本仍留在备份键可导出。保存失败（配额等）则保持冻结并明示，
+ * 不假装重建成功。
+ */
+export function confirmRebuildState(state: AppState): boolean {
+  const text = JSON.stringify(state)
+  try {
+    localStorage.setItem(STORAGE_KEY, text)
+  } catch (e) {
+    if (!(isQuotaError(e) && evictDisposableCaches() > 0)) {
+      const err = e instanceof Error ? e : new Error(String(e))
+      setSaveIssue({
+        kind: isQuotaError(err) ? 'quota' : 'error',
+        message: `重建保存失败，原始数据仍保留未覆盖（${err.name}: ${err.message}）`,
+        at: Date.now(),
+      })
+      return false
+    }
+    try { localStorage.setItem(STORAGE_KEY, text) } catch (e2) {
+      const err = e2 instanceof Error ? e2 : new Error(String(e2))
+      setSaveIssue({
+        kind: isQuotaError(err) ? 'quota' : 'error',
+        message: `重建保存失败，原始数据仍保留未覆盖（${err.name}: ${err.message}）`,
+        at: Date.now(),
+      })
+      return false
+    }
+  }
+  corruption = null
+  setSaveIssue(null)
+  emitSaveIssue()
+  return true
+}
+
+/**
+ * 从恢复镜像的原始状态串恢复（706 BUG-01）：先校验可解析为对象才覆盖
+ * 原键，校验不过不写、保持冻结。成功返回恢复后的状态供界面 setState。
+ */
+export function restoreStateFromRaw(raw: string): AppState | null {
+  let parsed: unknown
+  try { parsed = JSON.parse(raw) } catch { return null }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null
+  try {
+    localStorage.setItem(STORAGE_KEY, raw)
+  } catch (e) {
+    if (!(isQuotaError(e) && evictDisposableCaches() > 0)) return null
+    try { localStorage.setItem(STORAGE_KEY, raw) } catch { return null }
+  }
+  corruption = null
+  setSaveIssue(null)
+  emitSaveIssue()
+  return loadState()
 }
 
 let saveTimer: ReturnType<typeof setTimeout> | null = null
@@ -67,16 +267,19 @@ export function saveStateDebounced(state: AppState): void {
   pendingState = state
   if (saveTimer !== null) clearTimeout(saveTimer)
   saveTimer = setTimeout(() => {
-    if (pendingState) saveState(pendingState)
-    pendingState = null
     saveTimer = null
+    // 706 BUG-02：保存失败保留 pending，flush/下次变更时重试，不假装已保存
+    if (pendingState && saveState(pendingState)) pendingState = null
   }, 250)
 }
 
-/** 立即落盘（页面隐藏/卸载、关键操作后调用），避免防抖窗口内丢失 */
-export function flushState(): void {
+/** 立即落盘（页面隐藏/卸载、关键操作后调用），避免防抖窗口内丢失；
+ * 返回是否真落盘（失败保留 pending 待重试） */
+export function flushState(): boolean {
   if (saveTimer !== null) { clearTimeout(saveTimer); saveTimer = null }
-  if (pendingState) { saveState(pendingState); pendingState = null }
+  if (!pendingState) return !saveIssue
+  if (saveState(pendingState)) { pendingState = null; return true }
+  return false
 }
 
 /** 局部更新设置项 */

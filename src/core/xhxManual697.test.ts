@@ -18,7 +18,9 @@ describe('697 小浣熊领取窗免扫码', () => {
   })
   it('扫码新凭据验证后回存账户池，未登录明示', () => {
     expect(core).toContain('winResult.credential')
-    expect(core).toContain("updateTokenAccountSecret('xiaohuanxiong', acc.id, fresh[0].value)")
+    // 706 BUG-04：回存走 persistFreshXhxSecret，保存成功才更新内存提示
+    expect(core).toContain('persistFreshXhxSecret({')
+    expect(core).toContain("save: (id, secret) => updateTokenAccountSecret('xiaohuanxiong', id, secret)")
     expect(core).toContain('下次领取免扫码')
     expect(core).toContain('页面仍未登录')
   })
