@@ -5,6 +5,7 @@
 import { isDesktopApp, isNativeApp } from './openExternal'
 import type { TtsProviderConfig } from './voice-download'
 import { getCurrentVoiceApiKey, hasVoiceConfigAccount } from './voiceKey'
+import { desktopHttpBlob } from './desktopHttp'
 
 type Invoke = (cmd: string, args?: Record<string, unknown>) => Promise<unknown>
 
@@ -81,9 +82,17 @@ async function fetchDataUrl(url: string): Promise<string> {
     if (res.status < 200 || res.status >= 300 || !b64) throw new Error(`下载音频失败（HTTP ${res.status}）`)
     return `data:audio/mp3;base64,${b64}`
   }
-  const res = await fetch(url)
-  if (!res.ok) throw new Error(`下载音频失败（HTTP ${res.status}）`)
-  const blob = await res.blob()
+  // v0.1.710（SEC-15）：合成结果 OSS 地址域名不可枚举，桌面端走 Rust 代理
+  const viaRust = await desktopHttpBlob(url)
+  let blob: Blob
+  if (viaRust) {
+    if (viaRust.status < 200 || viaRust.status >= 300 || !viaRust.blob.size) throw new Error(`下载音频失败（HTTP ${viaRust.status}）`)
+    blob = viaRust.blob
+  } else {
+    const res = await fetch(url)
+    if (!res.ok) throw new Error(`下载音频失败（HTTP ${res.status}）`)
+    blob = await res.blob()
+  }
   return await new Promise<string>((resolve, reject) => {
     const r = new FileReader()
     r.onload = () => resolve(String(r.result))

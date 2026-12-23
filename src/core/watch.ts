@@ -16,6 +16,7 @@
 import { encryptLocalSecret, decryptStoredSecret, isLegacyCipher, migrateCipherValue } from './deviceKey'
 import { isNativeApp } from './openExternal'
 import { writePref } from './localStore'
+import { desktopHttpMediaText } from './desktopHttp'
 
 export interface LiveChannel {
   /** 归一化台名（去分辨率后缀、小写） */
@@ -472,6 +473,24 @@ export function parseVodContinueId(id: string): { vodKey: string; episodeIndex: 
 }
 
 async function fetchTextWithTimeout(url: string, timeoutMs: number): Promise<string> {
+  // v0.1.710（SEC-15）：播放列表含用户自定义源、域名不可枚举，桌面端走
+  // Rust plugin_http_media（放行公网 http、封顶放大到 8MB、手动跟重定向）；
+  // 非桌面端回落 fetch。invoke 不可 abort，超时竞速后忽略迟到结果。
+  let current = url
+  for (let hop = 0; hop <= 3; hop++) {
+    const viaRust = await Promise.race([
+      desktopHttpMediaText(current, { Accept: '*/*' }, 8 * 1024 * 1024),
+      new Promise<null>(res => globalThis.setTimeout(() => res(null), timeoutMs)),
+    ]).catch(() => null)
+    if (!viaRust) break
+    if (viaRust.status >= 300 && viaRust.status < 400) {
+      const locKey = Object.keys(viaRust.headers).find(k => k.toLowerCase() === 'location')
+      const loc = locKey ? viaRust.headers[locKey] : undefined
+      if (loc && hop < 3) { current = new URL(loc, current).toString(); continue }
+    }
+    if (viaRust.status < 200 || viaRust.status >= 300) throw new Error(`HTTP ${viaRust.status}`)
+    return viaRust.text
+  }
   const ctrl = new AbortController()
   const t = globalThis.setTimeout(() => ctrl.abort(), timeoutMs)
   try {
@@ -720,7 +739,7 @@ async function fetchProbeBodyOnce(url: string, opts: FetchProbeBodyOptions & { h
   if (invoke) {
     try {
       const raw = await Promise.race([
-        invoke('plugin_http_media', { url, headersJson: JSON.stringify(opts.headers) }),
+        invoke('plugin_http_media', { url, headersJson: JSON.stringify(opts.headers), maxBytes: opts.maxBytes ?? null }),
         new Promise<null>(res => globalThis.setTimeout(() => res(null), opts.timeoutMs)),
       ])
       if (raw != null) {

@@ -468,7 +468,10 @@ async fn plugin_http_b64(url: String, method: String, headers_json: Option<Strin
 /// （302 跳转由 TS 侧手动跟，每跳重新过校验）；正文分块读、封顶 256KB
 /// （播放列表很小），防误指大文件拖垮内存。
 #[tauri::command]
-async fn plugin_http_media(url: String, headers_json: Option<String>) -> Result<String, String> {
+async fn plugin_http_media(url: String, headers_json: Option<String>, max_bytes: Option<usize>) -> Result<String, String> {
+    // v0.1.710（SEC-15）：桌面 CSP 收敛后自定义播放列表也走本通道，
+    // 封顶可由调用方放大（默认仍 256KB 验流口径，上限 16MB 防拖垮内存）。
+    let cap = max_bytes.unwrap_or(256 * 1024).clamp(1024, 16 * 1024 * 1024);
     let parsed = validate_media_url(&url)?;
     validate_resolved_public(&parsed).await?;
     let url = parsed.to_string();
@@ -499,7 +502,7 @@ async fn plugin_http_media(url: String, headers_json: Option<String>) -> Result<
         match resp.chunk().await {
             Ok(Some(chunk)) => {
                 buf.extend_from_slice(&chunk);
-                if buf.len() >= 256 * 1024 { buf.truncate(256 * 1024); break; }
+                if buf.len() >= cap { buf.truncate(cap); break; }
             }
             Ok(None) => break,
             Err(e) => return Err(format!("读取响应失败：{}", e)),

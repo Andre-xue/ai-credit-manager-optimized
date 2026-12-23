@@ -47,10 +47,16 @@ describe('平台数据一致性', () => {
     expect(db?.dailyCheckin).toBe(true)
     expect(db?.checkinUrl).toBe('https://www.doubao.com/')
   })
-  it('小程序平台目录 id 集合与 Web 端一致（BUG-12）', () => {
+  it('小程序平台目录由 providers.ts 生成且字段一致（BUG-12/DUP-03）', () => {
     const mini = readFileSync('miniapp/utils/providers.js', 'utf8')
+    expect(mini).toContain('生成区开始（scripts/gen-miniapp-providers.mjs，勿手改）')
     const miniIds = [...mini.matchAll(/\{ id:'([^']+)'/g)].map(m => m[1])
     expect(new Set(miniIds).size).toBe(miniIds.length)
-    expect([...miniIds].sort()).toEqual(PROVIDERS.map(p => p.id).sort())
+    // 生成顺序与源一致，不只是集合一致
+    expect(miniIds).toEqual(PROVIDERS.map(p => p.id))
+    for (const p of PROVIDERS) {
+      expect(mini).toContain(`name:'${p.name}'`)
+      if (p.usageUrl) expect(mini).toContain(`url:'${p.usageUrl}'`)
+    }
   })
 })

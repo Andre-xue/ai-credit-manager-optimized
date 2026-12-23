@@ -8,6 +8,7 @@
 import { loadTtsConfig, proxyAuthHeaders } from './voice-download'
 import { isDirectMode, ttsCloneDirect, voicestudioClone } from './ttsDirect'
 import { isNativeApp } from './openExternal'
+import { desktopHttpText } from './desktopHttp'
 import { qwenTtsSynthesize, saveQwenVoice, describeQwenCloneFailure } from './qwenTts'
 
 const DB_NAME = 'acm-voice-sample-db'
@@ -532,18 +533,25 @@ export async function cloneVoiceFromSample(sample: VoiceSample, name?: string, r
     return { ok: false, error: '请先在下方配置第三方语音服务端点' }
   }
   try {
-    const res = await fetch(`${cfg.endpoint.replace(/\/$/, '')}/clone`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', ...(await proxyAuthHeaders()) },
-      body: JSON.stringify({
-        provider: cfg.provider,
-        name: name || sample.name,
-        mime: sample.mime,
-        audio: sample.dataUrl,
-      }),
+    const cloneUrl = `${cfg.endpoint.replace(/\/$/, '')}/clone`
+    const cloneHeaders = { 'Content-Type': 'application/json', ...(await proxyAuthHeaders()) }
+    const cloneBody = JSON.stringify({
+      provider: cfg.provider,
+      name: name || sample.name,
+      mime: sample.mime,
+      audio: sample.dataUrl,
     })
-    const text = await res.text()
-    if (!res.ok) return { ok: false, error: friendlyCloneError(`克隆失败（HTTP ${res.status}）：${text.slice(0, 200)}`) }
+    // v0.1.710（SEC-15）：自配语音服务端点桌面端走 Rust 代理
+    const viaRust = await desktopHttpText(cloneUrl, 'POST', cloneHeaders, cloneBody)
+    let status: number
+    let text: string
+    if (viaRust) {
+      status = viaRust.status; text = viaRust.text
+    } else {
+      const res = await fetch(cloneUrl, { method: 'POST', headers: cloneHeaders, body: cloneBody })
+      status = res.status; text = await res.text()
+    }
+    if (status < 200 || status >= 300) return { ok: false, error: friendlyCloneError(`克隆失败（HTTP ${status}）：${text.slice(0, 200)}`) }
     let voiceId = ''
     try { voiceId = JSON.parse(text)?.voiceId ?? '' } catch { voiceId = text.trim() }
     if (!voiceId) return { ok: false, error: friendlyCloneError('服务未返回 voiceId：' + text.slice(0, 200)) }

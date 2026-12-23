@@ -157,8 +157,11 @@ export function isCacheToday(at: number, now = Date.now()): boolean {
 
 /** 内置种子数据日期（stars/fork 均为该日真值，离线兜底显示） */
 export const SEED_DATE = '2026-12-13'
-/** 每日星数文件：Actions 用 GITHUB_TOKEN 拉取提交，App 拉 raw 无额度限制 */
-export const STARS_URL = 'https://raw.githubusercontent.com/Andre-xue/ai-credit-manager-optimized/main/stars.json'
+/** 每日星数文件：Actions 用 GITHUB_TOKEN 拉取，v0.1.710（DUP-08）起提交到
+ * 独立分支 stars-data（主分支 stars.json 冻结为旧版兼容快照，不再日常更新；
+ * ≤0.1.709 旧版仍读主分支快照，星数停在冻结日，升级后恢复每日更新）。
+ * App 拉 raw 无额度限制。 */
+export const STARS_URL = 'https://raw.githubusercontent.com/Andre-xue/ai-credit-manager-optimized/stars-data/stars.json'
 
 export interface ReleaseAsset { name: string; url: string; size: number }
 export interface LatestRelease { tag: string; publishedAt: string; htmlUrl: string; assets: ReleaseAsset[] }

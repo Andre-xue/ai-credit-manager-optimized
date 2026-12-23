@@ -3,6 +3,7 @@
 // 第三方 TTS 的密钥本地加密存储；未配置时下载入口禁用并说明。
 
 import { ttsSynthesizeDirect } from './ttsDirect'
+import { desktopHttpBlob } from './desktopHttp'
 import { encryptLocalSecret, decryptLocalSecret, isLocalCipher } from './deviceKey'
 
 const DB_NAME = 'acm-voice-db'
@@ -273,9 +274,17 @@ export async function switchVoice(
     } else {
       // 通过部署方的 TTS 代理端点换取音频；密钥在服务端持有，前端只传音色 id。
       const url = `${config.endpoint.replace(/\/$/, '')}/voice?provider=${encodeURIComponent(config.provider)}&voice=${encodeURIComponent(voiceId)}`
-      const res = await fetch(url, { signal, headers: await proxyAuthHeaders() })
-      if (!res.ok) throw new Error(`下载失败（HTTP ${res.status}）`)
-      blob = await res.blob()
+      // v0.1.710（SEC-15）：桌面端走 Rust 代理（invoke 不可 abort，取消时忽略迟到结果）
+      const viaRust = await desktopHttpBlob(url, await proxyAuthHeaders())
+      if (viaRust) {
+        if (signal?.aborted) throw new Error('abort')
+        if (viaRust.status < 200 || viaRust.status >= 300) throw new Error(`下载失败（HTTP ${viaRust.status}）`)
+        blob = viaRust.blob
+      } else {
+        const res = await fetch(url, { signal, headers: await proxyAuthHeaders() })
+        if (!res.ok) throw new Error(`下载失败（HTTP ${res.status}）`)
+        blob = await res.blob()
+      }
     }
     if (blob.size === 0) throw new Error('下载的音色文件为空')
 

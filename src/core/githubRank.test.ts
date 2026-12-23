@@ -43,6 +43,7 @@ describe('githubRank 621', () => {
   })
   it('623 stars.json 解析与 raw 地址（不直连 API）', () => {
     expect(STARS_URL).toContain('raw.githubusercontent.com')
+    expect(STARS_URL).toContain('/stars-data/stars.json')
     expect(STARS_URL).not.toContain('api.github.com')
     const f = parseStarsFile({ updatedAt: '2026-12-13T01:23:00Z', date: '2026-12-13', repos: { 'yt-dlp/yt-dlp': { stars: 215104, forks: 19132, language: 'Python', license: 'Unlicense', homepage: '', updatedAt: '', release: null } } })
     expect(f.repos['yt-dlp/yt-dlp'].forks).toBe(19132)

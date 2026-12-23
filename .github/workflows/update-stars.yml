@@ -3,6 +3,9 @@ name: Update stars.json
 # v0.1.623 起排行/Skill 星数由 Actions 每日用 GITHUB_TOKEN 拉取写 stars.json，
 # 642 起同 workflow 按分类 topic 自动发现高星新项目（Skill 验 SKILL.md）合并入榜，
 # App 只拉 raw 文件，不再直连 api.github.com（未登录限额共享 IP 必撞 403）。
+# v0.1.710（DUP-08）：stars.json 移出主分支日常提交——每日数据提交到独立分支
+# stars-data（孤儿分支，只放 stars.json），主分支的 stars.json 冻结为旧版
+# （≤0.1.709）兼容快照不再更新；新版 App 读 stars-data 分支的 raw 文件。
 on:
   schedule:
     - cron: '23 17 * * *' # UTC 17:23 = 北京时间次日 01:23
@@ -29,17 +32,25 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # 独立数据分支检出到子目录：旧 stars.json 从这里读、新数据写回这里
+      - uses: actions/checkout@v4
+        with:
+          ref: stars-data
+          path: .stars-data
+
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
           node-version: '22'
 
-      - name: 拉取全部仓库星数写 stars.json
+      - name: 拉取全部仓库星数写 stars.json（stars-data 分支）
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          STARS_FILE: ${{ github.workspace }}/.stars-data/stars.json
         run: node scripts/update-stars.mjs
 
-      - name: 有变化才提交
+      - name: 有变化才提交到 stars-data 分支
+        working-directory: .stars-data
         run: |
           if git diff --quiet -- stars.json; then
             echo "stars.json 无变化，不提交"
@@ -49,4 +60,4 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add stars.json
           git commit -m "chore: 每日更新 stars.json（排行/Skill 星数） [skip ci]"
-          git push
+          git push origin HEAD:stars-data

@@ -4,6 +4,7 @@
 // 方言音色（粤语/四川话等）需第三方 TTS，由 voice-download.ts 管理。
 
 import { isNativeApp, isDesktopApp } from './openExternal'
+import { desktopHttpBlob } from './desktopHttp'
 
 export interface VoiceOption {
   uri: string
@@ -452,12 +453,20 @@ export async function speakAsync(
         arrayBuf = bytes.buffer
       } else {
         const url = `${cfg.endpoint.replace(/\/$/, '')}/synthesize?provider=${encodeURIComponent(cfg.provider)}&voice=${encodeURIComponent(cloned)}&text=${encodeURIComponent(speakText)}`
-        const res = await fetch(url, { headers: await proxyAuthHeaders() })
-        if (!res.ok) {
-          const detail = await res.text().catch(() => '')
-          throw new Error(`HTTP ${res.status} ${detail.slice(0, 80)}`)
+        // v0.1.710（SEC-15）：自配 TTS 代理域名不可枚举，桌面端走 Rust 代理
+        const viaRust = await desktopHttpBlob(url, await proxyAuthHeaders())
+        let blob: Blob
+        if (viaRust) {
+          if (viaRust.status < 200 || viaRust.status >= 300) throw new Error(`HTTP ${viaRust.status}`)
+          blob = viaRust.blob
+        } else {
+          const res = await fetch(url, { headers: await proxyAuthHeaders() })
+          if (!res.ok) {
+            const detail = await res.text().catch(() => '')
+            throw new Error(`HTTP ${res.status} ${detail.slice(0, 80)}`)
+          }
+          blob = await res.blob()
         }
-        const blob = await res.blob()
         if (!blob.size) throw new Error('合成音频为空')
         arrayBuf = await blob.arrayBuffer()
       }

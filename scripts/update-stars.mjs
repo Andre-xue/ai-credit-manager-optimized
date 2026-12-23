@@ -28,7 +28,10 @@ function catalogRepos(file) {
 const rankManual = catalogRepos('src/core/githubRank.ts')
 const skillManual = catalogRepos('src/core/skillLib.ts')
 
-const oldPath = `${root}stars.json`
+// v0.1.710（DUP-08）：stars.json 移出主分支日常提交，改独立分支
+// stars-data 存放；Actions 用 STARS_FILE 指向该分支检出目录下的文件，
+// 本地手跑不设则仍写仓库根（兼容旧用法）。
+const oldPath = process.env.STARS_FILE || `${root}stars.json`
 const old = existsSync(oldPath) ? JSON.parse(readFileSync(oldPath, 'utf8')) : { repos: {} }
 
 async function gh(path) {

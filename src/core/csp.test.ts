@@ -1,4 +1,4 @@
-// v0.1.703（SEC-07/SEC-15/SEC-19）CSP 与 nginx 安全头口径守卫：
+// v0.1.703（SEC-07/SEC-19）+ v0.1.710（SEC-15 收敛）CSP 与 nginx 安全头口径守卫：
 // index.html meta、nginx 头、桌面 tauri CSP 三处必须同口径收紧，
 // nginx 每个带 add_header 的 location 必须带全安全头（否则丢 server 级头）。
 import { describe, it, expect } from 'vitest'
@@ -47,6 +47,11 @@ describe('网页版 CSP（SEC-07）', () => {
     expect(d.get('connect-src')).toContain('wss:')
     expect(d.get('img-src')).toContain('data:')
     expect(d.get('worker-src')).toContain('blob:')
+    // v0.1.710（SEC-15）：网页版 img/frame 去 http: 裸放行；
+    // connect/media 保留裸放行是网页版无 Rust 代理、自配端点与流域名
+    // 不可枚举的明示保留（桌面端已收敛为枚举白名单，见下方桌面组）
+    expect((d.get('img-src') ?? '').split(' ')).not.toContain('http:')
+    expect((d.get('frame-src') ?? '').split(' ')).not.toContain('http:')
   })
 
   it('启动计时内联脚本的哈希与 CSP 中 sha256 一致（三处）', () => {
@@ -99,7 +104,7 @@ describe('nginx 安全头（SEC-07/SEC-19）', () => {
   })
 })
 
-describe('桌面 CSP（SEC-15 能收的收）', () => {
+describe('桌面 CSP（SEC-15 收敛，v0.1.710）', () => {
   it('object/base/form/worker/font 收紧，script 仍只放同源+哈希+WASM', () => {
     const d = directives(desktopCsp)
     expect(d.get('object-src')).toBe("'none'")
@@ -110,11 +115,57 @@ describe('桌面 CSP（SEC-15 能收的收）', () => {
     const script = d.get('script-src') ?? ''
     expect(script).not.toContain("'unsafe-inline'")
     expect(script).not.toContain("'unsafe-eval'")
-    // 插件帧仍只许 acmplugin 协议，不因网页版放宽而放宽桌面
+    // 插件帧 + 央视直播间官方播放页，其余平台页桌面不开内嵌
     expect(d.get('frame-src')).toContain('acmplugin:')
-    expect(d.get('frame-src')).not.toContain('https:')
-    // connect https: 保留：用户自配 API 端点域名不可枚举（明示未收）
-    expect(d.get('connect-src')).toContain('https:')
-    expect(d.get('connect-src')).not.toContain('http: ')
+    expect(d.get('frame-src')).toContain('https://*.cctv.com')
+    expect((d.get('frame-src') ?? '').split(' ')).not.toContain('https:')
+  })
+
+  it('connect-src 无裸 https:/http:，img-src 无 http: 裸放行', () => {
+    const d = directives(desktopCsp)
+    const connect = (d.get('connect-src') ?? '').split(' ')
+    expect(connect).not.toContain('https:')
+    expect(connect).not.toContain('http:')
+    expect(connect).not.toContain('ws:')
+    expect(connect).not.toContain('wss:')
+    // 本机服务任意端口（Ollama/ComfyUI/TTS 本地端点）
+    expect(connect).toContain('http://localhost:*')
+    expect(connect).toContain('http://127.0.0.1:*')
+    const img = (d.get('img-src') ?? '').split(' ')
+    expect(img).not.toContain('http:')
+    // img/media https: 明示保留：远程图与原生 HLS 流域名不可枚举
+    expect(img).toContain('https:')
+    expect((d.get('media-src') ?? '').split(' ')).toContain('https:')
+  })
+
+  it('connect-src 白名单覆盖源码字面域名与平台 API 域名（生成口径）', async () => {
+    const { readdirSync, statSync } = await import('node:fs')
+    const hosts = new Set<string>()
+    const scan = (text: string, re: RegExp) => {
+      for (const m of text.matchAll(re)) {
+        const h = m[1].replace(/\.$/, '')
+        if (h.includes('.') && !h.includes('{') && !h.includes('*')) hosts.add(h)
+      }
+    }
+    const walk = (dir: string) => {
+      for (const name of readdirSync(join(root, dir))) {
+        const p = join(dir, name)
+        if (statSync(join(root, p)).isDirectory()) walk(p)
+        else if (/\.(ts|tsx)$/.test(name) && !name.includes('.test.')) {
+          scan(read(p), /https:\/\/([a-zA-Z0-9.*_-]+)/g)
+        }
+      }
+    }
+    walk('src/core'); walk('src/components')
+    for (const name of readdirSync(join(root, 'src'))) {
+      if (/\.(ts|tsx)$/.test(name) && !name.includes('.test.')) {
+        scan(read(join('src', name)), /https:\/\/([a-zA-Z0-9.*_-]+)/g)
+      }
+    }
+    scan(read('src/data/providers.ts'), /(?:apiBaseUrl|anthropicApiBaseUrl):\s*'https:\/\/([a-zA-Z0-9.*_-]+)/g)
+    const connect = new Set((directives(desktopCsp).get('connect-src') ?? '').split(' '))
+    const missing = [...hosts].filter(h => !connect.has(`https://${h}`))
+    expect(missing).toEqual([])
+    expect(hosts.size).toBeGreaterThan(100)
   })
 })

@@ -29,10 +29,11 @@ import { useRouteData, RouteSelect } from './WorkshopView'
 import { LegacyMigrationBanner } from './LegacyMigrationBanner'
 import { runWorkshopChat } from '../core/workshopChat'
 import { Pager } from './Pager'
-import { openExternal } from '../core/openExternal'
+import { openExternal, isDesktopApp } from '../core/openExternal'
 import { getBiometricPassword } from '../core/crypto'
 import { useDanmaku, useCast, DanmakuLayer, PlayerToolsBar } from './PlayerTools'
 import { loadDanmuApiBase, saveDanmuApiBase, testDanmuApi } from '../core/danmaku'
+import { desktopHttpMediaText } from '../core/desktopHttp'
 import {
   COUNTRIES, CONTENT_LABELS, ORIGIN_LABELS,
   loadCountryChannels, groupChannels, filterOriginChannels,
@@ -128,6 +129,12 @@ function HlsPlayer({ title, urls, onOpened }: {
       flvPlayer.attachMediaElement(video)
       flvPlayer.load()
       flvPlayer.on(FlvJs.Events.ERROR, () => { if (!dead) advance() })
+      video.play().catch(() => { if (!dead) setNeedTap(true) })
+    } else if (isDesktopApp() && video.canPlayType('application/vnd.apple.mpegurl')) {
+      // v0.1.710（SEC-15）：桌面 CSP connect-src 已收敛为白名单，hls.js 直连
+      // 任意流域名会被拦；WKWebView 原生 HLS 走 media-src（https: 保留），
+      // 且不受 CORS 限制。http 流与此前一样被 CSP 拦（无回归）。
+      video.src = url
       video.play().catch(() => { if (!dead) setNeedTap(true) })
     } else if (Hls.isSupported()) {
       hls = new Hls({ maxBufferLength: 30 })
@@ -283,6 +290,10 @@ function VodPlayer({ title, episodes, episodeIndex, startAt, startUrlIdx, onLeav
       flvPlayer.attachMediaElement(video)
       flvPlayer.load()
       flvPlayer.on(FlvJs.Events.ERROR, () => { if (!dead) advanceUrl() })
+      video.play().catch(() => { if (!dead) setNeedTap(true) })
+    } else if (isHlsUrl && isDesktopApp() && video.canPlayType('application/vnd.apple.mpegurl')) {
+      // v0.1.710（SEC-15）：桌面原生 HLS 优先，口径同直播 HlsPlayer
+      video.src = url
       video.play().catch(() => { if (!dead) setNeedTap(true) })
     } else if (isHlsUrl && Hls.isSupported()) {
       hls = new Hls({ maxBufferLength: 30 })
@@ -1038,11 +1049,18 @@ export function WatchTool({ accounts, sessionPwd, onUnlock, notify, onBack }: {
     // 别当 m3u 存了又拉不到（m3u 解析器读 JSON 得 0 条，还以为是源死了）
     if (/\.json(\?|#|$)/i.test(url)) {
       try {
-        const ctrl = new AbortController()
-        const t = globalThis.setTimeout(() => ctrl.abort(), 20000)
-        const res = await fetch(url, { signal: ctrl.signal })
-        globalThis.clearTimeout(t)
-        const text = await res.text()
+        // v0.1.710（SEC-15）：自定义源地址域名不可枚举，桌面端走 Rust 代理
+        const viaRust = await desktopHttpMediaText(url, {}, 8 * 1024 * 1024).catch(() => null)
+        let text: string
+        if (viaRust) {
+          text = viaRust.text
+        } else {
+          const ctrl = new AbortController()
+          const t = globalThis.setTimeout(() => ctrl.abort(), 20000)
+          const res = await fetch(url, { signal: ctrl.signal })
+          globalThis.clearTimeout(t)
+          text = await res.text()
+        }
         if (isTvboxConfigText(text)) { notify('这是 TVBox 的 .json 配置，不是 m3u：请粘到「设置」页签的「TVBox 点播源」里', 'err'); return }
       } catch { /* 拉不到就按 m3u 继续走，后面会报拉取失败 */ }
     }

@@ -3,6 +3,7 @@
 
 import { isDesktopApp, isNativeApp } from './openExternal'
 import { storageDir } from './storagePrefs'
+import { desktopHttpBlob } from './desktopHttp'
 
 export type MediaKind = 'image' | 'video'
 
@@ -80,6 +81,12 @@ async function urlToBlob(url: string): Promise<{ blob: Blob; mime: string }> {
     const res = await fetch(url)
     const blob = await res.blob()
     return { blob, mime: blob.type || 'application/octet-stream' }
+  }
+  // v0.1.710（SEC-15）：平台返回的临时媒体地址域名不可枚举，桌面端走 Rust 代理
+  const viaRust = await desktopHttpBlob(url)
+  if (viaRust) {
+    if (viaRust.status < 200 || viaRust.status >= 300) throw new Error(`下载失败：HTTP ${viaRust.status}`)
+    return { blob: viaRust.blob, mime: viaRust.blob.type || 'application/octet-stream' }
   }
   const res = await fetch(url)
   if (!res.ok) throw new Error(`下载失败：HTTP ${res.status}`)
@@ -187,9 +194,16 @@ export function errTextSafe(e: unknown): string {
 export async function urlToThumb(url: string): Promise<string> {
   if (!url || url.startsWith('data:')) return url
   try {
-    const res = await fetch(url)
-    if (!res.ok) return ''
-    const blob = await res.blob()
+    const viaRust = await desktopHttpBlob(url)
+    let blob: Blob
+    if (viaRust) {
+      if (viaRust.status < 200 || viaRust.status >= 300) return ''
+      blob = viaRust.blob
+    } else {
+      const res = await fetch(url)
+      if (!res.ok) return ''
+      blob = await res.blob()
+    }
     // 缩放到 240px 以内并压成 JPEG
     const bitmap = await createImageBitmap(blob)
     const scale = Math.min(1, 240 / Math.max(bitmap.width, bitmap.height))

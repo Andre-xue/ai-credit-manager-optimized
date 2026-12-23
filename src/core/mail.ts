@@ -1079,7 +1079,17 @@ export function prepareMailHtml(html: string, inlineImages: MailInlineImage[], s
     }
     if (/^https?:\/\//i.test(src)) {
       remoteCount += 1
-      if (showRemote) return t
+      if (showRemote) {
+        // v0.1.710（SEC-15）：img-src 已去掉 http: 裸放行，明文远程图统一
+        // 升级 https 加载（主流图床同主机支持；不支持的图加载失败，不回落明文）；
+        // 同时带 no-referrer，远程图不泄露阅读页来源。
+        if (/^http:\/\//i.test(src)) setSrc(`https://${src.slice(7)}`)
+        if (!/\sreferrerpolicy\s*=/i.test(t)) {
+          const tail = t.endsWith('/>') ? '/>' : '>'
+          t = `${t.slice(0, t.length - tail.length)} referrerpolicy="no-referrer"${tail}`
+        }
+        return t
+      }
       setSrc(MAIL_IMG_PLACEHOLDER)
       const tail = t.endsWith('/>') ? '/>' : '>'
       return `${t.slice(0, t.length - tail.length)} data-blocked="1" data-remote-src=${quote}${src}${quote}${tail}`

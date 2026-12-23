@@ -33,6 +33,13 @@ jobs:
       - name: Version consistency (BUG-09)
         run: node scripts/check-version-consistency.mjs
 
+      # v0.1.710（DUP-03/SEC-15）：生成物一致性——小程序平台目录与
+      # 桌面 CSP 白名单必须与源文件同步，改源未重跑生成直接失败
+      - name: Generated files consistency (DUP-03/SEC-15)
+        run: |
+          node scripts/gen-miniapp-providers.mjs --check
+          node scripts/gen-desktop-csp.mjs --check
+
       # v0.1.708（BUG-14）：小程序全部一方脚本语法检查（vendor 第三方除外）
       - name: Validate miniapp syntax
         run: |

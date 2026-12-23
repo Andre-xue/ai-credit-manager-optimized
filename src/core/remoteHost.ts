@@ -14,6 +14,7 @@ import {
 } from './remoteAccess'
 import { activeRemotePassword, hydrateRemoteSelf } from './remoteSelf'
 import { registerDesktopSignaling } from './desktopSession'
+import { desktopHttpText } from './desktopHttp'
 
 type InvokeFn = (cmd: string, args?: Record<string, unknown>) => Promise<unknown>
 
@@ -118,19 +119,22 @@ async function pushDevicesToRust(): Promise<void> {
 
 // ---------- 中转（relay）传输 ----------
 async function relaySend(payload: unknown): Promise<void> {
-  await fetch(`${settings.relayBase}/relay/${settings.relayBox}/send`, {
-    method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ from: 'mac', id: randomHex(6), payload: JSON.stringify(payload) }),
-  })
+  const url = `${settings.relayBase}/relay/${settings.relayBox}/send`
+  const body = JSON.stringify({ from: 'mac', id: randomHex(6), payload: JSON.stringify(payload) })
+  // v0.1.710（SEC-15）：中转服务器可自配、域名不可枚举，桌面端走 Rust 代理
+  if (await desktopHttpText(url, 'POST', { 'Content-Type': 'application/json' }, body)) return
+  await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body })
 }
 
 async function relayPollOnce(): Promise<void> {
   try {
-    const res = await fetch(`${settings.relayBase}/relay/${settings.relayBox}/poll`, {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ from: 'mac' }),
-    })
-    const j = await res.json() as { messages?: Array<{ payload: string }> }
+    const pollUrl = `${settings.relayBase}/relay/${settings.relayBox}/poll`
+    const pollBody = JSON.stringify({ from: 'mac' })
+    const viaRust = await desktopHttpText(pollUrl, 'POST', { 'Content-Type': 'application/json' }, pollBody)
+    const j = (viaRust
+      ? JSON.parse(viaRust.text)
+      : await (await fetch(pollUrl, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: pollBody })).json()
+    ) as { messages?: Array<{ payload: string }> }
     for (const m of j.messages ?? []) {
       let msg: Record<string, unknown>
       try { msg = JSON.parse(m.payload) as Record<string, unknown> } catch { continue }
@@ -566,7 +570,8 @@ export async function remoteSelfCheck(): Promise<{ lan: boolean; relay: boolean;
   } catch { lan = false }
   let relay = false
   try {
-    const res = await fetch(`${settings.relayBase}/health`, { method: 'GET' })
+    const viaRust = await desktopHttpText(`${settings.relayBase}/health`, 'GET')
+    const res = viaRust ? { ok: viaRust.status >= 200 && viaRust.status < 300 } : await fetch(`${settings.relayBase}/health`, { method: 'GET' })
     relay = res.ok
   } catch { relay = false }
   return { lan, relay, tailscale: !!settings.tailscaleAddr.trim() }

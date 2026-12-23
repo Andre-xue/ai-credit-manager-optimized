@@ -12,6 +12,7 @@
 //      GET {base}/api/v2/comment/{episodeId}?from=0&withRelated=true
 // 弹幕格式与弹弹play一致：comments: [{ p: "时间,模式,颜色,uid", m: "文本" }]，
 // 模式 1=滚动、4=底部、5=顶部；颜色为十进制整数。
+import { desktopHttpText } from './desktopHttp'
 
 export interface DanmakuItem {
   /** 出现时间（秒，相对本集开始；直播为相对打开播放器的时间） */
@@ -214,11 +215,24 @@ export function pickBestEpisode(
   return best
 }
 
-async function fetchJson(url: string, fetchImpl: typeof fetch, timeoutMs: number): Promise<unknown> {
+async function fetchJson(url: string, fetchImpl: typeof fetch | undefined, timeoutMs: number): Promise<unknown> {
+  // v0.1.710（SEC-15）：弹幕源为用户自部署地址、域名不可枚举，桌面端走 Rust 代理
+  if (!fetchImpl) {
+    const viaRust = await desktopHttpText(url, 'GET', { Accept: 'application/json' }, undefined, timeoutMs)
+    if (viaRust) {
+      if (viaRust.status < 200 || viaRust.status >= 300) {
+        const err = new Error(`HTTP_${viaRust.status}`) as Error & { httpStatus?: number }
+        err.httpStatus = viaRust.status
+        throw err
+      }
+      return JSON.parse(viaRust.text) as unknown
+    }
+  }
+  const impl = fetchImpl ?? fetch
   const ctrl = new AbortController()
   const timer = setTimeout(() => ctrl.abort(), timeoutMs)
   try {
-    const res = await fetchImpl(url, { headers: { Accept: 'application/json' }, signal: ctrl.signal })
+    const res = await impl(url, { headers: { Accept: 'application/json' }, signal: ctrl.signal })
     if (!res.ok) {
       const err = new Error(`HTTP_${res.status}`) as Error & { httpStatus?: number }
       err.httpStatus = res.status
@@ -247,7 +261,7 @@ export async function fetchDanmakuFor(
 ): Promise<DanmakuLoadResult> {
   const base = opts.base ?? loadDanmuApiBase()
   if (!base) return { status: 'noconfig' }
-  const fetchImpl = opts.fetchImpl ?? fetch
+  const fetchImpl = opts.fetchImpl
   const timeoutMs = opts.timeoutMs ?? DANMU_FETCH_TIMEOUT_MS
   let search: unknown
   try {
@@ -274,7 +288,7 @@ export async function fetchDanmakuFor(
 /** 设置页的「测试弹幕源」：只调一次搜索，通了就说明地址可用（搜不到片名也算通） */
 export async function testDanmuApi(
   rawBase: string,
-  fetchImpl: typeof fetch = fetch,
+  fetchImpl?: typeof fetch,
 ): Promise<{ ok: boolean; text: string }> {
   const base = normalizeDanmuApiBase(rawBase)
   if (!base) return { ok: false, text: '地址格式不对：要填 http(s):// 开头的地址，如 https://xxx.vercel.app' }
