@@ -17,6 +17,29 @@ export function isNativeApp(): boolean {
   return ['android', 'ios'].includes(cap.getPlatform?.() ?? '')
 }
 
+// v0.1.713 DUP-05 生物识别收敛：原生端只留一套 @capgo/capacitor-native-biometric
+//（验证 isAvailable/verifyIdentity + 钥匙串凭据都在它，biometric.ts 同库），
+// 原 @aparajita/capacitor-biometric-auth 已移除。useFallback 一律 false：
+// 只认生物识别、永不回落设备 PIN/系统密码（Ethan 定案）。桌面仍走 Rust Touch ID。
+
+/** capgo BiometryType 数值 → 中文名（纯映射，可单测） */
+export function biometryLabelForType(type: number): string {
+  switch (type) {
+    case 2: // FACE_ID
+    case 4: // FACE_AUTHENTICATION
+      return '人脸'
+    case 1: // TOUCH_ID
+    case 3: // FINGERPRINT
+      return '指纹'
+    case 5: // IRIS_AUTHENTICATION
+      return '虹膜'
+    case 6: // MULTIPLE（指纹+人脸都已录入）
+      return '指纹/人脸'
+    default:
+      return '生物识别'
+  }
+}
+
 /** 生物识别可用的平台：桌面（Touch ID）或原生 App（指纹/人脸） */
 export async function biometricAvailable(): Promise<boolean> {
   if (isDesktopApp()) {
@@ -28,8 +51,8 @@ export async function biometricAvailable(): Promise<boolean> {
   }
   if (isNativeApp()) {
     try {
-      const { BiometricAuth } = await import('@aparajita/capacitor-biometric-auth')
-      const res = await BiometricAuth.checkBiometry()
+      const { NativeBiometric } = await import('@capgo/capacitor-native-biometric')
+      const res = await NativeBiometric.isAvailable({ useFallback: false })
       return !!res.isAvailable
     } catch { return false }
   }
@@ -47,8 +70,8 @@ export async function biometricAuth(reason = '验证身份以继续'): Promise<b
   }
   if (isNativeApp()) {
     try {
-      const { BiometricAuth } = await import('@aparajita/capacitor-biometric-auth')
-      await BiometricAuth.authenticate({ reason, cancelTitle: '取消' })
+      const { NativeBiometric } = await import('@capgo/capacitor-native-biometric')
+      await NativeBiometric.verifyIdentity({ title: reason, negativeButtonText: '取消', useFallback: false })
       return true
     } catch { return false }
   }
@@ -59,16 +82,9 @@ export async function biometricAuth(reason = '验证身份以继续'): Promise<b
 export async function biometricLabel(): Promise<string> {
   if (isNativeApp()) {
     try {
-      const { BiometricAuth, BiometryType } = await import('@aparajita/capacitor-biometric-auth')
-      const res = await BiometricAuth.checkBiometry()
-      switch (res.biometryType) {
-        case BiometryType.faceId:
-        case BiometryType.faceAuthentication: return '人脸'
-        case BiometryType.touchId:
-        case BiometryType.fingerprintAuthentication: return '指纹'
-        case BiometryType.irisAuthentication: return '虹膜'
-        default: return '生物识别'
-      }
+      const { NativeBiometric } = await import('@capgo/capacitor-native-biometric')
+      const res = await NativeBiometric.isAvailable({ useFallback: false })
+      return biometryLabelForType(res.biometryType)
     } catch { return '生物识别' }
   }
   return '触控 ID'

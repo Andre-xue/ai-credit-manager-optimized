@@ -1,3 +1,46 @@
+import { ENGINE_CATALOG } from '../data/engines'
+import { PROVIDER_MAP } from '../data/providers'
+import { getAdapter, NO_BALANCE_API_NOTE } from './adapters'
+import { CHAIN_KIND_ORDER } from './freeChain'
+import {
+  classifyMomaHttp,
+  momaStateFromError,
+  MomaApiError,
+  momaGate,
+  recordMomaVerification,
+  momaCooldownFor,
+  recordMomaRouteFailure,
+  recordMomaRouteSuccess,
+  recordMomaLocalUsage,
+  loadMomaLocalUsage,
+  momaEstimateText,
+  momaLimitsText,
+  pickMomaSmokeModel,
+  getMomaSmokeModel,
+  isMomaChatCandidate,
+  isMomaSelfOperated,
+  momaModelBillingNote,
+  orderMomaProbeModels,
+  classifyMomaModel,
+  isMomaAutoTestable,
+  groupMomaModels,
+  loadMomaModelTests,
+  saveMomaModelTest,
+  loadMomaFreeOnly,
+  saveMomaFreeOnly,
+  MOMA_BASE,
+  MOMA_RATE_COOLDOWN_MS,
+  MOMA_QUOTA_COOLDOWN_MS,
+} from './moma'
+import {
+  describe,
+  it,
+  expect,
+  beforeEach,
+  vi,
+  afterEach,
+} from 'vitest'
+
 // 移动云 MoMA 接入（v0.1.456）：平台预设、无余额接口口径、健康状态机、启用门槛、
 // 429 冷却口径、本机用量估算、冒烟模型挑选（九天自营优先）、不进自动切换链红线。
 // 沙箱无 Ethan 的真实 Key：聊天冒烟用 mock 验证状态机；公开侧已实测（2026-11-26）：
@@ -5,21 +48,11 @@
 // POST /v1/chat/completions 无 Key 返回 401 {"error":{"code":"1001","message":
 // "Authentication parameter not received in Header, unable to authenticate"}}。
 // 真实 Key 的冒烟待 Ethan 在 App 里加 Key 后实测（健康检查即冒烟入口，看扣哪份额度）。
-import { describe, it, expect, beforeEach, vi, afterEach } from 'vitest'
-import { PROVIDER_MAP } from '../data/providers'
-import { ENGINE_CATALOG } from '../data/engines'
-import { getAdapter, NO_BALANCE_API_NOTE } from './adapters'
-import {
-  classifyMomaHttp, momaStateFromError, MomaApiError, momaGate, recordMomaVerification,
-  momaCooldownFor, recordMomaRouteFailure, recordMomaRouteSuccess,
-  recordMomaLocalUsage, loadMomaLocalUsage, momaEstimateText, momaLimitsText,
-  pickMomaSmokeModel, getMomaSmokeModel, isMomaChatCandidate,
-  isMomaSelfOperated, momaModelBillingNote, orderMomaProbeModels,
-  classifyMomaModel, isMomaAutoTestable, groupMomaModels,
-  loadMomaModelTests, saveMomaModelTest, loadMomaFreeOnly, saveMomaFreeOnly,
-  MOMA_BASE, MOMA_RATE_COOLDOWN_MS, MOMA_QUOTA_COOLDOWN_MS,
-} from './moma'
-import { CHAIN_KIND_ORDER } from './freeChain'
+
+
+
+
+
 
 vi.mock('./crypto', () => ({ decryptSecret: async () => 'test-key' }))
 
@@ -474,3 +507,57 @@ describe('MoMA 模型列表治理（v0.1.469）', () => {
     expect(loadMomaFreeOnly()).toBe(true)
   })
 })
+
+// ===== 合并自 moma539.test.ts（断言不变）=====
+{
+// 内存版 localStorage polyfill（与其他 core 测试同款）
+class MemStorage {
+  private m = new Map<string, string>()
+  getItem(k: string) { return this.m.has(k) ? this.m.get(k)! : null }
+  setItem(k: string, v: string) { this.m.set(k, v) }
+  removeItem(k: string) { this.m.delete(k) }
+  clear() { this.m.clear() }
+}
+;(globalThis as any).localStorage = new MemStorage()
+
+
+describe('v0.1.539 MoMA 402 证据分类与探测不冷却', () => {
+  beforeEach(() => { (localStorage as any).clear() })
+  const now = Date.UTC(2026, 10, 29, 0, 0, 0)
+
+  it('402 无额度原文证据时不定性额度不足（裸状态码不是证据）', () => {
+    expect(classifyMomaHttp(402, 'Payment Required').state).toBe('error')
+    expect(momaStateFromError(new Error('接口返回 402：Payment Required'))).toBe('error')
+  })
+
+  it('402 带额度/余额原文证据时仍定性额度不足', () => {
+    expect(classifyMomaHttp(402, 'insufficient credit').state).toBe('quota_exceeded')
+    expect(classifyMomaHttp(402, '账户余额不足，请充值').state).toBe('quota_exceeded')
+    expect(momaStateFromError(new Error('接口返回 402：[20001] 账户余额不足'))).toBe('quota_exceeded')
+  })
+
+  it('裸 402 的真实调用失败不写冷却；带证据的 402 才按既有口径冷却 10 分钟', () => {
+    const bare = recordMomaRouteFailure('mm-402-bare', new Error('接口返回 402：Payment Required'), now)
+    expect(bare.lastState).toBe('error')
+    expect(bare.cooldownUntil).toBe(0)
+    const quota = recordMomaRouteFailure('mm-402-quota', new Error('接口返回 402：insufficient credit'), now)
+    expect(quota.lastState).toBe('quota_exceeded')
+    expect(quota.cooldownUntil).toBe(now + MOMA_QUOTA_COOLDOWN_MS)
+  })
+
+  it('探测（probe）失败只记展示状态、不写账户冷却；真实调用照旧冷却', () => {
+    const probe = recordMomaRouteFailure('mm-probe', new Error('接口返回 429：rate limit exceeded'), now, { probe: true })
+    expect(probe.lastState).toBe('rate_limited')
+    expect(probe.cooldownUntil).toBe(0)
+    const real = recordMomaRouteFailure('mm-real', new Error('接口返回 429：rate limit exceeded'), now)
+    expect(real.cooldownUntil).toBe(now + MOMA_RATE_COOLDOWN_MS)
+  })
+
+  it('探测失败不写密钥失效标记', () => {
+    const probe = recordMomaRouteFailure('mm-probe-auth', new Error('接口返回 401：unable to authenticate'), now, { probe: true })
+    expect(probe.lastState).toBe('auth_invalid')
+    expect(probe.authInvalid).toBeFalsy()
+    expect(probe.cooldownUntil).toBe(0)
+  })
+})
+}

@@ -1,6 +1,6 @@
 {
   "name": "ai-credit-manager-android",
-  "version": "0.1.712",
+  "version": "0.1.713",
   "private": true,
   "description": "安卓端 - 复用 Web 构建产物，通过 Capacitor 打包",
   "scripts": {
@@ -9,7 +9,6 @@
     "build": "cap build android"
   },
   "dependencies": {
-    "@aparajita/capacitor-biometric-auth": "^10.0.0",
     "@capacitor-community/speech-recognition": "^7.0.1",
     "@capacitor/android": "^8.6.3",
     "@capacitor/app": "^8.1.2",
@@ -19,11 +18,12 @@
     "@capacitor/local-notifications": "^8.3.1",
     "@capacitor/preferences": "^8.0.1",
     "@capacitor/splash-screen": "^8.0.2",
-    "acm-screen-remote": "file:../plugins/acm-screen-remote",
-    "acm-wol": "file:../plugins/acm-wol",
-    "acm-tts": "file:../plugins/acm-tts",
+    "@capgo/capacitor-native-biometric": "^8.9.3",
     "acm-direct-http": "file:../plugins/acm-direct-http",
-    "acm-login-capture": "file:../plugins/acm-login-capture"
+    "acm-login-capture": "file:../plugins/acm-login-capture",
+    "acm-screen-remote": "file:../plugins/acm-screen-remote",
+    "acm-tts": "file:../plugins/acm-tts",
+    "acm-wol": "file:../plugins/acm-wol"
   },
   "devDependencies": {
     "@capacitor/cli": "^8.6.3"

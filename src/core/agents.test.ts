@@ -1,18 +1,55 @@
-import { describe, it, expect } from 'vitest'
 import {
-  AGENT_REGISTRY, agentDef, buildCliInvocation, defaultAgentSettings,
-  agentAvailability, quotaGate, capCheck, buildShellEnv, parseDelegation,
-  pickStartable, isHeavyTask, parseCliUsage, summarizeLedger, ledgerSpentSince,
-  loadAgentSettings, saveAgentSettings, markAgentVerified, loginStateText,
-  loadDispatchDraft, saveDispatchDraft, resolveDispatchDraft, defaultDispatchDraft,
+  AGENT_REGISTRY,
+  agentDef,
+  buildCliInvocation,
+  defaultAgentSettings,
+  agentAvailability,
+  quotaGate,
+  capCheck,
+  buildShellEnv,
+  parseDelegation,
+  pickStartable,
+  isHeavyTask,
+  parseCliUsage,
+  summarizeLedger,
+  ledgerSpentSince,
+  loadAgentSettings,
+  saveAgentSettings,
+  markAgentVerified,
+  loginStateText,
+  loadDispatchDraft,
+  saveDispatchDraft,
+  resolveDispatchDraft,
+  defaultDispatchDraft,
   nextCardWorkdirOnSettingsChange,
   type AgentDispatchDraft,
-  multiAccountCapable, normalizeAccountEntries, entryEnvPairs, entryCredDecision, loginCommandFor, nativeEntryId,
-  entryDisplayName, renameAccountEntry, setEntryIdentity, resolveBotExecutor, resolveBotVerifier,
-  entryDeleteConfirmText, entryDeleteNotice, fillLoginGuide,
-  type AgentSettings, type AgentLedgerEntry,
+  multiAccountCapable,
+  normalizeAccountEntries,
+  entryEnvPairs,
+  entryCredDecision,
+  loginCommandFor,
+  nativeEntryId,
+  entryDisplayName,
+  renameAccountEntry,
+  setEntryIdentity,
+  resolveBotExecutor,
+  resolveBotVerifier,
+  entryDeleteConfirmText,
+  entryDeleteNotice,
+  fillLoginGuide,
+  type AgentSettings,
+  type AgentLedgerEntry,
+  bindableAccountsForAgent,
+  bindableAccountLabel,
+  accountBindBlockReason,
+  providerSupportsAnthropicProtocol,
+  type AgentDetectResult,
+  kimiCodeRouteForAccount,
+  kimiCodeUnverifiedSuffix,
+  kimiCodeProtocolHint,
 } from './agents'
-import type { Account } from './types'
+import { Account } from './types'
+import { describe, it, expect } from 'vitest'
 
 const acct = (id: string, providerId: string, extra: Partial<Account> = {}): Account => ({
   id, providerId, label: `账户-${id}`, mode: 'api', encryptedKey: 'cipher-x',
@@ -546,3 +583,176 @@ describe('v0.1.576：机器人指定 Agent 解析', () => {
     if (!bad.ok) expect(bad.error).toContain('核实 Agent')
   })
 })
+
+// ===== 合并自 agentBindable582.test.ts（断言不变）=====
+{
+// v0.1.582：供 Key 绑定下拉过滤（语音配置/停用/无 Key/非文本类不进下拉）、
+// Claude Code 协议收紧、重名文案去重、旧绑定不合格时可用性 blocked
+
+
+
+const acct = (p: Partial<Account>): Account => ({
+  id: 'a', providerId: 'deepseek', label: 'DeepSeek', mode: 'api',
+  encryptedKey: 'enc', note: '[通用型]', createdAt: '', updatedAt: '', ...p,
+})
+const det = (p: Partial<AgentDetectResult>): AgentDetectResult => ({ id: 'x', installed: true, via: '', path: '', ...p })
+
+describe('bindableAccountsForAgent（v0.1.582）', () => {
+  const pi = agentDef('pi')!
+  it('语音配置/停用/无 Key/视频型/本地账户被过滤，文本类合格账户保留', () => {
+    const accounts = [
+      acct({ id: 'ok' }),
+      acct({ id: 'voice1', providerId: 'voice-config', label: '语音配置', note: '[语音配置(APP)]' }),
+      acct({ id: 'voice2', voiceProvider: 'aliyun', label: '百炼语音' }),
+      acct({ id: 'off', enabled: false }),
+      acct({ id: 'nokey', encryptedKey: undefined }),
+      acct({ id: 'video', note: '[视频型]' }),
+      acct({ id: 'image', note: '[生图型]' }),
+      acct({ id: 'embed', note: '[嵌入型]' }),
+      acct({ id: 'local', providerId: 'local-ollama', label: 'Ollama' }),
+      acct({ id: 'text', note: '[文本（文字）型]' }),
+      acct({ id: 'vision', note: '[文本（视图）型]' }),
+      acct({ id: 'ext', providerId: 'oneai', label: 'One AI', note: '[外接型]' }),
+    ]
+    expect(bindableAccountsForAgent(pi, accounts).map(a => a.id)).toEqual(['ok', 'text', 'vision', 'ext'])
+  })
+  it('Claude Code 只收 Anthropic 官方与目录明确支持 Anthropic 协议的账户', () => {
+    const claude = agentDef('claude-code')!
+    const accounts = [
+      acct({ id: 'anth', providerId: 'anthropic', label: 'Claude 官方' }),
+      acct({ id: 'oneai', providerId: 'oneai', label: 'One AI', note: '[外接型]' }),
+      acct({ id: 'ds', providerId: 'deepseek' }),
+      acct({ id: 'sf', providerId: 'siliconflow', label: '硅基流动' }),
+      acct({ id: 'tr', providerId: 'tokenrouter', label: 'TokenRouter', note: '[外接型]' }),
+    ]
+    expect(bindableAccountsForAgent(claude, accounts).map(a => a.id)).toEqual(['anth', 'oneai'])
+    expect(providerSupportsAnthropicProtocol(acct({ providerId: 'anthropic' }))).toBe(true)
+    expect(providerSupportsAnthropicProtocol(acct({ providerId: 'oneai' }))).toBe(true)
+    expect(providerSupportsAnthropicProtocol(acct({ providerId: 'siliconflow' }))).toBe(false)
+    expect(accountBindBlockReason(claude, accounts[3])).toContain('Anthropic 协议')
+  })
+  it('重名账户文案可区分（指纹后四位优先，无指纹用序号）', () => {
+    const accounts = [
+      acct({ id: 's1', providerId: 'siliconflow', label: '硅基流动', keyFingerprint: 'fp-aaaa1111' }),
+      acct({ id: 's2', providerId: 'siliconflow', label: '硅基流动', keyFingerprint: 'fp-bbbb2222' }),
+      acct({ id: 's3', providerId: 'siliconflow', label: '硅基流动' }),
+    ]
+    const labels = accounts.map(a => bindableAccountLabel(a, accounts))
+    expect(new Set(labels).size).toBe(3)
+    expect(labels[0]).toContain('1111')
+    expect(labels[1]).toContain('2222')
+    expect(labels[2]).toContain('#3')
+    expect(labels[0]).toContain('硅基流动 · 硅基流动 · 通用型')
+  })
+  it('旧绑定不合格账户时可用性 blocked 并说明原因', () => {
+    const claude = agentDef('claude-code')!
+    const st = defaultAgentSettings()
+    st.enabled['claude-code'] = true
+    st.bindings['claude-code'] = { kind: 'account', accountId: 'sf' }
+    const avail = agentAvailability(claude, det({ cliPath: '/usr/local/bin/claude' }), st, [acct({ id: 'sf', providerId: 'siliconflow', label: '硅基流动' })])
+    expect(avail.state).toBe('blocked')
+    expect(avail.reason).toContain('Anthropic 协议')
+    const st2 = defaultAgentSettings()
+    st2.enabled['pi'] = true
+    st2.bindings['pi'] = { kind: 'account', accountId: 'off' }
+    const avail2 = agentAvailability(pi, det({ cliPath: '/bin/pi' }), st2, [acct({ id: 'off', enabled: false })])
+    expect(avail2.state).toBe('blocked')
+    expect(avail2.reason).toContain('已停用')
+  })
+})
+}
+
+// ===== 合并自 agentKimi628.test.ts（断言不变）=====
+{
+// v0.1.628：Kimi Code 供 Key 下拉逐项核协议——官方文档明示 shell 里的
+// OPENAI_API_KEY 等变量不被 Kimi Code 读取，旧注入是假入口；改走官方
+// KIMI_MODEL_* 临时供应商通道，下拉只留协议/模型已核平台，未实测标未验证
+
+
+
+const acct = (p: Partial<Account>): Account => ({
+  id: 'a', providerId: 'deepseek', label: 'x', mode: 'api',
+  encryptedKey: 'enc', note: '[通用型]', createdAt: '', updatedAt: '', ...p,
+})
+const det = (p: Partial<AgentDetectResult>): AgentDetectResult => ({ id: 'kimi-code', installed: true, via: '', path: '', cliPath: '/bin/kimi', ...p })
+const kimi = agentDef('kimi-code')!
+
+describe('Kimi Code 供 Key 白名单（v0.1.628）', () => {
+  it('截图八项逐项判定：硅基/Inferbase/MoMA 不进下拉，其余进', () => {
+    const accounts = [
+      acct({ id: 'sf', providerId: 'siliconflow', label: '硅基流动' }),
+      acct({ id: 'tr', providerId: 'tokenrouter', label: 'TokenRouter', note: '[外接型]' }),
+      acct({ id: 'moma', providerId: 'moma', label: 'MoMA' }),
+      acct({ id: 'one', providerId: 'oneai', label: 'One AI', note: '[外接型]' }),
+      acct({ id: 'ib', providerId: 'inferbase', label: 'Inferbase', note: '[外接型]' }),
+      acct({ id: 'glm', providerId: 'glm', label: 'GLM', note: '[文本（文字）型]' }),
+      acct({ id: 'kim', providerId: 'kim', label: 'Kimi' }),
+      acct({ id: 'ds', providerId: 'deepseek', label: 'DeepSeek', note: '[文本（文字）型]' }),
+    ]
+    expect(bindableAccountsForAgent(kimi, accounts).map(a => a.id)).toEqual(['tr', 'one', 'glm', 'kim', 'ds'])
+    expect(accountBindBlockReason(kimi, accounts[0])).toContain('没有预置模型')
+    expect(accountBindBlockReason(kimi, accounts[4])).toContain('8192')
+    expect(accountBindBlockReason(kimi, accounts[2])).toContain('没有预置模型')
+  })
+  it('未验证标注：GLM/TokenRouter/One AI 标，Kimi 本体/DeepSeek 不标', () => {
+    expect(kimiCodeUnverifiedSuffix(kimi, acct({ providerId: 'glm' }))).toBe('（未验证）')
+    expect(kimiCodeUnverifiedSuffix(kimi, acct({ providerId: 'tokenrouter', note: '[外接型]' }))).toBe('（未验证）')
+    expect(kimiCodeUnverifiedSuffix(kimi, acct({ providerId: 'kim' }))).toBe('')
+    expect(kimiCodeUnverifiedSuffix(kimi, acct({ providerId: 'deepseek' }))).toBe('')
+    expect(kimiCodeUnverifiedSuffix(agentDef('pi')!, acct({ providerId: 'glm' }))).toBe('')
+  })
+  it('通义端点占位符未填真实地址时不可绑，填了可绑', () => {
+    expect(kimiCodeRouteForAccount(acct({ providerId: 'qwen' }))).toBeNull()
+    expect(accountBindBlockReason(kimi, acct({ providerId: 'qwen' }))).toContain('业务空间')
+    expect(kimiCodeRouteForAccount(acct({ providerId: 'qwen', apiUrl: 'https://ws1.cn-beijing.maas.aliyuncs.com/compatible-mode/v1' }))?.modelId).toBe('qwen3.8-flash')
+  })
+  it('旧存档绑了硅基流动时可用性 blocked 并说明，不静默改绑', () => {
+    const st = defaultAgentSettings()
+    st.enabled['kimi-code'] = true
+    st.bindings['kimi-code'] = { kind: 'account', accountId: 'sf' }
+    const avail = agentAvailability(kimi, det({}), st, [acct({ id: 'sf', providerId: 'siliconflow', label: '硅基流动' })])
+    expect(avail.state).toBe('blocked')
+    expect(avail.reason).toContain('没有预置模型')
+  })
+})
+
+describe('Kimi Code 环境注入（v0.1.628）', () => {
+  it('绑 Kimi 本体走 kimi 协议 + KIMI_MODEL_*，不注入 OPENAI_*', () => {
+    const env = buildShellEnv({ kind: 'account', accountId: 'k' }, acct({ id: 'k', providerId: 'kim' }), 'sk-x', undefined, 'kimi-code')
+    expect(env).toEqual({
+      KIMI_MODEL_NAME: 'kimi-k2.7-code',
+      KIMI_MODEL_API_KEY: 'sk-x',
+      KIMI_MODEL_PROVIDER_TYPE: 'kimi',
+      KIMI_MODEL_BASE_URL: 'https://api.moonshot.cn/v1',
+    })
+  })
+  it('绑 DeepSeek 走 openai 协议；绑 Anthropic 走 anthropic 协议且 base 去 /v1', () => {
+    const ds = buildShellEnv({ kind: 'account', accountId: 'd' }, acct({ providerId: 'deepseek' }), 'sk-d', undefined, 'kimi-code')
+    expect(ds.KIMI_MODEL_PROVIDER_TYPE).toBe('openai')
+    expect(ds.KIMI_MODEL_NAME).toBe('deepseek-flash')
+    expect(ds.KIMI_MODEL_BASE_URL).toBe('https://api.deepseek.com/v1')
+    const an = buildShellEnv({ kind: 'account', accountId: 'a' }, acct({ providerId: 'anthropic' }), 'sk-a', undefined, 'kimi-code')
+    expect(an.KIMI_MODEL_PROVIDER_TYPE).toBe('anthropic')
+    expect(an.KIMI_MODEL_BASE_URL).toBe('https://api.anthropic.com')
+  })
+  it('绑不在清单的平台不注入任何变量冒充可用', () => {
+    expect(buildShellEnv({ kind: 'account', accountId: 's' }, acct({ providerId: 'siliconflow' }), 'sk-s', undefined, 'kimi-code')).toEqual({})
+  })
+  it('免费路线走 Zen 免费模型 KIMI_MODEL_*；其他 Agent 免费路线不变', () => {
+    const env = buildShellEnv({ kind: 'free' }, undefined, undefined, undefined, 'kimi-code')
+    expect(env.KIMI_MODEL_NAME).toBe('deepseek-v4.1-flash-free')
+    expect(env.KIMI_MODEL_PROVIDER_TYPE).toBe('openai')
+    expect(env.OPENAI_API_KEY).toBeUndefined()
+    const qwen = buildShellEnv({ kind: 'free' }, undefined, undefined, undefined, 'qwen-code')
+    expect(qwen.OPENAI_API_KEY).toBe('public')
+  })
+  it('派活命令新版口径：kimi -p（无旧 --print）', () => {
+    expect(buildCliInvocation('kimi-code', '修 bug')).toEqual({ command: 'kimi', args: ['-p', '修 bug'] })
+  })
+  it('协议提示说明通道与未验证', () => {
+    expect(kimiCodeProtocolHint(kimi, { kind: 'free' }, undefined)).toContain('未')
+    expect(kimiCodeProtocolHint(kimi, { kind: 'account', accountId: 'g' }, acct({ providerId: 'glm', label: 'GLM' }))).toContain('未经真机验证')
+    expect(kimiCodeProtocolHint(agentDef('pi')!, { kind: 'free' }, undefined)).toBe('')
+  })
+})
+}

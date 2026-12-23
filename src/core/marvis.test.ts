@@ -1,5 +1,18 @@
+import {
+  md5Hex,
+  parseMarvisCallback,
+  parseMarvisSse,
+  parseMarvisWallet,
+  parseSetCookies,
+  marvisAuthorizeUrl,
+  marvisBusinessHeaders,
+  marvisSignature,
+  MARVIS_MODELS,
+  type MarvisSecret,
+  newMarvisGuid,
+} from './marvis'
+import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
-import { md5Hex, parseMarvisCallback, parseMarvisSse, parseMarvisWallet, parseSetCookies, marvisAuthorizeUrl, marvisBusinessHeaders, marvisSignature, MARVIS_MODELS, type MarvisSecret } from './marvis'
 
 describe('marvis md5', () => {
   it('known vectors', () => {
@@ -156,3 +169,52 @@ describe('Marvis 续期保活（665 凌晨登录晚上失效）', () => {
     expect(marvisKeepaliveJitterMs('mv-1', 'a'.repeat(32))).toBe(j)
   })
 })
+
+// ===== 合并自 marvis678.test.ts（断言不变）=====
+{
+// 678 回归守卫：Marvis QQ 钱包 data:null 误标失效 + 微信账号反复失效
+const marvis = readFileSync(new URL('./marvis.ts', import.meta.url), 'utf8')
+const localStore = readFileSync(new URL('./localStore.ts', import.meta.url), 'utf8')
+const autoclaw = readFileSync(new URL('./autoclaw.ts', import.meta.url), 'utf8')
+
+describe('678 Marvis 钱包空数据与落盘串行', () => {
+  it('钱包成功空数据强制续期重试，续期成功仍空不清缓存不标失效', () => {
+    expect(marvis).toContain('isMarvisWalletEmptySuccess(res.status, json)')
+    expect(marvis).toContain('needsRelogin: false, lastError: undefined, walletError:')
+    expect(marvis).toContain('if (cached) return cached')
+  })
+  it('prefs 整表落盘串行且快照执行时现读，防旧快照回滚新 token', () => {
+    expect(localStore).toContain('queuePersist')
+    expect(localStore).toContain('persistChain = persistChain.then(run, run)')
+  })
+  it('AutoClaw 鉴权拒绝冷却到期保活自动复核，钱包成功清冷却', () => {
+    expect(autoclaw).toContain('meta.cooldownUntil <= now')
+    expect(autoclaw).toContain('needsRelogin: false, cooldownUntil: undefined')
+  })
+  it('hydrate 后镜像独有设备身份补落文件，不换 device_id/guid', () => {
+    expect(localStore).toContain('镜像里有、文件里没有的键')
+  })
+})
+}
+
+// ===== 合并自 marvis686.test.ts（断言不变）=====
+{
+// 686 回归守卫：Marvis 6 账号共用本机 guid，服务端按设备单会话互踢，
+// 重登十分钟 QQ3+微信2 又失效、只剩最后登录的 1 个。改每账号独立 guid。
+const marvis = readFileSync(new URL('./marvis.ts', import.meta.url), 'utf8')
+
+describe('686 Marvis 每账号独立 guid', () => {
+  it('newMarvisGuid 每次生成不同的 32 位 hex', () => {
+    const a = newMarvisGuid()
+    const b = newMarvisGuid()
+    expect(a).toMatch(/^[0-9a-f]{32}$/)
+    expect(b).toMatch(/^[0-9a-f]{32}$/)
+    expect(a).not.toBe(b)
+  })
+  it('登录捕获用新 guid，不再共用本机 marvisGuid', () => {
+    const capture = marvis.slice(marvis.indexOf('captureMarvisCallback'))
+    expect(capture).toContain('const guid = newMarvisGuid()')
+    expect(capture).not.toContain('const guid = marvisGuid()')
+  })
+})
+}

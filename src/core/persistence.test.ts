@@ -1,19 +1,31 @@
-import { describe, it, expect, beforeEach } from 'vitest'
-import { readFileSync } from 'node:fs'
+// v0.1.713 DUP-01/06/07 测试归并：原版本号测试文件（dataLoss706.test.ts）
+// 按功能合并到本文件，断言原样保留（行为用例测行为、界面/源码守卫归并保留）。
 import {
-  loadState, saveState, saveStateDebounced, flushState,
-  getStateCorruption, getStateSaveIssue, isStateSaveBlocked,
-  confirmRebuildState, restoreStateFromRaw, listCorruptStateBackups,
-  CORRUPT_STATE_BACKUP_KEY,
-} from './store'
-import {
-  resolveDeviceKeyMaterial, hasOrphanLocalCiphertext, isDeviceKeyMissingError,
+  resolveDeviceKeyMaterial,
+  hasOrphanLocalCiphertext,
+  isDeviceKeyMissingError,
   DEVICE_KEY_STORAGE_KEY,
 } from './deviceKey'
 import { MIRROR_KEYS } from './persistence'
+import {
+  loadState,
+  saveState,
+  saveStateDebounced,
+  flushState,
+  getStateCorruption,
+  getStateSaveIssue,
+  isStateSaveBlocked,
+  confirmRebuildState,
+  restoreStateFromRaw,
+  listCorruptStateBackups,
+  CORRUPT_STATE_BACKUP_KEY,
+} from './store'
+import { type AppState } from './types'
 import { persistFreshXhxSecret } from './xhxManualClaim'
-import type { AppState } from './types'
+import { readFileSync } from 'node:fs'
+import { describe, it, expect, beforeEach } from 'vitest'
 
+// ===== 合并自 dataLoss706.test.ts（断言不变）=====
 // v0.1.706 安全修复批5 数据丢失：BUG-01 状态损坏冻结保存+原始副本、
 // BUG-02 saveState 配额捕获+清可弃缓存重试+不假装保存、
 // BUG-03 设备密钥进恢复镜像+缺失不静默生成、BUG-04 小浣熊保存成功才提示。

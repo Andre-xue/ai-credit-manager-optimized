@@ -1,15 +1,40 @@
-import { describe, it, expect, beforeEach } from 'vitest'
+// v0.1.713 DUP-01/06/07 测试归并：原版本号测试文件（poolCore610.test.ts）
+// 按功能合并到本文件，断言原样保留（行为用例测行为、界面/源码守卫归并保留）。
 import {
-  parseCreditPackages, classifyPoolError, parseRateLimitReset, sanitizePoolMessages,
-  orderByStrategy, planKeepalive, keepaliveBackoffMs, summarizePoolLedger,
-  loadPoolStrategy, savePoolStrategy, loadStrategyOverride, saveStrategyOverride, effectivePoolStrategy, stickyAccountFor, bindStickyAccount,
-  loadPinnedCurrent, savePinnedCurrent, pinnedFirst, currentAccountId, orderAccountsByStrategy,
-  loadRemarkName, saveRemarkName, accountDisplayName,
-} from './poolCore'
-import {
-  laneBreakerState, openLaneBreaker, clearLaneBreaker, classifyLaneRefusal, laneSessionId,
+  laneBreakerState,
+  openLaneBreaker,
+  clearLaneBreaker,
+  classifyLaneRefusal,
+  laneSessionId,
 } from './freeLane'
+import {
+  parseCreditPackages,
+  classifyPoolError,
+  parseRateLimitReset,
+  sanitizePoolMessages,
+  orderByStrategy,
+  planKeepalive,
+  keepaliveBackoffMs,
+  summarizePoolLedger,
+  loadPoolStrategy,
+  savePoolStrategy,
+  loadStrategyOverride,
+  saveStrategyOverride,
+  effectivePoolStrategy,
+  stickyAccountFor,
+  bindStickyAccount,
+  loadPinnedCurrent,
+  savePinnedCurrent,
+  pinnedFirst,
+  currentAccountId,
+  orderAccountsByStrategy,
+  loadRemarkName,
+  saveRemarkName,
+  accountDisplayName,
+} from './poolCore'
+import { describe, it, expect, beforeEach } from 'vitest'
 
+// ===== 合并自 poolCore610.test.ts（断言不变）=====
 const store = new Map<string, string>()
 beforeEach(() => {
   store.clear()

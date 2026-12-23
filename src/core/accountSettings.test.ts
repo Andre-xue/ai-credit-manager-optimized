@@ -1,13 +1,37 @@
-import { describe, it, expect, beforeAll, beforeEach } from 'vitest'
+// v0.1.713 DUP-01/06/07 测试归并：原版本号测试文件（accountSettings656.test.ts）
+// 按功能合并到本文件，断言原样保留（行为用例测行为、界面/源码守卫归并保留）。
 import {
-  accountAutoEnabled, setAccountAuto, accountDisabled, setAccountDisabled,
-  accountReserveCredits, setAccountReserveCredits, clearAccountSetting,
+  accountAutoEnabled,
+  setAccountAuto,
+  accountDisabled,
+  setAccountDisabled,
+  accountReserveCredits,
+  setAccountReserveCredits,
+  clearAccountSetting,
 } from './accountSettings'
-import { checkinScheduleDue, getCheckinScheduleTime, setCheckinScheduleTime, accountCheckinEnabled } from './checkinRun'
 import { setPlatformEnabled } from './checkinPlatforms'
-import { accountJobEnabled, readPointsSettings, savePointsSettings, defaultPointsSettings } from './pointsAuto'
+import {
+  checkinScheduleDue,
+  getCheckinScheduleTime,
+  setCheckinScheduleTime,
+  accountCheckinEnabled,
+} from './checkinRun'
+import {
+  accountJobEnabled,
+  readPointsSettings,
+  savePointsSettings,
+  defaultPointsSettings,
+} from './pointsAuto'
 import { currentAccountId, orderAccountsByStrategy } from './poolCore'
+import {
+  describe,
+  it,
+  expect,
+  beforeAll,
+  beforeEach,
+} from 'vitest'
 
+// ===== 合并自 accountSettings656.test.ts（断言不变）=====
 beforeAll(() => {
   if (!(globalThis as unknown as Record<string, unknown>).localStorage) {
     const m = new Map<string, string>()

@@ -1,6 +1,78 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+// v0.1.713 DUP-01/06/07 测试归并：原版本号测试文件（tokenPoolMulti681.test.ts、tokenPool691.test.ts）
+// 按功能合并到本文件，断言原样保留（行为用例测行为、界面/源码守卫归并保留）。
 import { slimWholeJarCredential } from './credentialSlim'
+import { listTokenMeta, loadTokenSecret, upsertTokenAccount } from './tokenPool'
+import {
+  describe,
+  it,
+  expect,
+  beforeAll,
+  beforeEach,
+  vi,
+} from 'vitest'
 
+// ===== 合并自 tokenPoolMulti681.test.ts（断言不变）=====
+{
+// 681 回归：小浣熊只能添加一个账号——默认名同名去重覆盖。默认名撞名但
+// 凭据不同必须新增；同凭据/真实名同名/指定 id 才更新。
+beforeAll(() => {
+  if (!(globalThis as unknown as Record<string, unknown>).localStorage) {
+    const m = new Map<string, string>()
+    ;(globalThis as unknown as Record<string, unknown>).localStorage = {
+      getItem: (k: string) => (m.has(k) ? m.get(k)! : null),
+      setItem: (k: string, v: string) => { m.set(k, v) },
+      removeItem: (k: string) => { m.delete(k) },
+      clear: () => m.clear(),
+    }
+  }
+  if (!(globalThis as unknown as Record<string, unknown>).window) {
+    ;(globalThis as unknown as Record<string, unknown>).window = { dispatchEvent: () => true }
+  }
+})
+
+beforeEach(() => { localStorage.clear() })
+
+describe('681 令牌平台多账号添加', () => {
+  it('默认名相同、凭据不同：第二个账号新增不覆盖', async () => {
+    const a = await upsertTokenAccount('xiaohuanxiong', '商汤小浣熊账号', 'tok-1')
+    const b = await upsertTokenAccount('xiaohuanxiong', '商汤小浣熊账号', 'tok-2')
+    expect(a.updated).toBe(false)
+    expect(b.updated).toBe(false)
+    expect(b.meta.label).toBe('商汤小浣熊账号 2')
+    const metas = listTokenMeta('xiaohuanxiong')
+    expect(metas).toHaveLength(2)
+    expect(await loadTokenSecret('xiaohuanxiong', metas[0].id)).toBe('tok-1')
+    expect(await loadTokenSecret('xiaohuanxiong', metas[1].id)).toBe('tok-2')
+  })
+
+  it('同凭据重复登录不重复添加', async () => {
+    await upsertTokenAccount('xiaohuanxiong', '商汤小浣熊账号', 'tok-1')
+    const again = await upsertTokenAccount('xiaohuanxiong', '商汤小浣熊账号', 'tok-1')
+    expect(again.updated).toBe(true)
+    expect(listTokenMeta('xiaohuanxiong')).toHaveLength(1)
+  })
+
+  it('真实账号名同名视为同一账号更新（豆包口径）', async () => {
+    await upsertTokenAccount('doubao', '张三', 'cookie-1', undefined, { dedupeByLabel: true })
+    const b = await upsertTokenAccount('doubao', '张三', 'cookie-2', undefined, { dedupeByLabel: true })
+    expect(b.updated).toBe(true)
+    expect(listTokenMeta('doubao')).toHaveLength(1)
+    expect(await loadTokenSecret('doubao', b.meta.id)).toBe('cookie-2')
+  })
+
+  it('指定 id 重新登录只更新该账号', async () => {
+    const a = await upsertTokenAccount('xiaohuanxiong', '商汤小浣熊账号', 'tok-1')
+    await upsertTokenAccount('xiaohuanxiong', '商汤小浣熊账号', 'tok-2')
+    const r = await upsertTokenAccount('xiaohuanxiong', '商汤小浣熊账号', 'tok-1-new', a.meta.id)
+    expect(r.updated).toBe(true)
+    expect(listTokenMeta('xiaohuanxiong')).toHaveLength(2)
+    expect(await loadTokenSecret('xiaohuanxiong', a.meta.id)).toBe('tok-1-new')
+  })
+})
+}
+
+// ===== 合并自 tokenPool691.test.ts（断言不变）=====
+{
 // 691 回归：690 真机灵犀凭据抓到却报「账号保存失败：本地存储写入未生效
 // （可能空间不足）」，账户池仍 0 个。根因链：writePref 只看 localStorage
 // 镜像，镜像配额满 setItem 抛 QuotaExceededError 即判失败；persistPrefs
@@ -154,3 +226,4 @@ describe('691 整罐瘦身口径', () => {
     expect(doubao).not.toContain('tt_track')
   })
 })
+}
