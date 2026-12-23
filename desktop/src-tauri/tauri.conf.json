@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "AI Cube",
-  "version": "0.1.711",
-  "identifier": "com.example.ai-credit-manager",
+  "version": "0.1.712",
+  "identifier": "asia.xandr.aicube",
   "build": {
     "beforeDevCommand": "npm run dev --prefix ..",
     "devUrl": "http://localhost:5173",

@@ -32,6 +32,6 @@ EXPOSE 80
 
 LABEL org.opencontainers.image.title="AI Credit Manager" \
       org.opencontainers.image.description="AI 积分管家 - 本地优先的额度管理工具 Web 版" \
-      org.opencontainers.image.version="0.1.711"
+      org.opencontainers.image.version="0.1.712"
 
 CMD ["nginx", "-g", "daemon off;"]

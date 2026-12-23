@@ -45,6 +45,7 @@ import {
   type StateCorruption, type StateSaveIssue,
 } from './core/store'
 import { readNativeMirror, backupToNative } from './core/persistence'
+import { fetchMigrationReport, ackMigrationReport, shouldShowMigrationNotice, migrationNotice, type IdentifierMigrationReport } from './core/identifierMigration'
 import { hasOrphanLocalCiphertext, peekDeviceKeyMaterial, resetDeviceKeyExplicit } from './core/deviceKey'
 import { HoldToConfirm } from './components/HoldToConfirm'
 import { TranslatorHost } from './components/TranslatorHost'
@@ -311,6 +312,9 @@ function App() {
   const [rebuildConfirm, setRebuildConfirm] = useState(false)
   const [deviceKeyMissing, setDeviceKeyMissing] = useState(false)
   const [resetKeyConfirm, setResetKeyConfirm] = useState(false)
+  // 712 SEC-26：桌面标识变更迁移报告（Rust 启动前已迁，成败都弹窗明示一次）
+  const [idMigration, setIdMigration] = useState<IdentifierMigrationReport | null>(null)
+  useEffect(() => { void fetchMigrationReport().then(r => { if (shouldShowMigrationNotice(r)) setIdMigration(r) }) }, [])
 
   // 界面语言：settings.language 为准（仅本机，不云同步、不进备份），驱动 i18n 当前语言；useLang 让全树随切换重渲染
   useLang()
@@ -2360,6 +2364,22 @@ function App() {
           </div>
         </div>
       )}
+      {/* 712 SEC-26：应用标识变更迁移结果明示（旧目录保留、权限需重授） */}
+      {idMigration && (() => { const notice = migrationNotice(idMigration); return (
+        <div className="overlay">
+          <div className="modal" style={{ maxWidth: 520 }} role="alertdialog" aria-label={notice.title}>
+            <div className="modal-head">
+              <h3>{notice.title}</h3>
+            </div>
+            <div className="modal-body">
+              {notice.lines.map((line, i) => <p key={i} style={{ wordBreak: 'break-all' }}>{line}</p>)}
+            </div>
+            <div className="modal-foot">
+              <button className="btn primary" onClick={() => { void ackMigrationReport(); setIdMigration(null) }}>{t('知道了')}</button>
+            </div>
+          </div>
+        </div>
+      ) })()}
       {undo && <div className="undo-bar">
         <span><Check size={15} /> {undo.label}</span>
         <button onClick={doUndo}><RotateCcw size={14} /> {t('撤回')}</button>
