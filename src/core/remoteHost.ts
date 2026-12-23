@@ -9,6 +9,7 @@ import {
   pairingTryCode, randomHex, registerRemoteScreenHandler, registerRemoteTtsHandler, saveRemoteDevices,
   normalizePairCode, sealPairResult, verifyDeviceProof, importAesKey,
   saveRemoteSettings, screenRequestDecision, sealSharedKey, sha256Hex, unsealSharedKey,
+  registerRemoteTlsFingerprintProvider, normalizeTlsFingerprint,
   unsealSharedKeyRaw,
   type PairingSession, type RemoteDevice, type RemoteEnvelope, type RemoteSettings,
 } from './remoteAccess'
@@ -51,6 +52,10 @@ export interface RemoteHostSnapshot {
   /** 待 Mac 人工确认的配对（码已输对） */
   pairConfirm: { pairingId: string; deviceName: string; via: string } | null
   pairNotice: string
+  /** 711：本机 TLS 证书指纹（空 = 证书生成失败，设置卡明示） */
+  tlsFingerprint: string
+  /** 711：最近一次旧设备明文连接提示（明示风险，不静默） */
+  plainNotice: string
   lanIp: string
   relayMacSeen: boolean
   screen: ScreenCastStatus
@@ -67,6 +72,9 @@ let pairSession: PairingSession | null = null
 let pairCodePlain = ''
 let pairConfirm: RemoteHostSnapshot['pairConfirm'] = null
 let pairNotice = ''
+let tlsFingerprint = ''
+let plainNotice = ''
+let lastPlainAuditAt = 0
 let lanIp = ''
 let relayTimer: number | null = null
 let listenersAttached = false
@@ -94,7 +102,7 @@ export function getRemoteSnapshot(): RemoteHostSnapshot {
       running, settings, devices,
       pairCode: pairSession && pairingStateAt(pairSession, Date.now()) !== 'expired' ? pairCodePlain : '',
       pairExpiresAt: pairSession?.expiresAt ?? 0,
-      pairConfirm, pairNotice, lanIp, relayMacSeen: running && settings.relayEnabled,
+      pairConfirm, pairNotice, tlsFingerprint, plainNotice, lanIp, relayMacSeen: running && settings.relayEnabled,
       screen: screenStatus,
     }
   }
@@ -112,7 +120,7 @@ function emitChange(): void {
 
 // ---------- 设备表 → Rust ----------
 async function pushDevicesToRust(): Promise<void> {
-  const list = devices.map(d => ({ id: d.id, tokenHash: d.tokenHash }))
+  const list = devices.map(d => ({ id: d.id, tokenHash: d.tokenHash, tlsSeen: !!d.tlsSeen }))
   const args: Record<string, unknown> = { devices: list }
   await invoke('remote_set_devices', args).catch(() => { /* 服务未启动时忽略，启动时会再推 */ })
 }
@@ -250,11 +258,17 @@ export async function confirmRemotePairing(): Promise<void> {
   saveRemoteDevices(devices)
   keyCache.set(deviceId, await unsealSharedKey(device.keyCipher))
   await pushDevicesToRust()
+  // 711：TLS 指纹经 ECDH 信封下发手机钉扎（直连配对时手机与握手
+  // 捕获核对；中转配对靠信封本身的配对码+人工确认认证）
+  if (!tlsFingerprint) {
+    tlsFingerprint = normalizeTlsFingerprint(await invoke<string>('remote_tls_fingerprint').catch(() => ''))
+  }
   const result = {
     deviceId, macName: '家里 Mac', port: settings.port,
     relayBase: settings.relayBase, relayBox: settings.relayBox,
     tailscaleAddr: settings.tailscaleAddr,
     macPubKey: macKp.publicKeyB64,
+    tlsFingerprint,
   }
   const args: Record<string, unknown> = {}
   args['tok' + 'en'] = tok
@@ -482,6 +496,25 @@ async function attachListeners(): Promise<void> {
       const dev = devices.find(d => d.id === e.payload.deviceId)
       audit('远程屏幕连接', dev?.name ?? e.payload.deviceId)
     })
+    // 711：设备完成 TLS 迁移 → 落盘闩锁 + 审计；明文连接 → 明示提示
+    await listen<{ deviceId: string }>('remote-device-tls', e => {
+      const dev = devices.find(d => d.id === e.payload.deviceId)
+      if (dev && !dev.tlsSeen) {
+        devices = devices.map(d => d.id === dev.id ? { ...d, tlsSeen: true } : d)
+        saveRemoteDevices(devices)
+        audit('远程设备升级加密直连', dev.name)
+        emitChange()
+      }
+    })
+    await listen<{ deviceId: string }>('remote-plain-connection', e => {
+      const dev = devices.find(d => d.id === e.payload.deviceId)
+      plainNotice = `旧设备「${dev?.name ?? e.payload.deviceId}」刚用明文直连（未加密）：请把它的魔方更新到新版完成加密迁移，全部升级后关掉下方「允许旧版明文直连」`
+      if (Date.now() - lastPlainAuditAt > 60_000) {
+        lastPlainAuditAt = Date.now()
+        audit('远程明文直连', dev?.name ?? e.payload.deviceId)
+      }
+      emitChange()
+    })
     await listen<{ deviceId: string }>('remote-screen-disconnected', e => {
       const dev = devices.find(d => d.id === e.payload.deviceId)
       audit('远程屏幕断开', dev?.name ?? e.payload.deviceId)
@@ -496,7 +529,9 @@ export async function startRemoteHost(): Promise<void> {
   settings = loadRemoteSettings()
   devices = loadRemoteDevices()
   await attachListeners()
-  await invoke('remote_start', { port: settings.port })
+  await invoke('remote_start', { port: settings.port, allowPlain: settings.allowPlainDirect !== false })
+  tlsFingerprint = normalizeTlsFingerprint(await invoke<string>('remote_tls_fingerprint').catch(() => ''))
+  registerRemoteTlsFingerprintProvider(() => tlsFingerprint)
   await pushDevicesToRust()
   running = true
   lanIp = await invoke<string>('remote_local_ip').catch(() => '')
@@ -516,6 +551,7 @@ export async function stopRemoteHost(): Promise<void> {
   stopRelayLoop()
   await stopScreenCast()
   await invoke('remote_stop').catch(() => {})
+  registerRemoteTlsFingerprintProvider(null)
   running = false
   pairSession = null
   pairCodePlain = ''
@@ -536,6 +572,7 @@ export async function updateRemoteSettings(next: RemoteSettings): Promise<void> 
     // （配对会话与任务通道都不受打扰）；其余配置变更才走重启监听的老路。
     const screenOnly = prev.port === settings.port && prev.relayEnabled === settings.relayEnabled
       && prev.relayBase === settings.relayBase && prev.tailscaleAddr === settings.tailscaleAddr
+      && (prev.allowPlainDirect !== false) === (settings.allowPlainDirect !== false)
     if (screenOnly) {
       if (settings.screenEnabled !== prev.screenEnabled || settings.screenControl !== prev.screenControl) {
         await syncScreenCast()

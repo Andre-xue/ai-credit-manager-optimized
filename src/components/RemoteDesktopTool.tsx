@@ -6,7 +6,7 @@ import { isDesktopApp, isNativeApp } from '../core/openExternal'
 import { ScreenRemoteView } from './ScreenRemoteView'
 import { DesktopSessionView } from './DesktopSessionView'
 import { lookupDesktopSignaling, registerDesktopSignaling } from '../core/desktopSession'
-import { loadRemoteHost, hydrateRemoteHost, REMOTE_DEFAULT_PORT } from '../core/remoteAccess'
+import { loadRemoteHost, hydrateRemoteHost, REMOTE_DEFAULT_PORT, formatTlsFingerprint, normalizeTlsFingerprint } from '../core/remoteAccess'
 import { parseRemoteAddr } from '../core/remoteClient'
 import { readRemoteSelf, saveRemoteSelf, hydrateRemoteSelf, genRemotePassword, formatRemoteId, activeRemotePassword, type RemoteSelfInfo } from '../core/remoteSelf'
 import {
@@ -31,6 +31,23 @@ const segBtn = (on: boolean): React.CSSProperties => ({
 })
 const iconBtn: React.CSSProperties = { padding: '4px 7px' }
 
+// 711：对端 TLS 指纹钉扎（按对端 ID 存；IP 连接按地址存）。首次
+// TLS 连接捕获后落盘，之后只认该指纹；不一致拒绝且不回落明文。
+const DESKTOP_TLS_PINS_KEY = 'acm.desktop.tlsPins.v1'
+function loadDesktopTlsPin(peerKey: string): string {
+  try {
+    const j = JSON.parse(localStorage.getItem(DESKTOP_TLS_PINS_KEY) ?? '{}') as Record<string, string>
+    return normalizeTlsFingerprint(j[peerKey] ?? '')
+  } catch { return '' }
+}
+function saveDesktopTlsPin(peerKey: string, fp: string): void {
+  try {
+    const j = JSON.parse(localStorage.getItem(DESKTOP_TLS_PINS_KEY) ?? '{}') as Record<string, string>
+    if (fp) j[peerKey] = fp; else delete j[peerKey]
+    localStorage.setItem(DESKTOP_TLS_PINS_KEY, JSON.stringify(j))
+  } catch { /* 忽略 */ }
+}
+
 export function RemoteDesktopTool({ notify, onBack }: { notify: (m: string) => void; onBack: () => void }) {
   const [devices, setDevices] = useState<RemoteDevice[]>(() => listRemoteDevices())
   const [mode, setMode] = useState<'id' | 'ip'>('id')
@@ -45,7 +62,9 @@ export function RemoteDesktopTool({ notify, onBack }: { notify: (m: string) => v
   const [connecting, setConnecting] = useState(false)
   const [session, setSession] = useState<string | null>(null)
   const desktop = isDesktopApp()
-  const lastDesktopRef = useRef<{ target: string; id: string; pwd: string; viewOnly: boolean; peer: string } | null>(null)
+  const lastDesktopRef = useRef<{ target: string; id: string; pwd: string; viewOnly: boolean; peer: string; pinKey: string; allowPlain: boolean } | null>(null)
+  // 711：TLS 握手失败（对端可能旧版明文）时明示风险、等用户确认才明文重试
+  const [plainFallback, setPlainFallback] = useState<{ address: string; device?: RemoteDevice; detail: string } | null>(null)
   const manualStopRef = useRef(false)
   const retriesRef = useRef(0)
 
@@ -79,7 +98,7 @@ export function RemoteDesktopTool({ notify, onBack }: { notify: (m: string) => v
     notify(msg)
   }
 
-  const connect = async (address: string, device?: RemoteDevice) => {
+  const connect = async (address: string, device?: RemoteDevice, allowPlain = false) => {
     const addr = address.trim()
     if (!addr) { notify(mode === 'id' ? '先填对端设备 ID' : '先填对端局域网 IP'); return }
     if (device) { patchRemoteDevice(device.id, { lastConnectedAt: Date.now() }); refresh() }
@@ -115,16 +134,36 @@ export function RemoteDesktopTool({ notify, onBack }: { notify: (m: string) => v
           return
         }
       }
-      const r = await invokeCmd<{ id: string; width: number; height: number }>('remote_desktop_connect', {
+      const pinKey = mode === 'id' ? `id:${addr}` : `addr:${target}`
+      const expectedFingerprint = loadDesktopTlsPin(pinKey)
+      const r = await invokeCmd<{ id: string; width: number; height: number; tls: boolean; fingerprint: string }>('remote_desktop_connect', {
         addr: target, id: mode === 'id' ? addr : '', password: peerPwd.trim(), viewOnly,
+        expectedFingerprint: expectedFingerprint || undefined, allowPlain,
       })
-      lastDesktopRef.current = { target, id: mode === 'id' ? addr : '', pwd: peerPwd.trim(), viewOnly, peer: addr }
+      if (r.tls && r.fingerprint) {
+        if (!expectedFingerprint) {
+          saveDesktopTlsPin(pinKey, r.fingerprint)
+          notify(`已连接对端 ${formatRemoteId(r.id)}（加密直连，证书指纹已钉扎：${formatTlsFingerprint(r.fingerprint).slice(0, 24)}…）`)
+        } else {
+          notify(`已连接对端 ${formatRemoteId(r.id)}${r.width ? `（${r.width}×${r.height}）` : ''}，加密直连，画面在下方`)
+        }
+      } else {
+        notify(`已连接对端 ${formatRemoteId(r.id)}${r.width ? `（${r.width}×${r.height}）` : ''}，注意：本次是明文连接（对端旧版），请把对端魔方更新到新版`)
+      }
+      lastDesktopRef.current = { target, id: mode === 'id' ? addr : '', pwd: peerPwd.trim(), viewOnly, peer: addr, pinKey, allowPlain }
       manualStopRef.current = false
       retriesRef.current = 0
+      setPlainFallback(null)
       setSession(addr)
-      notify(`已连接对端 ${formatRemoteId(r.id)}${r.width ? `（${r.width}×${r.height}）` : ''}，画面在下方`)
     } catch (e) {
-      notify(e instanceof Error ? e.message : String(e))
+      const msg = e instanceof Error ? e.message : String(e)
+      if (msg.startsWith('TLS_FAILED:') && !allowPlain) {
+        setPlainFallback({ address, device, detail: msg.replace(/^TLS_FAILED:\s*/, '') })
+      } else if (msg.startsWith('TLS_PIN_MISMATCH:')) {
+        notify(msg.replace(/^TLS_PIN_MISMATCH:\s*/, ''))
+      } else {
+        notify(msg)
+      }
     } finally {
       setConnecting(false)
     }
@@ -160,6 +199,8 @@ export function RemoteDesktopTool({ notify, onBack }: { notify: (m: string) => v
               if (manualStopRef.current) return
               void invokeCmd<{ id: string }>('remote_desktop_connect', {
                 addr: last.target, id: last.id, password: last.pwd, viewOnly: last.viewOnly,
+                expectedFingerprint: loadDesktopTlsPin(last.pinKey) || undefined,
+                allowPlain: last.allowPlain,
               }).then(() => { setSession(last.peer); notify('已自动重连') })
                 .catch(e => notify(`自动重连失败：${e instanceof Error ? e.message : String(e)}`))
             }, attempt * 2000)
@@ -256,6 +297,16 @@ export function RemoteDesktopTool({ notify, onBack }: { notify: (m: string) => v
             onClick={() => void connect(peer)}>
             {connecting ? '连接中…' : '连接'}
           </button>
+          {plainFallback && (
+            <div style={{ marginTop: 12, fontSize: 13 }}>
+              <div style={{ color: '#b7791f' }}>{plainFallback.detail}</div>
+              <div style={{ marginTop: 6 }}>明文连接的风险：画面帧与输入仍有密码派生密钥加密，但连接元数据在局域网内可见，且无法确认对端身份。只在可信家庭网络里用，并尽快把对端更新到新版。</div>
+              <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>
+                <button className="btn sm" onClick={() => void connect(plainFallback.address, plainFallback.device, true)}>明示风险，用明文连接旧版</button>
+                <button className="btn sm ghost" onClick={() => setPlainFallback(null)}>取消</button>
+              </div>
+            </div>
+          )}
         </div>
       </div>
 

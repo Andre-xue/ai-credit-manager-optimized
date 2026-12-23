@@ -10,7 +10,15 @@ import java.io.IOException
 import java.io.OutputStream
 import java.net.InetSocketAddress
 import java.net.Socket
+import java.security.MessageDigest
 import java.security.SecureRandom
+import java.security.cert.CertificateException
+import java.security.cert.X509Certificate
+import javax.net.ssl.SNIHostName
+import javax.net.ssl.SSLContext
+import javax.net.ssl.SSLSocket
+import javax.net.ssl.TrustManager
+import javax.net.ssl.X509TrustManager
 import javax.crypto.Cipher
 import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.SecretKeySpec
@@ -31,6 +39,9 @@ class ScreenSession(
     private val token: String,
     private val proof: String = "",
     private val proofTs: Long = 0L,
+    /** 711：Mac TLS 证书指纹钉扎；非空走 TLS 且只认该指纹，
+     *  空 = 旧版 Mac 明文兼容（网页层明示风险，不静默降级） */
+    private val tlsFingerprint: String = "",
     private val key: ByteArray,
     controlAllowedInit: Boolean,
     private val streamWidth: Int,
@@ -121,13 +132,48 @@ class ScreenSession(
 
     private fun runConnection() {
         try {
-            val s = Socket()
+            val plain = Socket()
             // 636：局域网地址绑 Wi-Fi 网络发包，绕开手机 VPN TUN 隧道
             if (wifiNetwork != null && isPrivateLanAddr(addr)) {
-                try { wifiNetwork.bindSocket(s) } catch (_: Exception) { /* 绑失败走默认路由，连接结果说话 */ }
+                try { wifiNetwork.bindSocket(plain) } catch (_: Exception) { /* 绑失败走默认路由，连接结果说话 */ }
             }
-            s.tcpNoDelay = true
-            s.connect(InetSocketAddress(addr, port), 6000)
+            plain.tcpNoDelay = true
+            plain.connect(InetSocketAddress(addr, port), 6000)
+            // 711：有钉扎指纹走 TLS（只认该指纹证书，不全局信任自签）；
+            // 指纹不一致握手即失败、绝不回落明文。无指纹 = 旧版 Mac
+            // 明文兼容，网页层已明示风险。
+            val s: Socket = if (tlsFingerprint.isNotEmpty()) {
+                val pin = tlsFingerprint.lowercase()
+                val tm = object : X509TrustManager {
+                    override fun checkClientTrusted(chain: Array<out X509Certificate>?, authType: String?) {
+                        throw CertificateException("不接受客户端证书")
+                    }
+                    override fun checkServerTrusted(chain: Array<out X509Certificate>?, authType: String?) {
+                        val leaf = chain?.firstOrNull() ?: throw CertificateException("对端没有出示证书")
+                        val fp = MessageDigest.getInstance("SHA-256").digest(leaf.encoded)
+                            .joinToString("") { "%02x".format(it) }
+                        if (!MessageDigest.isEqual(fp.toByteArray(), pin.toByteArray())) {
+                            throw CertificateException(
+                                "TLS_PIN_MISMATCH: Mac 证书指纹与已钉扎的不一致（已钉扎 ${pin.take(16)}…，对端 ${fp.take(16)}…），已拒绝连接且不回落明文：请与 Mac 屏幕上显示的指纹核对，确认换证后在手机上清除钉扎重新确认"
+                            )
+                        }
+                    }
+                    override fun getAcceptedIssuers(): Array<X509Certificate> = emptyArray()
+                }
+                val ctx = SSLContext.getInstance("TLS")
+                ctx.init(null, arrayOf<TrustManager>(tm), SecureRandom())
+                val ssl = ctx.socketFactory.createSocket(plain, "ai-cube.local", port, true) as SSLSocket
+                try {
+                    val params = ssl.sslParameters
+                    params.serverNames = listOf(SNIHostName("ai-cube.local"))
+                    ssl.sslParameters = params
+                } catch (_: Exception) { /* SNI 只是形状，钉扎不靠它 */ }
+                ssl.tcpNoDelay = true
+                ssl.startHandshake()
+                ssl
+            } else {
+                plain
+            }
             socket = s
             diagStage = "handshake"
             emitDiag()
@@ -243,8 +289,12 @@ class ScreenSession(
             (parts[0] == 172 && parts[1] in 16..31)
     }
 
-    private fun friendlyError(e: Exception): String = when (e) {
-        is java.net.ConnectException, is java.net.SocketTimeoutException, is java.net.UnknownHostException ->
+    private fun friendlyError(e: Exception): String = when {
+        // 711：指纹不一致/握手失败原文带人话原因，不许被通用文案吞掉
+        (e.message ?: "").contains("TLS_PIN_MISMATCH") -> e.message!!
+        e is javax.net.ssl.SSLException ->
+            "与 Mac 建立加密屏幕通道失败（${e.message ?: "TLS 握手失败"}）：确认 Mac 魔方已更新到支持加密直连的版本；已钉扎指纹时不会回落明文"
+        e is java.net.ConnectException || e is java.net.SocketTimeoutException || e is java.net.UnknownHostException ->
             "连不上 Mac 的屏幕通道（确认 Mac 开着、屏幕远程已打开、还在同一网络或 Tailscale 里）"
         else -> e.message?.takeIf { it.isNotEmpty() } ?: "画面连接出错"
     }

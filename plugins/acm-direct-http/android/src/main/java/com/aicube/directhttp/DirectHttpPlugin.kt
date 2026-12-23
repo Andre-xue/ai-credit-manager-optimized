@@ -21,6 +21,16 @@ import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import java.security.MessageDigest
+import java.security.SecureRandom
+import java.security.cert.CertificateException
+import java.security.cert.X509Certificate
+import java.util.concurrent.atomic.AtomicReference
+import javax.net.ssl.SSLContext
+import javax.net.ssl.SNIHostName
+import javax.net.ssl.SSLSocket
+import javax.net.ssl.TrustManager
+import javax.net.ssl.X509TrustManager
 
 /**
  * IP 直连原生层（v0.1.561）：自建服务通道（账号/WebDAV 同步/远程中转）在
@@ -56,6 +66,11 @@ class DirectHttpPlugin : Plugin() {
         // 636：手机开 VPN(FlClash TUN)时局域网地址被吞进隧道连不上 Mac；
         // bindWifi 时把 socket 绑到 Wi-Fi 网络，绕开 VPN 走真局域网。
         val bindWifi = call.getBoolean("bindWifi") ?: false
+        // 711：私网 https 指纹钉扎。pinFingerprint 有值只信任该指纹证书；
+        // captureFingerprint 仅配对/迁移首次接触用（捕获后由网页层经
+        // ECDH 信封/E2E 通道核对再钉扎），绝不全局信任自签证书。
+        val pinFingerprint = call.getString("pinFingerprint")?.lowercase()?.takeIf { it.isNotEmpty() }
+        val captureFingerprint = call.getBoolean("captureFingerprint") ?: false
         val method = (call.getString("method") ?: "GET").uppercase()
         val data = call.getString("data")
         val connectMs = (call.getInt("connectTimeoutMs") ?: 15000).toLong().coerceIn(1000L, 120000L)
@@ -79,12 +94,37 @@ class DirectHttpPlugin : Plugin() {
                     if (!allowPrivate || !isPrivateDirect(target)) {
                         call.reject("明文 http 只允许局域网/Tailscale 私网地址，已拒绝"); return@execute
                     }
-                    val (status, text) = rawHttpRequest(url, target, method, headers, data, bindWifi, connectMs, readMs)
+                    if (pinFingerprint != null) {
+                        call.reject("带证书指纹钉扎的请求必须走 https，已拒绝明文"); return@execute
+                    }
+                    val (status, text) = rawHttpRequest(url, target, method, headers, data, bindWifi, connectMs, readMs, null, null)
                     val out = JSObject()
                     out.put("status", status)
                     out.put("data", text)
                     call.resolve(out)
                     return@execute
+                }
+                // 711：私网 https（远程直连 TLS）只走指纹钉扎 raw 通道；
+                // 无钉扎无捕获标记一律拒绝，不许 OkHttp 按系统 CA 验自签
+                // 失败后被上层误判、更不许全局信任自签。
+                if (allowPrivate && isPrivateDirect(target)) {
+                    if (pinFingerprint == null && !captureFingerprint) {
+                        call.reject("私网 https 必须带证书指纹钉扎（或配对捕获标记），已拒绝"); return@execute
+                    }
+                    val captured = AtomicReference<String?>(null)
+                    val (status, text) = rawHttpRequest(
+                        url, target, method, headers, data, bindWifi, connectMs, readMs,
+                        pinFingerprint, captured,
+                    )
+                    val out = JSObject()
+                    out.put("status", status)
+                    out.put("data", text)
+                    captured.get()?.let { out.put("fingerprint", it) }
+                    call.resolve(out)
+                    return@execute
+                }
+                if (pinFingerprint != null || captureFingerprint) {
+                    call.reject("证书指纹钉扎只用于局域网/Tailscale 私网直连，已拒绝"); return@execute
                 }
                 // 钉 IP：该客户端只服务这一个目标主机，Dns 对任意查询都回钉住的 IP
                 // （显式 object 实现：OkHttp 4.x 的 Dns 不是 fun interface，SAM lambda 写法编不过）
@@ -142,23 +182,43 @@ class DirectHttpPlugin : Plugin() {
         urlText: String, target: InetAddress, method: String,
         headers: Map<String, String>, data: String?, bindWifi: Boolean,
         connectMs: Long, readMs: Long,
+        pinFingerprint: String?, capturedFingerprint: AtomicReference<String?>?,
     ): Pair<Int, String> {
         val u = URL(urlText)
-        val port = if (u.port > 0) u.port else 80
+        val port = if (u.port > 0) u.port else if (u.protocol.equals("https", true)) 443 else 80
         val path = buildString {
             append(if (u.path.isNullOrEmpty()) "/" else u.path)
             if (!u.query.isNullOrEmpty()) append("?").append(u.query)
         }
         val bodyBytes = data?.toByteArray(Charsets.UTF_8)
-        val socket = Socket()
+        val useTls = urlText.startsWith("https://", ignoreCase = true)
+        val plain = Socket()
+        var socket: Socket = plain
         try {
             if (bindWifi) {
                 val wifi = findWifiNetwork()
                     ?: throw Exception("没找到 Wi-Fi 网络（手机未连 Wi-Fi 时局域网直连不可用）")
-                wifi.bindSocket(socket)
+                wifi.bindSocket(plain)
             }
-            socket.connect(InetSocketAddress(target, port), connectMs.toInt())
-            socket.soTimeout = readMs.toInt()
+            plain.connect(InetSocketAddress(target, port), connectMs.toInt())
+            plain.soTimeout = readMs.toInt()
+            if (useTls) {
+                // 711：指纹钉扎 TLS。信任锚只有钉扎指纹（或捕获模式下
+                // 先捕获、网页层核对后再钉扎），系统 CA 与域名校验
+                // 都不参与——自签证书按设计只认指纹。
+                val tm = PinTrustManager(pinFingerprint, capturedFingerprint)
+                val ctx = SSLContext.getInstance("TLS")
+                ctx.init(null, arrayOf<TrustManager>(tm), SecureRandom())
+                val ssl = ctx.socketFactory.createSocket(plain, "ai-cube.local", port, true) as SSLSocket
+                try {
+                    val params = ssl.sslParameters
+                    params.serverNames = listOf(SNIHostName("ai-cube.local"))
+                    ssl.sslParameters = params
+                } catch (_: Exception) { /* SNI 只是形状，钉扎不靠它 */ }
+                ssl.soTimeout = readMs.toInt()
+                ssl.startHandshake()
+                socket = ssl
+            }
             val head = StringBuilder()
             head.append(method).append(' ').append(path).append(" HTTP/1.1\r\n")
             head.append("Host: ").append(u.host)
@@ -234,6 +294,30 @@ class DirectHttpPlugin : Plugin() {
             pos = end + 2
         }
         return out.toByteArray()
+    }
+
+    /** 指纹钉扎信任管理器（711）：只认 sha256(叶子证书 DER) 与钉扎
+     *  指纹相等；捕获模式（pin 为空）记录指纹后放行，核对责任在
+     *  网页层（配对信封/E2E 通道），本层绝不做全局自签信任。 */
+    private class PinTrustManager(
+        private val pin: String?,
+        private val captured: AtomicReference<String?>?,
+    ) : X509TrustManager {
+        override fun checkClientTrusted(chain: Array<out X509Certificate>?, authType: String?) {
+            throw CertificateException("不接受客户端证书")
+        }
+        override fun checkServerTrusted(chain: Array<out X509Certificate>?, authType: String?) {
+            val leaf = chain?.firstOrNull() ?: throw CertificateException("对端没有出示证书")
+            val fp = MessageDigest.getInstance("SHA-256").digest(leaf.encoded)
+                .joinToString("") { "%02x".format(it) }
+            captured?.set(fp)
+            if (pin != null && !MessageDigest.isEqual(fp.toByteArray(), pin.toByteArray())) {
+                throw CertificateException(
+                    "TLS_PIN_MISMATCH: 对端证书指纹与已钉扎的不一致（已钉扎 ${pin.take(16)}…，对端 ${fp.take(16)}…），已拒绝连接且不回落明文"
+                )
+            }
+        }
+        override fun getAcceptedIssuers(): Array<X509Certificate> = emptyArray()
     }
 
     /** 找 Wi-Fi 网络（排除 VPN 隧道网络本身）：绑它发包不进 TUN */

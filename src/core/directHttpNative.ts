@@ -18,7 +18,11 @@ export interface AcmDirectHttpPlugin {
     readTimeoutMs?: number
     bindWifi?: boolean
     allowPrivate?: boolean
-  }): Promise<{ status: number; data: string }>
+    /** 711：私网 https 指纹钉扎（只认该指纹证书） */
+    pinFingerprint?: string
+    /** 711：配对/迁移首次接触捕获指纹（核对责任在调用方） */
+    captureFingerprint?: boolean
+  }): Promise<{ status: number; data: string; fingerprint?: string }>
 }
 
 export const AcmDirectHttp = registerPlugin<AcmDirectHttpPlugin>('AcmDirectHttp')
@@ -32,10 +36,12 @@ export interface DirectHttpRequestOpts {
   timeoutMs: number
   bindWifi?: boolean
   allowPrivate?: boolean
+  pinFingerprint?: string
+  captureFingerprint?: boolean
 }
 
 /** 经指定 IP 直连发一次请求（TLS 校验仍按 URL 域名）；失败抛原生错误原文，由调用方按网络错误处理 */
-export async function directHttpRequest(opts: DirectHttpRequestOpts): Promise<{ status: number; text: string }> {
+export async function directHttpRequest(opts: DirectHttpRequestOpts): Promise<{ status: number; text: string; fingerprint?: string }> {
   if (!isNativeApp()) throw new Error('IP 直连只能在安卓 App 里用')
   const r = await AcmDirectHttp.request({
     url: opts.url,
@@ -47,8 +53,10 @@ export async function directHttpRequest(opts: DirectHttpRequestOpts): Promise<{ 
     readTimeoutMs: opts.timeoutMs,
     bindWifi: opts.bindWifi,
     allowPrivate: opts.allowPrivate,
+    pinFingerprint: opts.pinFingerprint,
+    captureFingerprint: opts.captureFingerprint,
   })
-  return { status: r.status, text: r.data }
+  return { status: r.status, text: r.data, fingerprint: r.fingerprint }
 }
 
 /**

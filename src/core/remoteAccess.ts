@@ -56,6 +56,10 @@ export interface RemoteSettings {
   screenEnabled: boolean
   /** 允许控制（true）/ 仅观看（false）：仅观看时输入在 Rust 层一律丢弃 */
   screenControl: boolean
+  /** 711：允许旧版明文直连（旧手机/旧桌面兼容）。默认开并在设置卡
+   * 明示风险；已完成 TLS 迁移的设备被 Rust 闩锁、明文一律拒绝，
+   * 与本开关无关。全部设备升级后应关掉，只收 TLS。 */
+  allowPlainDirect?: boolean
 }
 
 export interface RemoteDevice {
@@ -66,6 +70,8 @@ export interface RemoteDevice {
   tokenHash: string
   /** E2E 共享密钥（base64 raw AES key）经 deviceKey 加密后的密文 */
   keyCipher: string
+  /** 711：该设备已完成 TLS 迁移（经 TLS 鉴权成功），明文闩锁 */
+  tlsSeen?: boolean
 }
 
 const MAC_KEY = 'acm.remote.mac.v1'
@@ -324,6 +330,55 @@ export async function verifyDeviceProof(
   return diff === 0
 }
 
+// ---------- TLS 指纹钉扎（711） ----------
+/** 指纹是否合法形状（64 位小写 hex） */
+export function isTlsFingerprint(x: unknown): x is string {
+  return typeof x === 'string' && /^[0-9a-f]{64}$/.test(x.toLowerCase())
+}
+
+/** 指纹归一化（小写）；非法返回空串 */
+export function normalizeTlsFingerprint(x: unknown): string {
+  return isTlsFingerprint(x) ? (x as string).toLowerCase() : ''
+}
+
+/** 指纹分组展示（每 4 位一组，便于与 Mac 屏幕核对） */
+export function formatTlsFingerprint(fp: string): string {
+  const f = normalizeTlsFingerprint(fp)
+  return f ? f.replace(/(.{4})(?=.)/g, '$1 ') : ''
+}
+
+/**
+ * 配对指纹核对（纯函数）：直连配对时 TLS 握手捕获的指纹必须与
+ * ECDH 信封里 Mac 下发的指纹一致才钉扎；信封无指纹 = 旧 Mac
+ * 明文配对（不钉扎、界面明示）；不一致 = 疑似中间人，拒绝保存。
+ */
+export function pairFingerprintDecision(
+  captured: string,
+  sealed: unknown,
+): { ok: true; pin: string } | { ok: false; error: string } {
+  const sealedFp = normalizeTlsFingerprint(sealed)
+  const capturedFp = normalizeTlsFingerprint(captured)
+  if (!sealedFp) return { ok: true, pin: '' }
+  if (!capturedFp) {
+    // 中转配对没有握手捕获：信封经配对码+人工确认认证，直接钉扎
+    return { ok: true, pin: sealedFp }
+  }
+  if (capturedFp !== sealedFp) {
+    return { ok: false, error: '配对时握手到的证书指纹与 Mac 在加密信封里下发的不一致，疑似中间人，已拒绝保存配对：请确认连的是自家网络后重试' }
+  }
+  return { ok: true, pin: sealedFp }
+}
+
+let tlsFingerprintProvider: (() => string) | null = null
+/** remoteHost 注册本机 TLS 指纹提供者（host.ping 经 E2E 通道下发，
+ * 旧设备迁移核对的信任依据；明文 ping 里的指纹不作依据） */
+export function registerRemoteTlsFingerprintProvider(fn: (() => string) | null): void {
+  tlsFingerprintProvider = fn
+}
+export function getRemoteTlsFingerprint(): string {
+  try { return normalizeTlsFingerprint(tlsFingerprintProvider?.() ?? '') } catch { return '' }
+}
+
 /**
  * 配对结果信封（704）：含设备令牌的 result 用 ECDH 派生共享密钥加密，
  * 明文外只留 macPubKey（手机派生密钥所需，本身非秘密）。第三方即使
@@ -473,7 +528,11 @@ export async function executeRemoteRequest(req: RemoteRequest, via: 'direct' | '
   if (!remoteAuthorize(req.action)) {
     return { id: req.id, ok: false, error: '该操作不在远程允许范围内' }
   }
-  if (req.action === 'host.ping') return { id: req.id, ok: true, data: { pong: true } }
+  if (req.action === 'host.ping') {
+    // 711：经 E2E 加密通道下发本机 TLS 指纹，旧设备迁移时与握手
+    // 捕获指纹核对（只有真 Mac 能产生这条加密响应）
+    return { id: req.id, ok: true, data: { pong: true, tlsFingerprint: getRemoteTlsFingerprint() } }
+  }
   if (req.action === 'screen.request') {
     if (via === 'relay') return { id: req.id, ok: false, error: SCREEN_RELAY_REJECT_MESSAGE }
     if (!screenHandler) return { id: req.id, ok: false, error: 'Mac 上的屏幕远程未就绪' }
@@ -533,6 +592,10 @@ export interface RemoteHostRecord {
    * 局域网唤醒（WoL）。只存手机本机这条记录里、不进云同步；旧版本配对
    * 的记录没有这个字段，连上局域网探测一次就会自动补上。 */
   macAddr?: string
+  /** 711：Mac TLS 证书指纹钉扎（sha256 hex）。配对信封下发或迁移
+   * 确认后落盘；有值时直连只走 https 且原生层只认该指纹，失败
+   * 绝不回落明文。无值 = 旧配对/旧 Mac，走迁移确认或明文明示。 */
+  tlsFingerprint?: string
 }
 
 const PHONE_KEY = 'acm.remote.phone.v1'

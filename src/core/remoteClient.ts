@@ -6,6 +6,7 @@ import {
   loadDispatchQueue, loadRemoteHost, hydrateRemoteHost, randomHex, saveDispatchQueue, saveRemoteHost,
   sha256Hex, sealSharedKey, unsealSharedKey, REMOTE_DEFAULT_PORT,
   normalizePairCode, openPairResult, deviceProof,
+  normalizeTlsFingerprint, pairFingerprintDecision,
   type RemoteEnvelope, type RemoteHostRecord, type RemoteKeyPair, type RemoteResponse,
 } from './remoteAccess'
 import { isNativeApp } from './remoteAccess'
@@ -14,7 +15,22 @@ import { withDirectFallback, directFallbackEligible } from './directFallback'
 import { directHttpRequest } from './directHttpNative'
 
 // ---------- HTTP（原生端走 CapacitorHttp 原生层，绕开 WebView 明文/跨域限制） ----------
-interface HttpResult { status: number; text: string }
+interface HttpResult { status: number; text: string; fingerprint?: string }
+
+/** 711 直连传输口径：pin 有值 = https 指纹钉扎；capture = https 捕获
+ * 指纹（配对/迁移首次接触，核对后才钉扎）；都无 = 明文（旧版兼容） */
+export interface DirectTransport { tls: boolean; pin: string; capture: boolean }
+export const PLAIN_TRANSPORT: DirectTransport = { tls: false, pin: '', capture: false }
+export function pinnedTransport(pin: string): DirectTransport {
+  return { tls: true, pin: normalizeTlsFingerprint(pin), capture: false }
+}
+export const CAPTURE_TRANSPORT: DirectTransport = { tls: true, pin: '', capture: true }
+/** 已配对记录的直连传输：有钉扎只走 https；无钉扎默认明文口径，
+ * 迁移确认/旧 Mac 判定由 checkTlsMigration 另行收口 */
+export function transportForHost(host: RemoteHostRecord | null | undefined): DirectTransport {
+  const pin = normalizeTlsFingerprint(host?.tlsFingerprint ?? '')
+  return pin ? pinnedTransport(pin) : PLAIN_TRANSPORT
+}
 
 /**
  * 远程通道传输唯一出口。561 起经 directFallback 编排：中转地址是 https 域名
@@ -42,7 +58,10 @@ export function isPrivateDirectHost(host: string): boolean {
   return isPrivateLanHost(host) || a === 127 || (a === 100 && b >= 64 && b <= 127)
 }
 
-async function httpRequest(url: string, method: 'GET' | 'POST', body?: unknown, timeoutMs = 8000): Promise<HttpResult> {
+async function httpRequest(
+  url: string, method: 'GET' | 'POST', body?: unknown, timeoutMs = 8000,
+  transport: DirectTransport = PLAIN_TRANSPORT,
+): Promise<HttpResult> {
   // 636：手机开 VPN(FlClash TUN)时 CapacitorHttp 的局域网请求被吞进隧道，
   // Mac 在线也探测不到直连通道。局域网地址改走原生插件绑 Wi-Fi 网络发包
   // 绕开 VPN；绑 Wi-Fi 失败再回落普通路径（没连 Wi-Fi 时不至于更差）。
@@ -53,6 +72,8 @@ async function httpRequest(url: string, method: 'GET' | 'POST', body?: unknown, 
     // CGNAT 必须走 VPN 接口故不绑。插件失败回落普通路径（https 场景
     // 仍可达；私网 http 会被系统明文策略拦，如实报错不假装）。
     if (url.startsWith('http://') && isPrivateDirectHost(host)) {
+      // 711：带钉扎的请求绝不走明文（调用方拼错协议也在这里拦住）
+      if (transport.pin) throw new Error('已钉扎证书指纹，拒绝明文直连')
       try {
         return await directHttpRequest({
           url, method,
@@ -62,6 +83,22 @@ async function httpRequest(url: string, method: 'GET' | 'POST', body?: unknown, 
           bindWifi: isPrivateLanHost(host), allowPrivate: true,
         })
       } catch { /* 回落普通路径 */ }
+    }
+    // 711：私网 https 只走原生指纹钉扎/捕获通道（不全局信任自签）；
+    // 失败如实抛（指纹不一致带 TLS_PIN_MISMATCH），绝不回落明文。
+    if (url.startsWith('https://') && isPrivateDirectHost(host)) {
+      if (!transport.pin && !transport.capture) {
+        throw new Error('私网 https 直连缺少证书指纹钉扎，已拒绝')
+      }
+      return directHttpRequest({
+        url, method,
+        headers: body ? { 'Content-Type': 'application/json' } : undefined,
+        bodyText: body ? JSON.stringify(body) : undefined,
+        ip: host === 'localhost' ? '127.0.0.1' : host, timeoutMs,
+        bindWifi: isPrivateLanHost(host), allowPrivate: true,
+        pinFingerprint: transport.pin || undefined,
+        captureFingerprint: transport.capture || undefined,
+      })
     }
   }
   const eligible = isNativeApp() && directFallbackEligible(url, { desktop: false, native: true })
@@ -143,9 +180,11 @@ export function parseRemoteAddr(input: string): { host: string; port: number } |
   return { host, port }
 }
 
-/** 直连基地址：全仓拼远程 URL 的唯一入口，保证只有一个端口段 */
-export function directBaseUrl(host: string, port: number): string {
-  return host.includes(':') ? `http://[${host}]:${port}` : `http://${host}:${port}`
+/** 直连基地址：全仓拼远程 URL 的唯一入口，保证只有一个端口段。
+ * 711：tls=true 拼 https（指纹钉扎通道），缺省明文（旧版兼容）。 */
+export function directBaseUrl(host: string, port: number, tls = false): string {
+  const scheme = tls ? 'https' : 'http'
+  return host.includes(':') ? `${scheme}://[${host}]:${port}` : `${scheme}://${host}:${port}`
 }
 
 // ---------- 通道探测 ----------
@@ -154,6 +193,12 @@ export interface RemoteProbe {
   state: RemoteConnState
   channel: 'lan' | 'tailscale' | 'relay' | null
   latencyMs: number | null
+  /** 711 直连加密状态：pinned 已钉扎 / pending-confirm 待确认指纹 /
+   * plain-old-mac 旧版明文 / mismatch 指纹不一致（疑似中间人） */
+  tlsState?: 'pinned' | 'pending-confirm' | 'plain-old-mac' | 'mismatch' | null
+  tlsFingerprint?: string
+  tlsVerified?: boolean
+  plainDirect?: boolean
   /** 本轮探测顺手带回的 Mac 网卡地址（v0.1.556，唤醒用）：有新值时已同步
    * 落盘到配对记录，这里再带一份给 UI 同步本地状态；没拿到为 null */
   macAddr: string | null
@@ -167,9 +212,11 @@ export interface RemoteProbe {
  */
 export async function pingRemoteDetailed(
   addr: string, port: number, authHost?: RemoteHostRecord | null,
-): Promise<{ ok: true; latencyMs: number; macAddr: string | null; proofAuth: boolean } | { ok: false; detail: string }> {
+  transport?: DirectTransport,
+): Promise<{ ok: true; latencyMs: number; macAddr: string | null; proofAuth: boolean; tlsCapable: boolean; fingerprint: string } | { ok: false; detail: string }> {
   if (!addr) return { ok: false, detail: '地址为空' }
-  const url = `${directBaseUrl(addr, port)}/remote/ping`
+  const tr = transport ?? transportForHost(authHost)
+  const url = `${directBaseUrl(addr, port, tr.tls)}/remote/ping`
   const t0 = Date.now()
   try {
     // 704 SEC-22：未鉴权 ping 只回存活、不带 MAC；已配对手机带 HMAC 证明
@@ -178,25 +225,30 @@ export async function pingRemoteDetailed(
     if (authHost) {
       const ts = Date.now()
       const proof = await deviceProof(authHost.token, authHost.deviceId, await sha256Hex('ping'), ts)
-      r = await httpRequest(url, 'POST', { deviceId: authHost.deviceId, ts, proof }, 3000)
+      r = await httpRequest(url, 'POST', { deviceId: authHost.deviceId, ts, proof }, 3000, tr)
     } else {
-      r = await httpRequest(url, 'GET', undefined, 3000)
+      r = await httpRequest(url, 'GET', undefined, 3000, tr)
     }
-    if (authHost && r.status !== 200) {
+    if (authHost && r.status !== 200 && !tr.tls) {
       // 旧 Mac 不认 POST ping（404）：回落未鉴权 GET 探活（无 MAC，存量记录里已有）
-      r = await httpRequest(url, 'GET', undefined, 3000)
+      r = await httpRequest(url, 'GET', undefined, 3000, tr)
     }
     if (r.status === 200 && r.text.includes('"ok"')) {
       // v0.1.556：Mac 随 ping 带本机网卡硬件地址（局域网唤醒用），顺手带回；
       // 旧版 Mac 不带这个字段、格式不对都按没有处理，不影响连通判定。
       let macAddr: string | null = null
       let proofAuth = false
+      let tlsCapable = false
       try {
-        const j = JSON.parse(r.text) as { macAddr?: unknown; auth?: unknown }
+        const j = JSON.parse(r.text) as { macAddr?: unknown; auth?: unknown; tls?: unknown }
         if (typeof j.macAddr === 'string') macAddr = normalizeMacAddress(j.macAddr)
         proofAuth = j.auth === 'proof-v2'
+        tlsCapable = j.tls === true
       } catch { /* ping 通就算通，地址解析失败不连坐 */ }
-      return { ok: true, latencyMs: Date.now() - t0, macAddr, proofAuth }
+      return {
+        ok: true, latencyMs: Date.now() - t0, macAddr, proofAuth, tlsCapable,
+        fingerprint: normalizeTlsFingerprint(r.fingerprint ?? ''),
+      }
     }
     return { ok: false, detail: `ping ${url} → HTTP ${r.status}${r.text ? `：${r.text.slice(0, 200)}` : ''}` }
   } catch (e) {
@@ -204,14 +256,13 @@ export async function pingRemoteDetailed(
   }
 }
 
-async function pingDirect(addr: string, port: number): Promise<number | null> {
-  const p = await pingRemoteDetailed(addr, port)
+/** 指定地址直连探测（屏幕远程指定通道时用）：通返回延迟 ms，不通返回 null。
+ * 711：带 host 时按钉扎走 https，未钉扎走迁移判定后的口径由调用方收口。 */
+export async function pingRemoteAddr(
+  addr: string, port: number, host?: RemoteHostRecord | null,
+): Promise<number | null> {
+  const p = await pingRemoteDetailed(addr, port, host ?? null, transportForHost(host))
   return p.ok ? p.latencyMs : null
-}
-
-/** 指定地址直连探测（屏幕远程指定通道时用）：通返回延迟 ms，不通返回 null */
-export async function pingRemoteAddr(addr: string, port: number): Promise<number | null> {
-  return pingDirect(addr, port)
 }
 
 /**
@@ -229,23 +280,172 @@ export async function probeRemoteHost(host: RemoteHostRecord): Promise<RemotePro
     }
     return host.macAddr ?? null
   }
+  const relayProbe = async (extra: Partial<RemoteProbe>): Promise<RemoteProbe> => {
+    try {
+      const t0 = Date.now()
+      const r = await httpRequest(`${host.relayBase}/relay/${host.relayBox}/presence`, 'GET', undefined, 3000)
+      const j = JSON.parse(r.text) as { macSeenAgoMs?: number | null }
+      if (typeof j.macSeenAgoMs === 'number' && j.macSeenAgoMs < 30_000) {
+        return { state: 'online', channel: 'relay', latencyMs: Date.now() - t0, macAddr: host.macAddr ?? null, ...extra }
+      }
+    } catch { /* 中转也不可达 */ }
+    const offline = typeof navigator !== 'undefined' && navigator.onLine === false
+    return { state: offline ? 'offline' : 'unreachable', channel: null, latencyMs: null, macAddr: host.macAddr ?? null, ...extra }
+  }
+  const pin = normalizeTlsFingerprint(host.tlsFingerprint ?? '')
+  if (pin) {
+    // 711 已钉扎：只走 https 指纹校验，失败不回落明文（中转仍可用）
+    const tr = pinnedTransport(pin)
+    const [lan, ts] = await Promise.all([
+      pingRemoteDetailed(host.lanAddr, host.port, host, tr),
+      pingRemoteDetailed(host.tailscaleAddr, host.port, host, tr),
+    ])
+    if (lan.ok) return { state: 'online', channel: 'lan', latencyMs: lan.latencyMs, macAddr: captureMac(lan.macAddr), tlsState: 'pinned', tlsFingerprint: pin }
+    if (ts.ok) return { state: 'online', channel: 'tailscale', latencyMs: ts.latencyMs, macAddr: captureMac(ts.macAddr), tlsState: 'pinned', tlsFingerprint: pin }
+    const mismatch = [lan, ts].some(r => !r.ok && r.detail.includes('TLS_PIN_MISMATCH'))
+    return relayProbe({
+      tlsState: mismatch ? 'mismatch' : 'pinned', tlsFingerprint: pin,
+    })
+  }
+  // 711 未钉扎（旧配对）：先判定迁移状态——Mac 已升级 TLS 则直连
+  // 暂停、等用户确认指纹（期间走中转）；旧 Mac 才明文直连并明示。
+  const migration = await checkTlsMigration(host).catch(() => null)
+  if (migration?.kind === 'pending-confirm' || migration?.kind === 'mismatch') {
+    return relayProbe({
+      tlsState: migration.kind, tlsFingerprint: migration.fingerprint,
+      tlsVerified: migration.verified,
+    })
+  }
   // 636：局域网/Tailscale 并行探测，不再串行等满两个超时（卡探测直连通道）
   const [lan, ts] = await Promise.all([
-    pingRemoteDetailed(host.lanAddr, host.port, host),
-    pingRemoteDetailed(host.tailscaleAddr, host.port, host),
+    pingRemoteDetailed(host.lanAddr, host.port, host, PLAIN_TRANSPORT),
+    pingRemoteDetailed(host.tailscaleAddr, host.port, host, PLAIN_TRANSPORT),
   ])
-  if (lan.ok) return { state: 'online', channel: 'lan', latencyMs: lan.latencyMs, macAddr: captureMac(lan.macAddr) }
-  if (ts.ok) return { state: 'online', channel: 'tailscale', latencyMs: ts.latencyMs, macAddr: captureMac(ts.macAddr) }
+  const plainExtra: Partial<RemoteProbe> = migration?.kind === 'plain-old-mac'
+    ? { tlsState: 'plain-old-mac', plainDirect: true }
+    : {}
+  if (lan.ok) return { state: 'online', channel: 'lan', latencyMs: lan.latencyMs, macAddr: captureMac(lan.macAddr), ...plainExtra }
+  if (ts.ok) return { state: 'online', channel: 'tailscale', latencyMs: ts.latencyMs, macAddr: captureMac(ts.macAddr), ...plainExtra }
+  return relayProbe(plainExtra)
+}
+
+// ---------- TLS 迁移（711：旧配对设备首次加密直连确认） ----------
+export type TlsMigration =
+  | { kind: 'pinned'; fingerprint: string }
+  | { kind: 'pending-confirm'; fingerprint: string; verified: boolean }
+  | { kind: 'mismatch'; fingerprint: string; verified: false }
+  | { kind: 'plain-old-mac' }
+  | { kind: 'unreachable' }
+
+const TLS_PENDING_KEY = 'acm.remote.tlsPending.v1'
+let migrationCache: { deviceId: string; at: number; state: TlsMigration } | null = null
+/** 已确认判定为旧版明文 Mac 的地址（5 分钟缓存，sendViaDirect 据此放行明文） */
+const plainOldMacAddrs = new Map<string, number>()
+
+export function getTlsPending(): { fingerprint: string; verified: boolean } | null {
   try {
-    const t0 = Date.now()
-    const r = await httpRequest(`${host.relayBase}/relay/${host.relayBox}/presence`, 'GET', undefined, 3000)
-    const j = JSON.parse(r.text) as { macSeenAgoMs?: number | null }
-    if (typeof j.macSeenAgoMs === 'number' && j.macSeenAgoMs < 30_000) {
-      return { state: 'online', channel: 'relay', latencyMs: Date.now() - t0, macAddr: host.macAddr ?? null }
+    const raw = localStorage.getItem(TLS_PENDING_KEY)
+    if (!raw) return null
+    const j = JSON.parse(raw) as { fingerprint?: unknown; verified?: unknown }
+    const fp = normalizeTlsFingerprint(j.fingerprint ?? '')
+    return fp ? { fingerprint: fp, verified: j.verified === true } : null
+  } catch { return null }
+}
+
+function saveTlsPending(fp: string, verified: boolean): void {
+  try { localStorage.setItem(TLS_PENDING_KEY, JSON.stringify({ fingerprint: fp, verified, at: Date.now() })) } catch { /* 忽略 */ }
+}
+
+/** 用户在手机上确认指纹后钉扎（迁移完成，之后直连只走 https） */
+export function confirmTlsPin(fingerprint: string): RemoteHostRecord | null {
+  const host = loadRemoteHost()
+  const fp = normalizeTlsFingerprint(fingerprint)
+  if (!host || !fp) return null
+  const next = { ...host, tlsFingerprint: fp }
+  saveRemoteHost(next)
+  try { localStorage.removeItem(TLS_PENDING_KEY) } catch { /* 忽略 */ }
+  migrationCache = null
+  return next
+}
+
+/** 清除钉扎（Mac 重装/换证且已与 Mac 屏幕核对后用；清除后重新走迁移确认） */
+export function clearTlsPin(): RemoteHostRecord | null {
+  const host = loadRemoteHost()
+  if (!host) return null
+  const next = { ...host }
+  delete next.tlsFingerprint
+  saveRemoteHost(next)
+  try { localStorage.removeItem(TLS_PENDING_KEY) } catch { /* 忽略 */ }
+  migrationCache = null
+  return next
+}
+
+/** 经 E2E 加密通道问 Mac 它的 TLS 指纹（只有真 Mac 能答）。
+ * 优先中转（不触发 Mac 侧明文闩锁），无中转才用捕获 TLS 直连。 */
+async function e2eTlsFingerprint(host: RemoteHostRecord, directAddr: string, capturedFp: string): Promise<string> {
+  const key = await hostKey(host)
+  const req = { id: `r-${randomHex(6)}`, action: 'host.ping', payload: {} }
+  const envelope = await encryptEnvelope(key, JSON.stringify(req))
+  const attempts: Array<() => Promise<RemoteEnvelope>> = []
+  if (host.relayBase && host.relayBox) attempts.push(() => sendViaRelay(host, envelope))
+  if (directAddr) attempts.push(() => sendViaDirectTransport(host, directAddr, envelope, CAPTURE_TRANSPORT))
+  for (const attempt of attempts) {
+    try {
+      const respEnv = await attempt()
+      const resp = JSON.parse(await decryptEnvelope(key, respEnv)) as RemoteResponse
+      const fp = normalizeTlsFingerprint((resp.data as { tlsFingerprint?: unknown } | undefined)?.tlsFingerprint ?? '')
+      if (fp) return fp
+    } catch { /* 换下一条通道 */ }
+  }
+  void capturedFp
+  return ''
+}
+
+/**
+ * 旧配对迁移判定：https 捕获握手拿到指纹 → 经 E2E 通道核对 →
+ * 一致待用户一键确认钉扎；不一致按疑似中间人处理（直连禁用）；
+ * https 不通但明文 ping 通 = 旧版 Mac（明文直连 + 界面明示风险）。
+ * 结果缓存 60 秒，避免每次探测都发 E2E 核对。
+ */
+export async function checkTlsMigration(host: RemoteHostRecord): Promise<TlsMigration> {
+  const pin = normalizeTlsFingerprint(host.tlsFingerprint ?? '')
+  if (pin) return { kind: 'pinned', fingerprint: pin }
+  if (migrationCache && migrationCache.deviceId === host.deviceId
+      && Date.now() - migrationCache.at < 60_000) {
+    return migrationCache.state
+  }
+  const addrs = [host.lanAddr, host.tailscaleAddr].filter(Boolean)
+  let state: TlsMigration = { kind: 'unreachable' }
+  for (const addr of addrs) {
+    const p = await pingRemoteDetailed(addr, host.port, null, CAPTURE_TRANSPORT)
+    if (p.ok && p.tlsCapable && p.fingerprint) {
+      const e2eFp = await e2eTlsFingerprint(host, addr, p.fingerprint).catch(() => '')
+      if (e2eFp && e2eFp !== p.fingerprint) {
+        state = { kind: 'mismatch', fingerprint: p.fingerprint, verified: false }
+      } else {
+        state = { kind: 'pending-confirm', fingerprint: p.fingerprint, verified: !!e2eFp }
+        saveTlsPending(p.fingerprint, !!e2eFp)
+      }
+      break
     }
-  } catch { /* 中转也不可达 */ }
-  const offline = typeof navigator !== 'undefined' && navigator.onLine === false
-  return { state: offline ? 'offline' : 'unreachable', channel: null, latencyMs: null, macAddr: host.macAddr ?? null }
+  }
+  if (state.kind === 'unreachable') {
+    for (const addr of addrs) {
+      const p = await pingRemoteDetailed(addr, host.port, null, PLAIN_TRANSPORT)
+      if (p.ok && !p.tlsCapable) {
+        state = { kind: 'plain-old-mac' }
+        plainOldMacAddrs.set(`${addr}:${host.port}`, Date.now())
+        break
+      }
+      if (p.ok && p.tlsCapable) {
+        // 明文 ping 自报支持 TLS 但 https 握手没通：不降级明文，
+        // 按不可达处理并等下轮重试（防中间人只放行明文）
+        break
+      }
+    }
+  }
+  migrationCache = { deviceId: host.deviceId, at: Date.now(), state }
+  return state
 }
 
 // ---------- 配对（手机发起） ----------
@@ -283,10 +483,14 @@ async function finishPairing(
   rawResult: Record<string, unknown>,
   lanAddr: string,
   macAddr: string | null = null,
+  capturedFingerprint = '',
 ): Promise<RemoteHostRecord> {
   // 704：信封版在此解密取令牌；旧 Mac 明文版兼容直读
   const opened = await openPairResult(kp, rawResult)
   const result = opened.result as { deviceId: string; macName: string; port: number; relayBase: string; relayBox: string; tailscaleAddr: string; macPubKey: string } & Record<string, unknown>
+  // 711：信封下发的 TLS 指纹与握手捕获核对后才钉扎；不一致拒绝保存
+  const fpDecision = pairFingerprintDecision(capturedFingerprint, result.tlsFingerprint)
+  if (!fpDecision.ok) throw new PairError(fpDecision.error)
   const rawKey = opened.rawKey
   const tokKey = 'tok' + 'en'
   const rec = {
@@ -302,6 +506,7 @@ async function finishPairing(
     // v0.1.556：直连配对前那次 ping 带回的网卡地址（唤醒用）；中转配对没有
     // ping 这一步，先空着，回家连上局域网探测一次会自动补上。
     ...(macAddr ? { macAddr } : {}),
+    ...(fpDecision.pin ? { tlsFingerprint: fpDecision.pin } : {}),
   } as RemoteHostRecord
   ;(rec as unknown as Record<string, unknown>)[tokKey] = String(result[tokKey] ?? '')
   saveRemoteHost(rec)
@@ -332,10 +537,27 @@ export async function pairViaDirect(addr: string, port: number, code: string, de
   // 配对前先 ping（v0.1.554）：不通多半是网络/防火墙问题（真机实证：Mac
   // 防火墙没放行时请求根本到不了 Mac），直接给带防火墙指引的人话、原文收
   // 详情；不再等配对请求超时、更不许把所有失败混成一句「连不上」。
-  // ping 与配对请求都走 httpRequest：原生端是 CapacitorHttp 原生通道，
-  // 不受 WebView 明文策略影响。
-  const ping = await pingRemoteDetailed(addr, port)
+  // 711：先 https 捕获握手（新 Mac），指纹与配对信封下发核对后钉扎；
+  // https 不通再明文 ping（旧 Mac 兼容，配对后界面明示明文风险）。
+  let transport: DirectTransport = CAPTURE_TRANSPORT
+  let capturedFp = ''
+  let ping = await pingRemoteDetailed(addr, port, null, CAPTURE_TRANSPORT)
+  if (ping.ok && ping.tlsCapable && ping.fingerprint) {
+    capturedFp = ping.fingerprint
+  } else {
+    const plainPing = await pingRemoteDetailed(addr, port, null, PLAIN_TRANSPORT)
+    if (plainPing.ok && plainPing.tlsCapable) {
+      // Mac 自报支持 TLS 但 https 握手不通：不静默降级明文配对
+      throw new PairError(
+        'Mac 支持加密直连但加密握手没通，已拒绝改走明文配对：确认手机与 Mac 同一可信网络后重试',
+        ping.ok ? 'https ping 未返回指纹' : ping.detail,
+      )
+    }
+    ping = plainPing
+    transport = PLAIN_TRANSPORT
+  }
   if (!ping.ok) throw new PairError(PAIR_UNREACHABLE_HINT, ping.detail)
+  const base = directBaseUrl(addr, port, transport.tls)
   const kp = await generateEcdhKeyPair()
   const pairingId = `pair-${randomHex(16)}`
   // 704 SEC-04：一次性状态密钥——请求只发其哈希，轮询 status 必须出示
@@ -343,12 +565,16 @@ export async function pairViaDirect(addr: string, port: number, code: string, de
   const statusSecret = randomHex(32)
   let r: HttpResult
   try {
-    r = await httpRequest(`${directBaseUrl(addr, port)}/remote/pair/request`, 'POST', {
+    r = await httpRequest(`${base}/remote/pair/request`, 'POST', {
       pairingId, deviceName, code: normalizePairCode(code), pubKey: kp.publicKeyB64,
       pairV: 2, statusSecretHash: await sha256Hex(statusSecret),
-    }, 6000)
+    }, 6000, transport)
+    if (capturedFp && normalizeTlsFingerprint(r.fingerprint ?? '') !== capturedFp) {
+      throw new PairError('配对过程中 Mac 证书指纹发生变化，疑似中间人，已中止配对')
+    }
   } catch (e) {
-    throw new PairError('Mac 能连上，但配对请求发不过去，请重试', `POST ${directBaseUrl(addr, port)}/remote/pair/request → ${e instanceof Error ? e.message : String(e)}`)
+    if (e instanceof PairError) throw e
+    throw new PairError('Mac 能连上，但配对请求发不过去，请重试', `POST ${base}/remote/pair/request → ${e instanceof Error ? e.message : String(e)}`)
   }
   if (r.status !== 200) {
     throw new PairError(`Mac 能连上，但配对请求被拒（HTTP ${r.status}），请重试`, r.text.slice(0, 200))
@@ -360,9 +586,13 @@ export async function pairViaDirect(addr: string, port: number, code: string, de
     await sleep(1500)
     let j: { status: string; result?: string }
     try {
-      const s = await httpRequest(`${directBaseUrl(addr, port)}/remote/pair/status`, 'POST', { pairingId, statusSecret }, 5000)
+      const s = await httpRequest(`${base}/remote/pair/status`, 'POST', { pairingId, statusSecret }, 5000, transport)
+      if (capturedFp && normalizeTlsFingerprint(s.fingerprint ?? '') !== capturedFp) {
+        throw new PairError('配对过程中 Mac 证书指纹发生变化，疑似中间人，已中止配对')
+      }
       j = JSON.parse(s.text) as { status: string; result?: string }
     } catch (e) {
+      if (e instanceof PairError) throw e
       throw new PairError('与 Mac 的连接中断了：确认两边网络没断、Mac 没睡着，再重新配对', e instanceof Error ? e.message : String(e))
     }
     if (j.status === 'awaiting-confirm') {
@@ -372,7 +602,7 @@ export async function pairViaDirect(addr: string, port: number, code: string, de
     if (j.status === 'pending') continue
     if (j.status === 'paired') {
       const result = JSON.parse(j.result || '{}') as Record<string, unknown>
-      const rec = await finishPairing(kp, result, addr, ping.macAddr)
+      const rec = await finishPairing(kp, result, addr, ping.macAddr, capturedFp)
       // 704：配对前 ping 不再带 MAC；配对成功后带证明再 ping 一次存唤醒
       // 地址（失败不连坐配对，之后每次探测也会自动补上）
       if (!rec.macAddr) {
@@ -459,19 +689,21 @@ export class RemoteSendError extends Error {
 // 令牌本体（升级过渡，现状不更差）。能力由 Mac 自报、5 分钟缓存；证明
 // 被拒（401）绝不自动降级发令牌，防中间人伪造 401 骗令牌。
 const proofCapCache = new Map<string, { at: number; proofAuth: boolean }>()
-async function macSupportsProof(addr: string, port: number): Promise<boolean> {
-  const key = `${addr}:${port}`
+async function macSupportsProof(addr: string, port: number, transport: DirectTransport): Promise<boolean> {
+  const key = `${addr}:${port}:${transport.tls ? 'tls' : 'plain'}`
   const hit = proofCapCache.get(key)
   if (hit && Date.now() - hit.at < 5 * 60_000) return hit.proofAuth
-  const p = await pingRemoteDetailed(addr, port)
+  const p = await pingRemoteDetailed(addr, port, null, transport)
   const proofAuth = p.ok ? p.proofAuth : false
   if (p.ok) proofCapCache.set(key, { at: Date.now(), proofAuth })
   return proofAuth
 }
 
-async function sendViaDirect(host: RemoteHostRecord, addr: string, envelope: RemoteEnvelope): Promise<RemoteEnvelope> {
+async function sendViaDirectTransport(
+  host: RemoteHostRecord, addr: string, envelope: RemoteEnvelope, transport: DirectTransport,
+): Promise<RemoteEnvelope> {
   const body: Record<string, unknown> = { deviceId: host.deviceId, envelope }
-  if (await macSupportsProof(addr, host.port)) {
+  if (await macSupportsProof(addr, host.port, transport)) {
     const ts = Date.now()
     body.ts = ts
     body.proof = await deviceProof(host.token, host.deviceId, await sha256Hex(`${envelope.iv}.${envelope.data}`), ts)
@@ -480,13 +712,40 @@ async function sendViaDirect(host: RemoteHostRecord, addr: string, envelope: Rem
   }
   let r: HttpResult
   try {
-    r = await httpRequest(`${directBaseUrl(addr, host.port)}/remote/msg`, 'POST', body, 30_000)
-  } catch {
+    r = await httpRequest(`${directBaseUrl(addr, host.port, transport.tls)}/remote/msg`, 'POST', body, 30_000, transport)
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : String(e)
+    if (msg.includes('TLS_PIN_MISMATCH')) {
+      throw new RemoteSendError('remote', 'Mac 证书指纹与已钉扎的不一致，已拒绝直连且不回落明文：请与 Mac 屏幕上显示的指纹核对，确认换证后清除钉扎重新确认')
+    }
     throw new RemoteSendError('unreachable', '连不上 Mac')
   }
   if (r.status === 401) throw new RemoteSendError('revoked', 'Mac 已撤销这台设备的配对')
+  if (r.status === 426) throw new RemoteSendError('remote', 'Mac 已拒绝明文直连（加密直连已生效）：请在远程页确认证书指纹后重试')
   if (r.status !== 200) throw new RemoteSendError('remote', `Mac 返回 HTTP ${r.status}`)
   return JSON.parse(r.text) as RemoteEnvelope
+}
+
+async function sendViaDirect(host: RemoteHostRecord, addr: string, envelope: RemoteEnvelope): Promise<RemoteEnvelope> {
+  const pin = normalizeTlsFingerprint(host.tlsFingerprint ?? '')
+  if (pin) return sendViaDirectTransport(host, addr, envelope, pinnedTransport(pin))
+  // 未钉扎：只在已判定旧版明文 Mac 时走明文；迁移待确认/不一致时
+  // 直连禁用（sendRemote 会转中转），绝不静默明文降级。
+  const plainAt = plainOldMacAddrs.get(`${addr}:${host.port}`)
+  if (plainAt && Date.now() - plainAt < 5 * 60_000) {
+    return sendViaDirectTransport(host, addr, envelope, PLAIN_TRANSPORT)
+  }
+  const migration = await checkTlsMigration(host).catch(() => null)
+  if (migration?.kind === 'plain-old-mac') {
+    return sendViaDirectTransport(host, addr, envelope, PLAIN_TRANSPORT)
+  }
+  if (migration?.kind === 'pending-confirm') {
+    throw new RemoteSendError('unreachable', 'Mac 已升级加密直连，请先在远程页确认证书指纹')
+  }
+  if (migration?.kind === 'mismatch') {
+    throw new RemoteSendError('remote', 'Mac 证书指纹核对不一致，疑似中间人，直连已禁用')
+  }
+  throw new RemoteSendError('unreachable', '连不上 Mac')
 }
 
 async function sendViaRelay(host: RemoteHostRecord, envelope: RemoteEnvelope): Promise<RemoteEnvelope> {

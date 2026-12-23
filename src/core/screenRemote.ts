@@ -11,7 +11,7 @@ import {
   deviceProof, sha256Hex,
   type RemoteHostRecord,
 } from './remoteAccess'
-import { pingRemoteAddr, pingRemoteDetailed, probeRemoteHost, sendRemote, RemoteSendError } from './remoteClient'
+import { pingRemoteAddr, pingRemoteDetailed, probeRemoteHost, sendRemote, RemoteSendError, transportForHost, checkTlsMigration } from './remoteClient'
 
 // ---------- 原生插件（本地包 acm-screen-remote，Kotlin 实现） ----------
 export interface ScreenStateEvent { state: 'connecting' | 'live' | 'error' | 'closed'; message?: string }
@@ -110,7 +110,7 @@ export async function openScreenSession(
     if (!addr) {
       return { kind: 'error', stage: 'probe-channel', message: preferred === 'lan' ? '还没配对过局域网地址，请先用局域网方式重新配对一次' : 'Mac 上还没填 Tailscale 地址（在 Mac 的远程访问设置里填）' }
     }
-    const lat = await pingRemoteAddr(addr, host.port)
+    const lat = await pingRemoteAddr(addr, host.port, host)
     if (lat === null) {
       return { kind: 'error', stage: 'probe-channel', message: `连不上 Mac 的${preferred === 'lan' ? '局域网' : 'Tailscale'}地址（${addr}），确认 Mac 开着、远程访问已开启` }
     }
@@ -149,14 +149,27 @@ export async function openScreenSession(
     return { kind: 'error', stage: 'unseal-key', message: '本机的配对密钥解不开，请重新配对' }
   }
   const addr = channel === 'lan' ? host.lanAddr : host.tailscaleAddr
+  // 711：未钉扎先判定迁移——Mac 已升级 TLS 时屏幕直连暂停，等用户
+  // 在远程页确认指纹；旧 Mac 明文兼容（界面明示）。已钉扎把指纹
+  // 交原生层，握手只认该指纹、绝不回落明文。
+  if (!host.tlsFingerprint) {
+    const migration = await checkTlsMigration(host).catch(() => null)
+    if (migration?.kind === 'pending-confirm') {
+      return { kind: 'error', stage: 'probe-channel', message: 'Mac 已升级加密直连：请先在远程页确认证书指纹，再打开屏幕远程' }
+    }
+    if (migration?.kind === 'mismatch') {
+      return { kind: 'error', stage: 'probe-channel', message: 'Mac 证书指纹核对不一致，疑似中间人，屏幕直连已禁用' }
+    }
+  }
   const args: Record<string, unknown> = {
     addr, port: host.port, deviceId: host.deviceId,
     controlAllowed: info.control, width: info.width, height: info.height,
+    tlsFingerprint: host.tlsFingerprint ?? '',
   }
   // 704：屏幕握手只发 HMAC 证明（绑定 'screen'），令牌本体不进明文头；
   // 原生插件透传 proof/ts 为请求头，Mac Rust 侧验（旧 Mac 只认令牌头，
   // 故令牌仍随 args 给原生层作回落——原生层优先发证明、Mac 新版验证明）
-  const cap = await pingRemoteDetailed(addr, host.port)
+  const cap = await pingRemoteDetailed(addr, host.port, null, transportForHost(host))
   if (cap.ok && cap.proofAuth) {
     const ts = Date.now()
     args.proof = await deviceProof(host.token, host.deviceId, await sha256Hex('screen'), ts)

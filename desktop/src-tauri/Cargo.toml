@@ -1,6 +1,6 @@
 [package]
 name = "ai-credit-manager"
-version = "0.1.710"
+version = "0.1.711"
 description = "AI 积分管家 - 桌面端"
 authors = ["you"]
 edition = "2021"
@@ -28,6 +28,9 @@ tokio-rustls = "0.26"
 # v0.1.447：显式启用 ring feature——ring 本就在依赖树里（零新增体积），
 # 保证 rustls::crypto::ring 提供者被编译进来，供启动时 install_default。
 rustls = { version = "0.23", features = ["ring"] }
+# v0.1.711：远程直连 TLS 自签证书生成（ECDSA P-256 签名）。ring 本就在
+# 依赖树里（0.17.14），加为直依赖零新增下载。
+ring = "0.17"
 webpki-roots = "1"
 base64 = "0.21"
 # v0.1.581：派活项目 zip 包解压（只开 deflate，解压侧做路径穿越与大小上限校验）

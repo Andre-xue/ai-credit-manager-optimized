@@ -7,7 +7,7 @@ import {
   beginRemotePairing, cancelRemotePairing, getRemoteSnapshot, remoteLanAddress,
   remoteSelfCheck, revokeRemoteDevice, subscribeRemoteHost, updateRemoteSettings,
 } from '../core/remoteHost'
-import { REMOTE_DEFAULT_RELAY, formatPairCode } from '../core/remoteAccess'
+import { REMOTE_DEFAULT_RELAY, formatPairCode, formatTlsFingerprint } from '../core/remoteAccess'
 import { openPermissionSettings } from '../core/translator'
 import { JellyToggle } from './agentUi'
 
@@ -99,6 +99,28 @@ export function RemoteAccessCard({ onOpenAudit }: { onOpenAudit?: () => void }) 
           </div>
 
           <div className="aw-field">
+            <span className="aw-note" style={{ fontWeight: 600, color: 'var(--text)' }}>加密直连（TLS）</span>
+            {snap.tlsFingerprint ? (
+              <div className="aw-note" style={{ marginTop: 4, wordBreak: 'break-all' }}>
+                本机证书指纹：<code>{formatTlsFingerprint(snap.tlsFingerprint)}</code>
+                （手机首次加密直连时与此核对，配对时自动下发钉扎）
+              </div>
+            ) : (
+              <div className="aw-note" style={{ marginTop: 4, color: '#d9534f' }}>
+                TLS 证书生成失败，直连暂只有明文兼容：检查本机数据目录可写后把远程访问关掉再打开。
+              </div>
+            )}
+            <div className="aw-agent-row" style={{ marginTop: 6 }}>
+              <div className="aw-agent-main">
+                <b>允许旧版明文直连</b>
+                <div className="aw-note">兼容还没更新的旧手机/旧桌面。明文连接的元数据在局域网内可见（任务内容仍端到端加密）；已完成加密迁移的设备不受此开关影响、明文一律被拒。全部设备更新后请关掉，只收加密连接。</div>
+              </div>
+              <JellyToggle checked={s.allowPlainDirect !== false} onChange={v => void updateRemoteSettings({ ...s, allowPlainDirect: v })} />
+            </div>
+            {snap.plainNotice && <div className="aw-note" style={{ marginTop: 6, color: '#b7791f' }}>{snap.plainNotice}</div>}
+          </div>
+
+          <div className="aw-field">
             <div className="aw-agent-row">
               <div className="aw-agent-main">
                 <b>屏幕远程</b>
@@ -167,7 +189,7 @@ export function RemoteAccessCard({ onOpenAudit }: { onOpenAudit?: () => void }) 
               <div key={d.id} className="aw-agent-row" style={{ marginTop: 6 }}>
                 <div className="aw-agent-main">
                   <b>{d.name}</b>
-                  <div className="aw-note">配对于 {new Date(d.pairedAt).toLocaleString()} · 撤销后它的令牌立即失效、马上断开</div>
+                  <div className="aw-note">配对于 {new Date(d.pairedAt).toLocaleString()} · {d.tlsSeen ? '已加密直连（明文已被拒）' : '尚未完成加密迁移（旧版明文兼容中）'} · 撤销后它的令牌立即失效、马上断开</div>
                 </div>
                 <button className="btn sm danger" onClick={() => void revokeRemoteDevice(d.id)}>撤销</button>
               </div>
@@ -178,7 +200,7 @@ export function RemoteAccessCard({ onOpenAudit }: { onOpenAudit?: () => void }) 
             <ShieldCheck size={14} style={{ flex: 'none', marginTop: 1 }} />
             <span>
               安全边界：任务级远程只能派活、看任务与结果、放行/拒绝待放行项；屏幕远程只对已配对设备开放、单独开关、画面帧端到端加密；两者都不能改任何设置、不能看 Key 明文。
-              直连只监听局域网/Tailscale 接口、令牌与配对结果已加密/证明化，但直连传输本身仍是明文 HTTP（未做 TLS）：只在可信家庭网络或 Tailscale 下开启，公共 Wi-Fi 下请关总开关或只走中转。远程的一切操作（包括屏幕连接/断开）都会记进审计日志。
+              直连只监听局域网/Tailscale 接口，新版设备走 TLS 加密并钉扎本机证书指纹（配对信封下发、旧设备经加密通道核对后在手机确认），完成迁移的设备明文连接一律被拒；旧版设备在上方开关开着时仍可明文直连并会明示。公共 Wi-Fi 下请关总开关或只走中转。远程的一切操作（包括屏幕连接/断开）都会记进审计日志。
               {onOpenAudit && <button className="btn sm" style={{ marginLeft: 8 }} onClick={onOpenAudit}>查看审计日志</button>}
             </span>
           </div>

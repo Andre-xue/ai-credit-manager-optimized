@@ -150,6 +150,8 @@ class ScreenRemotePlugin : Plugin() {
             // 704：握手证明（HMAC，JS 侧算好）；有证明时令牌本体不上线
             val proof = call.getString("proof") ?: ""
             val proofTs = call.getLong("ts") ?: 0L
+            // 711：TLS 指纹钉扎（空 = 旧版 Mac 明文兼容）
+            val tlsFingerprint = call.getString("tlsFingerprint") ?: ""
             if (token.isEmpty() && proof.isEmpty()) { call.reject("缺少设备令牌"); return }
             val keyB64 = call.getString("keyB64") ?: run { call.reject("缺少会话密钥"); return }
             val key = try {
@@ -178,6 +180,7 @@ class ScreenRemotePlugin : Plugin() {
             session?.stop()
             val s = ScreenSession(
                 addr = addr, port = port, deviceId = deviceId, token = token, proof = proof, proofTs = proofTs,
+                tlsFingerprint = tlsFingerprint,
                 key = key, controlAllowedInit = control,
                 streamWidth = width, streamHeight = height, wifiNetwork = findWifiNetwork(),
                 onState = { state, message ->

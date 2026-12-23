@@ -10,11 +10,12 @@ import { MarkdownText } from './MarkdownText'
 import { wakeMac } from '../core/wol'
 import {
   enqueueDispatch, loadDispatchQueue, loadRemoteHost, saveRemoteHost, hydrateRemoteHost,
-  REMOTE_DEFAULT_RELAY,
+  REMOTE_DEFAULT_RELAY, formatTlsFingerprint,
   type RemoteHostRecord,
 } from '../core/remoteAccess'
 import {
   flushDispatchQueue, pairViaDirect, pairViaRelay, parseRemoteAddr, probeRemoteHost, sendRemote,
+  confirmTlsPin, clearTlsPin,
   PairError, RemoteSendError, type RemoteProbe,
 } from '../core/remoteClient'
 import { showNotification } from '../core/notifications'
@@ -316,7 +317,7 @@ export function RemotePhoneView({ speechDeps }: { speechDeps?: SpeechCloudDeps }
         : await pairViaRelay(REMOTE_DEFAULT_RELAY, relayBox.trim(), code.trim(), deviceName.trim() || '安卓手机', ui)
       setHost(rec)
       setPairStatus('')
-      setNotice('配对成功，已连上 Mac')
+      setNotice(rec.tlsFingerprint ? '配对成功，已连上 Mac（加密直连已钉扎证书指纹）' : '配对成功，已连上 Mac。注意：这台 Mac 是旧版、直连仍是明文（任务内容仍端到端加密），请把 Mac 魔方更新到新版后重新确认加密直连')
     } catch (e) {
       setPairStatus('')
       if (e instanceof PairError) setPairError({ message: e.message, detail: e.detail })
@@ -511,7 +512,7 @@ export function RemotePhoneView({ speechDeps }: { speechDeps?: SpeechCloudDeps }
               )}
             </div>
           )}
-          <div className="aw-note" style={{ marginTop: 8 }}>任务内容端到端加密，中转只转发密文；局域网直连本身是明文 HTTP（令牌不走明文），只在可信家庭 Wi-Fi 或 Tailscale 下配对。</div>
+          <div className="aw-note" style={{ marginTop: 8 }}>任务内容端到端加密，中转只转发密文；新版 Mac 直连走 TLS 加密并钉扎证书指纹（配对时自动核对），旧版 Mac 只能明文直连、配对后会明示。</div>
         </div>
       </div>
     )
@@ -647,6 +648,47 @@ export function RemotePhoneView({ speechDeps }: { speechDeps?: SpeechCloudDeps }
         </div>
         {queueCount > 0 && <div className="aw-note" style={{ marginTop: 6 }}>离线队列里还有 {queueCount} 条派活，连上 Mac 后自动补发。</div>}
         {notice && <div className="aw-note" style={{ marginTop: 6 }}>{notice}</div>}
+        {/* 711 加密直连状态/迁移确认：待确认时直连暂停（走中转），
+            指纹已由 E2E 通道核对或明示未核对，用户一键钉扎 */}
+        {probe?.tlsState === 'pending-confirm' && probe.tlsFingerprint && (
+          <div style={{ marginTop: 10, borderTop: '1px solid var(--border)', paddingTop: 10 }}>
+            <b>Mac 已升级加密直连（TLS），请确认证书指纹</b>
+            <div className="aw-note" style={{ marginTop: 4, wordBreak: 'break-all' }}>
+              指纹：<code>{formatTlsFingerprint(probe.tlsFingerprint)}</code>
+            </div>
+            <div className="aw-note" style={{ marginTop: 4 }}>
+              {probe.tlsVerified
+                ? '已通过配对加密通道与 Mac 核对一致（只有真 Mac 能答对）。确认后直连只走加密通道，明文将被拒绝；确认前直连暂停、暂走中转。'
+                : '这次没能通过配对加密通道核对（中转不通）：请与 Mac 远程设置里显示的指纹逐段比对一致后再确认。确认前直连暂停、暂走中转。'}
+            </div>
+            <button className="btn sm primary" style={{ marginTop: 8 }} onClick={() => {
+              const next = confirmTlsPin(probe.tlsFingerprint!)
+              if (next) { setHost(next); setNotice('加密直连已启用（证书指纹已钉扎）'); void refresh(next) }
+            }}>指纹无误，启用加密直连</button>
+          </div>
+        )}
+        {probe?.tlsState === 'mismatch' && (
+          <div style={{ marginTop: 10, borderTop: '1px solid var(--border)', paddingTop: 10 }}>
+            <b style={{ color: '#d9534f' }}>证书指纹不一致，直连已禁用</b>
+            <div className="aw-note" style={{ marginTop: 4 }}>
+              握手到的指纹与{host.tlsFingerprint ? '已钉扎的' : 'Mac 经加密通道下发的'}不一致，可能是 Mac 重装换证，也可能是中间人。已拒绝直连且不回落明文（中转不受影响）。请与 Mac 远程设置里显示的指纹核对{probe.tlsFingerprint ? <>：当前握手到 <code style={{ wordBreak: 'break-all' }}>{formatTlsFingerprint(probe.tlsFingerprint)}</code></> : ''}。
+            </div>
+            {host.tlsFingerprint && (
+              <button className="btn sm" style={{ marginTop: 8 }} onClick={() => {
+                const next = clearTlsPin()
+                if (next) { setHost(next); setNotice('已清除指纹钉扎，将重新走加密直连确认'); void refresh(next) }
+              }}>已与 Mac 核对是换证，清除钉扎重新确认</button>
+            )}
+          </div>
+        )}
+        {probe?.tlsState === 'plain-old-mac' && (
+          <div className="aw-note" style={{ marginTop: 8, color: '#b7791f' }}>
+            这台 Mac 是旧版，直连仍是明文 HTTP（任务内容仍端到端加密、令牌不走明文，但连接元数据在局域网内可见）。把 Mac 魔方更新到新版后，这里会提示确认加密直连。
+          </div>
+        )}
+        {probe?.tlsState === 'pinned' && probe.channel !== 'relay' && online && (
+          <div className="aw-note" style={{ marginTop: 8 }}>直连已加密（TLS，证书指纹已钉扎）。</div>
+        )}
         {/* 唤醒 Mac（v0.1.556）：直连在线时 Mac 本来就醒着、不显示；其余状态
             （不可达/手机离线/经中转连着）都显示，置灰时把原因写在按钮下面 */}
         {(probe === null || probe.state !== 'online' || probe.channel === 'relay') && (() => {

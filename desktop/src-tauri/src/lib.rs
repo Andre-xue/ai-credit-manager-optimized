@@ -8920,6 +8920,691 @@ fn gateway_status() -> GatewayStatus {
     }
 }
 
+// ================= 远程直连 TLS（v0.1.711） =================
+// 704 之后直连仍是明文 HTTP（消息本身 E2E 加密、令牌证明化，但配对请求、
+// 设备 id、流量元数据与屏幕握手头在局域网内可见，且无传输层对端认证）。
+// 711 给同端口加 TLS：
+// - 桌面本机生成 ECDSA P-256 自签证书，私钥与证书以 base64 存
+//   local-store/remote-tls.json（0600 原子写，与 device-key 同口径，
+//   不进系统钥匙串、不弹系统密码窗）。指纹 = sha256(证书 DER) hex。
+// - 指纹钉扎而非 CA 信任：配对时经 ECDH 信封（配对码 + Mac 人工确认
+//   认证）把指纹交给手机，手机原生层只信任该指纹的证书，绝不全局
+//   信任自签；已配对旧设备经 E2E 加密的 host.ping 核对指纹后由用户
+//   在手机上确认钉扎（见 remoteClient 迁移流程）。
+// - 同端口分流：首字节 0x16（TLS ClientHello）走 TLS，其余按明文
+//   HTTP 处理——仅为旧版手机/旧版桌面兼容，且受 allow_plain 开关与
+//   per-device 闩锁约束：设备一旦经 TLS 鉴权成功，之后明文一律拒绝
+//   （防中间人把已升级设备降级回明文）。中转路径不变。
+
+/// DER 编码小工具（只够拼一张自签证书，不引入 rcgen 新依赖下载）
+fn der_len(out: &mut Vec<u8>, len: usize) {
+    if len < 0x80 {
+        out.push(len as u8);
+    } else if len < 0x100 {
+        out.push(0x81);
+        out.push(len as u8);
+    } else {
+        out.push(0x82);
+        out.push((len >> 8) as u8);
+        out.push(len as u8);
+    }
+}
+fn der_tlv(tag: u8, content: &[u8]) -> Vec<u8> {
+    let mut out = vec![tag];
+    der_len(&mut out, content.len());
+    out.extend_from_slice(content);
+    out
+}
+fn der_seq(parts: &[Vec<u8>]) -> Vec<u8> {
+    let mut content = Vec::new();
+    for p in parts { content.extend_from_slice(p); }
+    der_tlv(0x30, &content)
+}
+fn der_oid(bytes: &[u8]) -> Vec<u8> { der_tlv(0x06, bytes) }
+fn der_int(bytes: &[u8]) -> Vec<u8> {
+    // 正整数：高位为 1 时补 0x00 前缀
+    let mut content = Vec::new();
+    if bytes.first().map(|b| b & 0x80 != 0).unwrap_or(false) { content.push(0); }
+    content.extend_from_slice(bytes);
+    der_tlv(0x02, &content)
+}
+
+/// unix 秒 → GeneralizedTime（YYYYMMDDHHMMSSZ），civil-from-days 算法
+fn der_generalized_time(unix_secs: i64) -> Vec<u8> {
+    let days = unix_secs.div_euclid(86_400);
+    let secs = unix_secs.rem_euclid(86_400);
+    let (hh, mm, ss) = (secs / 3600, (secs % 3600) / 60, secs % 60);
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = if m <= 2 { y + 1 } else { y };
+    let text = format!("{:04}{:02}{:02}{:02}{:02}{:02}Z", year, m, d, hh, mm, ss);
+    der_tlv(0x18, text.as_bytes())
+}
+
+/// 生成自签证书 DER + PKCS8 私钥 DER。CN/SAN 固定 ai-cube.local，
+/// 真正的信任锚是指纹钉扎，域名只作形状完整（原生层不按域名验）。
+fn remote_tls_generate_cert() -> Result<(Vec<u8>, Vec<u8>), String> {
+    use ring::rand::SecureRandom;
+    use ring::signature::KeyPair;
+    let rng = ring::rand::SystemRandom::new();
+    let alg = &ring::signature::ECDSA_P256_SHA256_FIXED_SIGNING;
+    let pkcs8 = ring::signature::EcdsaKeyPair::generate_pkcs8(alg, &rng)
+        .map_err(|_| "生成 TLS 私钥失败".to_string())?;
+    let key_pair = ring::signature::EcdsaKeyPair::from_pkcs8(alg, pkcs8.as_ref(), &rng)
+        .map_err(|_| "解析 TLS 私钥失败".to_string())?;
+    let pub_point = key_pair.public_key().as_ref().to_vec(); // 65B 未压缩点
+    let mut serial = [0u8; 16];
+    rng.fill(&mut serial).map_err(|_| "生成证书序列号失败".to_string())?;
+    serial[0] &= 0x7f;
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
+    let oid_ecdsa_sha256 = der_oid(&[0x2a, 0x86, 0x48, 0xce, 0x3d, 0x04, 0x03, 0x02]);
+    let alg_id = der_seq(&[oid_ecdsa_sha256]);
+    let name = der_seq(&[der_tlv(0x31, &der_seq(&[
+        der_oid(&[0x55, 0x04, 0x03]), // CN
+        der_tlv(0x0c, b"AI Cube Remote"),
+    ]))]);
+    let spki = der_seq(&[
+        der_seq(&[
+            der_oid(&[0x2a, 0x86, 0x48, 0xce, 0x3d, 0x02, 0x01]), // ecPublicKey
+            der_oid(&[0x2a, 0x86, 0x48, 0xce, 0x3d, 0x03, 0x01, 0x07]), // P-256
+        ]),
+        der_tlv(0x03, &[&[0u8][..], &pub_point[..]].concat()),
+    ]);
+    let ext = |oid: &[u8], critical: bool, value: Vec<u8>| -> Vec<u8> {
+        let mut parts = vec![der_oid(oid)];
+        if critical { parts.push(der_tlv(0x01, &[0xff])); }
+        parts.push(der_tlv(0x04, &value));
+        der_seq(&parts)
+    };
+    let skid = &sha256_bytes(&pub_point)[..20];
+    let extensions = der_tlv(0xa3, &der_seq(&[
+        // basicConstraints CA:FALSE（critical）
+        ext(&[0x55, 0x1d, 0x13], true, der_seq(&[der_tlv(0x01, &[0x00])])),
+        // keyUsage digitalSignature（critical）
+        ext(&[0x55, 0x1d, 0x0f], true, der_tlv(0x03, &[0x07, 0x80])),
+        // extKeyUsage serverAuth
+        ext(&[0x55, 0x1d, 0x25], false, der_seq(&[der_oid(&[0x2b, 0x06, 0x01, 0x05, 0x05, 0x07, 0x03, 0x01])])),
+        // subjectAltName: DNS ai-cube.local + IP 127.0.0.1
+        ext(&[0x55, 0x1d, 0x11], false, der_seq(&[
+            der_tlv(0x82, b"ai-cube.local"),
+            der_tlv(0x87, &[127, 0, 0, 1]),
+        ])),
+        // subjectKeyIdentifier
+        ext(&[0x55, 0x1d, 0x0e], false, der_tlv(0x04, skid)),
+    ]));
+    let tbs = der_seq(&[
+        der_tlv(0xa0, &der_int(&[2])), // version v3
+        der_int(&serial),
+        alg_id.clone(),
+        name.clone(),
+        der_seq(&[
+            der_generalized_time(now - 86_400),
+            der_generalized_time(now + 5 * 365 * 86_400),
+        ]),
+        name,
+        spki,
+        extensions,
+    ]);
+    let sig = key_pair.sign(&rng, &tbs).map_err(|_| "证书签名失败".to_string())?;
+    let sig_bytes = sig.as_ref(); // fixed r||s 各 32B → DER SEQ{INT,INT}
+    if sig_bytes.len() != 64 { return Err("证书签名长度异常".to_string()); }
+    let sig_der = der_seq(&[der_int(&sig_bytes[..32]), der_int(&sig_bytes[32..])]);
+    let cert = der_seq(&[
+        tbs,
+        alg_id,
+        der_tlv(0x03, &[&[0u8][..], &sig_der[..]].concat()),
+    ]);
+    Ok((cert, pkcs8.as_ref().to_vec()))
+}
+
+struct RemoteTlsIdentity {
+    fingerprint: String,
+    server_config: std::sync::Arc<rustls::ServerConfig>,
+}
+
+fn remote_tls_file() -> Option<std::path::PathBuf> {
+    app_data_root().map(|r| r.join("local-store").join("remote-tls.json"))
+}
+
+fn remote_tls_build(cert_der: Vec<u8>, key_der: Vec<u8>) -> Result<RemoteTlsIdentity, String> {
+    crate::mail_imap::ensure_crypto_provider();
+    let fingerprint = hex_encode(&sha256_bytes(&cert_der));
+    let cert = rustls::pki_types::CertificateDer::from(cert_der);
+    let key = rustls::pki_types::PrivateKeyDer::Pkcs8(
+        rustls::pki_types::PrivatePkcs8KeyDer::from(key_der),
+    );
+    let config = rustls::ServerConfig::builder()
+        .with_no_client_auth()
+        .with_single_cert(vec![cert], key)
+        .map_err(|e| format!("TLS 服务配置失败：{}", e))?;
+    Ok(RemoteTlsIdentity { fingerprint, server_config: std::sync::Arc::new(config) })
+}
+
+/// 取（或首次生成并落盘）本机 TLS 身份。存量文件损坏/指纹对不上时
+/// 重新生成——指纹随之变化，手机侧钉扎会明示不一致并走重新确认，
+/// 绝不静默换证还假装没事（状态里带新指纹、设置卡展示）。
+fn remote_tls_identity() -> Result<std::sync::Arc<RemoteTlsIdentity>, String> {
+    use base64::Engine;
+    static CACHE: OnceLock<std::sync::Mutex<Option<std::sync::Arc<RemoteTlsIdentity>>>> = OnceLock::new();
+    let cache = CACHE.get_or_init(|| std::sync::Mutex::new(None));
+    let mut guard = cache.lock().map_err(|_| "TLS 身份状态锁定失败".to_string())?;
+    if let Some(id) = guard.as_ref() { return Ok(id.clone()); }
+    let path = remote_tls_file().ok_or_else(|| "取不到本机数据目录，无法保存 TLS 证书".to_string())?;
+    restrict_sensitive_path(&path);
+    let loaded = std::fs::read_to_string(&path).ok().and_then(|text| {
+        let v: serde_json::Value = serde_json::from_str(&text).ok()?;
+        let cert = base64::engine::general_purpose::STANDARD
+            .decode(v.get("certB64")?.as_str()?).ok()?;
+        let key = base64::engine::general_purpose::STANDARD
+            .decode(v.get("keyB64")?.as_str()?).ok()?;
+        let fp = v.get("fingerprint")?.as_str()?.to_string();
+        if hex_encode(&sha256_bytes(&cert)) != fp { return None; }
+        remote_tls_build(cert, key).ok()
+    });
+    let identity = match loaded {
+        Some(id) => id,
+        None => {
+            let (cert, key) = remote_tls_generate_cert()?;
+            let id = remote_tls_build(cert.clone(), key.clone())?;
+            let record = serde_json::json!({
+                "v": 1,
+                "certB64": base64::engine::general_purpose::STANDARD.encode(&cert),
+                "keyB64": base64::engine::general_purpose::STANDARD.encode(&key),
+                "fingerprint": id.fingerprint,
+                "createdAt": SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0),
+            }).to_string();
+            write_sensitive_file_atomic(&path, &record)?;
+            id
+        }
+    };
+    let arc = std::sync::Arc::new(identity);
+    *guard = Some(arc.clone());
+    Ok(arc)
+}
+
+/// 本机 TLS 证书指纹（设置卡展示 + 配对信封下发给手机钉扎）
+#[tauri::command]
+fn remote_tls_fingerprint() -> Result<String, String> {
+    Ok(remote_tls_identity()?.fingerprint.clone())
+}
+
+
+/// rustls Server/Client 连接的统一面（ConnectionCommon 的 Deref 目标
+/// 按 Side 分型，泛型 bound 写不顺，用小 trait 收口泵与握手需要的面）
+trait TlsConnLike: Send {
+    fn is_handshaking(&self) -> bool;
+    fn wants_read(&self) -> bool;
+    fn wants_write(&self) -> bool;
+    fn read_tls(&mut self, rd: &mut dyn std::io::Read) -> std::io::Result<usize>;
+    fn write_tls(&mut self, wr: &mut dyn std::io::Write) -> std::io::Result<usize>;
+    fn process_new_packets(&mut self) -> Result<(), rustls::Error>;
+    fn read_plain(&mut self, buf: &mut [u8]) -> std::io::Result<usize>;
+    fn write_plain(&mut self, buf: &[u8]) -> std::io::Result<()>;
+    fn send_close_notify(&mut self);
+}
+macro_rules! impl_tls_conn_like {
+    ($t:ty) => {
+        impl TlsConnLike for $t {
+            fn is_handshaking(&self) -> bool { (**self).is_handshaking() }
+            fn wants_read(&self) -> bool { (**self).wants_read() }
+            fn wants_write(&self) -> bool { (**self).wants_write() }
+            fn read_tls(&mut self, rd: &mut dyn std::io::Read) -> std::io::Result<usize> { (**self).read_tls(rd) }
+            fn write_tls(&mut self, wr: &mut dyn std::io::Write) -> std::io::Result<usize> { (**self).write_tls(wr) }
+            fn process_new_packets(&mut self) -> Result<(), rustls::Error> {
+                (**self).process_new_packets().map(|_| ())
+            }
+            fn read_plain(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+                use std::io::Read as _;
+                (**self).reader().read(buf)
+            }
+            fn write_plain(&mut self, buf: &[u8]) -> std::io::Result<()> {
+                use std::io::Write as _;
+                (**self).writer().write_all(buf)
+            }
+            fn send_close_notify(&mut self) { (**self).send_close_notify() }
+        }
+    };
+}
+impl_tls_conn_like!(rustls::ServerConnection);
+impl_tls_conn_like!(rustls::ClientConnection);
+
+// ---------- TLS 双工流 ----------
+// rustls 连接不能 try_clone，而帧通道是读/写双线程共用一条连接。
+// TlsDuplex 用一条泵线程独占 rustls 连接，对外提供可克隆的
+// Read/Write 句柄（通道转发明文），帧通道/消息处理代码零改动。
+// 背压：有界通道，写满阻塞（与 socket 语义一致），读侧积压封顶后
+// 泵停读、TCP 窗口自然收紧。
+struct TlsDuplex {
+    read_rx: std::sync::Arc<std::sync::Mutex<std::sync::mpsc::Receiver<Vec<u8>>>>,
+    read_buf: std::sync::Arc<std::sync::Mutex<(Vec<u8>, usize)>>,
+    write_tx: std::sync::Arc<std::sync::Mutex<Option<std::sync::mpsc::SyncSender<Vec<u8>>>>>,
+    read_timeout: std::sync::Arc<std::sync::Mutex<Option<std::time::Duration>>>,
+    /// 底层 socket 句柄（只用于设 nodelay/写超时），Arc 共享给克隆体
+    sock: std::sync::Arc<std::net::TcpStream>,
+}
+
+fn tls_pump<C: TlsConnLike>(mut conn: C, mut sock: std::net::TcpStream,
+               write_rx: std::sync::mpsc::Receiver<Vec<u8>>,
+               read_tx: std::sync::mpsc::SyncSender<Vec<u8>>) {
+    let _ = sock.set_nonblocking(true);
+    let mut write_open = true;
+    let mut read_open = true;
+    loop {
+        let mut progressed = false;
+        // 明文上行 → rustls → socket
+        if write_open {
+            loop {
+                match write_rx.try_recv() {
+                    Ok(chunk) => {
+                        progressed = true;
+                        if conn.write_plain(&chunk).is_err() { write_open = false; break; }
+                    }
+                    Err(std::sync::mpsc::TryRecvError::Empty) => break,
+                    Err(std::sync::mpsc::TryRecvError::Disconnected) => { write_open = false; break; }
+                }
+            }
+        }
+        while conn.wants_write() {
+            match conn.write_tls(&mut sock) {
+                Ok(0) => break,
+                Ok(_) => progressed = true,
+                Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock => break,
+                Err(_) => { read_open = false; write_open = false; break; }
+            }
+        }
+        // socket → rustls → 明文下行
+        if read_open {
+            match conn.read_tls(&mut sock) {
+                Ok(0) => { read_open = false; }
+                Ok(_) => {
+                    progressed = true;
+                    if conn.process_new_packets().is_err() { read_open = false; }
+                    loop {
+                        let mut buf = vec![0u8; 32768];
+                        match conn.read_plain(&mut buf) {
+                            Ok(0) => break,
+                            Ok(n) => {
+                                buf.truncate(n);
+                                if read_tx.send(buf).is_err() { read_open = false; break; }
+                            }
+                            Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock => break,
+                            Err(_) => { read_open = false; break; }
+                        }
+                    }
+                }
+                Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock => {}
+                Err(_) => { read_open = false; }
+            }
+        }
+        if !write_open && !conn.wants_write() {
+            // 本端写侧全部关闭：发 close_notify 后收尾（对端读到干净 EOF）
+            conn.send_close_notify();
+            let _ = sock.set_nonblocking(false);
+            let _ = sock.set_write_timeout(Some(std::time::Duration::from_secs(3)));
+            while conn.wants_write() {
+                if conn.write_tls(&mut sock).is_err() { break; }
+            }
+            break;
+        }
+        if !read_open && !write_open { break; }
+        if !progressed {
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+    }
+    let _ = sock.shutdown(std::net::Shutdown::Both);
+}
+
+impl Clone for TlsDuplex {
+    fn clone(&self) -> Self {
+        TlsDuplex {
+            read_rx: self.read_rx.clone(),
+            read_buf: self.read_buf.clone(),
+            write_tx: self.write_tx.clone(),
+            read_timeout: self.read_timeout.clone(),
+            sock: self.sock.clone(),
+        }
+    }
+}
+
+impl TlsDuplex {
+    fn spawn<C: TlsConnLike + 'static>(conn: C, sock: std::net::TcpStream) -> std::io::Result<TlsDuplex> {
+        let (write_tx, write_rx) = std::sync::mpsc::sync_channel::<Vec<u8>>(64);
+        let (read_tx, read_rx) = std::sync::mpsc::sync_channel::<Vec<u8>>(128);
+        let sock_clone = sock.try_clone()?;
+        std::thread::spawn(move || tls_pump(conn, sock, write_rx, read_tx));
+        Ok(TlsDuplex {
+            read_rx: std::sync::Arc::new(std::sync::Mutex::new(read_rx)),
+            read_buf: std::sync::Arc::new(std::sync::Mutex::new((Vec::new(), 0))),
+            write_tx: std::sync::Arc::new(std::sync::Mutex::new(Some(write_tx))),
+            read_timeout: std::sync::Arc::new(std::sync::Mutex::new(None)),
+            sock: std::sync::Arc::new(sock_clone),
+        })
+    }
+    fn shutdown(&self) {
+        if let Ok(mut tx) = self.write_tx.lock() { *tx = None; }
+    }
+}
+
+impl std::io::Read for TlsDuplex {
+    fn read(&mut self, out: &mut [u8]) -> std::io::Result<usize> {
+        {
+            let mut buf = self.read_buf.lock().unwrap_or_else(|e| e.into_inner());
+            if buf.1 < buf.0.len() {
+                let n = (buf.0.len() - buf.1).min(out.len());
+                out[..n].copy_from_slice(&buf.0[buf.1..buf.1 + n]);
+                buf.1 += n;
+                if buf.1 >= buf.0.len() { buf.0.clear(); buf.1 = 0; }
+                return Ok(n);
+            }
+        }
+        let timeout = self.read_timeout.lock().map(|g| *g).unwrap_or(None);
+        let rx = self.read_rx.lock().unwrap_or_else(|e| e.into_inner());
+        let chunk = match timeout {
+            Some(d) => match rx.recv_timeout(d) {
+                Ok(c) => c,
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                    return Err(std::io::Error::new(std::io::ErrorKind::TimedOut, "TLS 读超时"));
+                }
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return Ok(0),
+            },
+            None => match rx.recv() {
+                Ok(c) => c,
+                Err(_) => return Ok(0),
+            },
+        };
+        let n = chunk.len().min(out.len());
+        out[..n].copy_from_slice(&chunk[..n]);
+        if n < chunk.len() {
+            let mut buf = self.read_buf.lock().unwrap_or_else(|e| e.into_inner());
+            buf.0 = chunk;
+            buf.1 = n;
+        }
+        Ok(n)
+    }
+}
+
+impl std::io::Write for TlsDuplex {
+    fn write(&mut self, data: &[u8]) -> std::io::Result<usize> {
+        let tx = {
+            let guard = self.write_tx.lock().unwrap_or_else(|e| e.into_inner());
+            guard.clone()
+        };
+        match tx {
+            Some(tx) => tx.send(data.to_vec())
+                .map(|_| data.len())
+                .map_err(|_| std::io::Error::new(std::io::ErrorKind::BrokenPipe, "TLS 连接已关闭")),
+            None => Err(std::io::Error::new(std::io::ErrorKind::BrokenPipe, "TLS 连接已关闭")),
+        }
+    }
+    fn flush(&mut self) -> std::io::Result<()> { Ok(()) } // 泵线程即时写出
+}
+
+/// 远程连接流：明文（旧版兼容）或 TLS（711 起新版默认），
+/// 接口与 TcpStream 对齐（try_clone/超时/shutdown），上层零感知。
+enum RemoteStream {
+    Plain(std::net::TcpStream),
+    Tls(TlsDuplex),
+}
+
+impl RemoteStream {
+    fn try_clone(&self) -> std::io::Result<RemoteStream> {
+        match self {
+            RemoteStream::Plain(s) => Ok(RemoteStream::Plain(s.try_clone()?)),
+            RemoteStream::Tls(t) => Ok(RemoteStream::Tls(t.clone())),
+        }
+    }
+    fn set_read_timeout(&self, d: Option<std::time::Duration>) -> std::io::Result<()> {
+        match self {
+            RemoteStream::Plain(s) => s.set_read_timeout(d),
+            RemoteStream::Tls(t) => {
+                if let Ok(mut g) = t.read_timeout.lock() { *g = d; }
+                Ok(())
+            }
+        }
+    }
+    fn set_write_timeout(&self, d: Option<std::time::Duration>) -> std::io::Result<()> {
+        match self {
+            RemoteStream::Plain(s) => s.set_write_timeout(d),
+            RemoteStream::Tls(t) => t.sock.set_write_timeout(d),
+        }
+    }
+    fn set_nodelay(&self, v: bool) -> std::io::Result<()> {
+        match self {
+            RemoteStream::Plain(s) => s.set_nodelay(v),
+            RemoteStream::Tls(t) => t.sock.set_nodelay(v),
+        }
+    }
+    fn shutdown(&self, how: std::net::Shutdown) -> std::io::Result<()> {
+        match self {
+            RemoteStream::Plain(s) => s.shutdown(how),
+            RemoteStream::Tls(t) => { t.shutdown(); Ok(()) }
+        }
+    }
+}
+
+impl std::io::Read for RemoteStream {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        match self {
+            RemoteStream::Plain(s) => s.read(buf),
+            RemoteStream::Tls(t) => t.read(buf),
+        }
+    }
+}
+impl std::io::Write for RemoteStream {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        match self {
+            RemoteStream::Plain(s) => s.write(buf),
+            RemoteStream::Tls(t) => t.write(buf),
+        }
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        match self {
+            RemoteStream::Plain(s) => s.flush(),
+            RemoteStream::Tls(t) => t.flush(),
+        }
+    }
+}
+
+/// 同步驱动 rustls 握手（socket 已设超时）；完成后再交泵线程
+fn tls_handshake<C: TlsConnLike>(conn: &mut C, sock: &mut std::net::TcpStream) -> Result<(), String> {
+    while conn.is_handshaking() {
+        if conn.wants_write() {
+            conn.write_tls(sock).map_err(|e| format!("TLS 握手写失败：{}", e))?;
+        }
+        if conn.wants_read() {
+            match conn.read_tls(sock) {
+                Ok(0) => return Err("TLS 握手时对端关闭连接".to_string()),
+                Ok(_) => { conn.process_new_packets().map_err(|e| format!("TLS 握手失败：{}", e))?; }
+                Err(e) => return Err(format!("TLS 握手读失败：{}", e)),
+            }
+        }
+    }
+    // 握手尾包（session ticket 等）尽量发出
+    while conn.wants_write() {
+        if conn.write_tls(sock).is_err() { break; }
+    }
+    Ok(())
+}
+
+/// 指纹钉扎校验器（桌面作主控连对端）：expected 有值必须相等；
+/// 无值时捕获指纹供首次信任（TOFU）后落盘钉扎。签名校验走 ring
+/// 标准算法，绝不无条件放行——只有证书身份锚从 CA 换成指纹。
+#[derive(Debug)]
+struct PinVerifier {
+    expected: Option<String>,
+    captured: std::sync::Arc<std::sync::Mutex<Option<String>>>,
+}
+
+impl rustls::client::danger::ServerCertVerifier for PinVerifier {
+    fn verify_server_cert(
+        &self,
+        end_entity: &rustls::pki_types::CertificateDer<'_>,
+        _intermediates: &[rustls::pki_types::CertificateDer<'_>],
+        _server_name: &rustls::pki_types::ServerName<'_>,
+        _ocsp_response: &[u8],
+        _now: rustls::pki_types::UnixTime,
+    ) -> Result<rustls::client::danger::ServerCertVerified, rustls::Error> {
+        let fp = hex_encode(&sha256_bytes(end_entity.as_ref()));
+        if let Ok(mut g) = self.captured.lock() { *g = Some(fp.clone()); }
+        match &self.expected {
+            Some(want) if *want != fp => Err(rustls::Error::General(
+                "TLS_PIN_MISMATCH: 对端证书指纹与已钉扎的不一致".to_string(),
+            )),
+            _ => Ok(rustls::client::danger::ServerCertVerified::assertion()),
+        }
+    }
+    fn verify_tls12_signature(
+        &self,
+        message: &[u8],
+        cert: &rustls::pki_types::CertificateDer<'_>,
+        dss: &rustls::DigitallySignedStruct,
+    ) -> Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error> {
+        rustls::crypto::verify_tls12_signature(
+            message, cert, dss,
+            &rustls::crypto::ring::default_provider().signature_verification_algorithms,
+        )
+    }
+    fn verify_tls13_signature(
+        &self,
+        message: &[u8],
+        cert: &rustls::pki_types::CertificateDer<'_>,
+        dss: &rustls::DigitallySignedStruct,
+    ) -> Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error> {
+        rustls::crypto::verify_tls13_signature(
+            message, cert, dss,
+            &rustls::crypto::ring::default_provider().signature_verification_algorithms,
+        )
+    }
+    fn supported_verify_schemes(&self) -> Vec<rustls::SignatureScheme> {
+        rustls::crypto::ring::default_provider()
+            .signature_verification_algorithms
+            .supported_schemes()
+    }
+}
+
+/// 明文是否放行（纯函数，单测覆盖）：TLS 永远放行；明文只在
+/// allow_plain 开着且该设备从未经 TLS 鉴权（未闩锁）时放行。
+fn remote_plain_allowed(allow_plain: bool, device_tls_seen: bool, via_tls: bool) -> bool {
+    via_tls || (allow_plain && !device_tls_seen)
+}
+
+#[cfg(test)]
+mod remote_tls_tests {
+    use super::*;
+    use std::io::{Read, Write};
+
+    #[test]
+    fn generated_cert_shape_and_fingerprint() {
+        let (cert, key) = remote_tls_generate_cert().expect("生成证书");
+        assert_eq!(cert[0], 0x30, "证书应为 DER SEQUENCE");
+        assert!(cert.windows(13).any(|w| w == b"ai-cube.local"), "SAN 应含 ai-cube.local");
+        let id = remote_tls_build(cert.clone(), key).expect("构建 TLS 配置");
+        assert_eq!(id.fingerprint, hex_encode(&sha256_bytes(&cert)));
+        assert_eq!(id.fingerprint.len(), 64);
+    }
+
+    #[test]
+    fn generalized_time_known_value() {
+        // 2026-12-23T00:00:00Z = 1797984000
+        let der = der_generalized_time(1_797_984_000);
+        assert_eq!(&der[2..], b"20261223000000Z");
+    }
+
+    #[test]
+    fn plain_latch_decision() {
+        assert!(remote_plain_allowed(false, true, true));
+        assert!(remote_plain_allowed(true, false, false));
+        assert!(!remote_plain_allowed(true, true, false), "已闩锁设备明文必须拒绝");
+        assert!(!remote_plain_allowed(false, false, false));
+    }
+
+    /// 真握手回环：自签证书 + 指纹钉扎客户端 + TlsDuplex 双向收发，
+    /// 钉错指纹必须握手失败（不全局信任自签的证据）。
+    #[test]
+    fn tls_duplex_loopback_pinned() {
+        crate::mail_imap::ensure_crypto_provider();
+        let (cert, key) = remote_tls_generate_cert().expect("生成证书");
+        let fp = hex_encode(&sha256_bytes(&cert));
+        let identity = remote_tls_build(cert, key).expect("构建配置");
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("监听");
+        let addr = listener.local_addr().unwrap();
+        let server_config = identity.server_config.clone();
+        let server = std::thread::spawn(move || {
+            let (mut sock, _) = listener.accept().expect("accept");
+            sock.set_read_timeout(Some(std::time::Duration::from_secs(10))).ok();
+            let mut conn = rustls::ServerConnection::new(server_config).expect("server conn");
+            tls_handshake(&mut conn, &mut sock).expect("server 握手");
+            let mut duplex = TlsDuplex::spawn(conn, sock).expect("duplex");
+            let mut buf = [0u8; 5];
+            duplex.read_exact(&mut buf).expect("server 读");
+            assert_eq!(&buf, b"hello");
+            duplex.write_all(b"world").expect("server 写");
+            duplex.flush().ok();
+            std::thread::sleep(std::time::Duration::from_millis(200));
+        });
+        // 钉对指纹：通
+        let captured = std::sync::Arc::new(std::sync::Mutex::new(None));
+        let config = rustls::ClientConfig::builder()
+            .dangerous()
+            .with_custom_certificate_verifier(std::sync::Arc::new(PinVerifier {
+                expected: Some(fp.clone()), captured: captured.clone(),
+            }))
+            .with_no_client_auth();
+        let mut sock = std::net::TcpStream::connect(addr).expect("connect");
+        sock.set_read_timeout(Some(std::time::Duration::from_secs(10))).ok();
+        let name = rustls::pki_types::ServerName::try_from("ai-cube.local").unwrap();
+        let mut conn = rustls::ClientConnection::new(std::sync::Arc::new(config), name).expect("client conn");
+        tls_handshake(&mut conn, &mut sock).expect("client 握手（钉对指纹）");
+        assert_eq!(captured.lock().unwrap().as_deref(), Some(fp.as_str()));
+        let mut duplex = TlsDuplex::spawn(conn, sock).expect("client duplex");
+        duplex.write_all(b"hello").expect("client 写");
+        let mut buf = [0u8; 5];
+        duplex.read_exact(&mut buf).expect("client 读");
+        assert_eq!(&buf, b"world");
+        drop(duplex);
+        server.join().expect("server 线程");
+    }
+
+    #[test]
+    fn tls_pin_mismatch_rejected() {
+        crate::mail_imap::ensure_crypto_provider();
+        let (cert, key) = remote_tls_generate_cert().expect("生成证书");
+        let identity = remote_tls_build(cert, key).expect("构建配置");
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("监听");
+        let addr = listener.local_addr().unwrap();
+        let server_config = identity.server_config.clone();
+        let server = std::thread::spawn(move || {
+            if let Ok((mut sock, _)) = listener.accept() {
+                sock.set_read_timeout(Some(std::time::Duration::from_secs(10))).ok();
+                if let Ok(mut conn) = rustls::ServerConnection::new(server_config) {
+                    let _ = tls_handshake(&mut conn, &mut sock);
+                }
+            }
+        });
+        let config = rustls::ClientConfig::builder()
+            .dangerous()
+            .with_custom_certificate_verifier(std::sync::Arc::new(PinVerifier {
+                expected: Some("00".repeat(32)),
+                captured: std::sync::Arc::new(std::sync::Mutex::new(None)),
+            }))
+            .with_no_client_auth();
+        let mut sock = std::net::TcpStream::connect(addr).expect("connect");
+        sock.set_read_timeout(Some(std::time::Duration::from_secs(10))).ok();
+        let name = rustls::pki_types::ServerName::try_from("ai-cube.local").unwrap();
+        let mut conn = rustls::ClientConnection::new(std::sync::Arc::new(config), name).expect("client conn");
+        assert!(tls_handshake(&mut conn, &mut sock).is_err(), "钉错指纹必须拒绝");
+        drop(sock);
+        server.join().expect("server 线程");
+    }
+}
+
 // ================= 远程访问服务（v0.1.543） =================
 // 手机（安卓端）远程连 Mac 的 Agent 工作台。安全口径：
 // - 只有前端打开总开关后调 remote_start 才绑定端口监听；remote_stop 后
@@ -8935,6 +9620,15 @@ struct RemoteDeviceIn {
     id: String,
     #[serde(rename = "tokenHash")]
     token_hash: String,
+    /// 711：该设备已完成 TLS 迁移（经 TLS 鉴权成功过）——明文闩锁
+    #[serde(rename = "tlsSeen", default)]
+    tls_seen: bool,
+}
+
+#[derive(Clone)]
+struct RemoteDeviceState {
+    token_hash: String,
+    tls_seen: bool,
 }
 
 #[derive(Clone)]
@@ -8953,7 +9647,11 @@ struct RemoteInner {
     running: bool,
     port: u16,
     stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
-    devices: std::collections::HashMap<String, String>,
+    devices: std::collections::HashMap<String, RemoteDeviceState>,
+    /// 711：是否允许旧版明文直连（前端设置下发；关 = 只收 TLS）
+    allow_plain: bool,
+    /// 711：本轮运行明文连接计数（设置卡明示旧设备还在明文连）
+    plain_connections: u64,
     pairs: std::collections::HashMap<String, RemotePairSlot>,
     responders: std::collections::HashMap<String, std::sync::mpsc::Sender<String>>,
     seq: u64,
@@ -8968,6 +9666,8 @@ fn remote_inner() -> &'static std::sync::Mutex<RemoteInner> {
         port: 0,
         stop: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
         devices: std::collections::HashMap::new(),
+        allow_plain: true,
+        plain_connections: 0,
         pairs: std::collections::HashMap::new(),
         responders: std::collections::HashMap::new(),
         seq: 0,
@@ -9044,23 +9744,42 @@ fn remote_verify_proof(token_hash: &str, device_id: &str, payload_hash: &str, ts
     expected.bytes().zip(proof.bytes()).fold(0u8, |acc, (a, b)| acc | (a ^ b)) == 0
 }
 
+/// 设备鉴权结果：PlainLatched 单独区分，好让调用方回 426 明示
+/// 「已升级加密直连、明文被拒」而不是误报令牌撤销。
+#[derive(PartialEq)]
+enum RemoteAuth { Ok, Bad, PlainLatched }
+
 /// 设备鉴权统一口径：新客户端 HMAC 证明优先；旧客户端令牌本体兼容
 /// （升级过渡）。payload_hash 为本次载荷的 sha256 hex。
-fn remote_device_auth(device_id: &str, token: &str, proof: &str, ts_ms: i64, payload_hash: &str) -> bool {
-    let expected = {
-        let g = match remote_inner().lock() { Ok(g) => g, Err(_) => return false };
-        g.devices.get(device_id).cloned()
+/// 711 闩锁：设备经 TLS 鉴权成功即记 tls_seen（事件通知前端落盘），
+/// 之后明文鉴权一律 PlainLatched 拒绝；明文鉴权成功发事件供设置卡
+/// 明示「旧设备还在明文连」并记审计（前端节流）。
+fn remote_device_auth(device_id: &str, token: &str, proof: &str, ts_ms: i64, payload_hash: &str, via_tls: bool) -> RemoteAuth {
+    let (state, allow_plain) = {
+        let g = match remote_inner().lock() { Ok(g) => g, Err(_) => return RemoteAuth::Bad };
+        (g.devices.get(device_id).cloned(), g.allow_plain)
     };
-    match expected {
-        Some(hash) => {
-            if !proof.is_empty() {
-                remote_verify_proof(&hash, device_id, payload_hash, ts_ms, proof)
-            } else {
-                !token.is_empty() && hash == remote_sha256_hex(token)
-            }
-        }
-        None => false,
+    let state = match state { Some(st) => st, None => return RemoteAuth::Bad };
+    let ok = if !proof.is_empty() {
+        remote_verify_proof(&state.token_hash, device_id, payload_hash, ts_ms, proof)
+    } else {
+        !token.is_empty() && state.token_hash == remote_sha256_hex(token)
+    };
+    if !ok { return RemoteAuth::Bad; }
+    if !remote_plain_allowed(allow_plain, state.tls_seen, via_tls) {
+        return RemoteAuth::PlainLatched;
     }
+    if via_tls && !state.tls_seen {
+        if let Ok(mut g) = remote_inner().lock() {
+            if let Some(st) = g.devices.get_mut(device_id) { st.tls_seen = true; }
+        }
+        remote_emit("remote-device-tls", serde_json::json!({ "deviceId": device_id }));
+    }
+    if !via_tls {
+        if let Ok(mut g) = remote_inner().lock() { g.plain_connections += 1; }
+        remote_emit("remote-plain-connection", serde_json::json!({ "deviceId": device_id }));
+    }
+    RemoteAuth::Ok
 }
 
 #[derive(serde::Serialize)]
@@ -9068,6 +9787,10 @@ struct RemoteStatus {
     running: bool,
     port: u16,
     device_count: usize,
+    /// 711：本机 TLS 证书指纹（空 = 证书生成失败，设置卡明示）
+    tls_fingerprint: String,
+    allow_plain: bool,
+    plain_connections: u64,
 }
 
 /// 704 SEC-03 绑定收敛：只绑回环 + 私网/Tailscale 接口地址，不再 0.0.0.0
@@ -9101,7 +9824,7 @@ fn remote_spawn_listener(listener: std::net::TcpListener, stop: std::sync::Arc<s
                     // v0.1.560：macOS accept 继承 O_NONBLOCK，恢复阻塞失败丢弃
                     if stream.set_nonblocking(false).is_ok() {
                         let peer_ip = peer.ip();
-                        std::thread::spawn(move || remote_handle_conn(stream, peer_ip));
+                        std::thread::spawn(move || remote_conn_entry(stream, peer_ip));
                     }
                 }
                 Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock => {
@@ -9113,13 +9836,54 @@ fn remote_spawn_listener(listener: std::net::TcpListener, stop: std::sync::Arc<s
     });
 }
 
+/// 711 连接入口：首字节嗅探分流——0x16（TLS ClientHello）走 TLS
+/// 握手，其余按明文 HTTP（旧版兼容，受 allow_plain 开关约束：关时
+/// 回 426 明文 JSON 让旧客户端能读到人话原因，而不是无声断开）。
+fn remote_conn_entry(mut stream: std::net::TcpStream, peer_ip: std::net::IpAddr) {
+    use std::io::Write;
+    let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(15)));
+    let _ = stream.set_write_timeout(Some(std::time::Duration::from_secs(15)));
+    let mut first = [0u8; 1];
+    match stream.peek(&mut first) {
+        Ok(0) | Err(_) => return,
+        Ok(_) => {}
+    }
+    if first[0] == 0x16 {
+        let identity = match remote_tls_identity() {
+            Ok(id) => id,
+            Err(_) => return, // 证书不可用：TLS 连接无声关闭，设置卡明示指纹为空
+        };
+        let mut conn = match rustls::ServerConnection::new(identity.server_config.clone()) {
+            Ok(c) => c,
+            Err(_) => return,
+        };
+        if tls_handshake(&mut conn, &mut stream).is_err() { return; }
+        match TlsDuplex::spawn(conn, stream) {
+            Ok(duplex) => remote_handle_conn(RemoteStream::Tls(duplex), peer_ip, true),
+            Err(_) => {}
+        }
+        return;
+    }
+    let allow_plain = remote_inner().lock().map(|g| g.allow_plain).unwrap_or(false);
+    if !allow_plain {
+        let body = serde_json::json!({ "error": { "message": "这台 Mac 已关闭明文直连，只接受加密连接（TLS）：请把手机/对端魔方更新到新版后重新连接", "type": "tls_required" } }).to_string();
+        let head = format!("HTTP/1.1 426 Upgrade Required\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
+        let _ = stream.write_all(head.as_bytes());
+        let _ = stream.write_all(body.as_bytes());
+        let _ = stream.flush();
+        return;
+    }
+    remote_handle_conn(RemoteStream::Plain(stream), peer_ip, false);
+}
+
 #[tauri::command]
-fn remote_start(app: tauri::AppHandle, port: u16) -> Result<String, String> {
+fn remote_start(app: tauri::AppHandle, port: u16, allow_plain: Option<bool>) -> Result<String, String> {
     let _ = REMOTE_APP.set(app);
     let stop;
     {
         let mut g = remote_inner().lock().map_err(|_| "远程服务状态锁定失败".to_string())?;
         if g.running && g.port == port {
+            g.allow_plain = allow_plain.unwrap_or(true);
             return Ok(format!("远程访问已在运行：端口 {}", port));
         }
         if g.running {
@@ -9129,7 +9893,19 @@ fn remote_start(app: tauri::AppHandle, port: u16) -> Result<String, String> {
         stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         g.stop = stop.clone();
         g.port = port;
+        // 711：明文兼容开关随启动下发（缺省允许，旧前端兼容）
+        g.allow_plain = allow_plain.unwrap_or(true);
+        g.plain_connections = 0;
     }
+    // 711：启动即确保 TLS 身份就绪（首次生成证书落盘 0600）；
+    // 失败不阻断服务（中转/明文兼容仍可用），指纹为空由设置卡明示。
+    let tls_note = match remote_tls_identity() {
+        Ok(_) => "加密直连（TLS）已就绪",
+        Err(e) => {
+            eprintln!("远程 TLS 证书不可用：{}", e);
+            "TLS 证书生成失败，直连暂只有明文兼容"
+        }
+    };
     // 首轮绑定：至少一个地址绑上才算开启（全失败如实报错）
     let mut bound: std::collections::HashSet<std::net::SocketAddr> = std::collections::HashSet::new();
     let mut last_err = String::new();
@@ -9172,7 +9948,7 @@ fn remote_start(app: tauri::AppHandle, port: u16) -> Result<String, String> {
     });
     let stop_udp = stop.clone();
     std::thread::spawn(move || desktop_discovery_responder(port, stop_udp));
-    Ok(format!("远程访问已开启：端口 {}（仅局域网/Tailscale 接口）", port))
+    Ok(format!("远程访问已开启：端口 {}（仅局域网/Tailscale 接口，{}）", port, tls_note))
 }
 
 #[tauri::command]
@@ -9192,9 +9968,16 @@ fn remote_stop() -> Result<(), String> {
 
 #[tauri::command]
 fn remote_status() -> RemoteStatus {
+    let tls_fingerprint = remote_tls_identity().map(|id| id.fingerprint.clone()).unwrap_or_default();
     match remote_inner().lock() {
-        Ok(g) => RemoteStatus { running: g.running, port: g.port, device_count: g.devices.len() },
-        Err(_) => RemoteStatus { running: false, port: 0, device_count: 0 },
+        Ok(g) => RemoteStatus {
+            running: g.running, port: g.port, device_count: g.devices.len(),
+            tls_fingerprint, allow_plain: g.allow_plain, plain_connections: g.plain_connections,
+        },
+        Err(_) => RemoteStatus {
+            running: false, port: 0, device_count: 0,
+            tls_fingerprint, allow_plain: true, plain_connections: 0,
+        },
     }
 }
 
@@ -9202,7 +9985,7 @@ fn remote_status() -> RemoteStatus {
 #[tauri::command]
 fn remote_set_devices(devices: Vec<RemoteDeviceIn>) -> Result<usize, String> {
     let mut g = remote_inner().lock().map_err(|_| "远程服务状态锁定失败".to_string())?;
-    g.devices = devices.into_iter().map(|d| (d.id, d.token_hash)).collect();
+    g.devices = devices.into_iter().map(|d| (d.id, RemoteDeviceState { token_hash: d.token_hash, tls_seen: d.tls_seen })).collect();
     Ok(g.devices.len())
 }
 
@@ -9401,7 +10184,7 @@ fn remote_local_mac() -> String {
     String::new()
 }
 
-fn remote_handle_conn(mut stream: std::net::TcpStream, peer_ip: std::net::IpAddr) {
+fn remote_handle_conn(mut stream: RemoteStream, peer_ip: std::net::IpAddr, via_tls: bool) {
     use std::io::Read;
     let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(150)));
     let mut buf: Vec<u8> = Vec::with_capacity(8192);
@@ -9478,12 +10261,12 @@ fn remote_handle_conn(mut stream: std::net::TcpStream, peer_ip: std::net::IpAddr
     // 不走请求/响应。只接受直连（局域网/Tailscale 共用本监听）；中转在消息层
     // 的 screen.request 就已被明确拒绝，根本走不到这里。
     if path == "/remote/screen" {
-        remote_screen_conn(stream, screen_device_id, screen_device_token, proof_hdr.clone(), ts_hdr);
+        remote_screen_conn(stream, screen_device_id, screen_device_token, proof_hdr.clone(), ts_hdr, via_tls);
         return;
     }
 
     if method == "POST" && path == "/remote/desktop/hello" {
-        remote_desktop_hello(stream, &json);
+        remote_desktop_hello(stream, &json, via_tls);
         return;
     }
 
@@ -9496,12 +10279,15 @@ fn remote_handle_conn(mut stream: std::net::TcpStream, peer_ip: std::net::IpAddr
         // 704 SEC-22：未鉴权 ping 只回存活与能力标记，不再带网卡 MAC；
         // 已配对手机 POST 带 HMAC 证明（或旧版令牌）验过才回 macAddr
         // 供局域网唤醒，手机配对后存本地记录、探测时自动补上。
-        let mut body = serde_json::json!({ "ok": true, "service": "ai-cube-remote", "version": 2, "auth": "proof-v2" });
+        // 711：ping 自报 TLS 能力与证书指纹（指纹本身公开，钉扎核对
+        // 另走 E2E 通道，明文 ping 里的指纹不作信任依据）
+        let tls_fp = remote_tls_identity().map(|id| id.fingerprint.clone()).unwrap_or_default();
+        let mut body = serde_json::json!({ "ok": true, "service": "ai-cube-remote", "version": 3, "auth": "proof-v2", "tls": !tls_fp.is_empty(), "tlsFingerprint": tls_fp, "viaTls": via_tls });
         if method == "POST" {
             let device_id = field("deviceId");
             let proof = field("proof");
             let ts = json.get("ts").and_then(|v| v.as_i64()).unwrap_or(0);
-            if remote_device_auth(&device_id, &field("token"), &proof, ts, &remote_sha256_hex("ping")) {
+            if remote_device_auth(&device_id, &field("token"), &proof, ts, &remote_sha256_hex("ping"), via_tls) == RemoteAuth::Ok {
                 let mac = remote_local_mac();
                 if !mac.is_empty() {
                     body["macAddr"] = serde_json::Value::String(mac);
@@ -9606,9 +10392,16 @@ fn remote_handle_conn(mut stream: std::net::TcpStream, peer_ip: std::net::IpAddr
         let payload_hash = remote_sha256_hex(&format!("{}.{}",
             envelope.get("iv").and_then(|v| v.as_str()).unwrap_or(""),
             envelope.get("data").and_then(|v| v.as_str()).unwrap_or("")));
-        if !remote_device_auth(&device_id, &token, &proof, ts, &payload_hash) {
-            gateway_err_json(&mut stream, 401, "Unauthorized", "设备令牌无效或已撤销");
-            return;
+        match remote_device_auth(&device_id, &token, &proof, ts, &payload_hash, via_tls) {
+            RemoteAuth::Ok => {}
+            RemoteAuth::PlainLatched => {
+                gateway_err_json(&mut stream, 426, "Upgrade Required", "这台设备已升级加密直连，明文连接被拒绝：请用新版魔方经加密通道连接");
+                return;
+            }
+            RemoteAuth::Bad => {
+                gateway_err_json(&mut stream, 401, "Unauthorized", "设备令牌无效或已撤销");
+                return;
+            }
         }
         let (tx, rx) = std::sync::mpsc::channel::<String>();
         let req_id = {
@@ -9761,7 +10554,7 @@ fn screencast_helper_path(app: &tauri::AppHandle) -> Option<std::path::PathBuf> 
     None
 }
 
-fn screen_write_frame(stream: &mut std::net::TcpStream, kind: u8, payload: &[u8]) -> bool {
+fn screen_write_frame(stream: &mut impl std::io::Write, kind: u8, payload: &[u8]) -> bool {
     use std::io::Write;
     let total = (payload.len() + 1) as u32;
     let mut head = [0u8; 5];
@@ -9770,7 +10563,7 @@ fn screen_write_frame(stream: &mut std::net::TcpStream, kind: u8, payload: &[u8]
     stream.write_all(&head).is_ok() && stream.write_all(payload).is_ok() && stream.flush().is_ok()
 }
 
-fn screen_read_exact(stream: &mut std::net::TcpStream, buf: &mut [u8]) -> std::io::Result<()> {
+fn screen_read_exact(stream: &mut impl std::io::Read, buf: &mut [u8]) -> std::io::Result<()> {
     use std::io::Read;
     let mut got = 0;
     while got < buf.len() {
@@ -10215,12 +11008,19 @@ fn screen_counter_base() -> u64 {
 /// 屏幕长连接：鉴权（令牌哈希）→ 状态/密钥检查 → 转帧通道。
 /// 下行：小助手的视频帧逐帧密封后写给手机；上行：手机的输入 JSON 解封后
 /// 转交小助手（仅观看档丢弃）。连接全程有真实状态回执（status 记录）。
-fn remote_screen_conn(mut stream: std::net::TcpStream, device_id: String, token: String, proof: String, ts_ms: i64) {
+fn remote_screen_conn(mut stream: RemoteStream, device_id: String, token: String, proof: String, ts_ms: i64, via_tls: bool) {
     use std::io::Write;
     // 704：屏幕握手 HMAC 证明（绑定 'screen'）优先，令牌头仅旧客户端兼容
-    if !remote_device_auth(&device_id, &token, &proof, ts_ms, &remote_sha256_hex("screen")) {
-        gateway_err_json(&mut stream, 401, "Unauthorized", "设备令牌无效或已撤销");
-        return;
+    match remote_device_auth(&device_id, &token, &proof, ts_ms, &remote_sha256_hex("screen"), via_tls) {
+        RemoteAuth::Ok => {}
+        RemoteAuth::PlainLatched => {
+            gateway_err_json(&mut stream, 426, "Upgrade Required", "这台设备已升级加密直连，明文屏幕连接被拒绝：请更新魔方后重试");
+            return;
+        }
+        RemoteAuth::Bad => {
+            gateway_err_json(&mut stream, 401, "Unauthorized", "设备令牌无效或已撤销");
+            return;
+        }
     }
     let (state, message, key) = {
         let g = match screen_inner().lock() { Ok(g) => g, Err(_) => return };
@@ -10262,7 +11062,7 @@ fn chrono_like_stamp() -> String {
     format!("{}", secs)
 }
 
-fn screen_frame_conn(mut stream: std::net::TcpStream, key: [u8; 32], device_id: String, view_only_init: bool) {
+fn screen_frame_conn(mut stream: RemoteStream, key: [u8; 32], device_id: String, view_only_init: bool) {
     // 仅观看可会话中切换（617 工具面板）：control set-view-only 改此标志，
     // 输入/剪贴板写/文件三处权威拦截读最新值
     let view_only_flag = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(view_only_init));
@@ -10652,7 +11452,7 @@ fn remote_desktop_discover(id: String) -> Result<Option<String>, String> {
 }
 
 /// 被控端 hello：核对 ID、发 serverNonce 记 pending，回报画面状态。
-fn remote_desktop_hello(mut stream: std::net::TcpStream, json: &serde_json::Value) {
+fn remote_desktop_hello(mut stream: RemoteStream, json: &serde_json::Value, via_tls: bool) {
     let want_id = json.get("id").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
     let client_nonce = json.get("clientNonce").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
     if client_nonce.len() < 16 {
@@ -10690,16 +11490,18 @@ fn remote_desktop_hello(mut stream: std::net::TcpStream, json: &serde_json::Valu
         let g = match screen_inner().lock() { Ok(g) => g, Err(_) => return };
         (g.state.clone(), g.width, g.height)
     };
+    let tls_fp = remote_tls_identity().map(|i| i.fingerprint.clone()).unwrap_or_default();
     let body = serde_json::json!({
         "ok": true, "id": id, "serverNonce": server_nonce,
         "state": state, "width": width, "height": height,
+        "tls": !tls_fp.is_empty(), "tlsFingerprint": tls_fp, "viaTls": via_tls,
     }).to_string();
     gateway_write(&mut stream, 200, "OK", "application/json", body.as_bytes());
 }
 
 /// 被控端帧通道入口：校验 proof 后进共用帧通道（画面下行 + 输入注入）。
 fn remote_desktop_screen_conn(
-    mut stream: std::net::TcpStream,
+    mut stream: RemoteStream,
     client_nonce: String,
     server_nonce: String,
     proof: String,
@@ -10771,12 +11573,81 @@ fn desktop_client() -> &'static std::sync::Mutex<DesktopClient> {
     }))
 }
 
-fn desktop_http_exchange(addr: &str, request: &str) -> Result<(u16, String, std::net::TcpStream), String> {
-    use std::io::{Read, Write};
+/// 711 主控侧传输：先 TLS（指纹钉扎/TOFU 捕获），握手失败且用户已
+/// 明示确认允许明文（allow_plain）才回落明文；指纹与已钉扎不一致
+/// 绝不回落（疑似中间人或对端换证，先核对再清除钉扎）。
+/// 返回 (流, 捕获指纹, 是否 TLS)。
+fn desktop_connect_transport(
+    addr: &str,
+    expected_fingerprint: Option<&str>,
+    allow_plain: bool,
+) -> Result<(RemoteStream, Option<String>, bool), String> {
     let sock_addr: std::net::SocketAddr = addr.parse().map_err(|_| format!("地址格式不对：{}", addr))?;
-    let mut stream = std::net::TcpStream::connect_timeout(&sock_addr, std::time::Duration::from_secs(6))
-        .map_err(|e| format!("连不上 {}（{}）：确认对端魔方开着、远程访问已开启且同一网络", addr, e))?;
-    let _ = stream.set_nodelay(true);
+    let connect = |sock_addr: &std::net::SocketAddr| {
+        std::net::TcpStream::connect_timeout(sock_addr, std::time::Duration::from_secs(6))
+            .map_err(|e| format!("连不上 {}（{}）：确认对端魔方开着、远程访问已开启且同一网络", addr, e))
+    };
+    crate::mail_imap::ensure_crypto_provider();
+    let captured = std::sync::Arc::new(std::sync::Mutex::new(None));
+    let config = rustls::ClientConfig::builder()
+        .dangerous()
+        .with_custom_certificate_verifier(std::sync::Arc::new(PinVerifier {
+            expected: expected_fingerprint.map(|f| f.to_ascii_lowercase()),
+            captured: captured.clone(),
+        }))
+        .with_no_client_auth();
+    let tls_attempt = (|| -> Result<RemoteStream, String> {
+        let mut sock = connect(&sock_addr)?;
+        let _ = sock.set_nodelay(true);
+        let _ = sock.set_read_timeout(Some(std::time::Duration::from_secs(8)));
+        let _ = sock.set_write_timeout(Some(std::time::Duration::from_secs(8)));
+        let name = rustls::pki_types::ServerName::try_from("ai-cube.local")
+            .map_err(|_| "TLS 服务器名无效".to_string())?;
+        let mut conn = rustls::ClientConnection::new(std::sync::Arc::new(config), name)
+            .map_err(|e| format!("TLS 客户端初始化失败：{}", e))?;
+        tls_handshake(&mut conn, &mut sock)?;
+        TlsDuplex::spawn(conn, sock)
+            .map(RemoteStream::Tls)
+            .map_err(|e| format!("TLS 流建立失败：{}", e))
+    })();
+    match tls_attempt {
+        Ok(stream) => {
+            let fp = captured.lock().ok().and_then(|g| g.clone());
+            Ok((stream, fp, true))
+        }
+        Err(e) => {
+            // 连不上（TCP 层）与指纹不一致都不回落明文
+            if e.starts_with("连不上") { return Err(e); }
+            let got = captured.lock().ok().and_then(|g| g.clone());
+            if let (Some(want), Some(got)) = (expected_fingerprint, got.as_deref()) {
+                if want.to_ascii_lowercase() != got {
+                    return Err(format!(
+                        "TLS_PIN_MISMATCH: 对端证书指纹与已钉扎的不一致（已钉扎 {}…，对端 {}…），已拒绝连接且不回落明文：可能是对端重装/换证，也可能是中间人，请与对端屏幕上显示的指纹核对后再清除钉扎重连",
+                        &want[..want.len().min(16)], &got[..got.len().min(16)]
+                    ));
+                }
+            }
+            if !allow_plain {
+                return Err(format!(
+                    "TLS_FAILED: 与对端建立加密直连失败（{}）。对端可能是旧版明文服务，也可能是网络被干扰；如确认对端是旧版，可在明示风险后用明文连接",
+                    e
+                ));
+            }
+            let sock = connect(&sock_addr)?;
+            let _ = sock.set_nodelay(true);
+            Ok((RemoteStream::Plain(sock), None, false))
+        }
+    }
+}
+
+fn desktop_http_exchange(
+    addr: &str,
+    request: &str,
+    expected_fingerprint: Option<&str>,
+    allow_plain: bool,
+) -> Result<(u16, String, RemoteStream, Option<String>, bool), String> {
+    use std::io::{Read, Write};
+    let (mut stream, fingerprint, via_tls) = desktop_connect_transport(addr, expected_fingerprint, allow_plain)?;
     let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(8)));
     stream.write_all(request.as_bytes()).map_err(|e| e.to_string())?;
     let mut buf: Vec<u8> = Vec::with_capacity(8192);
@@ -10813,7 +11684,7 @@ fn desktop_http_exchange(addr: &str, request: &str) -> Result<(u16, String, std:
         }
     }
     let rest = String::from_utf8_lossy(&buf[head_end..]).to_string();
-    Ok((status, rest, stream))
+    Ok((status, rest, stream, fingerprint, via_tls))
 }
 
 fn desktop_err_message(status: u16, body: &str) -> String {
@@ -10831,6 +11702,9 @@ struct DesktopConnectResult {
     width: u32,
     height: u32,
     state: String,
+    /// 711：本次是否 TLS 加密直连 + 对端证书指纹（前端钉扎落盘）
+    tls: bool,
+    fingerprint: String,
 }
 
 /// 桌面作主控连接对端：hello 握手 → proof → 帧通道；帧经事件推给前端
@@ -10842,6 +11716,8 @@ fn remote_desktop_connect(
     id: String,
     password: String,
     view_only: bool,
+    expected_fingerprint: Option<String>,
+    allow_plain: Option<bool>,
 ) -> Result<DesktopConnectResult, String> {
     use base64::Engine;
     let _ = REMOTE_APP.set(app);
@@ -10854,7 +11730,9 @@ fn remote_desktop_connect(
         "POST /remote/desktop/hello HTTP/1.1\r\nHost: {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
         addr, hello_body.len(), hello_body
     );
-    let (status, body, _s) = desktop_http_exchange(&addr, &hello_req)?;
+    let allow_plain = allow_plain.unwrap_or(false);
+    let expected = expected_fingerprint.as_deref().filter(|f| !f.is_empty());
+    let (status, body, _s, hello_fp, hello_tls) = desktop_http_exchange(&addr, &hello_req, expected, allow_plain)?;
     if status != 200 { return Err(desktop_err_message(status, &body)); }
     let hello: serde_json::Value = serde_json::from_str(&body).map_err(|_| "对端握手响应无法解析".to_string())?;
     let peer_id = hello.get("id").and_then(|v| v.as_str()).unwrap_or("").to_string();
@@ -10863,6 +11741,14 @@ fn remote_desktop_connect(
     let height = hello.get("height").and_then(|v| v.as_u64()).unwrap_or(0) as u32;
     let state = hello.get("state").and_then(|v| v.as_str()).unwrap_or("").to_string();
     if peer_id.is_empty() || server_nonce.is_empty() { return Err("对端握手响应不完整".to_string()); }
+    // 711：hello 自报指纹须与 TLS 握手捕获一致（防明文 hello 冒充）
+    if hello_tls {
+        if let (Some(captured), Some(claimed)) = (hello_fp.as_deref(), hello.get("tlsFingerprint").and_then(|v| v.as_str())) {
+            if !claimed.is_empty() && claimed.to_ascii_lowercase() != captured {
+                return Err("对端握手自报的证书指纹与 TLS 握手不一致，已拒绝连接".to_string());
+            }
+        }
+    }
     let material = desktop_pwd_material(&peer_id, &password);
     let key = desktop_session_key(
         &material,
@@ -10874,7 +11760,11 @@ fn remote_desktop_connect(
         "GET /remote/desktop/screen HTTP/1.1\r\nHost: {}\r\nx-client-nonce: {}\r\nx-server-nonce: {}\r\nx-proof: {}\r\nx-view-only: {}\r\nConnection: keep-alive\r\n\r\n",
         addr, client_nonce, server_nonce, proof, if view_only { "1" } else { "0" }
     );
-    let (status, body, mut stream) = desktop_http_exchange(&addr, &screen_req)?;
+    // 帧通道钉住 hello 捕获的指纹（同一会话不许换证）；明文回落时
+    // allow_plain 已由用户明示确认，第二条连接同口径。
+    let (status, body, mut stream, _fp2, _tls2) = desktop_http_exchange(
+        &addr, &screen_req, hello_fp.as_deref().or(expected), allow_plain,
+    )?;
     if status != 200 { return Err(desktop_err_message(status, &body)); }
 
     // 停掉旧会话
@@ -10948,7 +11838,7 @@ fn remote_desktop_connect(
             }));
         }
     });
-    Ok(DesktopConnectResult { id: peer_id, width, height, state })
+    Ok(DesktopConnectResult { id: peer_id, width, height, state, tls: hello_tls, fingerprint: hello_fp.unwrap_or_default() })
 }
 
 /// 主控输入回传：JSON 原样密封上行（鼠标/键盘/文本，口径同手机输入）。
@@ -11001,7 +11891,7 @@ fn find_subslice(haystack: &[u8], needle: &[u8]) -> Option<usize> {
     haystack.windows(needle.len()).position(|w| w == needle)
 }
 
-fn gateway_write(stream: &mut std::net::TcpStream, status: u16, reason: &str, content_type: &str, body: &[u8]) {
+fn gateway_write(stream: &mut impl std::io::Write, status: u16, reason: &str, content_type: &str, body: &[u8]) {
     use std::io::Write;
     let head = format!(
         "HTTP/1.1 {} {}\r\nContent-Type: {}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
@@ -11012,7 +11902,7 @@ fn gateway_write(stream: &mut std::net::TcpStream, status: u16, reason: &str, co
     let _ = stream.flush();
 }
 
-fn gateway_err_json(stream: &mut std::net::TcpStream, status: u16, reason: &str, msg: &str) {
+fn gateway_err_json(stream: &mut impl std::io::Write, status: u16, reason: &str, msg: &str) {
     let body = serde_json::json!({ "error": { "message": msg, "type": "gateway_error" } }).to_string();
     gateway_write(stream, status, reason, "application/json", body.as_bytes());
 }
@@ -11591,7 +12481,7 @@ pub fn run() {
         .plugin(tauri_plugin_autostart::init(tauri_plugin_autostart::MacosLauncher::LaunchAgent, Some(vec!["--autostart"])))
         .register_uri_scheme_protocol("acmplugin", |_app, request| plugin_frame_response(request))
         .setup(|app| setup_desktop_shell(app))
-        .invoke_handler(tauri::generate_handler![proxy_usage, call_provider_api, call_provider_transcribe, send_notification, open_url, open_protocol_url, open_mic_settings, open_speech_settings, biometric_available, biometric_auth, choose_save_dir, write_file_to_dir, write_binary_to_dir, sync_file_read, sync_file_write, local_store_read, local_store_write, local_store_delete, persistence_backup_read, persistence_backup_write, persistence_backup_delete, icloud_drive_dir, video_thumb, media_thumb, asset_scope_allow, gallery_scan, photos_library_dir, update_fast_install, update_fast_download, update_install_downloaded, update_close_arm, update_close_proceed, update_diag_note, update_diag_read, update_diag_dir, photos_db_assets, photos_access_probe, is_app_installed, open_local_app, detect_local_services, get_system_memory_gb, check_local_service, start_local_service, stop_local_service, is_service_app_managed, qwentts_status, qwentts_setup, qwentts_test, qwentts_synthesize, qwentts_cancel_synthesize, tts_test_direct, tts_clone_direct, tts_synthesize_direct, edge_tts_synthesize, voicestudio_test, voicestudio_list, voicestudio_clone, voicestudio_synthesize, fetch_local_models, choose_model_file, ollama_embed, stop_service_by_port, reconcile_local_service, comfyui_api, comfyui_checkpoints, show_main, mini_hide, mini_refresh_balances, quit_app, set_window_glass, autostart_is_enabled, autostart_set, silent_start_get, silent_start_set, shortcuts_apply, mini_hover, mini_interacted, icon_display_apply, gateway_set_routes, gateway_start, gateway_stop, gateway_status, remote_start, remote_stop, remote_status, remote_set_devices, remote_pair_resolve, remote_respond, remote_local_ip, screen_cast_start, screen_cast_stop, screen_cast_status, remote_screen_set_keys, remote_screen_set_control, remote_desktop_set_self, remote_desktop_discover, remote_desktop_connect, remote_desktop_input, remote_desktop_disconnect, plugin_http, plugin_http_b64, plugin_http_media, plugin_frame_put, plugin_frame_remove, plugin_process_start, plugin_process_stop, plugin_process_running, plugin_process_output, skill_install, agent_detect, agent_launch_app, agent_account_probe, agent_account_create_dir, agent_account_delete_dir, agent_dsh_account_patch, agent_which, agent_agy_setup_entry, agent_agy_unlock_keychain, agent_agy_ensure_search_list, agent_list_sessions, agent_git_info, agent_worktree_add, agent_worktree_diff, agent_worktree_merge, agent_worktree_remove, agent_run_start, agent_run_poll, agent_run_stop, agent_vault_scan, agent_vault_baseline, agent_vault_poll, agent_vault_list, agent_vault_restore, agent_vault_delete_entries, agent_vault_prune, agent_vault_stats, agent_vault_delete_baseline, agent_attachment_write, agent_project_import, agent_task_result_list, open_external_path, mcp_start, mcp_write, mcp_read, mcp_stop, mcp_running, mcp_logs, list_media_apps, list_installed_apps, open_media_external, open_epic_browser, open_checkin_login, open_xhx_manual_claim, close_xhx_manual_claim, open_oauth_capture, dlna::dlna_discover, dlna::dlna_play, dlna::dlna_pause, dlna::dlna_resume, dlna::dlna_stop, mail_imap::mail_imap_connect, mail_imap::mail_imap_cancel_connect, mail_imap::mail_imap_disconnect, mail_imap::mail_imap_list_folders, mail_imap::mail_imap_fetch_headers, mail_imap::mail_imap_fetch_message, mail_imap::mail_imap_fetch_structure, mail_imap::mail_imap_fetch_sections, mail_imap::mail_imap_store_flags, mail_imap::mail_imap_delete_messages, mail_imap::mail_imap_folder_counts, mail_imap::mail_imap_idle_start, mail_imap::mail_imap_idle_stop, mail_imap::mail_imap_search_all, mail_imap::mail_oauth_listen_start, mail_imap::mail_oauth_listen_result, mail_imap::mail_oauth_listen_stop, translator::translator_permissions, translator::translator_diag_note, translator::translator_request_accessibility, translator::translator_request_screen, translator::translator_open_settings, translator::translator_shortcuts_apply, translator::translator_get_selection, translator::translator_clipboard_write, translator::translator_clipboard_read, translator::translator_paste_text, translator::translator_show_pop, translator::translator_update_pop, translator::translator_show_input, translator::translator_pop_payload, translator::translator_hide_pop, translator::translator_pop_set_on_top, translator::translator_pop_geom_save, translator::translator_start_capture, translator::translator_capture_finish, translator::translator_capture_cancel, translator::agent_ax_trusted, translator::agent_app_probe, translator::agent_activate_app, translator::agent_paste_deliver])
+        .invoke_handler(tauri::generate_handler![proxy_usage, call_provider_api, call_provider_transcribe, send_notification, open_url, open_protocol_url, open_mic_settings, open_speech_settings, biometric_available, biometric_auth, choose_save_dir, write_file_to_dir, write_binary_to_dir, sync_file_read, sync_file_write, local_store_read, local_store_write, local_store_delete, persistence_backup_read, persistence_backup_write, persistence_backup_delete, icloud_drive_dir, video_thumb, media_thumb, asset_scope_allow, gallery_scan, photos_library_dir, update_fast_install, update_fast_download, update_install_downloaded, update_close_arm, update_close_proceed, update_diag_note, update_diag_read, update_diag_dir, photos_db_assets, photos_access_probe, is_app_installed, open_local_app, detect_local_services, get_system_memory_gb, check_local_service, start_local_service, stop_local_service, is_service_app_managed, qwentts_status, qwentts_setup, qwentts_test, qwentts_synthesize, qwentts_cancel_synthesize, tts_test_direct, tts_clone_direct, tts_synthesize_direct, edge_tts_synthesize, voicestudio_test, voicestudio_list, voicestudio_clone, voicestudio_synthesize, fetch_local_models, choose_model_file, ollama_embed, stop_service_by_port, reconcile_local_service, comfyui_api, comfyui_checkpoints, show_main, mini_hide, mini_refresh_balances, quit_app, set_window_glass, autostart_is_enabled, autostart_set, silent_start_get, silent_start_set, shortcuts_apply, mini_hover, mini_interacted, icon_display_apply, gateway_set_routes, gateway_start, gateway_stop, gateway_status, remote_start, remote_stop, remote_status, remote_tls_fingerprint, remote_set_devices, remote_pair_resolve, remote_respond, remote_local_ip, screen_cast_start, screen_cast_stop, screen_cast_status, remote_screen_set_keys, remote_screen_set_control, remote_desktop_set_self, remote_desktop_discover, remote_desktop_connect, remote_desktop_input, remote_desktop_disconnect, plugin_http, plugin_http_b64, plugin_http_media, plugin_frame_put, plugin_frame_remove, plugin_process_start, plugin_process_stop, plugin_process_running, plugin_process_output, skill_install, agent_detect, agent_launch_app, agent_account_probe, agent_account_create_dir, agent_account_delete_dir, agent_dsh_account_patch, agent_which, agent_agy_setup_entry, agent_agy_unlock_keychain, agent_agy_ensure_search_list, agent_list_sessions, agent_git_info, agent_worktree_add, agent_worktree_diff, agent_worktree_merge, agent_worktree_remove, agent_run_start, agent_run_poll, agent_run_stop, agent_vault_scan, agent_vault_baseline, agent_vault_poll, agent_vault_list, agent_vault_restore, agent_vault_delete_entries, agent_vault_prune, agent_vault_stats, agent_vault_delete_baseline, agent_attachment_write, agent_project_import, agent_task_result_list, open_external_path, mcp_start, mcp_write, mcp_read, mcp_stop, mcp_running, mcp_logs, list_media_apps, list_installed_apps, open_media_external, open_epic_browser, open_checkin_login, open_xhx_manual_claim, close_xhx_manual_claim, open_oauth_capture, dlna::dlna_discover, dlna::dlna_play, dlna::dlna_pause, dlna::dlna_resume, dlna::dlna_stop, mail_imap::mail_imap_connect, mail_imap::mail_imap_cancel_connect, mail_imap::mail_imap_disconnect, mail_imap::mail_imap_list_folders, mail_imap::mail_imap_fetch_headers, mail_imap::mail_imap_fetch_message, mail_imap::mail_imap_fetch_structure, mail_imap::mail_imap_fetch_sections, mail_imap::mail_imap_store_flags, mail_imap::mail_imap_delete_messages, mail_imap::mail_imap_folder_counts, mail_imap::mail_imap_idle_start, mail_imap::mail_imap_idle_stop, mail_imap::mail_imap_search_all, mail_imap::mail_oauth_listen_start, mail_imap::mail_oauth_listen_result, mail_imap::mail_oauth_listen_stop, translator::translator_permissions, translator::translator_diag_note, translator::translator_request_accessibility, translator::translator_request_screen, translator::translator_open_settings, translator::translator_shortcuts_apply, translator::translator_get_selection, translator::translator_clipboard_write, translator::translator_clipboard_read, translator::translator_paste_text, translator::translator_show_pop, translator::translator_update_pop, translator::translator_show_input, translator::translator_pop_payload, translator::translator_hide_pop, translator::translator_pop_set_on_top, translator::translator_pop_geom_save, translator::translator_start_capture, translator::translator_capture_finish, translator::translator_capture_cancel, translator::agent_ax_trusted, translator::agent_app_probe, translator::agent_activate_app, translator::agent_paste_deliver])
         .build(tauri::generate_context!())
         .expect("error while running tauri application");
     // macOS：主窗口隐藏到菜单栏常驻后，点击 Dock 图标只会发来 Reopen 事件；
