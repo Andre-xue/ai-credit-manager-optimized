@@ -19,12 +19,13 @@ import {
 } from '../core/agents'
 import {
   agentAccountsProbe, agentAccountCreateDir, agentAccountDeleteDir, agentWhich, agentRunStart, agentRunPoll, agentRunStop, agentRunCapture,
-  entryProbeIn, agentAgySetupEntry, agentAgyEnsureSearchList, splitAgySetupError,
+  entryProbeIn, agentAgySetupEntry, agentAgyEnsureSearchList, splitAgySetupError, agentLaunchApp,
   type AgentAccountStatus, type AgentAccountProbeIn,
 } from '../core/agentBridge'
 import { selectPruneVictims, vaultTotals, formatBytes, formatDuration, type VaultEntry } from '../core/agentVault'
 import { JellyToggle } from './agentUi'
 import { DEVECO_FALLBACK_MODELS, parseDevecoModels, parseDevecoStats, parseDevecoAuthList, devecoLoginLabel, devecoCaptureNote, type DevecoLoginState } from '../core/deveco'
+import { agyLoginFromModels } from '../core/agentModels'
 
 type Cat = 'agents' | 'relay' | 'quota' | 'vault' | 'master' | 'remote'
 
@@ -161,6 +162,43 @@ export function AgentSettingsPanel({ settings, onChange, accounts, quotas, detec
     login: DevecoLoginState; notes: string[]; raw: string
   }>({ models: [...DEVECO_FALLBACK_MODELS], fromFallback: true, stats: null, loading: false, login: 'unknown', notes: [], raw: '' })
   const [devecoProbeNonce, setDevecoProbeNonce] = useState(0)
+  // v0.1.717：Antigravity 登录简化——agy models 需登录才能列模型，拿它当登录探测；
+  // 已登录直接一键接入（启用），未登录打开官方 App 登录后自动轮询落定免手动刷新
+  const [agyLogin, setAgyLogin] = useState<'yes' | 'no' | 'unknown' | 'checking'>('unknown')
+  const [agyPolling, setAgyPolling] = useState(false)
+  const probeAgyLogin = async (): Promise<'yes' | 'no' | 'unknown'> => {
+    try {
+      const r = await agentRunCapture('antigravity', ['models'], '', 20000)
+      const st = agyLoginFromModels(r.exitCode, r.lines.join('\n'))
+      setAgyLogin(st)
+      return st
+    } catch { setAgyLogin('unknown'); return 'unknown' }
+  }
+  useEffect(() => {
+    if (selPlatform !== 'antigravity' || !detectMap.antigravity?.cliPath) return
+    setAgyLogin('checking')
+    void probeAgyLogin()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selPlatform, detectMap.antigravity?.cliPath])
+  const startAgyLogin = async (def: AgentDef) => {
+    await agentLaunchApp(def.appNames, def.bundleIds).catch(() => false)
+    notify('已打开 Antigravity，在里面用 Google 账号登录；魔方会自动检测，登录完不用回来点刷新')
+    setAgyPolling(true)
+    const deadline = Date.now() + 180000
+    const tick = async () => {
+      const st = await probeAgyLogin()
+      if (st === 'yes') {
+        setAgyPolling(false)
+        onChange({ ...settings, enabled: { ...settings.enabled, antigravity: true } })
+        onRedetect()
+        notify('Antigravity 已登录并接入，可直接派活选模型')
+        return
+      }
+      if (Date.now() < deadline) window.setTimeout(() => void tick(), 5000)
+      else { setAgyPolling(false); notify('还没检测到 Antigravity 登录，登录完点重新检测即可', 'err') }
+    }
+    window.setTimeout(() => void tick(), 5000)
+  }
   const devecoCliPath = detectMap.deveco?.cliPath ?? ''
   useEffect(() => {
     if (selPlatform !== 'deveco') return
@@ -701,6 +739,15 @@ export function AgentSettingsPanel({ settings, onChange, accounts, quotas, detec
                 <div className="aw-note">桌面应用已安装，但无头型派活只走命令、不走粘贴送达；命令没装之前派活会被拦下。</div>
               )}
               {def.qualification && <div className="aw-note warn">{def.qualification}</div>}
+              {def.id === 'antigravity' && hasCli && (
+                <div className="aw-note">
+                  {agyLogin === 'yes'
+                    ? <>已检测到 Antigravity 登录（agy models 可列模型），不用重复登录。{settings.enabled.antigravity ? '已接入，可直接派活。' : <button className="btn sm" onClick={() => { onChange({ ...settings, enabled: { ...settings.enabled, antigravity: true } }); notify('Antigravity 已一键接入') }}>一键接入</button>}</>
+                    : agyLogin === 'checking' || agyPolling
+                      ? '正在检测 Antigravity 登录状态…'
+                      : <>未检测到登录。点下方打开官方 Antigravity 登录一次，魔方自动检测落定，不用手动刷新。 <button className="btn sm" onClick={() => void startAgyLogin(def)}>打开 Antigravity 登录</button></>}
+                </div>
+              )}
               {!installed && <div className="aw-note">{def.installHint}</div>}
               {installed && def.headlessCli && !hasCli && def.cliInstallHint && (
                 <div className="aw-note warn">未检测到 {def.cliNames[0]} 命令，派活会被拦下；装上命令即可无头直派：{def.cliInstallHint}</div>

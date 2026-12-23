@@ -376,12 +376,14 @@ export function agentDef(id: string): AgentDef | undefined {
 export function buildCliInvocation(
   agentId: string, taskText: string, sessionId?: string, opts?: DevecoRunOpts,
 ): { command: string; args: string[] } | null {
+  // v0.1.717：各 CLI 模型选择（opts.model 空 = 默认不传，以各 App/CLI 内为准）
+  const m = opts?.model?.trim()
   switch (agentId) {
-    case 'pi': return { command: 'pi', args: ['-p', taskText] }
-    case 'opencode': return { command: 'opencode', args: ['run', taskText] }
-    case 'qwen-code': return { command: 'qwen', args: ['-p', taskText] }
-    case 'kimi-code': return { command: 'kimi', args: ['-p', taskText] } // v0.1.628：新版 Kimi Code 已移除旧 --print，-p 本身即非交互
-    case 'claude-code': return { command: 'claude', args: ['-p', taskText] }
+    case 'pi': return { command: 'pi', args: [...(m ? ['--model', m] : []), '-p', taskText] }
+    case 'opencode': return { command: 'opencode', args: ['run', ...(m ? ['-m', m] : []), taskText] }
+    case 'qwen-code': return { command: 'qwen', args: [...(m ? ['-m', m] : []), '-p', taskText] }
+    case 'kimi-code': return { command: 'kimi', args: [...(m ? ['-m', m] : []), '-p', taskText] } // v0.1.628：新版 Kimi Code 已移除旧 --print，-p 本身即非交互
+    case 'claude-code': return { command: 'claude', args: [...(m ? ['--model', m] : []), '-p', taskText] }
     // v0.1.509 第一档（官方无头）：flags 必须在任务文本之前。
     // v0.1.517：撤掉 511 的 --patch 账号路线覆盖层——账号路线（deepseek-account）对
     // 0.2.2-rc.5 的命令行不可用（登录记录不落 CLI 凭据存储、无头派活恒报
@@ -395,10 +397,10 @@ export function buildCliInvocation(
       return { command: 'dsh', args }
     }
     case 'codex-desktop': return sessionId
-      ? { command: 'codex', args: ['exec', 'resume', '--json', '--full-auto', '--skip-git-repo-check', sessionId, taskText] }
-      : { command: 'codex', args: ['exec', '--json', '--full-auto', '--skip-git-repo-check', taskText] }
+      ? { command: 'codex', args: ['exec', 'resume', ...(m ? ['-m', m] : []), '--json', '--full-auto', '--skip-git-repo-check', sessionId, taskText] }
+      : { command: 'codex', args: ['exec', ...(m ? ['-m', m] : []), '--json', '--full-auto', '--skip-git-repo-check', taskText] }
     case 'antigravity': {
-      const args = ['--output-format', 'stream-json', '--print-timeout', '30m']
+      const args = ['--output-format', 'stream-json', '--print-timeout', '30m', ...(m ? ['--model', m] : [])]
       if (sessionId) args.push('--conversation', sessionId)
       args.push('-p', taskText)
       return { command: 'agy', args }

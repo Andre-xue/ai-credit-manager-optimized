@@ -52,6 +52,7 @@ import { WORKSHOP_SKILLS, buildSkillTaskText, type WorkshopSkill } from '../core
 import { buildUsageView, buildModelChoices, usageBarItems } from '../core/agentUsageView'
 import { entryQuotaView, agentQuotaView, quotaHint, loadQuotaCache } from '../core/agentQuota'
 import { DEVECO_FALLBACK_MODELS, DEVECO_VARIANTS, parseDevecoModels, resolveDevecoModel, devecoCaptureNote } from '../core/deveco'
+import { AGENT_MODEL_SPECS, parseAgentModelList } from '../core/agentModels'
 import {
   claimSessionPrune, getAgentWorkbenchCache, getDetectInFlight, isAgentDetectFresh, mergeDetectResults,
   setAgentWorkbenchCache, setDetectInFlight, shouldRefreshDetectBeforeDispatch, type AgentWorkbenchCache,
@@ -215,6 +216,8 @@ export function AgentWorkbench({ accounts, quotas, sessionPwd, notify, onUnlocke
       })
     return () => { alive = false }
   }, [desktop, devecoCliPath])
+  // v0.1.717：其他 Agent 模型清单动态拉取（agy/opencode/pi），选中目标时拉
+  const [dynModels, setDynModels] = useState<Record<string, string[]>>({})
   // v0.1.519（①）：派活卡草稿快照（挂载时读一次；恢复口径见 resolveDispatchDraft）
   const [initialDraft] = useState<AgentDispatchDraft>(() =>
     resolveDispatchDraft(loadDispatchDraft(), loadAgentSettings().vault.workdir))
@@ -241,6 +244,15 @@ export function AgentWorkbench({ accounts, quotas, sessionPwd, notify, onUnlocke
   const [compareRaceId, setCompareRaceId] = useState<string | null>(null)
   const [input, setInput] = useState(initialDraft.input)
   const [targetAgent, setTargetAgent] = useState<string>(initialDraft.targetAgent)
+  useEffect(() => {
+    const spec = AGENT_MODEL_SPECS[targetAgent]
+    if (!desktop || !spec?.listArgs || dynModels[targetAgent]) return
+    let alive = true
+    void agentRunCapture(targetAgent, spec.listArgs, '', 20000)
+      .then(r => { if (alive) setDynModels(prev => ({ ...prev, [targetAgent]: parseAgentModelList(r.lines.join('\n')) })) })
+      .catch(() => { if (alive) setDynModels(prev => ({ ...prev, [targetAgent]: [] })) })
+    return () => { alive = false }
+  }, [desktop, targetAgent, dynModels])
   const [workdir, setWorkdir] = useState(initialDraft.workdir)
   const [heavyMode, setHeavyMode] = useState<'auto' | 'heavy' | 'light'>(initialDraft.heavyMode)
   const [outsideOk, setOutsideOk] = useState(initialDraft.outsideOk)
@@ -910,7 +922,7 @@ export function AgentWorkbench({ accounts, quotas, sessionPwd, notify, onUnlocke
       if ('error' in keyEnv) { fail(keyEnv.error, rDef.name); return }
       reviewEnvPairs = [...reviewEnvPairs, ...keyEnv.pairs]
     }
-    const inv = buildCliInvocation(rDef.id, prompt, undefined, rDef.id === 'deveco' ? { workdir: task.workdir || undefined, model: resolveDevecoModel(settingsRef.current.agentModels?.deveco?.model, devecoModels.models), variant: settingsRef.current.agentModels?.deveco?.variant ?? '' } : undefined)
+    const inv = buildCliInvocation(rDef.id, prompt, undefined, rDef.id === 'deveco' ? { workdir: task.workdir || undefined, model: resolveDevecoModel(settingsRef.current.agentModels?.deveco?.model, devecoModels.models), variant: settingsRef.current.agentModels?.deveco?.variant ?? '' } : { model: settingsRef.current.agentModels?.[rDef.id]?.model })
     if (!inv) { fail('审查者没有 CLI 派活方式', rDef.name); return }
     const runId = `review-${task.id}`
     try {
@@ -968,7 +980,7 @@ export function AgentWorkbench({ accounts, quotas, sessionPwd, notify, onUnlocke
         if ('error' in keyEnv) { fail(keyEnv.error); continue }
         envPairs = [...envPairs, ...keyEnv.pairs]
       }
-      const inv = buildCliInvocation(rDef.id, prompt, undefined, rDef.id === 'deveco' ? { workdir: target.raceWorktree ?? target.workdir, model: resolveDevecoModel(settingsRef.current.agentModels?.deveco?.model, devecoModels.models), variant: settingsRef.current.agentModels?.deveco?.variant ?? '' } : undefined)
+      const inv = buildCliInvocation(rDef.id, prompt, undefined, rDef.id === 'deveco' ? { workdir: target.raceWorktree ?? target.workdir, model: resolveDevecoModel(settingsRef.current.agentModels?.deveco?.model, devecoModels.models), variant: settingsRef.current.agentModels?.deveco?.variant ?? '' } : { model: settingsRef.current.agentModels?.[rDef.id]?.model })
       if (!inv) { fail('审查者没有 CLI 派活方式'); continue }
       const runId = `race-review-${target.id}`
       try {
@@ -1209,7 +1221,7 @@ export function AgentWorkbench({ accounts, quotas, sessionPwd, notify, onUnlocke
         model: resolveDevecoModel(task.modelId ?? devecoPick?.model, devecoModels.models),
         variant: task.variant ?? devecoPick?.variant ?? '',
         files: (task.attachments ?? []).filter(a => a.kind !== 'project').map(a => a.path).filter(Boolean),
-      } : undefined)
+      } : { model: task.modelId ?? settingsRef.current.agentModels?.[def.id]?.model })
       if (!inv) { updateTask(task.id, { status: 'failed', endedAt: Date.now(), note: '该 Agent 没有 CLI 派活方式' }); return }
       try {
         await agentRunStart(task.id, inv.command, inv.args, effWorkdir, envPairs)
@@ -1958,7 +1970,7 @@ export function AgentWorkbench({ accounts, quotas, sessionPwd, notify, onUnlocke
       ...(agentId === 'deveco' ? {
         modelId: resolveDevecoModel(settings.agentModels?.deveco?.model, devecoModels.models),
         variant: settings.agentModels?.deveco?.variant ?? '',
-      } : {}),
+      } : settings.agentModels?.[agentId]?.model ? { modelId: settings.agentModels[agentId].model } : {}),
       ...(skillPick ? { title: `【技能 · ${skillPick.name}】${effectiveRaw.split('\n')[0].slice(0, 48)}` } : {}),
     }
     // 主控不合格（已隐藏/未启用/未安装或不可用）时自动回退到第一个可用并在任务卡标注（不静默换人）
@@ -2248,7 +2260,7 @@ export function AgentWorkbench({ accounts, quotas, sessionPwd, notify, onUnlocke
           ...(def.id === 'deveco' ? {
             modelId: resolveDevecoModel(st.agentModels?.deveco?.model, devecoModels.models),
             variant: st.agentModels?.deveco?.variant ?? '',
-          } : {}),
+          } : st.agentModels?.[def.id]?.model ? { modelId: st.agentModels[def.id].model } : {}),
           ...(specifiedReviewerId ? { reviewerAgentId: specifiedReviewerId, forceReview: true } : {}),
           ...(opts?.source ? { source: opts.source } : {}),
           ...(opts?.botTaskId ? { botTaskId: opts.botTaskId } : {}),
@@ -2761,6 +2773,30 @@ export function AgentWorkbench({ accounts, quotas, sessionPwd, notify, onUnlocke
                 </select>
                 {devecoModels.fromFallback && <span className="aw-note">模型清单未拉到，显示内置清单{devecoModels.note ? `（${devecoModels.note}）` : ''}</span>}
               </div>
+            )}
+            {targetAgent !== 'deveco' && AGENT_MODEL_SPECS[targetAgent] && (() => {
+              const spec = AGENT_MODEL_SPECS[targetAgent]
+              const models = dynModels[targetAgent]?.length ? dynModels[targetAgent] : spec.fallback
+              const cur = settings.agentModels?.[targetAgent]?.model ?? ''
+              return (
+                <div className="aw-entry-row">
+                  <span className="aw-entry-label">{agentDef(targetAgent)?.name} 模型：</span>
+                  <select className="aw-target" value={cur} title={spec.note}
+                    onChange={e => setSettings(prev => {
+                      const next = { ...prev, agentModels: { ...(prev.agentModels ?? {}), [targetAgent]: { ...(prev.agentModels?.[targetAgent] ?? {}), model: e.target.value } } }
+                      saveAgentSettings(next)
+                      return next
+                    })}>
+                    <option value="">默认（以 App/CLI 内为准）</option>
+                    {models.map(m => <option key={m} value={m}>{m}</option>)}
+                    {!!cur && !models.includes(cur) && <option value={cur}>{cur}</option>}
+                  </select>
+                  <span className="aw-note">{spec.note}{spec.listArgs && dynModels[targetAgent] && !dynModels[targetAgent].length ? '；清单未拉到（未登录或 CLI 未装）' : ''}</span>
+                </div>
+              )
+            })()}
+            {targetAgent === 'dsh' && (
+              <div className="aw-entry-row"><span className="aw-note">DSH 没有 --model 参数，模型在 DSH 自己设置里选（或绑账户注入），魔方不造假下拉。</span></div>
             )}
             {appliedTemplate && templatePlaceholders.length > 0 && (
               <div className={`aw-fill-row ${fillAlert ? 'alert' : ''}`}>
