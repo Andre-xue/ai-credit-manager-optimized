@@ -1,5 +1,6 @@
 // v0.1.713 DUP-01/06/07 测试归并：原版本号测试文件（dataLoss706.test.ts）
 // 按功能合并到本文件，断言原样保留（行为用例测行为、界面/源码守卫归并保留）。
+import { readAppSource } from './appSource'
 import {
   resolveDeviceKeyMaterial,
   hasOrphanLocalCiphertext,
@@ -221,7 +222,7 @@ describe('706 BUG-03 设备密钥进镜像/缺失不静默生成', () => {
     expect(persistence).toContain('isStateSaveBlocked()')
     expect(persistence).toContain('restoreDeviceKeyMaterial')
     expect(persistence).toContain('peekDeviceKeyMaterial')
-    const app = readFileSync(new URL('../App.tsx', import.meta.url), 'utf8')
+    const app = readAppSource()
     expect(app).toContain('导出原始副本')
     expect(app).toContain('从镜像恢复')
     expect(app).toContain('确认重建')

@@ -1,7 +1,7 @@
 {
   "name": "ai-credit-manager-desktop",
   "private": true,
-  "version": "0.1.714",
+  "version": "0.1.715",
   "scripts": {
     "dev": "tauri dev",
     "build": "tauri build",

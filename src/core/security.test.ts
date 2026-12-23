@@ -1,5 +1,6 @@
 // v0.1.713 DUP-01/06/07 测试归并：原版本号测试文件（security705.test.ts、security707.test.ts）
 // 按功能合并到本文件，断言原样保留（行为用例测行为、界面/源码守卫归并保留）。
+import { readAppSource } from './appSource'
 import { readRustSource } from './rustSource'
 import {
   validateAccountBaseUrl,
@@ -219,7 +220,7 @@ describe('SEC-06 设备密钥桌面文件化解析', () => {
 describe('SEC-14/05/11 源码口径（权限、明示、文档区分）', () => {
   const root = join(__dirname, '..', '..')
   const rust = readRustSource()
-  const app = readFileSync(join(root, 'src/App.tsx'), 'utf8')
+  const app = readAppSource()
   const persistence = readFileSync(join(root, 'src/core/persistence.ts'), 'utf8')
   const readme = readFileSync(join(root, 'README.md'), 'utf8')
 

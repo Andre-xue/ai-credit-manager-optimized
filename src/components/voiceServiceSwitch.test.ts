@@ -2,12 +2,13 @@
 // 必须接 App 层的 serviceController（与设置页同一个开关、同一份状态），
 // 而不是各处自造开关。源码级断言（与 i18n.test.ts 同类做法）：
 // 改了接线这里先挂，而不是等用户在真机上发现开关不同步。
+import { readAppSource } from '../core/appSource'
 import { describe, it, expect } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 const voiceSettings = readFileSync(join(process.cwd(), 'src/components/VoiceSettings.tsx'), 'utf8')
-const app = readFileSync(join(process.cwd(), 'src/App.tsx'), 'utf8')
+const app = readAppSource()
 
 describe('语音配置页 Qwen3-TTS 服务开关接线（v0.1.427）', () => {
   it('VoiceSettings 接受 serviceController 并把它喂给 qwentts 的 ServiceSwitch', () => {

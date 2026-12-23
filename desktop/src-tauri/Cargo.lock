@@ -54,7 +54,7 @@ dependencies = [
 
 [[package]]
 name = "ai-credit-manager"
-version = "0.1.714"
+version = "0.1.715"
 dependencies = [
  "aes-gcm",
  "base64 0.21.7",
