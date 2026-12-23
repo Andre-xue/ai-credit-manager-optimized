@@ -1,3 +1,4 @@
+import { readRustSource } from './rustSource'
 import { initVault, encryptSecret } from './crypto'
 import {
   encryptLocalSecret,
@@ -101,7 +102,7 @@ describe('deviceKey 设备本地密钥加密 (v0.1.470)', () => {
 // 修复：macOS 登录/授权窗每平台专用持久 data store（IndexedDB 跨登录
 // 保留），开窗先清 cookie 再导航登录页保多账号；非 macOS 保持 incognito。
 // 不许 IndexedDB 拦截/钥匙串绕过注入。
-const rust = readFileSync(new URL('../../desktop/src-tauri/src/lib.rs', import.meta.url), 'utf8')
+const rust = readRustSource()
 const deviceKey = readFileSync(new URL('./deviceKey.ts', import.meta.url), 'utf8')
 
 describe('692 钥匙串密码窗根除', () => {

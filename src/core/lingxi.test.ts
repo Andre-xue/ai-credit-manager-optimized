@@ -1,5 +1,6 @@
 // v0.1.713 DUP-01/06/07 测试归并：原版本号测试文件（lingxi686.test.ts、lingxi690.test.ts）
 // 按功能合并到本文件，断言原样保留（行为用例测行为、界面/源码守卫归并保留）。
+import { readRustSource } from './rustSource'
 import { extractCredential, wholeJarFallback } from './checkinLogin'
 import { platformMeta } from './checkinPlatforms'
 import { lingxiCookieHeader } from './tokenCheckin'
@@ -10,7 +11,7 @@ import { describe, expect, it } from 'vitest'
 {
 // 686 回归守卫：灵犀真机登录成功未捕获——只认 wps_sid，kdocs 登录下发的
 // kso_sid 等会话 cookie 探不到 wps_sid 就永远等不到。改整罐抓取任一会话。
-const rust = readFileSync(new URL('../../desktop/src-tauri/src/lib.rs', import.meta.url), 'utf8')
+const rust = readRustSource()
 
 describe('686 灵犀捕获入池', () => {
   it('整罐模式 wps_sid/kso_sid 任一即捕获，桌面 Rust 同口径', () => {
@@ -34,7 +35,7 @@ describe('686 灵犀捕获入池', () => {
 // 690 回归守卫：灵犀真机微信扫码登录成功（余额 1284 可见）关窗仍 0 账号，
 // 可读 cookie 清单无 kso_sid/wps_sid、停在 lingxi.kdocs.cn——会话 cookie
 // 在父域 .kdocs.cn/.wps.cn 且 HttpOnly，cookies_for_url 精确 host 探不到。
-const rust = readFileSync(new URL('../../desktop/src-tauri/src/lib.rs', import.meta.url), 'utf8')
+const rust = readRustSource()
 const android = readFileSync(new URL('../../plugins/acm-login-capture/android/src/main/java/com/aicube/logincapture/LoginCaptureActivity.kt', import.meta.url), 'utf8')
 
 describe('690 灵犀父域会话捕获', () => {

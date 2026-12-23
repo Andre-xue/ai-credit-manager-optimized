@@ -1,5 +1,6 @@
 // v0.1.713 DUP-01/06/07 测试归并：原版本号测试文件（security705.test.ts、security707.test.ts）
 // 按功能合并到本文件，断言原样保留（行为用例测行为、界面/源码守卫归并保留）。
+import { readRustSource } from './rustSource'
 import {
   validateAccountBaseUrl,
   setAccountBaseUrlOverride,
@@ -217,7 +218,7 @@ describe('SEC-06 设备密钥桌面文件化解析', () => {
 
 describe('SEC-14/05/11 源码口径（权限、明示、文档区分）', () => {
   const root = join(__dirname, '..', '..')
-  const rust = readFileSync(join(root, 'desktop/src-tauri/src/lib.rs'), 'utf8')
+  const rust = readRustSource()
   const app = readFileSync(join(root, 'src/App.tsx'), 'utf8')
   const persistence = readFileSync(join(root, 'src/core/persistence.ts'), 'utf8')
   const readme = readFileSync(join(root, 'README.md'), 'utf8')
@@ -459,7 +460,7 @@ describe('SEC-24 MCP 首次启动确认', () => {
 })
 
 describe('SEC-10/24 Rust 源码口径', () => {
-  const lib = readFileSync(join(process.cwd(), 'desktop/src-tauri/src/lib.rs'), 'utf8')
+  const lib = readRustSource()
 
   it('四个文件命令都过目录白名单校验', () => {
     expect(lib.match(/checked_write_dir\(&dir\)/g)?.length).toBeGreaterThanOrEqual(4)

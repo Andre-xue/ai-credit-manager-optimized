@@ -1,3 +1,4 @@
+import { readRustSource } from './rustSource'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { checkReleaseUpdate, releaseCheckPhase, type UpdateInfo } from './updater'
 
@@ -316,7 +317,7 @@ describe('更新链签名校验与权威清单（v0.1.702，SEC-01/BUG-07/BUG-11
     expect(conf.plugins.updater.pubkey).toBeTruthy()
     const cargo = readFileSync('desktop/src-tauri/Cargo.toml', 'utf8')
     expect(cargo).toContain('minisign-verify')
-    const lib = readFileSync('desktop/src-tauri/src/lib.rs', 'utf8')
+    const lib = readRustSource()
     expect(lib).toContain('fn verify_minisign')
     expect(lib).toContain('minisign_verify::PublicKey::decode')
     expect(lib).toContain('fn verify_downloaded_package')

@@ -1,5 +1,6 @@
 // v0.1.713 DUP-01/06/07 测试归并：原版本号测试文件（xhx663.test.ts、xhxSync683.test.ts、xhxLogin682.test.ts、xhxManual695.test.ts、xhxManual697.test.ts、xhxBalance699.test.ts、xhxIsolation700.test.ts）
 // 按功能合并到本文件，断言原样保留（行为用例测行为、界面/源码守卫归并保留）。
+import { readRustSource } from './rustSource'
 import { extractCredential, extractCredentialFromString, newLoginSlot } from './checkinLogin'
 import { platformMeta } from './checkinPlatforms'
 import { dumateErrorText, parseXhxBalance } from './tokenCheckin'
@@ -83,7 +84,7 @@ describe('682 小浣熊微信扫码登录', () => {
   })
 
   it('桌面 Rust 与安卓都等跳回 /work 才抓，不被游客 token 抢先关窗', () => {
-    const rust = read('../../desktop/src-tauri/src/lib.rs')
+    const rust = readRustSource()
     expect(rust).toContain('login?product_code=work&redirect_url=%2Fwork%2Fhome')
     expect(rust).toContain('success_path_prefixes: &["/work"]')
     expect(rust).toContain('cookie_name_suffixes: &["raccoon_token"]')
@@ -102,7 +103,7 @@ describe('682 小浣熊微信扫码登录', () => {
 // ===== 合并自 xhxManual695.test.ts（断言不变）=====
 {
 const core = readFileSync(new URL('./xhxManualClaim.ts', import.meta.url), 'utf8')
-const rust = readFileSync(new URL('../../desktop/src-tauri/src/lib.rs', import.meta.url), 'utf8')
+const rust = readRustSource()
 const wb = readFileSync(new URL('./wbPool.ts', import.meta.url), 'utf8')
 const token = readFileSync(new URL('./tokenCheckin.ts', import.meta.url), 'utf8')
 const checkinTool = readFileSync(new URL('../components/CheckinTool.tsx', import.meta.url), 'utf8')
@@ -134,7 +135,8 @@ describe('695 小浣熊一键手动领取', () => {
     expect(rust).toContain('fn close_xhx_manual_claim')
     expect(rust).toContain('.domain("xiaohuanxiong.com")')
     expect(rust).toContain('clear_login_cookies(&w)')
-    expect(rust).toContain('open_xhx_manual_claim, close_xhx_manual_claim')
+    // v0.1.714 DUP-04 拆分后命令以模块限定路径注册，守卫口径同步
+    expect(rust).toContain('shell::open_xhx_manual_claim, shell::close_xhx_manual_claim')
   })
 
   it('安卓同口径手动领取与关窗', () => {
@@ -206,7 +208,7 @@ describe('695 DuMate 异常透原文不误判失效', () => {
 // ===== 合并自 xhxManual697.test.ts（断言不变）=====
 {
 const core = readFileSync(new URL('./xhxManualClaim.ts', import.meta.url), 'utf8')
-const rust = readFileSync(new URL('../../desktop/src-tauri/src/lib.rs', import.meta.url), 'utf8')
+const rust = readRustSource()
 const points = readFileSync(new URL('../components/PointsAutoTool.tsx', import.meta.url), 'utf8')
 const poolPoints = readFileSync(new URL('../components/PoolPointsTool.tsx', import.meta.url), 'utf8')
 const androidActivity = readFileSync(new URL('../../plugins/acm-login-capture/android/src/main/java/com/aicube/logincapture/LoginCaptureActivity.kt', import.meta.url), 'utf8')
@@ -327,7 +329,7 @@ describe('699 失效判定与领取窗', () => {
     expect(s).toContain('凭据已失效、页面未登录，扫码重新登录一次')
   })
   it('桌面+安卓领取窗自动点领取积分直达滑块', () => {
-    const rs = readFileSync(new URL('../../desktop/src-tauri/src/lib.rs', import.meta.url), 'utf8')
+    const rs = readRustSource()
     const kt = readFileSync(new URL('../../plugins/acm-login-capture/android/src/main/java/com/aicube/logincapture/LoginCaptureActivity.kt', import.meta.url), 'utf8')
     expect(rs).toContain("et==='领取积分'")
     expect(kt).toContain("et==='领取积分'")
@@ -351,7 +353,7 @@ describe('699 失效判定与领取窗', () => {
 // 修复：桌面每账号独立持久 store（平台+账号槽位哈希，灵犀保 692
 // 平台 store 防钥匙串窗、靠清 localStorage 隔离）；安卓等回调清
 // cookie+按 origin 清 WebStorage+注入；回存按服务端用户 id 校验。
-const rust = readFileSync(new URL('../../desktop/src-tauri/src/lib.rs', import.meta.url), 'utf8')
+const rust = readRustSource()
 const core = readFileSync(new URL('./xhxManualClaim.ts', import.meta.url), 'utf8')
 const login = readFileSync(new URL('./checkinLogin.ts', import.meta.url), 'utf8')
 const pool = readFileSync(new URL('./tokenPool.ts', import.meta.url), 'utf8')

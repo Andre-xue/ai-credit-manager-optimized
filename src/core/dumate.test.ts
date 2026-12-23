@@ -1,5 +1,6 @@
 // v0.1.713 DUP-01/06/07 测试归并：原版本号测试文件（dumateLoginWin680.test.ts、dumateLogin682.test.ts、dumateLogin684.test.ts、dumate686.test.ts、dumateBalance693.test.ts）
 // 按功能合并到本文件，断言原样保留（行为用例测行为、界面/源码守卫归并保留）。
+import { readRustSource } from './rustSource'
 import { extractCredential, slimDumateCredential } from './checkinLogin'
 import { platformMeta } from './checkinPlatforms'
 import { dumateCsrfToken, dumateErrorText, dumateBalanceFromQuota } from './tokenCheckin'
@@ -11,7 +12,7 @@ import { describe, expect, it } from 'vitest'
 // 680 回归守卫：DuMate 登录窗右侧扫码区被裁切——该平台窗口加宽+最小尺寸，
 // 登录窗居中且可缩放，其余平台尺寸不变。
 describe('680 DuMate 登录窗尺寸', () => {
-  const lib = readFileSync(new URL('../../desktop/src-tauri/src/lib.rs', import.meta.url), 'utf8')
+  const lib = readRustSource()
 
   it('dumate 1320 宽、最小 1180，扫码区不裁切', () => {
     expect(lib).toContain('if platform == "dumate"')
@@ -70,7 +71,7 @@ describe('682 DuMate 登录凭据验证', () => {
   })
 
   it('桌面 Rust 与安卓同样要求两件齐全', () => {
-    const rust = read('../../desktop/src-tauri/src/lib.rs')
+    const rust = readRustSource()
     expect(rust).toContain('required_all: &["bce-user-info"]')
     expect(rust).toContain('"bce-sessionid", "bce-session", "SIGNIN_UC"')
     const kt = read('../../plugins/acm-login-capture/android/src/main/java/com/aicube/logincapture/LoginCaptureActivity.kt')
@@ -111,7 +112,7 @@ describe('684 DuMate 登录入池 + 登录窗 label 残留', () => {
   })
 
   it('桌面登录窗 label 带代次唯一且先关旧窗', () => {
-    const rust = read('../../desktop/src-tauri/src/lib.rs')
+    const rust = readRustSource()
     expect(rust).toContain('let win_label = format!("{CHECKIN_LOGIN_LABEL}-{gen}");')
     expect(rust).toContain('label.starts_with(CHECKIN_LOGIN_LABEL)')
     expect(rust).not.toContain('WebviewWindowBuilder::new(&app, CHECKIN_LOGIN_LABEL')
@@ -129,7 +130,7 @@ describe('684 WPS 灵犀登录窗白屏', () => {
     const cfg = platformMeta('lingxi').login!
     expect(cfg.loginUrl).toBe('https://lingxi.kdocs.cn/')
     expect(cfg.allowedHosts).toContain('kdocs.cn')
-    const rust = read('../../desktop/src-tauri/src/lib.rs')
+    const rust = readRustSource()
     expect(rust).toContain('login_url: "https://lingxi.kdocs.cn/"')
     expect(rust).toContain('allowed_hosts: &["kdocs.cn", "wps.cn"')
   })

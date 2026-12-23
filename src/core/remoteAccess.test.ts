@@ -1,3 +1,4 @@
+import { readRustSource } from './rustSource'
 import { privateHttpIp } from './directHttpNative'
 import {
   createPairingSession,
@@ -463,7 +464,7 @@ describe('SEC-08 私网明文判定', () => {
 })
 
 describe('源码口径（Rust/Android）', () => {
-  const rust = readFileSync('desktop/src-tauri/src/lib.rs', 'utf8')
+  const rust = readRustSource()
   it('SEC-03 远程监听不再绑 0.0.0.0，来源过滤私网', () => {
     expect(rust).not.toContain('TcpListener::bind(("0.0.0.0", port))')
     expect(rust).toContain('remote_is_private_ip(peer.ip())')
@@ -563,7 +564,7 @@ describe('711 host.ping 经 E2E 通道下发指纹', () => {
 })
 
 describe('711 源码口径守卫', () => {
-  const rust = readFileSync('desktop/src-tauri/src/lib.rs', 'utf8')
+  const rust = readRustSource()
   const directHttp = readFileSync(
     'plugins/acm-direct-http/android/src/main/java/com/aicube/directhttp/DirectHttpPlugin.kt', 'utf8')
   const screenSession = readFileSync(

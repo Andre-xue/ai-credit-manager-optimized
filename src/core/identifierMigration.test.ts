@@ -1,3 +1,4 @@
+import { readRustSource } from './rustSource'
 import { describe, it, expect } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -67,7 +68,7 @@ describe('SEC-26 标识守卫', () => {
   })
 
   it('Rust 迁移在 Builder 之前执行且新旧标识常量与配置一致', () => {
-    const lib = readFileSync(join(root, 'desktop/src-tauri/src/lib.rs'), 'utf8')
+    const lib = readRustSource()
     const mig = readFileSync(join(root, 'desktop/src-tauri/src/identifier_migration.rs'), 'utf8')
     expect(mig).toContain('OLD_DESKTOP_ID: &str = "com.example.ai-credit-manager"')
     expect(mig).toContain('NEW_DESKTOP_ID: &str = "asia.xandr.aicube"')
