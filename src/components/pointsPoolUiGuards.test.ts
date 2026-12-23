@@ -304,8 +304,8 @@ describe('696 积分自动化主页预览定版', () => {
     expect(points).toContain("t('待手动领取')")
     expect(points).not.toContain("t('今日收益')} <b>{gainText}")
     expect(detail).toContain('nameOnly?: boolean')
-    // 698 账户池名称-only 保留国内/国外切换，积分主页不传 keepRegion 仍隐藏
-    expect(detail).toContain('{(!nameOnly || keepRegion) && <div className="pp-seg"')
+    // 716 国外模块删除：地区切换整段去除，两主页都不再有 keepRegion
+    expect(detail).not.toContain('keepRegion')
     expect(points).not.toContain('keepRegion')
   })
 })
@@ -324,10 +324,13 @@ describe('698 账户池标题行整行去除', () => {
     expect(poolPoints).toContain("isHome && tab === 'pool'")
     expect(poolPoints).toContain('settings-btn')
   })
-  it('下方国内/国外切换保留，主页只显示名称+异常红点', () => {
+  it('716 国外模块删除：无地区切换/国外卡，主页只显示名称+异常红点', () => {
     expect(accountPool).toContain('PlatformCardSection')
     expect(accountPool).toContain('nameOnly')
-    expect(accountPool).toContain('keepRegion')
+    expect(accountPool).not.toContain('keepRegion')
+    expect(accountPool).not.toContain('globalCards')
+    expect(accountPool).not.toContain('autoclaw-intl')
+    expect(platformDetail).not.toContain('PlatformRegion')
     expect(accountPool).toContain('needsRelogin')
     expect(platformDetail).toContain('c.alert')
     expect(accountPool).toContain("t('当前使用 {name}'")

@@ -33,8 +33,6 @@ import { t } from '../core/i18n'
 
 const POOL_VIEW_NAMES: Record<string, string> = {
   wbpool: 'WorkBuddy', marvis: 'Marvis', autoclaw: 'AutoClaw', doubao: '豆包',
-  antigravity: 'Antigravity', codex: 'Codex', kimi: 'Kimi Code',
-  qwen: 'Qwen Code', claude: 'Claude Code',
 }
 
 /** 设置卡每平台账号数（真值，未登录明示；与主页平台卡同一数据源） */
@@ -43,7 +41,6 @@ function selectorAccountCount(id: SelectorPlatformId): number {
     case 'workbuddy': return listPoolMeta().length
     case 'marvis': return listMarvisAccounts().length
     case 'autoclaw': return listAutoclawAccounts().filter(a => a.site === 'cn').length
-    case 'autoclaw-intl': return listAutoclawAccounts().filter(a => a.site === 'intl').length
     case 'doubao': return listDoubaoAccounts().length
     case 'minimax': return listMmMeta().length
     default: return listTokenMeta(id as CheckinPlatformId).length
@@ -91,13 +88,13 @@ function UnifiedSettings({ notify }: { notify: (msg: string) => void }) {
           </select>
         </SettingRow>
       </section>
-      {/* v0.1.672 模型选择器显示（预览定版）：整宽卡，国内左列/国外右列横向
+      {/* v0.1.672 模型选择器显示（预览定版）：整宽卡，只剩国内一列（716 国外模块删除）横向
           并排中间分隔线，手机纵向；每平台开关+账号数，组头 n/m 显示计数联动 */}
       <section className="set-panel sel-vis-panel" aria-label={t('模型选择器显示')}>
         <h4>{t('模型选择器显示')}</h4>
         <div className="sel-vis-sub">{t('关掉的平台不在 AI 助手模型选择器的「账号池」里出现，账号与签到不受影响')}</div>
         <div className="sel-vis-regions">
-          {(['cn', 'intl'] as const).map(region => {
+          {(['cn'] as const).map(region => {
             const plats = SELECTOR_PLATFORMS.filter(p => p.region === region)
             const shown = plats.filter(p => isSelectorPlatformVisible(p.id)).length
             return (

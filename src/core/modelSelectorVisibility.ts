@@ -19,7 +19,7 @@ export interface SelectorPlatform {
   color: string
 }
 
-/** 设置卡清单（与账号/签到主页平台卡同名同色，国内 10 / 国外 2） */
+/** 设置卡清单（与账号/签到主页平台卡同名同色，国内 10；716 国外模块删除，国际平台不再列） */
 export const SELECTOR_PLATFORMS: SelectorPlatform[] = [
   { id: 'workbuddy', name: 'WorkBuddy', region: 'cn', short: 'W', color: '#5b8def' },
   { id: 'marvis', name: 'Marvis', region: 'cn', short: 'M', color: '#2aa198' },
@@ -31,8 +31,6 @@ export const SELECTOR_PLATFORMS: SelectorPlatform[] = [
   { id: 'dumate', name: '百度 DuMate', region: 'cn', short: '百', color: '#306eff' },
   { id: 'xiaohuanxiong', name: '商汤小浣熊', region: 'cn', short: '小', color: '#7a5af8' },
   { id: 'qoder-cn', name: 'Qoder（国内版）', region: 'cn', short: 'Q', color: '#3c404c' },
-  { id: 'autoclaw-intl', name: 'AutoClaw 国际', region: 'intl', short: 'A', color: '#e0653a' },
-  { id: 'qoder-intl', name: 'Qoder（国际版）', region: 'intl', short: 'Q', color: '#3c404c' },
 ]
 
 const KEY = 'acm.modelSelector.platforms.v1'
@@ -61,12 +59,12 @@ export function setSelectorPlatformVisible(id: SelectorPlatformId, on: boolean):
 
 /**
  * 模型选项键 → 所属开关平台（非账号池选项返回 null，不受开关管）。
- * AutoClaw 国内/国际同池一个胶囊：任一站开着就显示，两站都关才隐藏。
+ * 716 国外模块删除：AutoClaw 只认国内站开关；qoder-intl 选项恒隐藏（存量数据保留）。
  */
 export function selectorPlatformIdsOfOptionKey(key: string): SelectorPlatformId[] | null {
   if (key.startsWith('wbpool:')) return ['workbuddy']
   if (key.startsWith('marvis:')) return ['marvis']
-  if (key.startsWith('autoclaw:')) return ['autoclaw', 'autoclaw-intl']
+  if (key.startsWith('autoclaw:')) return ['autoclaw']
   if (key.startsWith('doubao:')) return ['doubao']
   if (key.startsWith('teleagent:')) return ['teleagent']
   if (key.startsWith('minimax:')) return ['minimax']
@@ -74,7 +72,7 @@ export function selectorPlatformIdsOfOptionKey(key: string): SelectorPlatformId[
   if (key.startsWith('dumate:')) return ['dumate']
   if (key.startsWith('xiaohuanxiong:')) return ['xiaohuanxiong']
   if (key.startsWith('qoder-cn:')) return ['qoder-cn']
-  if (key.startsWith('qoder-intl:')) return ['qoder-intl']
+  if (key.startsWith('qoder-intl:')) return []
   return null
 }
 

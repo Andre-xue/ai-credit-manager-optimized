@@ -6,7 +6,7 @@ import { listMmMeta } from '../core/mmPool'
 import { listTokenMeta } from '../core/tokenPool'
 import {
   SummaryRow, PlatformCardSection, savePlatformLayout,
-  type CompactPlatformCard, type PlatformLayout, type PlatformRegion,
+  type CompactPlatformCard, type PlatformLayout,
 } from './PlatformDetail'
 import {
   readLastCheckinRun, checkinRunIsToday, accountCheckinEnabled, countPendingCheckins,
@@ -38,7 +38,6 @@ export function PointsAutoTool({ sessionPwd, notify, onOpenPool, onUnlock, selec
   selected: string | null
   setSelected: (v: string | null) => void
 }) {
-  const [region, setRegion] = useState<PlatformRegion>('cn')
   const [layout, setLayout] = useState<PlatformLayout>(() => { try { return localStorage.getItem('acm.poolPoints.layout') === 'scroll' ? 'scroll' : 'grid' } catch { return 'grid' } })
   const [ledger, setLedger] = useState(() => readPointsLedger())
   const [, setNonce] = useState(0)
@@ -64,7 +63,6 @@ export function PointsAutoTool({ sessionPwd, notify, onOpenPool, onUnlock, selec
     const CARD_STYLE: Record<string, { short: string; color: string }> = {
       workbuddy: { short: 'W', color: '#5b8def' },
       'qoder-cn': { short: 'Q', color: '#3c404c' },
-      'qoder-intl': { short: 'Q', color: '#3c404c' },
       minimax: { short: 'M', color: '#c0272d' },
       doubao: { short: '豆', color: '#4a7dd4' },
       xiaohuanxiong: { short: '小', color: '#7a5af8' },
@@ -119,11 +117,6 @@ export function PointsAutoTool({ sessionPwd, notify, onOpenPool, onUnlock, selec
     const regionCards = POINTS_PLATFORMS.map(compact)
     return (<>
       <PlatformCardSection
-        region={region} onRegion={setRegion}
-        counts={{
-          cn: POINTS_PLATFORMS.filter(p => p.regionLabel === '国内').length,
-          global: POINTS_PLATFORMS.filter(p => p.regionLabel === '国外').length,
-        }}
         joinedCount={regionCards.filter(c => c.joined).length}
         layout={layout}
         onLayout={v => { setLayout(v); savePlatformLayout(v) }}

@@ -52,14 +52,14 @@ describe('模型弹窗账号池选单独账户（v0.1.669）', () => {
     expect(list[1]).toMatchObject({ name: '主微 · 微信', balanceKey: '已失效', disabled: true })
   })
 
-  it('AutoClaw：手机号打码、国际站标注、钱包积分', () => {
+  it('AutoClaw：手机号打码、钱包积分；716 国际账号不展示', () => {
     localStorage.setItem('acm.autoclawpool.v1', JSON.stringify([
       { id: 'a1', label: '13812345678', site: 'cn', cipher: 'x', wallet: { total: 10000 } },
       { id: 'a2', label: 'intl-user', site: 'intl', cipher: 'x' },
     ]))
     const list = listPoolPickerAccounts('autoclaw')
     expect(list[0]).toMatchObject({ name: '138****5678', balanceValue: '10,000', balanceKey: '积分' })
-    expect(list[1]).toMatchObject({ name: 'intl-user · 国际', balanceKey: '余额未知', status: 'ok' })
+    expect(list).toHaveLength(1)
   })
 
   it('天翼/MiniMax：读余额缓存，不再写死余额未知（674）', () => {

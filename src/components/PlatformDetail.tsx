@@ -91,7 +91,7 @@ export function MiniToggle({ checked, onChange, label }: {
 }
 
 /**
- * 平台紧凑卡 + 国内/国外分页 + 横滑一排/网格一屏（654，预览
+ * 平台紧凑卡 + 横滑一排/网格一屏（716 国外模块删除，只剩国内平台）（654，预览
  * zhang-hao-qian-dao-zhu-ye-heng-xiang-pai-bu-yu-lan /
  * ji-fen-zi-dong-hua-zhong-xin-she-ji-yu-lan 定版）：账户池主页与
  * 积分自动化主页共用同一套排布，切换真生效并记住选择；未添加弱化
@@ -99,7 +99,6 @@ export function MiniToggle({ checked, onChange, label }: {
  * 网格桌面 5 列、手机 2 列一屏看全。
  */
 
-export type PlatformRegion = 'cn' | 'global'
 export type PlatformLayout = 'scroll' | 'grid'
 
 const LAYOUT_KEY = 'acm.poolPoints.layout'
@@ -130,18 +129,13 @@ export interface CompactPlatformCard {
 }
 
 
-export function PlatformCardSection({ region, onRegion, counts, joinedCount, layout, onLayout, cards, nameOnly, keepRegion }: {
-  region: PlatformRegion
-  onRegion: (r: PlatformRegion) => void
-  counts: { cn: number; global: number }
+export function PlatformCardSection({ joinedCount, layout, onLayout, cards, nameOnly }: {
   joinedCount: number
   layout: PlatformLayout
   onLayout: (v: PlatformLayout) => void
   cards: CompactPlatformCard[]
   /** 696 积分自动化主页预览定版：只显示平台名称+箭头，无地区胶囊/计数/徽标/收益/账号数/自动状态 */
   nameOnly?: boolean
-  /** 698 账户池主页：名称-only 但保留下方国内/国外切换 */
-  keepRegion?: boolean
 }) {
   const rowRef = useRef<HTMLDivElement>(null)
   const [scrollState, setScrollState] = useState({ left: 0, max: 0, width: 0 })
@@ -150,21 +144,13 @@ export function PlatformCardSection({ region, onRegion, counts, joinedCount, lay
     if (!el) return
     setScrollState({ left: el.scrollLeft, max: el.scrollWidth - el.clientWidth, width: el.clientWidth })
   }
-  useEffect(() => { updateScroll() }, [layout, region, cards.length])
+  useEffect(() => { updateScroll() }, [layout, cards.length])
   const grid = layout === 'grid'
   const thumbW = scrollState.max > 4 ? Math.max(12, (scrollState.width / (scrollState.width + scrollState.max)) * 100) : 100
   const thumbL = scrollState.max > 4 ? (scrollState.left / scrollState.max) * (100 - thumbW) : 0
   return (
     <div>
       <div className="pp-head">
-        {(!nameOnly || keepRegion) && <div className="pp-seg" role="tablist" aria-label="分类">
-          <button role="tab" aria-selected={region === 'cn'} className={region === 'cn' ? 'on' : ''} onClick={() => onRegion('cn')}>
-            国内<span className="pp-n">{counts.cn}</span>
-          </button>
-          <button role="tab" aria-selected={region === 'global'} className={region === 'global' ? 'on' : ''} onClick={() => onRegion('global')}>
-            国外<span className="pp-n">{counts.global}</span>
-          </button>
-        </div>}
         {!nameOnly && <span className="pp-meta">{cards.length} 个平台 · <b>已接入 {joinedCount}</b></span>}
         <span style={{ marginLeft: 'auto', display: 'inline-flex', gap: 8, alignItems: 'center' }}>
           <div className="pp-seg" role="tablist" aria-label="排布方式">

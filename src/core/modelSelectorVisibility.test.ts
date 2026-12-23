@@ -38,10 +38,10 @@ beforeAll(() => {
 describe('modelSelectorVisibility672', () => {
   beforeEach(() => { localStorage.clear() })
 
-  it('清单国内 10 / 国外 2，与预览一致', () => {
+  it('716 国外模块删除：清单只剩国内 10，国际平台不再列', () => {
     expect(SELECTOR_PLATFORMS.filter(p => p.region === 'cn')).toHaveLength(10)
-    expect(SELECTOR_PLATFORMS.filter(p => p.region === 'intl').map(p => p.id))
-      .toEqual(['autoclaw-intl', 'qoder-intl'])
+    expect(SELECTOR_PLATFORMS.filter(p => p.region === 'intl')).toHaveLength(0)
+    expect(isOptionHiddenBySelector('qoder-intl:auto')).toBe(true)
   })
 
   it('默认全开，关掉后只挡该平台选项', () => {
@@ -55,10 +55,9 @@ describe('modelSelectorVisibility672', () => {
     expect(isOptionHiddenBySelector('marvis:auto')).toBe(false)
   })
 
-  it('AutoClaw 国内/国际同池：任一开显示、两站都关才隐藏', () => {
-    setSelectorPlatformVisible('autoclaw', false)
+  it('716 AutoClaw 只认国内开关', () => {
     expect(isOptionHiddenBySelector('autoclaw:auto')).toBe(false)
-    setSelectorPlatformVisible('autoclaw-intl', false)
+    setSelectorPlatformVisible('autoclaw', false)
     expect(isOptionHiddenBySelector('autoclaw:auto')).toBe(true)
   })
 

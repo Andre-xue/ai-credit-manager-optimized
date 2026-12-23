@@ -96,9 +96,9 @@ export function listPoolPickerAccounts(platform: PoolPickerPlatform, now = Date.
     })
   }
   if (platform === 'autoclaw') {
-    return listAutoclawAccounts().map(m => {
-      const base = accountDisplayName(platform, m.id, maskPhoneLabel(m.label))
-      const name = m.site === 'intl' && !base.includes('国际') ? `${base} · 国际` : base
+    // 716 国外模块删除：选择器账号卡只列国内账号，国际账号数据保留不展示
+    return listAutoclawAccounts().filter(m => m.site !== 'intl').map(m => {
+      const name = accountDisplayName(platform, m.id, maskPhoneLabel(m.label))
       if (accountDisabled(platform, m.id)) {
         return { id: m.id, name, balanceKey: '已停用', status: 'off' as const, disabled: true }
       }
