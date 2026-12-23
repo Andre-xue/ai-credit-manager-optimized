@@ -1681,10 +1681,13 @@ fn agent_agy_search_list_merged(existing: Option<&str>) -> Option<String> {
             if s.contains(AGY_SEARCH_LIST_DBNAME) { return Some(s.to_string()) }
             let key_pos = s.find("DLDBSearchList")?;
             let arr_end = s[key_pos..].find("</array>").map(|i| i + key_pos)?;
+            // v0.1.709：插入点退到 </array> 前的缩进 tab 之前，否则 dict 插在
+            // tab 与 </array> 之间、收尾缩进被吞（CI 首跑 lib 单测揪出）。
+            let insert_at = if arr_end > 0 && s.as_bytes()[arr_end - 1] == b'\t' { arr_end - 1 } else { arr_end };
             let mut out = String::with_capacity(s.len() + AGY_SEARCH_LIST_DICT.len());
-            out.push_str(&s[..arr_end]);
+            out.push_str(&s[..insert_at]);
             out.push_str(AGY_SEARCH_LIST_DICT);
-            out.push_str(&s[arr_end..]);
+            out.push_str(&s[insert_at..]);
             Some(out)
         }
     }
