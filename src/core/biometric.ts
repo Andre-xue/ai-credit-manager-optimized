@@ -1,3 +1,7 @@
+// 两套生物识别库并存原因（v0.1.708 DUP-05 记录）：@capgo/capacitor-native-biometric
+// 提供带生物识别门控的钥匙串存取（本文件 + persistentUnlock 保持解锁用）；
+// @aparajita/capacitor-biometric-auth 只做生物识别验证本身（openExternal 的
+// 敏感操作 step-up 用），不存凭据。能力不重叠，收敛到一套需安卓真机回归，暂缓。
 // 指纹/面容登录（仅安卓/iOS 原生端）：把云账号的账号+密码存进系统钥匙串
 // （Android Keystore / iOS Keychain），读取时必须先通过生物识别验证。
 // 密码不经过 localStorage、不进云同步；桌面/Web 端全部函数安全地返回不可用。

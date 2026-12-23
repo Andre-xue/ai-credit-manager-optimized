@@ -52,7 +52,7 @@ API_KEY = os.environ.get("DASHSCOPE_API_KEY", "").strip()
 WORKSPACE_ID = os.environ.get("WORKSPACE_ID", "").strip()
 TARGET_MODEL = os.environ.get("TARGET_MODEL", "cosyvoice-v3.5-flash").strip() or "cosyvoice-v3.5-flash"
 
-VOLC_API_KEY = os.environ.get("VOLC_API_KEY", "").strip()
+VOLC_API_KEY = (os.environ.get("VOLC_API_KEY", "") or os.environ.get("VOLC_ACCESS_TOKEN", "")).strip()  # v0.1.708 BUG-05 兼容旧文档变量名
 VOLC_APP_ID = os.environ.get("VOLC_APP_ID", "").strip()
 VOLC_CLONE_ENDPOINT = os.environ.get("VOLC_CLONE_ENDPOINT", "https://openspeech.bytedance.com/api/v3/tts/voice_clone").strip()
 VOLC_TTS_ENDPOINT = os.environ.get("VOLC_TTS_ENDPOINT", "https://openspeech.bytedance.com/api/v1/tts").strip()
@@ -263,131 +263,109 @@ def _synthesize(voice_id, text):
     return _download_bytes(url)
 
 
+# ---------------- 共享请求核心（v0.1.708 DUP-02/BUG-06 合并）----------------
+# app.py（自定义运行时 HTTP Server）与 index.py（内置运行时 WSGI）共用这一份
+# 业务逻辑，入口只做协议适配；火山/百炼两条路径两边一致，不再分叉维护。
+
+def _err_body(message):
+    return json.dumps({"error": str(message)[:500]}, ensure_ascii=False).encode("utf-8")
+
+
+def handle_request(method, path, query, secret_header, raw_body):
+    """返回 (status:int, content_type:str, body:bytes)。query 为 parse_qs 结果。"""
+    method = (method or "GET").upper()
+    path = (path or "/").rstrip("/") or "/"
+    if method == "OPTIONS":
+        return 200, "application/json; charset=utf-8", b"{}"
+    # 鉴权（v0.1.535 引入，v0.1.572 收口）：未设置 PROXY_SECRET 一律 503；
+    # 已设置时必须带对的 X-Proxy-Secret，否则 401。
+    if not PROXY_SECRET:
+        return 503, "application/json; charset=utf-8", _err_body(
+            "服务未配置：服务端未设置 PROXY_SECRET，代理拒绝服务。请在函数计算控制台设置 PROXY_SECRET，并在 App「设置 → 语音」代理模式里填同一串。")
+    if not _secret_ok(secret_header):
+        return 401, "application/json; charset=utf-8", _err_body(
+            "未授权：缺少或错误的 X-Proxy-Secret（服务端已设置 PROXY_SECRET，请在 App 语音设置里填同一串代理密钥）")
+
+    def ready(provider):
+        if provider == "volcengine":
+            return None if VOLC_API_KEY else (500, "服务端未配置 VOLC_API_KEY（或旧名 VOLC_ACCESS_TOKEN）")
+        return None if API_KEY else (500, "服务端未配置 DASHSCOPE_API_KEY")
+
+    try:
+        if path == "/clone" and method == "POST":
+            try:
+                body = json.loads((raw_body or b"").decode("utf-8"))
+            except Exception:
+                return 400, "application/json; charset=utf-8", _err_body("请求体不是合法 JSON")
+            provider = (body.get("provider") or "").strip()
+            bad = ready(provider)
+            if bad:
+                return bad[0], "application/json; charset=utf-8", _err_body(bad[1])
+            audio = body.get("audio", "")
+            if not isinstance(audio, str) or not audio.startswith("data:"):
+                return 400, "application/json; charset=utf-8", _err_body("audio 需为 data URI（data:audio/...;base64,...）")
+            if provider == "volcengine":
+                voice_id = _volc_create_voice(audio, body.get("mime") or "audio/wav", body.get("name") or "cloned")
+            else:
+                voice_id = _create_voice(audio)
+            return 200, "application/json; charset=utf-8", json.dumps(
+                {"voiceId": voice_id}, ensure_ascii=False).encode("utf-8")
+
+        if path in ("/synthesize", "/voice") and method == "GET":
+            voice = (query.get("voice") or [""])[0]
+            text = (query.get("text") or [""])[0]
+            provider = (query.get("provider") or [""])[0].strip()
+            if not voice:
+                return 400, "application/json; charset=utf-8", _err_body("缺少 voice 参数")
+            if path == "/voice" and not text:
+                text = "你好，这是声音克隆的试听。"
+            if not text:
+                return 400, "application/json; charset=utf-8", _err_body("缺少 text 参数")
+            bad = ready(provider)
+            if bad:
+                return bad[0], "application/json; charset=utf-8", _err_body(bad[1])
+            audio_bytes = _volc_synthesize(voice, text) if provider == "volcengine" else _synthesize(voice, text)
+            return 200, "audio/wav", audio_bytes
+
+        return 404, "application/json; charset=utf-8", _err_body("未知路径: " + path)
+    except _ClientError as e:
+        return 500, "application/json; charset=utf-8", _err_body(str(e))
+    except Exception as e:
+        rid = _log_internal_error(path, e)
+        return 500, "application/json; charset=utf-8", _err_body("服务处理失败，请稍后重试（请求ID %s）" % rid)
+
+
 class Handler(BaseHTTPRequestHandler):
+    """自定义运行时入口：只做 HTTP 协议适配，业务走 handle_request。"""
     protocol_version = "HTTP/1.1"
 
-    def _cors(self):
-        self.send_header("Access-Control-Allow-Origin", _cors_origin(self.headers.get("Origin")))
-        self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
-        self.send_header("Access-Control-Allow-Headers", "Content-Type, X-Proxy-Secret")
-
-    def _auth(self):
-        """v0.1.572：未设置 PROXY_SECRET 时一律 503 拒绝服务（不再无鉴权放行）；
-        已设置时校验 X-Proxy-Secret（常量时间比较），不符回 401 并返回 False。"""
-        if not PROXY_SECRET:
-            self._error("服务未配置：服务端未设置 PROXY_SECRET，代理拒绝服务。请在函数计算控制台设置 PROXY_SECRET，并在 App「设置 → 语音」代理模式里填同一串。", 503)
-            return False
-        if _secret_ok(self.headers.get("X-Proxy-Secret")):
-            return True
-        self._error("未授权：缺少或错误的 X-Proxy-Secret（服务端已设置 PROXY_SECRET，请在 App 语音设置里填同一串代理密钥）", 401)
-        return False
-
-    def _json(self, obj, status=200):
-        body = json.dumps(obj, ensure_ascii=False).encode("utf-8")
-        self.send_response(status)
-        self._cors()
-        self.send_header("Content-Type", "application/json; charset=utf-8")
-        self.send_header("Content-Length", str(len(body)))
-        self.end_headers()
-        self.wfile.write(body)
-
-    def _audio(self, data):
-        self.send_response(200)
-        self._cors()
-        self.send_header("Content-Type", "audio/wav")
-        self.send_header("Content-Length", str(len(data)))
-        self.end_headers()
-        self.wfile.write(data)
-
-    def _error(self, message, status=500):
-        self._json({"error": str(message)[:500]}, status)
-
-    def _ready(self, provider=""):
-        if provider == "volcengine":
-            if not VOLC_API_KEY:
-                self._error("服务端未配置 VOLC_API_KEY", 500)
-                return False
-            return True
-        if not API_KEY:
-            self._error("服务端未配置 DASHSCOPE_API_KEY", 500)
-            return False
-        return True
-
-    def do_OPTIONS(self):
-        self.send_response(200)
-        self._cors()
-        self.send_header("Content-Length", "0")
-        self.end_headers()
-
-    def do_POST(self):
-        if not self._auth():
-            return
-        path = urlparse(self.path).path.rstrip("/")
-        if path != "/clone":
-            self._error("未知路径: " + path, 404)
-            return
+    def _dispatch(self, method):
+        parsed = urlparse(self.path)
         try:
             length = int(self.headers.get("Content-Length") or 0)
         except ValueError:
             length = 0
         raw = self.rfile.read(length) if length else b""
-        try:
-            body = json.loads(raw.decode("utf-8"))
-        except Exception:
-            self._error("请求体不是合法 JSON", 400)
-            return
-        provider = (body.get("provider") or "").strip()
-        if not self._ready(provider):
-            return
-        audio = body.get("audio", "")
-        if not isinstance(audio, str) or not audio.startswith("data:"):
-            self._error("audio 需为 data URI（data:audio/...;base64,...）", 400)
-            return
-        try:
-            if provider == "volcengine":
-                voice_id = _volc_create_voice(audio, body.get("mime") or "audio/wav", body.get("name") or "cloned")
-            else:
-                voice_id = _create_voice(audio)
-            self._json({"voiceId": voice_id})
-        except _ClientError as e:
-            self._error(str(e))
-        except Exception as e:
-            rid = _log_internal_error("/clone", e)
-            self._error("服务处理失败，请稍后重试（请求ID %s）" % rid)
+        status, ctype, body = handle_request(
+            method, parsed.path, parse_qs(parsed.query),
+            self.headers.get("X-Proxy-Secret"), raw)
+        self.send_response(status)
+        self.send_header("Access-Control-Allow-Origin", _cors_origin(self.headers.get("Origin")))
+        self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+        self.send_header("Access-Control-Allow-Headers", "Content-Type, X-Proxy-Secret")
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_OPTIONS(self):
+        self._dispatch("OPTIONS")
+
+    def do_POST(self):
+        self._dispatch("POST")
 
     def do_GET(self):
-        if not self._auth():
-            return
-        parsed = urlparse(self.path)
-        path = parsed.path.rstrip("/")
-        query = parse_qs(parsed.query)
-        if path not in ("/synthesize", "/voice"):
-            self._error("未知路径: " + path, 404)
-            return
-        voice = (query.get("voice") or [""])[0]
-        text = (query.get("text") or [""])[0]
-        provider = (query.get("provider") or [""])[0].strip()
-        if not voice:
-            self._error("缺少 voice 参数", 400)
-            return
-        if path == "/voice" and not text:
-            text = "你好，这是声音克隆的试听。"
-        if not text:
-            self._error("缺少 text 参数", 400)
-            return
-        if not self._ready(provider):
-            return
-        try:
-            if provider == "volcengine":
-                audio_bytes = _volc_synthesize(voice, text)
-            else:
-                audio_bytes = _synthesize(voice, text)
-            self._audio(audio_bytes)
-        except _ClientError as e:
-            self._error(str(e))
-        except Exception as e:
-            rid = _log_internal_error("/synthesize", e)
-            self._error("服务处理失败，请稍后重试（请求ID %s）" % rid)
+        self._dispatch("GET")
 
     def log_message(self, fmt, *args):
         pass  # 减少日志噪声

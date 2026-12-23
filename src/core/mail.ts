@@ -1,7 +1,7 @@
 // 邮箱工具（v0.1.436，一期，仅桌面端）：多平台多账户统一收件箱。
 // 架构：桌面 Rust 只做 IMAP 传输（连接/命令往返/IDLE 事件，见 desktop/src-tauri/src/mail_imap.rs），
 // 协议解析（LIST/FETCH/MIME）、分类、存储都在本文件，方便用假服务器报文回归测试。
-// 凭据用保险箱主密码加密、只存本机 localStorage（与 WorkBuddy 账号池同等待遇），不进云同步。
+// 凭据用设备密钥加密（encryptLocalSecret，v0.1.708 DUP-09 注释对齐实现）、只存本机，不进云同步。
 // 同步方式如实标注：服务器支持 IDLE → 实时推送；不支持 → 轮询；连接失败显示服务器原文。
 
 import DOMPurify from 'dompurify'

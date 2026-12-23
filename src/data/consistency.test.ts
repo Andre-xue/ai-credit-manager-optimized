@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest'
+import { readFileSync } from 'node:fs'
 import { PROVIDERS } from './providers'
 import { BENEFITS } from './benefits'
 import { DEFAULT_UNIT_PRICES } from '../core/value'
@@ -45,5 +46,11 @@ describe('平台数据一致性', () => {
     expect(wb?.checkinUrl).toBe('https://www.workbuddy.cn/')
     expect(db?.dailyCheckin).toBe(true)
     expect(db?.checkinUrl).toBe('https://www.doubao.com/')
+  })
+  it('小程序平台目录 id 集合与 Web 端一致（BUG-12）', () => {
+    const mini = readFileSync('miniapp/utils/providers.js', 'utf8')
+    const miniIds = [...mini.matchAll(/\{ id:'([^']+)'/g)].map(m => m[1])
+    expect(new Set(miniIds).size).toBe(miniIds.length)
+    expect([...miniIds].sort()).toEqual(PROVIDERS.map(p => p.id).sort())
   })
 })

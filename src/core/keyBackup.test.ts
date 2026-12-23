@@ -85,3 +85,23 @@ describe('桌面二进制写入参数名契约（v0.1.309 回归）', () => {
     }
   })
 })
+
+describe('TXT 备份明文/密文只认 format（v0.1.708 BUG-08）', () => {
+  it('明文 TXT 中非 sk- 开头的 Key 仍按明文解析', async () => {
+    const backup = await buildKeyBackup(makeState(), ['a1'], 'plain', 'pwd')
+    const parsed = parseKeyBackup(serializeKeyBackup(backup, 'txt'))
+    expect(parsed!.format).toBe('plain')
+    expect(parsed!.accounts[0].apiKey).toBe('plain:enc1')
+    expect(parsed!.accounts[0].encryptedKey).toBeUndefined()
+  })
+
+  it('密文 TXT 中 sk- 开头的密文字段不被误判明文', async () => {
+    const st = makeState()
+    st.accounts[0].encryptedKey = 'sk-ciphertext-lookalike'
+    const backup = await buildKeyBackup(st, ['a1'], 'cipher')
+    const parsed = parseKeyBackup(serializeKeyBackup(backup, 'txt'))
+    expect(parsed!.format).toBe('cipher')
+    expect(parsed!.accounts[0].encryptedKey).toBe('sk-ciphertext-lookalike')
+    expect(parsed!.accounts[0].apiKey).toBeUndefined()
+  })
+})

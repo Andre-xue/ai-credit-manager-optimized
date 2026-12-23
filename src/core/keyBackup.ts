@@ -320,7 +320,7 @@ export function parseKeyBackup(text: string): KeyBackupFile | null {
   if (raw.includes('[account]') || raw.startsWith('# AI 魔方密钥备份') || raw.startsWith('# AI 积分管家密钥备份')) {
     const meta: Record<string, unknown> = {}
     let vault: VaultSyncMaterial | undefined
-    const accounts: KeyBackupItem[] = []
+    const rawAccounts: Record<string, unknown>[] = []
     let current: Record<string, unknown> | null = null
     let section: 'meta' | 'vault' | 'account' = 'meta'
     const parseVal = (s: string) => { try { return JSON.parse(s) } catch { return s } }
@@ -328,7 +328,7 @@ export function parseKeyBackup(text: string): KeyBackupFile | null {
       if (!line || line.startsWith('#')) continue
       if (line === '[vault]') { section = 'vault'; vault = {} as VaultSyncMaterial; continue }
       if (line === '[account]') {
-        if (current) accounts.push(fromTxtAccount(current))
+        if (current) rawAccounts.push(current)
         current = {}; section = 'account'; continue
       }
       const eq = line.indexOf('=')
@@ -338,7 +338,10 @@ export function parseKeyBackup(text: string): KeyBackupFile | null {
       else if (section === 'account' && current) current[key] = val
       else meta[key] = val
     }
-    if (current) accounts.push(fromTxtAccount(current))
+    if (current) rawAccounts.push(current)
+    // v0.1.708（BUG-08）：明文/密文只认文件头 format，不再用 sk- 前缀猜
+    // （非 sk- 明文会被当密文、sk- 开头的密文字段会被当明文）。
+    const accounts = rawAccounts.map(r => fromTxtAccount(r, meta.format === 'plain'))
     if (!accounts.length || meta.kind !== 'acm-key-backup') return null
     return {
       kind: 'acm-key-backup', version: 1 as const,
@@ -351,14 +354,13 @@ export function parseKeyBackup(text: string): KeyBackupFile | null {
   return null
 }
 
-function fromTxtAccount(r: Record<string, unknown>): KeyBackupItem {
+function fromTxtAccount(r: Record<string, unknown>, isPlain: boolean): KeyBackupItem {
   const account: Account = {
     id: String(r.id ?? ''), providerId: String(r.providerId ?? ''), label: String(r.label ?? ''),
     mode: String(r.mode ?? 'api') as Account['mode'], apiUrl: String(r.apiUrl ?? '') || undefined,
     note: String(r.note ?? '') || undefined, keyFingerprint: String(r.keyFingerprint ?? '') || undefined,
     createdAt: String(r.accCreatedAt ?? ''), updatedAt: String(r.accUpdatedAt ?? ''),
   }
-  const isPlain = r.format === 'plain' || String(r.key ?? '').startsWith('sk-')
   if (!isPlain) account.encryptedKey = String(r.key ?? '') || undefined
   return {
     account,

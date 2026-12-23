@@ -2,12 +2,12 @@
 
 把代理部署成阿里云函数计算的 **HTTP 函数**，App 的「语音配置 → 第三方语音服务配置」填这个函数的 HTTPS 地址即可。API Key 只存在云端，不进 App、不进聊天记录。
 
-**两个代码文件，按运行时二选一（不要都传）：**
+**一份共享核心、两个入口（v0.1.708 合并，百炼+火山两边一致）：**
 
-| 你选的运行时 | 用哪个文件 | 说明 |
+| 你选的运行时 | 上传哪些文件 | 说明 |
 |---|---|---|
 | **自定义运行时 / Python 3.10**（控制台常见默认，需启动命令+监听端口） | **`app.py`** ✅ 推荐 | 自带 HTTP Server，启动命令 `python3 app.py`，端口 `9000`，纯标准库无需依赖 |
-| 内置运行时 / Python 3.10（WSGI，入口 `index.handler`） | `index.py` | 仅当创建函数时选的是内置运行时才用 |
+| 内置运行时 / Python 3.10（WSGI，入口 `index.handler`） | `app.py` + `index.py` 两个都传 | `index.py` 只是 WSGI 适配层，业务逻辑在 `app.py` 的 `handle_request` |
 
 ## 前置条件
 
@@ -75,7 +75,7 @@
 
 同一份 `app.py` 已支持火山引擎，通过请求里的 `provider` 字段自动分派：
 - `provider=aliyun` 或留空 → 阿里云百炼（原逻辑，需 `DASHSCOPE_API_KEY`）
-- `provider=volcengine` → 火山引擎（需 `VOLC_APP_ID` + `VOLC_ACCESS_TOKEN`）
+- `provider=volcengine` → 火山引擎（需 `VOLC_API_KEY`，旧名 `VOLC_ACCESS_TOKEN` 仍兼容；`VOLC_APP_ID` 可选）
 
 App 端在「语音配置 → 第三方语音服务配置」里把 **provider 选 volcengine**、端点填这个函数的地址即可，克隆/合成链路与百炼完全一致。
 
@@ -87,12 +87,12 @@ App 端在「语音配置 → 第三方语音服务配置」里把 **provider �
 
    | 变量名 | 值 | 说明 |
    |---|---|---|
-   | `VOLC_APP_ID` | 你的 APP ID | 必填 |
-   | `VOLC_ACCESS_TOKEN` | 你的 Access Token | 必填 |
-   | `VOLC_CLONE_ENDPOINT` | `https://openspeech.bytedance.com/api/v1/vc/submit` | 可选；音色训练端点，火山接口调整时改这里 |
+   | `VOLC_API_KEY` | 你的 API Key | 必填（旧名 `VOLC_ACCESS_TOKEN` 仍兼容） |
+   | `VOLC_APP_ID` | 你的 APP ID | 可选；合成接口可能用到，留空用 KEY 兼作 appid |
+   | `VOLC_CLONE_ENDPOINT` | `https://openspeech.bytedance.com/api/v3/tts/voice_clone` | 可选；音色训练端点（默认即此值），火山接口调整时改这里 |
    | `VOLC_TTS_ENDPOINT` | `https://openspeech.bytedance.com/api/v1/tts` | 可选；语音合成端点 |
    | `VOLC_TTS_CLUSTER` | `volcano_icl` | 可选；合成集群，按你开通的服务填 |
 
 4. 重新部署函数，App 端 provider 选 `volcengine` 即可克隆与合成。
 
-> 注意：火山声音复刻有多个产品形态（豆包语音 HTTP API / RTC TrainTTSVoiceType 等），端点与请求体各不相同。本实现采用豆包语音 `vc/submit` + `tts` 的通用结构，并通过上面两个 `*_ENDPOINT` 环境变量做成可配置——若你的控制台给出的端点/字段不同，改环境变量或按文档调整 `app.py` 里 `_volc_create_voice` / `_volc_synthesize` 的 payload 即可，无需改 App。**本分支无密钥环境，未做真实 API 联调，请开通后按实际返回校准。**
+> 注意：火山声音复刻有多个产品形态（豆包语音 HTTP API / RTC TrainTTSVoiceType 等），端点与请求体各不相同。本实现采用豆包语音 `api/v3/tts/voice_clone`（克隆）+ `api/v1/tts`（合成）的结构，并通过上面两个 `*_ENDPOINT` 环境变量做成可配置——若你的控制台给出的端点/字段不同，改环境变量或按文档调整 `app.py` 里 `_volc_create_voice` / `_volc_synthesize` 的 payload 即可，无需改 App。**本分支无密钥环境，未做真实 API 联调，请开通后按实际返回校准。**

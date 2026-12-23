@@ -1,13 +1,13 @@
 {
   "name": "ai-credit-manager",
   "private": true,
-  "version": "0.1.707",
+  "version": "0.1.708",
   "type": "module",
   "description": "AI 魔方 - 本地优先的 AI 资源管家 + 本机 Agent 工作台，管理账户、额度、用量与 API Key，并调度本机 Agent 执行任务",
   "scripts": {
-    "dev": "vite --host 0.0.0.0",
+    "dev": "vite",
     "build": "tsc -b && vite build",
-    "preview": "vite preview --host 0.0.0.0",
+    "preview": "vite preview",
     "typecheck": "tsc -b --pretty",
     "test": "vitest run",
     "test:watch": "vitest"

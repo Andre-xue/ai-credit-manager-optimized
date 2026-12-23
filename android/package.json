@@ -1,6 +1,6 @@
 {
   "name": "ai-credit-manager-android",
-  "version": "0.1.0",
+  "version": "0.1.708",
   "private": true,
   "description": "安卓端 - 复用 Web 构建产物，通过 Capacitor 打包",
   "scripts": {

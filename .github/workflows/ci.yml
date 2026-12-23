@@ -30,14 +30,19 @@ jobs:
       - name: Type check & build
         run: npm run build
 
+      - name: Version consistency (BUG-09)
+        run: node scripts/check-version-consistency.mjs
+
+      # v0.1.708（BUG-14）：小程序全部一方脚本语法检查（vendor 第三方除外）
       - name: Validate miniapp syntax
         run: |
-          for f in miniapp/app.js miniapp/utils/providers.js \
-                   miniapp/pages/index/index.js miniapp/pages/detail/detail.js \
-                   miniapp/pages/settings/settings.js; do
-            node --check "$f"
-          done
+          find miniapp -name '*.js' -not -path 'miniapp/vendor/*' -print0 |
+            while IFS= read -r -d '' f; do node --check "$f"; done
           echo "Miniapp JS syntax OK"
+
+      # v0.1.708（BUG-14）：TTS 代理鉴权/未配置路径单测
+      - name: TTS proxy tests
+        run: python3 -m unittest discover -s tts-proxy -p 'test_*.py' -v
 
   docker-build:
     runs-on: ubuntu-latest
@@ -107,6 +112,11 @@ jobs:
       - name: Run mail TLS integration test
         working-directory: desktop/src-tauri
         run: cargo test --test mail_tls_integration -- --nocapture
+
+      # v0.1.708（BUG-14）：lib.rs 单元测试进 CI（此前只跑集成测试）
+      - name: Run Rust lib unit tests
+        working-directory: desktop/src-tauri
+        run: cargo test --lib
 
   # v0.1.462 新增：翻译助手 macOS 预检 FFI 集成测试
   # （tests/translator_ffi_integration.rs）。Ethan 实机点开翻译助手整个 App

@@ -1,6 +1,6 @@
 [package]
 name = "ai-credit-manager"
-version = "0.1.171"
+version = "0.1.708"
 description = "AI 积分管家 - 桌面端"
 authors = ["you"]
 edition = "2021"

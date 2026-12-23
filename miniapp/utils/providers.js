@@ -1,4 +1,5 @@
-// 平台目录 —— 与 Web 端 src/data/providers.ts 保持一致
+// 平台目录 —— 与 Web 端 src/data/providers.ts 保持一致（v0.1.708 BUG-12 补齐 62 个，
+// 一致性由 src/data/consistency.test.ts 比对 id 集合守住；DUP-03 生成化暂缓见报告汇总）
 // 仅官方域名链接；小程序不做任何自动化外部操作
 const PROVIDERS = [
   { id:'openai', name:'OpenAI', short:'OpenAI', cat:'文本大模型', url:'https://platform.openai.com/usage', checkin:'', color:'#10a37f', initials:'OA', note:'官方 Usage API 可用（需 Admin Key），仅只读查询。' },
@@ -52,7 +53,17 @@ const PROVIDERS = [
   { id:'canva', name:'Canva AI', short:'Canva', cat:'设计工具', url:'https://www.canva.com/', checkin:'', color:'#00c4cc', initials:'CV', note:'在线设计工具，Magic Studio AI 功能。' },
   { id:'adobe', name:'Adobe Firefly', short:'Firefly', cat:'设计工具', url:'https://www.adobe.com/', checkin:'', color:'#ff0000', initials:'AF', note:'Adobe 生成式 AI，订阅查看生成额度。' },
   { id:'voyage', name:'Voyage AI', short:'Voyage', cat:'嵌入向量', url:'https://dashboard.voyageai.com/', checkin:'', color:'#8b5cf6', initials:'VA', note:'高质量嵌入与重排序模型。' },
-  { id:'jina', name:'Jina AI', short:'Jina', cat:'嵌入向量', url:'https://jina.ai/', checkin:'', color:'#0ea5e9', initials:'JA', note:'嵌入、重排序与网页读取 API。' }
+  { id:'jina', name:'Jina AI', short:'Jina', cat:'嵌入向量', url:'https://jina.ai/', checkin:'', color:'#0ea5e9', initials:'JA', note:'嵌入、重排序与网页读取 API。' },
+  { id:'tencent', name:'腾讯云混元', short:'混元', cat:'文本大模型', url:'https://console.cloud.tencent.com/tokenhub', checkin:'', color:'#0052d9', initials:'腾', note:'腾讯云混元大模型，控制台查看用量。' },
+  { id:'inferbase', name:'Inferbase', short:'Inferbase', cat:'文本大模型', url:'https://inferbase.ai/docs/observability/usage', checkin:'', color:'#0ea5e9', initials:'IB', note:'外接型免费模型服务，控制台查看用量。' },
+  { id:'oneai', name:'One AI API Key', short:'One AI', cat:'文本大模型', url:'https://oneaiapikey.com/', checkin:'', color:'#0891b2', initials:'OK', note:'外接型免费模型服务。' },
+  { id:'anyapi', name:'AnyAPI.ai', short:'AnyAPI', cat:'文本大模型', url:'https://anyapi.ai/', checkin:'', color:'#4f46e5', initials:'AA', note:'外接型免费模型服务。' },
+  { id:'moma', name:'移动云 MoMA', short:'MoMA', cat:'文本大模型', url:'https://ecloud.10086.cn/api/page/maas/moma/apiKeyManage', checkin:'', color:'#0b7ac0', initials:'MM', note:'移动云模型广场，控制台查看额度。' },
+  { id:'tokenrouter', name:'TokenRouter', short:'TokenRouter', cat:'文本大模型', url:'https://tokenrouter.com/', checkin:'', color:'#7c3aed', initials:'TR', note:'外接型免费模型服务。' },
+  { id:'local-ollama', name:'Ollama（本地）', short:'Ollama', cat:'本地服务', url:'https://ollama.com/', checkin:'', color:'#ffffff', initials:'OL', note:'本地模型服务，桌面端开关控制。' },
+  { id:'local-comfyui', name:'ComfyUI（本地）', short:'ComfyUI', cat:'本地服务', url:'https://github.com/comfyanonymous/ComfyUI', checkin:'', color:'#1f9e7a', initials:'CF', note:'本地生图服务，桌面端开关控制。' },
+  { id:'custom-endpoint', name:'自定义端点（OpenAI 兼容）', short:'自定义端点', cat:'文本大模型', url:'', checkin:'', color:'#64748b', initials:'自', note:'任意 OpenAI 兼容网关，填服务地址接入。' },
+  { id:'voice-config', name:'语音配置（APP）', short:'语音配置', cat:'语音音频', url:'https://bailian.console.aliyun.com/?tab=model#/api-key', checkin:'', color:'#7c5cff', initials:'VC', note:'App 语音服务配置入口。' }
 ]
 
 const PROVIDER_MAP = {}

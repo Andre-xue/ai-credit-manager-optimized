@@ -2,7 +2,7 @@
   "description": "AI 积分管家 - 轻量查询与签到提醒（合规版：不自动化外部操作）",
   "packOptions": { "ignore": [] },
   "setting": {
-    "urlCheck": false,
+    "urlCheck": true,
     "es6": true,
     "postcss": true,
     "minified": true,
