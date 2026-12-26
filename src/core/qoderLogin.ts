@@ -169,7 +169,7 @@ async function qoderUserInfo(id: QoderPlatformId, token: string): Promise<{ user
   const res = await httpCall('GET', `${SITES[id].openapi}/api/v1/userinfo`, {
     accept: 'application/json', authorization: `Bearer ${token}`,
     'cosy-clienttype': '10', 'user-agent': 'Qoder',
-  })
+  }, undefined, { directFallback: true })
   const json = parseJson(res.text) ?? {}
   const s = (v: unknown) => (typeof v === 'string' ? v : '')
   return { userId: s(json.id), name: s(json.name) || s(json.username), email: s(json.email) }

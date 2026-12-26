@@ -518,7 +518,7 @@ export async function refreshAutoclawWallet(id: string): Promise<AutoclawWallet>
         Accept: 'application/json',
         'x-app-id': APP_ID, 'x-timestamp': ts, 'x-sign': autoclawSign(ts), 'x-source-id': SOURCE_ID,
       }
-      return httpCall('GET', `${siteOf(sec.site).apiBase}/agent-assetmgr/api/v2/wallets?biz_app_id=${SOURCE_ID}`, headers)
+      return httpCall('GET', `${siteOf(sec.site).apiBase}/agent-assetmgr/api/v2/wallets?biz_app_id=${SOURCE_ID}`, headers, undefined, { directFallback: true })
     }
     let res = await fetchWallet(secret)
     // 401 先自动续期重试一次（651），续不上才判需重登
@@ -585,10 +585,10 @@ export async function fetchAutoclawCatalogModels(): Promise<{ id: string; name: 
     try {
       let secret = await ensureFresh(meta.id)
       const url = `${siteOf(secret.site).apiBase}/autoclaw-proxy/proxy/autoclaw-model-config`
-      let res = await httpCall('GET', url, apiHeaders(secret))
+      let res = await httpCall('GET', url, apiHeaders(secret), undefined, { directFallback: true })
       if (res.status === 401 && secret.refreshToken) {
         secret = await refreshSecret(meta.id, secret)
-        res = await httpCall('GET', url, apiHeaders(secret))
+        res = await httpCall('GET', url, apiHeaders(secret), undefined, { directFallback: true })
       }
       if (res.status !== 200) { lastError = `HTTP ${res.status}`; continue }
       const remote = parseAutoclawCatalog(parseJson(res.text))

@@ -406,7 +406,7 @@ export async function poolModels(pwd?: string, force = false): Promise<WbModel[]
     ]
     for (const [url, headers] of attempts) {
       try {
-        const res = await httpCall('GET', url, headers)
+        const res = await httpCall('GET', url, headers, undefined, { directFallback: true })
         if (res.status >= 400) continue
         const body = parseJson(res.text)
         const payload = (body?.data && typeof body.data === 'object' ? body.data : body) as
@@ -446,7 +446,7 @@ export async function poolCredits(pwd?: string): Promise<PoolCreditInfo[]> {
         PageNumber: 1, PageSize: 100, ProductCode: 'p_tcaca', Status: [0, 3],
         PackageEndTimeRangeBegin: fmt(now),
         PackageEndTimeRangeEnd: fmt(new Date(now.getTime() + 365 * 101 * 86400_000)),
-      }))
+      }), { directFallback: true })  // 720: 积分查询只读开兜底
       if (res.status >= 400) { out.push({ meta, error: `积分查询 HTTP ${res.status}` }); continue }
       const summary = parseCreditPackages(parseJson(res.text))
       // 699：解析出 0 不覆盖已有正余额缓存（字段形态变化时假 0 不冲真余额）

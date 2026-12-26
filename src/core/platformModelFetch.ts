@@ -114,7 +114,7 @@ export async function fetchLingxiModels(): Promise<FetchedModel[]> {
     accept: 'application/json', 'content-type': 'application/json',
     referer: 'https://lingxi.wps.cn/', cookie,
     'user-agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Lingxi/1.3.47 Chrome/132.0.0.0 Electron/40.8.2 Safari/537.36',
-  })
+  }, undefined, { directFallback: true })
   if (res.status !== 200) throw new Error(`灵犀模型目录没拉到（HTTP ${res.status}）`)
   const models = parseLingxiPlans(parseJson(res.text))
   if (!models.length) throw new Error('灵犀模型目录为空')
@@ -136,14 +136,14 @@ export async function fetchDumateModels(): Promise<FetchedModel[]> {
     cookie,
   }
   if (csrf) headers.csrftoken = csrf
-  const tokRes = await httpCall('GET', 'https://console.bce.baidu.com/api/dumate/app/token/get', headers)
+  const tokRes = await httpCall('GET', 'https://console.bce.baidu.com/api/dumate/app/token/get', headers, undefined, { directFallback: true })
   const tokBody = parseJson(tokRes.text)
   const result = (tokBody?.result ?? tokBody?.data ?? {}) as Json
   const token = String(result.token ?? tokBody?.token ?? '')
   if (!token) throw new Error(`DuMate 换 token 失败（HTTP ${tokRes.status}）`)
   const res = await httpCall('GET', 'https://dumate-svc.baidu.com/gateway/apis/v1/models', {
     accept: 'application/json', authorization: `Bearer ${token}`,
-  })
+  }, undefined, { directFallback: true })
   if (res.status !== 200) throw new Error(`DuMate 模型目录没拉到（HTTP ${res.status}）`)
   const models = parseOpenAiCatalog(parseJson(res.text))
   if (!models.length) throw new Error('DuMate 模型目录为空')
@@ -201,7 +201,7 @@ export async function fetchXiaohuanxiongModels(): Promise<FetchedModel[]> {
     cookie, 'x-client-platform': 'web', 'x-raccoon-language': 'zh-CN',
   }
   if (token) headers.authorization = `Bearer ${token}`
-  const res = await httpCall('GET', 'https://xiaohuanxiong.com/api/web/llm/v2/model_catalog', headers)
+  const res = await httpCall('GET', 'https://xiaohuanxiong.com/api/web/llm/v2/model_catalog', headers, undefined, { directFallback: true })
   if (res.status !== 200) throw new Error(`小浣熊模型目录没拉到（HTTP ${res.status}）`)
   const models = parseXiaohuanxiongCatalog(parseJson(res.text))
   if (!models.length) throw new Error('小浣熊模型目录为空')
@@ -265,7 +265,7 @@ export async function fetchQoderModels(platform: 'qoder-cn' | 'qoder-intl'): Pro
         const res = await httpCall('GET', `${base}${path}`, {
           accept: 'application/json', authorization: `Bearer ${token}`,
           'cosy-clienttype': '10', 'user-agent': 'Qoder',
-        })
+        }, undefined, { directFallback: true })
         if (res.status !== 200) { lastError = `HTTP ${res.status}`; continue }
         const models = parseOpenAiCatalog(parseJson(res.text))
         if (models.length) return models
@@ -277,7 +277,7 @@ export async function fetchQoderModels(platform: 'qoder-cn' | 'qoder-intl'): Pro
   } catch (e) { lastError = e instanceof Error ? e.message : String(e) }
   // 2) 官方文档模型选择器页（公开、带倍率）
   try {
-    const res = await httpCall('GET', QODER_DOCS[platform], { accept: 'text/html' })
+    const res = await httpCall('GET', QODER_DOCS[platform], { accept: 'text/html' }, undefined, { directFallback: true })
     if (res.status === 200) {
       const models = parseQoderDocsModels(res.text)
       if (models.length >= 3) return models
@@ -325,7 +325,7 @@ export async function fetchMinimaxModels(sessionPwd?: string): Promise<FetchedMo
       for (const url of ['https://api.minimax.cn/v1/models', 'https://api.minimaxi.com/v1/models']) {
         const res = await httpCall('GET', url, {
           accept: 'application/json', authorization: `Bearer ${cred.accessToken}`,
-        })
+        }, undefined, { directFallback: true })
         if (res.status !== 200) { lastError = `HTTP ${res.status}`; continue }
         const models = parseOpenAiCatalog(parseJson(res.text))
           .filter(m => !/hailuo|h3|speech|image|music/i.test(m.id))
@@ -336,7 +336,7 @@ export async function fetchMinimaxModels(sessionPwd?: string): Promise<FetchedMo
   }
   // 2) 官方文档模型列表页（公开、随上架更新，语言模型节）
   try {
-    const res = await httpCall('GET', 'https://platform.minimax.cn/docs/faq/models.md', { accept: 'text/markdown' })
+    const res = await httpCall('GET', 'https://platform.minimax.cn/docs/faq/models.md', { accept: 'text/markdown' }, undefined, { directFallback: true })
     if (res.status === 200) {
       const models = parseMinimaxDocsModels(res.text)
       if (models.length >= 2) return models

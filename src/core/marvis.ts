@@ -3,6 +3,8 @@ import { orderAccountsByStrategy, loadPinnedCurrent, loadPoolDefaultModel } from
 import { encryptLocalSecret, decryptStoredSecret } from './deviceKey'
 import { httpCall, parseJson } from './checkin'
 import { isNativeApp } from './openExternal'
+import { withDirectFallback } from './directFallback'
+import { directHttpRequest } from './directHttpNative'
 const isTauri = (): boolean => typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window
 import { recordPoolUsage } from './poolCore'
 
@@ -266,16 +268,26 @@ export function parseMarvisCallback(url: string): { code: string; state: string 
 
 interface HttpFull { status: number; text: string; headers: Record<string, string> }
 
-async function httpFull(method: string, url: string, headers: Record<string, string>, body?: string): Promise<HttpFull> {
+async function httpFullOnce(method: string, url: string, headers: Record<string, string>, body: string | undefined, timeoutMs?: number, directIp?: string): Promise<HttpFull> {
   const w = window as unknown as { __TAURI_INTERNALS__?: { invoke?: (c: string, a?: Record<string, unknown>) => Promise<string> } }
   if (w.__TAURI_INTERNALS__?.invoke) {
-    const raw = await w.__TAURI_INTERNALS__.invoke('plugin_http', { url, method, headersJson: JSON.stringify(headers), body: body ?? null })
+    const raw = await w.__TAURI_INTERNALS__.invoke('plugin_http', {
+      url, method, headersJson: JSON.stringify(headers), body: body ?? null,
+      timeoutMs: timeoutMs ?? null, resolveIp: directIp ?? null,
+    })
     const parsed = JSON.parse(raw) as { status: number; body: string; headers?: Record<string, string> }
     return { status: parsed.status, text: parsed.body, headers: parsed.headers ?? {} }
   }
   if (isNativeApp()) {
+    if (directIp) {
+      const r = await directHttpRequest({ url, method, headers, bodyText: body, ip: directIp, timeoutMs: timeoutMs ?? 20000 })
+      return { status: r.status, text: r.text, headers: {} }
+    }
     const { CapacitorHttp } = await import('@capacitor/core')
-    const res = await CapacitorHttp.request({ url, method, headers, data: body, responseType: 'text' })
+    const res = await CapacitorHttp.request({
+      url, method, headers, data: body, responseType: 'text',
+      ...(timeoutMs ? { connectTimeout: timeoutMs, readTimeout: timeoutMs } : {}),
+    })
     const hdrs: Record<string, string> = {}
     for (const [k, v] of Object.entries(res.headers ?? {})) hdrs[k.toLowerCase()] = String(v)
     return { status: res.status, text: typeof res.data === 'string' ? res.data : JSON.stringify(res.data ?? ''), headers: hdrs }
@@ -284,6 +296,16 @@ async function httpFull(method: string, url: string, headers: Record<string, str
   const hdrs: Record<string, string> = {}
   res.headers.forEach((v, k) => { hdrs[k.toLowerCase()] = v })
   return { status: res.status, text: await res.text(), headers: hdrs }
+}
+
+/** 720: readOnly=true(钱包查询)网络失败走 IP 直连兜底绕代理域名路由; 登录交换不开 */
+async function httpFull(method: string, url: string, headers: Record<string, string>, body?: string, readOnly = false): Promise<HttpFull> {
+  if (!readOnly) return httpFullOnce(method, url, headers, body)
+  return withDirectFallback({
+    url, primaryTimeoutMs: 20000,
+    runPrimary: t => httpFullOnce(method, url, headers, body, t),
+    runDirect: (ip, t) => httpFullOnce(method, url, headers, body, t, ip),
+  })
 }
 
 export function parseSetCookies(header: string): Record<string, string> {
@@ -598,7 +620,7 @@ export async function refreshMarvisWallet(id: string): Promise<MarvisWallet> {
   try {
     let secret = await ensureFresh(id)
     const body = '{}'
-    let res = await httpFull('POST', `${MARVIS_BASE}/v3/marvis_get_wallet`, marvisBusinessHeaders(secret, body), body)
+    let res = await httpFull('POST', `${MARVIS_BASE}/v3/marvis_get_wallet`, marvisBusinessHeaders(secret, body), body, true)
     let json = parseJson(res.text)
     // 鉴权失败或成功空数据（678 QQ data:null 软失败）先强制续期重试一次：
     // 本地 expiresAt 可能高估（QQ 回 30 天、上游提前撤权），不能直接判需重登；
@@ -609,7 +631,7 @@ export async function refreshMarvisWallet(id: string): Promise<MarvisWallet> {
       walletForceRefreshAt.set(id, Date.now())
       secret = await refreshSecret(id, secret)
       refreshed = true
-      res = await httpFull('POST', `${MARVIS_BASE}/v3/marvis_get_wallet`, marvisBusinessHeaders(secret, body), body)
+      res = await httpFull('POST', `${MARVIS_BASE}/v3/marvis_get_wallet`, marvisBusinessHeaders(secret, body), body, true)
       json = parseJson(res.text)
     }
     const wallet = parseMarvisWallet(json)

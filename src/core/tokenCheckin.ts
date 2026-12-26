@@ -38,8 +38,8 @@ function str(v: unknown): string {
   return typeof v === 'string' ? v : v == null ? '' : String(v)
 }
 
-async function callJson(method: string, url: string, headers: Record<string, string>, body?: string): Promise<{ status: number; json: Json | null }> {
-  const r = await httpCall(method, url, headers, body)
+async function callJson(method: string, url: string, headers: Record<string, string>, body?: string, readOnly = false): Promise<{ status: number; json: Json | null }> {
+  const r = await httpCall(method, url, headers, body, { directFallback: readOnly })  // 720: 只读开兜底, 领取/换token不开; 天翼领取是GET故显式传参
   return { status: r.status, json: parseJson(r.text) }
 }
 
@@ -76,7 +76,7 @@ async function doubaoPost(secret: string, base: string, body: Json): Promise<Jso
   const { json } = await callJson('POST', doubaoUrl(base, secret), {
     Cookie: normalizeCookie(secret), 'Content-Type': 'application/json', Accept: 'application/json, text/plain, */*',
     Referer: 'chrome://doubao-chat/', 'User-Agent': DOUBAO_UA, 'Agw-Js-Conv': 'str',
-  }, JSON.stringify(body))
+  }, JSON.stringify(body), true)
   if (!json) throw new Error('豆包接口返回无法解析')
   return json
 }
@@ -191,7 +191,7 @@ async function lingxiCall(secret: string, method: string, path: string, body?: s
     : [LINGXI_HOST, 'https://lingxi.kdocs.cn']
   let lastErr = ''
   for (const host of hosts) {
-    const { status, json } = await callJson(method, `${host}${path}`, { ...LINGXI_HEADERS, referer: `${host}/`, cookie }, body)
+    const { status, json } = await callJson(method, `${host}${path}`, { ...LINGXI_HEADERS, referer: `${host}/`, cookie }, body, method === 'GET')
     if (json && (!json.result || json.result === 'ok')) return json
     lastErr = json ? (str(json.hint || json.msg) || `灵犀接口报错（${str(json.result)}，HTTP ${status}，${host}）`) : `灵犀接口返回 HTTP ${status}（${host}）`
   }
@@ -313,7 +313,7 @@ async function dumateCall(secret: string, method: string, path: string, body?: s
   const { status, json } = await callJson(method, `${DUMATE_HOST}${path}`, {
     accept: 'application/json', 'content-type': 'application/json', 'x-dumate-client-type': 'web',
     origin: DUMATE_HOST, referer: `${DUMATE_HOST}/`, 'user-agent': DUMATE_UA, cookie, csrftoken: csrf,
-  }, body)
+  }, body, method === 'GET')
   if (!json) throw new Error(`DuMate 接口返回 HTTP ${status}`)
   if (json.success === false) throw new Error(dumateErrorText(json, status))
   return json
@@ -428,7 +428,7 @@ async function xhxCall(secret: string, method: string, path: string, extraHeader
   if (auth.cookie) headers.cookie = auth.cookie
   if (auth.token) headers.authorization = `Bearer ${auth.token}`
   if (body !== undefined) headers['content-type'] = 'application/json'
-  const { status, json } = await callJson(method, `${XHX_HOST}${path}`, headers, body)
+  const { status, json } = await callJson(method, `${XHX_HOST}${path}`, headers, body, method === 'GET')
   if (!json) throw new Error(`小浣熊接口返回 HTTP ${status}`)
   const code = num(json.code)
   if (status === 401 || code === 200001 || code === 200003) throw new Error('小浣熊登录已失效：重新打开 xiaohuanxiong.com 登录，把 Cookie 里的 xhx_token 复制过来')
@@ -584,7 +584,7 @@ async function taCallBoth(secret: string, rest: string): Promise<Json> {
   let lastErr: Error | null = null
   for (const prefix of TA_PREFIXES) {
     try {
-      const { status, json } = await callJson('GET', `${TA_ORIGIN}${prefix}${rest}`, taHeaders(secret))
+      const { status, json } = await callJson('GET', `${TA_ORIGIN}${prefix}${rest}`, taHeaders(secret), undefined, true)
       if (!json) { lastErr = new Error(`TeleAgent 接口返回 HTTP ${status}`); continue }
       const code = json.code ?? json.status
       if (status === 401 || String(code) === '4001') throw new Error('TeleAgent 登录已失效：重新登录后把 operationToken 复制过来')
@@ -761,7 +761,7 @@ function qoderCampaignHeaders(platform: QoderPlatformId, token: string): Record<
 }
 
 async function qoderCampaigns(platform: QoderPlatformId, token: string): Promise<{ status: number; json: Json | null }> {
-  return callJson('GET', qoderCampaignsUrl(platform), qoderCampaignHeaders(platform, token))
+  return callJson('GET', qoderCampaignsUrl(platform), qoderCampaignHeaders(platform, token), undefined, true)
 }
 
 /** 活动列表容错提取：顶层 campaigns / data.campaigns / data 数组 */

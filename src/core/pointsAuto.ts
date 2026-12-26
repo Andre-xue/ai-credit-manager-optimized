@@ -208,7 +208,7 @@ function headers(cred: CheckinCred, extra: Record<string, string> = {}): Record<
 }
 
 async function call(cred: CheckinCred, method: 'GET' | 'POST', url: string, body?: unknown, extra?: Record<string, string>): Promise<Json> {
-  const res = await httpCall(method, url, headers(cred, extra), body === undefined ? undefined : JSON.stringify(body))
+  const res = await httpCall(method, url, headers(cred, extra), body === undefined ? undefined : JSON.stringify(body), { directFallback: method === 'GET' })  // 720: GET 只读开兜底, POST 上报/领取不开
   const parsed = parseJson(res.text) ?? {}
   const code = num(parsed.code)
   if (res.status >= 400 || (parsed.code !== undefined && code !== 0)) {

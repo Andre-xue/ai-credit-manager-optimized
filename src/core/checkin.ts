@@ -269,7 +269,7 @@ export async function minimaxPollDevice(flow: MinimaxDeviceFlow): Promise<Checki
 
 async function minimaxUserInfo(access: string): Promise<{ uid: string; name: string }> {
   const url = `${MM_BASE}/v1/api/user/info?device_platform=mcode&biz_id=3&app_id=3001&version_code=22201&unix=${Math.floor(Date.now() / 1000)}&timezone_offset=-480`
-  const res = await httpCall('GET', url, { Authorization: `Bearer ${access}`, accept: 'application/json' })
+  const res = await httpCall('GET', url, { Authorization: `Bearer ${access}`, accept: 'application/json' }, undefined, { directFallback: true })
   const body = parseJson(res.text) ?? {}
   const data = obj(body.data)
   const uid = str(data.userID) || str(data.user_id) || str(data.uid) || str(data.id)
@@ -348,7 +348,7 @@ export function parseMinimaxStatus(body: Json): CheckinStatus {
 async function minimaxApi(cred: CheckinCred, path: string, method: 'GET' | 'POST'): Promise<Json> {
   const res = await httpCall(method, `${MM_BASE}${path}?timezone_id=${mmTz()}`, {
     Authorization: `Bearer ${cred.accessToken}`, accept: 'application/json',
-  })
+  }, undefined, { directFallback: method === 'GET' })  // 720: GET 状态/余额只读开直连兜底, POST claim 不开
   const body = parseJson(res.text)
   if (res.status === 401 || res.status === 403) throw new Error('__UNAUTHORIZED__')
   if (!body) throw new Error(`接口返回异常（HTTP ${res.status}）`)
@@ -433,7 +433,7 @@ export async function workbuddyPoll(flow: WorkbuddyFlow): Promise<CheckinCred | 
     const prof = await httpCall('GET', `${WB_AUTH}/v2/plugin/account`, {
       Authorization: `Bearer ${access}`, accept: 'application/json',
       'X-Requested-With': 'XMLHttpRequest', 'X-Domain': cred.domain || 'copilot.tencent.com',
-    })
+    }, undefined, { directFallback: true })
     const pbody = parseJson(prof.text)
     if (pbody) {
       const name = str(pick(pbody, 'nickname', 'nickName', 'name'))
@@ -489,8 +489,8 @@ export function parseWorkbuddyStatus(body: Json): CheckinStatus {
   return { state: 'claimable', message: `可签到 +${points} 积分`, points, streakDays: streak }
 }
 
-async function wbPost(cred: CheckinCred, path: string): Promise<{ status: number; body: Json }> {
-  const res = await httpCall('POST', `${wbBase(cred)}${path}`, wbHeaders(cred), '{}')
+async function wbPost(cred: CheckinCred, path: string, readOnly = false): Promise<{ status: number; body: Json }> {
+  const res = await httpCall('POST', `${wbBase(cred)}${path}`, wbHeaders(cred), '{}', { directFallback: readOnly })  // 720: 状态查询只读开, daily-checkin 领取不开防重复
   return { status: res.status, body: parseJson(res.text) ?? {} }
 }
 
@@ -536,9 +536,9 @@ async function withFreshCred<T>(
 /** WorkBuddy 签到状态（凭据盒版，供账号池逐个账号调用） */
 export async function getWorkbuddyStatus(box: CredBox): Promise<CheckinStatus> {
   return withFreshCred('workbuddy', box, async cred => {
-    let r = await wbPost(cred, '/v2/billing/meter/checkin-activity-status')
+    let r = await wbPost(cred, '/v2/billing/meter/checkin-activity-status', true)
     if (r.status === 401 || r.status === 403) throw new Error('__UNAUTHORIZED__')
-    if (r.status >= 400) r = await wbPost(cred, '/v2/billing/meter/checkin-status')
+    if (r.status >= 400) r = await wbPost(cred, '/v2/billing/meter/checkin-status', true)
     if (r.status === 401 || r.status === 403) throw new Error('__UNAUTHORIZED__')
     if (r.status >= 400) throw new Error(`签到状态接口返回 HTTP ${r.status}`)
     return parseWorkbuddyStatus(r.body)
@@ -565,7 +565,7 @@ export async function claimWorkbuddy(box: CredBox): Promise<{ message: string; p
       if (/已签|already/i.test(msg)) return { message: '今日已签到', points: credit }
       throw new Error(`签到失败${msg ? '：' + msg : ''}`)
     }
-    const st = await wbPost(cred, '/v2/billing/meter/checkin-activity-status')
+    const st = await wbPost(cred, '/v2/billing/meter/checkin-activity-status', true)
       .then(x => parseWorkbuddyStatus(x.body)).catch(() => null)
     if (st?.state === 'claimed') return { message: '今日已签到（状态回查确认）', points: st.points }
     throw new Error(`签到接口未确认到账（HTTP ${r.status}，${JSON.stringify(r.body).slice(0, 120)}），稍后重试`)
