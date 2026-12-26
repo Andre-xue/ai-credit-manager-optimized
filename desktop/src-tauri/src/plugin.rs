@@ -27,6 +27,32 @@ pub(crate) fn pinned_direct_client(host: &str, ip: std::net::IpAddr, port: u16) 
     Ok(client)
 }
 
+
+/// 719：reqwest 错误原文带完整 URL+查询参数（device_id/fp 等）糊脸。
+/// 剥掉查询串只留主机路径，并带上 source 链的真实原因（超时/连接/TLS），
+/// 前端 networkError 再分类人话化。
+pub(crate) fn reqwest_error_text(e: &reqwest::Error, url: &str) -> String {
+    let safe_url = url.split(['?', '#']).next().unwrap_or(url);
+    let mut msg = e.to_string();
+    if !url.is_empty() { msg = msg.replace(url, safe_url); }
+    // reqwest Display 里 url 段可能已被规范化，再兜底剥一遍查询串
+    if let Some(q) = msg.find('?') {
+        if msg[..q].contains("http") {
+            let tail: String = msg[q..].chars().skip_while(|c| !matches!(c, ')' | ' ' | ':')).collect();
+            msg = format!("{}{}", &msg[..q], tail);
+        }
+    }
+    let mut src = std::error::Error::source(e);
+    let mut causes = Vec::new();
+    while let Some(c) = src {
+        causes.push(c.to_string());
+        src = c.source();
+        if causes.len() >= 3 { break; }
+    }
+    if causes.is_empty() { format!("请求失败：{}", msg) }
+    else { format!("请求失败：{}（{}）", msg, causes.join(" / ")) }
+}
+
 /// 插件网络代理：URL 先过 SSRF 校验（validate_proxy_url）；具体域名白名单在 TS 宿主侧
 /// 按插件清单校验。与 call_provider_api 不同：不强制 Bearer 头、不要求成功状态码，
 /// 状态码与响应体原样回传给插件自行判断。
@@ -83,7 +109,7 @@ pub(crate) async fn plugin_http(url: String, method: String, headers_json: Optio
     // 交互请求太长——账号客户端传 15 秒，超时由 reqwest 掐断并报错，前端再
     // 人话化。不传的调用方（WebDAV 同步等）行为与原先完全一致。
     if let Some(ms) = timeout_ms { req = req.timeout(std::time::Duration::from_millis(ms)); }
-    let resp = req.send().await.map_err(|e| format!("请求失败：{}", e))?;
+    let resp = req.send().await.map_err(|e| reqwest_error_text(&e, &url))?;
     let status = resp.status().as_u16();
     let mut headers_map = serde_json::Map::new();
     for (k, v) in resp.headers().iter() {
@@ -122,7 +148,7 @@ pub(crate) async fn plugin_http_b64(url: String, method: String, headers_json: O
         }
     }
     if let Some(b) = body { req = req.body(b); }
-    let resp = req.send().await.map_err(|e| format!("请求失败：{}", e))?;
+    let resp = req.send().await.map_err(|e| reqwest_error_text(&e, &url))?;
     let status = resp.status().as_u16();
     let mut headers_map = serde_json::Map::new();
     for (k, v) in resp.headers().iter() {
@@ -165,7 +191,7 @@ pub(crate) async fn plugin_http_media(url: String, headers_json: Option<String>,
             }
         }
     }
-    let mut resp = req.send().await.map_err(|e| format!("请求失败：{}", e))?;
+    let mut resp = req.send().await.map_err(|e| reqwest_error_text(&e, &url))?;
     let status = resp.status().as_u16();
     let mut headers_map = serde_json::Map::new();
     for (k, v) in resp.headers().iter() {

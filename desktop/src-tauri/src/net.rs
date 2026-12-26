@@ -251,14 +251,14 @@ pub(crate) async fn call_provider_api(url: String, api_key: String, body_json: S
         }
     }
 
-    let resp = req.send().await.map_err(|e| format!("请求失败：{}", e))?;
+    let resp = req.send().await.map_err(|e| reqwest_error_text(&e, &url))?;
     let status = resp.status();
     let text = resp.text().await.map_err(|e| format!("读取响应失败：{}", e))?;
     if !status.is_success() {
         // 错误里带上实际请求的 URL 与请求体，便于定位 415 等兼容性问题（不含 api_key）
         let method = req::method_name(&m);
         return Err(format!("接口返回 {} [{} {} body={}]：{}",
-            status.as_u16(), method, url,
+            status.as_u16(), method, url.split(['?', '#']).next().unwrap_or(&url),
             body_json.chars().take(300).collect::<String>(),
             text.chars().take(200).collect::<String>()))
     }
@@ -293,7 +293,7 @@ pub(crate) async fn call_provider_transcribe(url: String, api_key: String, model
         .header("Authorization", format!("Bearer {}", api_key))
         .header("Content-Type", format!("multipart/form-data; boundary={}", boundary))
         .body(body)
-        .send().await.map_err(|e| format!("请求失败：{}", e))?;
+        .send().await.map_err(|e| reqwest_error_text(&e, &url))?;
     let status = resp.status();
     let text = resp.text().await.map_err(|e| format!("读取响应失败：{}", e))?;
     if !status.is_success() {

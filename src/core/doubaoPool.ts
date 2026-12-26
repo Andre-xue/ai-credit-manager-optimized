@@ -107,9 +107,11 @@ export async function refreshDoubaoQuota(id: string): Promise<DoubaoQuota> {
     const res = await httpCall('POST',
       queryUrl('https://www.doubao.com/alice/commerce/sale/subscription/quota/summary/', cookie),
       { ...doubaoHeaders(cookie), 'Content-Type': 'application/json' },
-      JSON.stringify({ product_line: 'membership' }))
+      JSON.stringify({ product_line: 'membership' }),
+      // 719：额度是只读查询，网络失败走 IP 直连兜底绕代理域名路由
+      { timeoutMs: 20000, directFallback: true })
     const quota = parseDoubaoQuota(parseJson(res.text))
-    if (!quota) throw new Error(`额度查询失败（HTTP ${res.status}）：${res.text.slice(0, 200)}`)
+    if (!quota) throw new Error(res.status === 401 || res.status === 403 ? '豆包登录可能已失效，请重新登录' : `额度查询失败（HTTP ${res.status}），点刷新重试；一直失败重新登录`)
     quotaCache.set(id, { id, label: meta.label, quota })
     return quota
   } catch (e) {
@@ -132,7 +134,7 @@ export async function loginDoubao(existingId?: string): Promise<{ label: string;
   // 账号名取 passport 接口，拿不到用默认名；保存前验额度接口通不通
   let label = '豆包账号'
   try {
-    const res = await httpCall('GET', queryUrl('https://www.doubao.com/passport/account/info/v2/', cookie), doubaoHeaders(cookie))
+    const res = await httpCall('GET', queryUrl('https://www.doubao.com/passport/account/info/v2/', cookie), doubaoHeaders(cookie), undefined, { timeoutMs: 15000, directFallback: true })
     const json = parseJson(res.text)
     const name = (json?.data as { name?: string } | undefined)?.name
     if (name) label = name
@@ -358,7 +360,7 @@ export async function fetchDoubaoCatalogModels(): Promise<{ id: string; name: st
       if (!cookie) { lastError = '凭据读不出'; continue }
       const res = await httpCall('GET', 'https://www.doubao.com/chat/', {
         ...doubaoHeaders(cookie), Accept: 'text/html',
-      })
+      }, undefined, { timeoutMs: 20000, directFallback: true })
       if (res.status !== 200) { lastError = `HTTP ${res.status}`; continue }
       const discovered = parseDoubaoMenuModels(doubaoMenuFromHtml(res.text))
       if (!discovered.length) { lastError = '菜单为空'; continue }
@@ -399,7 +401,7 @@ export async function doubaoChat(
       }
       lastError = parsed.errorCode === 710022004
         ? '豆包触发风控验证（710022004），请打开豆包手动发一条消息完成验证后再试'
-        : `豆包 ${meta.label} 失败（HTTP ${res.status}${parsed.errorCode ? `，码 ${parsed.errorCode}` : ''}）：${parsed.errorMsg || res.text.slice(0, 200)}`
+        : `豆包 ${meta.label} 失败（HTTP ${res.status}${parsed.errorCode ? `，码 ${parsed.errorCode}` : ''}）${parsed.errorMsg ? `：${parsed.errorMsg}` : ''}`
       recordPoolUsage({ at: Date.now(), accountId: meta.id, accountLabel: `豆包·${meta.label}`, model: model, ok: false, attempt: 1, chars: 0 })
     } catch (e) {
       lastError = e instanceof Error ? e.message : String(e)

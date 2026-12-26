@@ -1,6 +1,7 @@
 // 插件化数据源适配器。
 // 合规约束：仅调用官方只读端点；不使用 Cookie / 会话令牌；不模拟登录；不执行领取动作。
 // 桌面端（Tauri）走 Rust 代理以绕过 CORS，且端点在后端白名单校验，防止开放代理。
+import { stripUrlParams, isNetworkErrorText, friendlyNetworkError } from './networkError'
 import type { CreditUnit, DataSourceAdapter } from './types'
 import { PROVIDER_MAP } from '../data/providers'
 import {
@@ -169,10 +170,12 @@ export function dedupeSameKeyAccounts<T extends { id: string; providerId: string
  * e.message 取不到会把真实原因吞掉只剩兜底文案（实测踩坑），这里统一兼容。
  */
 export function errorText(e: unknown, fallback: string): string {
-  if (typeof e === 'string' && e.trim()) return e
-  if (e instanceof Error && e.message) return e.message
-  const m = (e as { message?: unknown })?.message
-  return typeof m === 'string' && m ? m : fallback
+  const raw = typeof e === 'string' && e.trim() ? e
+    : e instanceof Error && e.message ? e.message
+    : typeof (e as { message?: unknown })?.message === 'string' ? (e as { message: string }).message : ''
+  if (!raw) return fallback
+  // 719：展示层兜底——网络原文人话化，其余只剥 URL 参数不糊脸
+  return isNetworkErrorText(raw) ? friendlyNetworkError(raw) : stripUrlParams(raw)
 }
 
 /** 把 fetchUsage 的结果格式化成一行可读文案（添加账户弹窗 / Key 列表刷新共用） */

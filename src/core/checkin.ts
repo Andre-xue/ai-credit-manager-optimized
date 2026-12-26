@@ -1,5 +1,8 @@
 import { encryptLocalSecret, decryptStoredSecret, isLegacyCipher, migrateCipherValue } from './deviceKey'
 import { isNativeApp } from './openExternal'
+import { withDirectFallback } from './directFallback'
+import { directHttpRequest } from './directHttpNative'
+import { friendlyNetworkError } from './networkError'
 
 /**
  * 每日签到（v0.1.356）：WorkBuddy / MiniMax Code 的每日积分签到。
@@ -101,22 +104,57 @@ export function clearCheckinCred(platform: CheckinPlatform): void {
 
 interface HttpResult { status: number; text: string }
 
-export async function httpCall(method: string, url: string, headers: Record<string, string>, body?: string): Promise<HttpResult> {
+export interface HttpCallOpts {
+  /** 单请求超时（毫秒）；不传保持各端原口径（桌面 120 秒） */
+  timeoutMs?: number
+  /**
+   * 719：网络类失败时 IP 直连兜底（DoH 解析真实 IP 钉址，绕代理域名路由/
+   * fake-IP）。只给只读请求开（额度/目录/状态查询）；聊天/签到领取等
+   * 有副作用的 POST 不开，避免主路径已送达却重试造成重复提交。
+   */
+  directFallback?: boolean
+}
+
+async function httpCallOnce(method: string, url: string, headers: Record<string, string>, body: string | undefined, timeoutMs: number | undefined, directIp?: string): Promise<HttpResult> {
   const w = window as unknown as { __TAURI_INTERNALS__?: { invoke?: (c: string, a?: Record<string, unknown>) => Promise<string> } }
   if (w.__TAURI_INTERNALS__?.invoke) {
     const raw = await w.__TAURI_INTERNALS__.invoke('plugin_http', {
       url, method, headersJson: JSON.stringify(headers), body: body ?? null,
+      timeoutMs: timeoutMs ?? null, resolveIp: directIp ?? null,
     })
     const parsed = JSON.parse(raw) as { status: number; body: string }
     return { status: parsed.status, text: parsed.body }
   }
   if (isNativeApp()) {
+    if (directIp) return directHttpRequest({ url, method, headers, bodyText: body, ip: directIp, timeoutMs: timeoutMs ?? 20000 })
     const { CapacitorHttp } = await import('@capacitor/core')
-    const res = await CapacitorHttp.request({ url, method, headers, data: body, responseType: 'text' })
+    const res = await CapacitorHttp.request({
+      url, method, headers, data: body, responseType: 'text',
+      ...(timeoutMs ? { connectTimeout: timeoutMs, readTimeout: timeoutMs } : {}),
+    })
     return { status: res.status, text: typeof res.data === 'string' ? res.data : JSON.stringify(res.data ?? '') }
   }
   const res = await fetch(url, { method, headers, body })
   return { status: res.status, text: await res.text() }
+}
+
+export async function httpCall(method: string, url: string, headers: Record<string, string>, body?: string, opts?: HttpCallOpts): Promise<HttpResult> {
+  const host = (() => { try { return new URL(url).hostname } catch { return '' } })()
+  try {
+    if (opts?.directFallback) {
+      const timeoutMs = opts.timeoutMs ?? 20000
+      return await withDirectFallback({
+        url, primaryTimeoutMs: timeoutMs,
+        runPrimary: t => httpCallOnce(method, url, headers, body, t),
+        runDirect: (ip, t) => httpCallOnce(method, url, headers, body, t, ip),
+      })
+    }
+    return await httpCallOnce(method, url, headers, body, opts?.timeoutMs)
+  } catch (e) {
+    // 719 全平台：传输层错误统一人话化（去 URL 参数、分类给提示），
+    // 各平台账号卡不再糊 reqwest 原文。业务层自抛的错误不经这里。
+    throw new Error(friendlyNetworkError(e, host))
+  }
 }
 
 export function parseJson(text: string): Record<string, unknown> | null {
